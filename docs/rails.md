@@ -232,9 +232,9 @@ end
 `perform` が終わったとき、同じ `job_id` のジョブがキューにあれば（`retry_on` が積み直した）、プログラムカウンタは最初のステップに戻り、次のステップで積み直されたジョブを取り出す。
 なければ `:done` である。
 
-クラッシュは、止まっている `checkpoint` から例外を上げる。
+クラッシュ時の動作は、Binding の `crash:` で選ぶ。
 
-- `crash: :exception` は、`error:` の例外を上げ、実装の `retry_on` と `discard_on` に処理させる。積み直されれば最初のステップ、例外が外へ出るか積み直されなければ `:crashed` になる。仕様の `crash: :restart` と `retries:` に対応する。
+- `crash: :exception` は、`error:` の例外を上げ、実装の `retry_on` と `discard_on` に処理させる。積み直されれば最初のステップ、例外が外へ出るか積み直されなければ `:crashed` になる。ジョブ自身が例外を捕まえて次の `checkpoint` に進んだ場合は、そのステップを観測する。仕様の `retries: 2` には、初回を含めて3回試す `retry_on attempts: 3` が対応する。
 - `crash: :kill` は、ワーカーのプロセスの停止を模す。止まっている `perform` を再開せずに捨てるので、`rescue`、`retry_on`、`ensure` のどれも動かない。`perform` が使っていたDBの接続は切るので、DBはその接続のロックを解放する。仕様が `:restart` ならジョブを同じ内容でキューに戻し（止まったワーカーのジョブを拾い直すバックエンド）、`:abort` なら戻さない。仕様の `max_crashes:` か `:abort` と組み合わせる。
 
 `job[i].pc` を観測するので、実装の `retry_on attempts:` と仕様の `retries:` の食い違い、`retry_on` が捕まえない例外、`checkpoint` の書き落としは、観測の不一致になる。

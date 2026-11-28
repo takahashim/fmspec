@@ -514,7 +514,7 @@ end
 - `retries: n` では、回数 `job[0].crashes`（`int(0..n)`）とラベル `:crashed` を加え、guard に回数を含めない。回数が `n` 未満なら `:restart` と同じく更新し、そうでなければプログラムカウンタを `:crashed` にする。
 - `on_crash` の更新は、そのままクラッシュの操作の更新になる。`on_crash` を書かなければ、共有の状態変数は変わらない。
 
-記号ブロックからは、`s.worker[0].crashed`（`:abort` か `retries:` でクラッシュして終えた）と `s.job[0].crashes`（`:restart` でクラッシュした回数）を参照できる。
+記号ブロックからは、`s.worker[0].crashed`（`:abort` か `retries:` でクラッシュして終えた）と `s.job[0].crashes`（クラッシュ後に再起動した回数。`retries:` を使い、再試行が尽きて `:crashed` に移るときは増えない）を参照できる。
 `s.worker[0].done` は、最後のステップまで実行して終えたときだけ真である。
 `crash`、`crashed`、`crashes` は、ステップとローカル変数の名前に使えない。
 
@@ -691,14 +691,14 @@ Workers.check(symmetry: false)     # 削減しない
 |---|---|
 | `process(名前, count: n, symmetric: true)` | インスタンスごとのプログラムカウンタとローカル変数を、1つのブロックにする |
 | `symmetric([状態変数, ...], [状態変数, ...], ...)` | ブロックを明示して宣言する。同じ位置の状態変数は同じ型を持つ |
-| `check(symmetry: false)` | 宣言した対称性を使わずに検査する |
+| `check(symmetry: false)` | 代表元への削減をせずに探索する |
 
 判定ゲートは宣言を信用しない。隣り合うブロックを入れ替えても、下ろしたモデル（操作、不変条件、遷移契約、デッドロック検査をするときは終端条件）が変わらないことを確かめる。
 成り立たなければ、検査は `ArgumentError`（宣言した対称性が成り立ちません）になる。インスタンスの番号で中身を変えるプロセスは、対称ではない。
 判定の意味は削減しない検査と同じで、`Verified` はモデルが安全であることを述べる。
 違反は、代表元の経路から作った具体的なトレースで報告する。トレースは `replay` で再生できる。
 
-インスタンスをまたぐ不変条件は、入れ替えの像を同じ名前の不変条件として加えて検査する。
+モデルの読み込み時に、不変条件を入れ替えて得た式を同じ名前の不変条件として加える。`symmetry: false` は探索の削減だけを無効にするので、追加された式も検査される。
 違反した不変条件が像なら、トレースは入れ替えた要素について不変条件を破る。
 
 制限：
@@ -711,7 +711,7 @@ Workers.check(symmetry: false)     # 削減しない
 
 | メソッド | 内容 |
 |---|---|
-| `check(max_states: nil, max_depth: nil, max_time_ms: nil, max_check_cost: nil, certificate: false, symmetry: nil, **検査条件)` | 幅優先探索によるモデル検査。`symmetry: false` で、宣言した対称性による削減を使わない |
+| `check(max_states: nil, max_depth: nil, max_time_ms: nil, max_check_cost: nil, certificate: false, symmetry: nil, **検査条件)` | 幅優先探索によるモデル検査。`symmetry: false` で、代表元への削減を無効にする |
 | `simulate(traces: 100, max_steps: 100, seed: nil, max_time_ms: nil, **検査条件)` | ランダムシミュレーション |
 | `verify_certificate(証明書, max_check_cost: nil, max_time_ms: nil, allow_other_model: false, **検査条件)` | 証明書の検査 |
 | `replay(トレース, max_check_cost: nil, allow_other_model: false)` | トレースの再生 |
@@ -985,10 +985,10 @@ Conformance failure: tickets / sold
   binding: spec/models/tickets_binding.rb:8
 ```
 
-`:conformance_failure` と `:execution_error` の操作列は、報告の前に縮小する。
+通常のテストと `paths:` では、既定で `:conformance_failure` と `:execution_error` の操作列を報告の前に縮小する。`replay:` は指定した操作列を1回だけ実行する。
 縮小は、操作列からステップを削った候補を、新しいコンテキストで再実行し、同じ操作で同じ項目の不一致（または同じクラスの例外）が起きる候補を採用する。
 削ったために後続の入力が仕様で無効になる候補は、実装に適用せずに捨てる。
-結果は局所最小である。
+1ステップずつの削除まで試し終えれば、同じ失敗を再現できる1ステップの削除は残らない。`shrink_runs:`（既定は200回）に達した場合は、その時点の操作列を返す。
 
 `TestResult#inputs` は失敗に至る操作列で、`Tickets.test(binding, replay: result.inputs)` でそのまま再実行できる。
 `matched_steps` は、`command` を実行して戻り値と状態の照合まで完了した回数である。

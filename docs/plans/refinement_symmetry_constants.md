@@ -67,7 +67,7 @@ Tickets.sweep(capacity: 2..4).each { |values, result| puts "#{values} #{result.s
 
 ## 2. 詳細化の検査
 
-実装済み。中核は `crates/fmspec-core/src/refine.rs`（検査器、判定ゲート `decide_refinement`、補題）と `model_lower.rs` の `lower_model_map`（写像の下ろし）、
+実装済み。中核は `crates/fmspec-core/src/kernel/refine.rs`（検査器、判定ゲート `decide_refinement`、補題）と `model_lower.rs` の `lower_model_map`（写像の下ろし）、
 読み込みは `crates/fmspec-ir/src/refinement.rs`、探索器は `crates/fmspec-search/src/refine.rs`、APIとCLIは `fmspec refine`、DSLは `Fmspec.refinement`（`lib/fmspec/refinement.rb`）である。
 使い方は [dsl.md](../dsl.md) の「詳細化の検査」、文書の形式は [ir.md](../ir.md) の「詳細化」、定理は [verification.md](../verification.md) にある。
 
@@ -189,7 +189,7 @@ PaymentsRefinesLedger.check.verified?
 
 対称性を、列挙型の値の置換ではなく、**状態変数のブロックの入れ替え**として宣言する（プロセスのインスタンス、`symmetric [:pc_a, :seen_a], [:pc_b, :seen_b]`）。
 読み込み（`fmspec-ir`）は、隣り合うブロックの入れ替えごとに、状態のスロットの置換 `p`（対合）を作る。
-判定ゲート（`gate.rs` の `decide_symmetric`、`sym.rs`）は宣言を信用せず、入れ替えごとに次を確かめる（`swap_maps`、`sym_ok`）。
+判定ゲート（`kernel/gate.rs` の `decide_symmetric` と `kernel/sym_check.rs`）は宣言を信用せず、入れ替えごとに次を確かめる（`swap_maps`、`sym_ok`）。
 
 - `p` は対合で、入れ替える2つのスロットは同じ型を持つ。
 - 各操作を、スロットの添字を `p` で付け替えた操作が、モデルの中にある（構文として一致する）。操作の対応は対合で、検査条件の対象の操作を対象の操作に写す。
@@ -200,7 +200,7 @@ PaymentsRefinesLedger.check.verified?
 これは中核の式（下ろした後の式）についての補題で、値の意味論や列挙型を経由しない。
 当初の案で問題になった量化の評価順は、この設計では効かない（量化の本体の評価の順は変わらない）。量化の変更（案A）は、このPRで別に行った。
 
-代表元の証明書の検査（`check_sym_certificate`）は、各状態の後続を遷移列挙で計算し直し、後続を `canonicalize`（隣り合う入れ替えを、状態が辞書順で小さくなる限り施す）で代表元にして、証明書に含まれることを確かめる。
+代表元の証明書の検査（`kernel/cert.rs` の `check_sym_certificate`）は、通常の証明書と同じ `check_with_swaps` を使う。各状態の後続を遷移列挙で計算し直し、`canonicalize`（隣り合う入れ替えを、状態が辞書順で小さくなる限り施す）で代表元にして、証明書に含まれることを確かめる。
 `lemma_sym_safe`：入れ替えがどれも対称性で、証明書が「初期状態と、各状態の後続が、入れ替えの列で証明書の状態に移れる」を満たすなら、モデルは安全である。
 判定の意味は `decide` と同じ `verdict_sound` で、`Verified` はモデルが安全であることを述べる。
 
@@ -208,7 +208,7 @@ PaymentsRefinesLedger.check.verified?
 
 インスタンスをまたぐ不変条件（`count >= 終えたインスタンスの数` など）は、付け替えると別の式になる。
 読み込みは、対称性を宣言したモデルの各不変条件に、入れ替えの像を元と同じ名前の不変条件として加える（`close_invariants`）。
-モデルが対称なら、不変条件とその像は、すべての到達可能な状態で同時に成り立つので、検査する性質は変わらない。像を加えたモデルが対称であることは、判定ゲートが確かめる。
+初期状態の集合も入れ替えで閉じていれば、各不変条件が全到達可能状態で成り立つことと、その像が全到達可能状態で成り立つことは同値になる。判定ゲートは各初期状態の代表元が証明書に含まれることを確かめる。`symmetry: false` を指定しても、読み込み時に加えた不変条件の像は検査対象に残る。
 
 まだ行っていないこと：
 
@@ -276,10 +276,10 @@ u1 と u2 を入れ替えた状態では、先に評価エラーに当たる。
 
 | 箇所 | 内容 |
 |---|---|
-| `crates/fmspec-core/src/eval.rs` | 中核の意味論 `quant_l` に保留中のエラーを持たせ、実行の `quant` をそれに合わせる |
-| `crates/fmspec-core/src/source.rs` | 値の意味論 `eval_quant`。畳み込みの状態を「未決」「決まった値」「保留中のエラー」の3つにする |
-| `crates/fmspec-core/src/quant.rs` | 下ろしの意味保存（`qprefix`、`lemma_qprefix_next`、`lemma_qprefix_stuck`、`lemma_qscan`）。止まるのは「決まった値」のときだけになる |
-| `crates/fmspec-core/src/typing.rs`、`lowering.rs` | `quant_l` を使う補題の更新 |
+| `crates/fmspec-core/src/kernel/eval.rs` | 中核の意味論 `quant_l` に保留中のエラーを持たせ、実行の `quant` をそれに合わせる |
+| `crates/fmspec-core/src/value/source.rs` | 値の意味論 `eval_quant`。畳み込みの状態を「未決」「決まった値」「保留中のエラー」の3つにする |
+| `crates/fmspec-core/src/preserve/preserve_quant.rs` | 下ろしの意味保存（`qprefix`、`lemma_qprefix_next`、`lemma_qprefix_stuck`、`lemma_qscan`）。止まるのは「決まった値」のときだけになる |
+| `crates/fmspec-core/src/kernel/typing.rs`、`lower/` の下ろし | `quant_l` を使う補題の更新 |
 | `reference/`、`test/support/concrete_dsl.rb` | Rubyの参照実装、TLA+への変換（TLCとの比較テスト）、具体値での実行 |
 | `docs/ir.md` | 「量化」と「評価の順序と失敗」の節 |
 | テスト | 評価エラーの後ろに決まる値、決まる値のない評価エラー、複数の評価エラーを、`fmspec-api` のテストと、参照実装との比較テスト、TLCとの比較テストに加えた |
