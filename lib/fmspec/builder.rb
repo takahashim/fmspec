@@ -27,13 +27,16 @@ module Fmspec
     attr_reader :enums, :states
 
     # `overrides` は、定数の名前から上書きする値への Hash（`Model#with` が渡す）。
-    def initialize(name, overrides = {})
+    def initialize(name, overrides = {}, ast_sources: nil)
       @name = name
       @overrides = overrides.transform_keys(&:to_sym)
+      @ast_sources = ast_sources || InvariantAST::Sources.new
       @overridden = []
       @enums = {}
       @states = []
       @constants = {}
+      @constant_types = {}
+      @ast_constants = {}
       @actions = []
       @invariants = []
       @contracts = []
@@ -115,15 +118,16 @@ module Fmspec
       overridden = @overrides.key?(key)
       @overridden << key if overridden
       value = overridden ? @overrides[key] : args.last
-      @constants[key] =
-        if args.length == 1
-          declared = Expr.lift(args[0], enums: declared_enums)
-          overridden ? Expr.lift(value, declared.kind, enums: declared_enums).expect(declared.kind, "定数 #{name} の上書きの値") : declared
-        else
-          type = Types.coerce(args[0], "定数 #{name}")
-          type.check!(value, overridden ? "定数 #{name} の上書きの値" : "定数 #{name} の値")
-          Expr.lift(value, type.kind, enums: declared_enums)
-        end
+      if args.length == 1
+        declared = Expr.lift(args[0], enums: declared_enums)
+        @constant_types[key] = Types.kind_type(declared.kind)
+        @constants[key] = overridden ? Expr.lift(value, declared.kind, enums: declared_enums).expect(declared.kind, "定数 #{name} の上書きの値") : declared
+      else
+        type = Types.coerce(args[0], "定数 #{name}")
+        @constant_types[key] = type
+        type.check!(value, overridden ? "定数 #{name} の上書きの値" : "定数 #{name} の値")
+        @constants[key] = Expr.lift(value, type.kind, enums: declared_enums)
+      end
       value
     end
 
@@ -224,6 +228,21 @@ module Fmspec
       nil
     end
 
+    # Prism の構文木から作る試行版の状態不変条件。ブロックは実行せず、式1つを IR に変換する。
+    def invariant_ast(name, capture: {}, &block)
+      location = caller_locations(1, 1)&.first
+      unless block
+        where = location && "#{location.path}:#{location.lineno}"
+        raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です"
+      end
+
+      claim(name, "不変条件", :invariant)
+      expr = InvariantAST.convert(builder: self, name: name, capture: capture, block: block, location: location,
+                                  sources: @ast_sources, what: "不変条件 #{name}")
+      @invariants << { "name" => name.to_s, "expr" => expr.node, "source" => source_of([location]) }
+      nil
+    end
+
     # 移行（仕様書 §12.5）。段階 `phases` を順に進む。ブロックの中の語彙（advance、holds）は
     # Fmspec::Migration::Body にある。意味は Fmspec::Migration を参照。
     #
@@ -319,6 +338,35 @@ module Fmspec
       raise BuildError, "未定義の状態変数または定数です: #{name}"
     end
 
+    # invariant_ast の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
+    def ast_reference(name)
+      index = @states.index { |s| s[:name] == name }
+      if index
+        type = @states[index][:type]
+        unless Types.scalar?(type.kind)
+          raise BuildError, "invariant_ast が参照できるのは Int、Bool、Enum だけです: #{name} は #{type} です"
+        end
+
+        return Expr.new({ "var" => index }, type.kind)
+      end
+
+      if @constants.key?(name)
+        type = @constant_types.fetch(name)
+        unless Types.scalar?(type.kind)
+          raise BuildError, "invariant_ast が参照できるのは Int、Bool、Enum だけです: #{name} は #{type} です"
+        end
+
+        @ast_constants[name] = @constants[name]
+        return Expr.new({ "const" => name.to_s }, type.kind)
+      end
+
+      if @processes.key?(name) || @migrations.key?(name)
+        raise BuildError, "invariant_ast からプロセスや移行の状態は参照できません: #{name}"
+      end
+
+      raise BuildError, "未定義の状態変数または定数です: #{name}"
+    end
+
     # 状態変数か定数の名前か。
     def defined?(name) = @states.any? { |s| s[:name] == name.to_sym } || @constants.key?(name.to_sym)
 
@@ -385,6 +433,11 @@ module Fmspec
         "invariants" => @invariants,
         "contracts" => @contracts
       }
+      unless @ast_constants.empty?
+        ir["constants"] = @ast_constants.map do |name, value|
+          { "name" => name.to_s, "type" => @constant_types.fetch(name).to_ir, "value" => value.node }
+        end
+      end
       terminal = @terminal || processes_done
       ir["terminal"] = terminal if terminal
       ir["initial_constraint"] = @initially if @initially

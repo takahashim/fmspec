@@ -8,6 +8,8 @@ Rubyで仕様を書いて、モデル検査、シミュレーション、実装�
 状態と引数には、Bool、有界Int、Enumのほか、Tuple、Record、Option、有限Set、有限Map、有界Listを使える。
 複数の仕様の合成（`Fmspec.compose`）、並行するプロセス（`process`）とそのクラッシュ（`crash:`、試験的）、有界応答性（`responds`）、移行の段階（`migration`）も書ける。
 定数の値を変えた繰り返し検査（`Model#with`、`Model#sweep`）、具体モデルが抽象モデルを詳細化するかの検査（`Fmspec.refinement`）、入れ替えても区別のない要素についての対称性による削減（`process(..., symmetric: true)`、`symmetric`）もある。
+状態不変条件は、Prism の構文木から式を作る試行版 `invariant_ast` も使える。
+ブロックを実行せず、構文と型をモデル構築時に検査する。
 Railsアプリケーションとの結合は、別gemの `fmspec-rails` にある。
 仕様書§12.1の `requires` と `modifies`、段階9のうち対称性による削減以外（記号的検証など）はまだない。
 

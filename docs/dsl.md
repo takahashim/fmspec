@@ -89,7 +89,8 @@ constant :menu, set_of(item), Set[:apple, :bread]
 
 定数は、記号的な状態から状態変数と同じように参照できる。
 複合型の定数は、型を添えて `constant(名前, 型, 値)` と書く。
-IRには、参照した位置にリテラルとして埋め込まれる。
+トレーシング版の `invariant` や `action` では、IR の参照した位置にリテラルとして埋め込まれる。
+`invariant_ast` では、名前付き定数の参照として出力する。
 
 ### 定数を変えた検査
 
@@ -226,6 +227,92 @@ terminal { |s| s.sold.eq(s.capacity) }
 
 `terminal` が真になる状態は、有効な遷移がなくてもデッドロックとみなさない。
 
+### AST から作る不変条件（試行）
+
+`invariant_ast` は、ブロックを実行せず、Prism が解析した構文木から不変条件の式を作る。
+外側の `Fmspec.define` はこれまでどおり Ruby として実行する。
+
+```ruby
+Tickets = Fmspec.define(:tickets) do
+  state :sold, int(0..4), initial: 0
+  constant :capacity, 3
+
+  invariant_ast(:within_capacity) do |s|
+    s.sold >= 0 && s.sold <= s.capacity
+  end
+end
+```
+
+この式は `all`、`ge`、`le`、`var`、`const` からなる既存の IR v1 になる。
+状態変数の添字は宣言順で決まり、定数は名前で参照する。
+`Model#with` で定数を上書きすると、定義を再実行し、そのモデルで宣言された値を式が参照する。
+
+ブロックは通常の位置引数を1つ受け取り、本体は式1つにしてください。
+引数名は任意です。
+名前参照は、宣言済みの状態変数と定数、および `capture:` で明示的に取り込んだ名前に限られます。
+
+| 構文 | IR | 型 |
+|---|---|---|
+| 整数リテラル、`true`、`false` | `int`、`bool` | 整数は符号付き64ビットの範囲内 |
+| `s.name` | `var`、`const` | Int、Bool、Enum |
+| `capture:` で渡した名前 | `int`、`bool`、`enum` | 取り込んだ値 |
+| 比較に使うシンボルリテラル | `enum` | もう一方の式から決まる Enum 型 |
+| `(式)` | 内側の式 | 内側と同じ |
+| `+`、`-`、`*`、`/`、`%` | `add`、`sub`、`mul`、`div`、`mod` | Int × Int → Int |
+| `<`、`<=`、`>`、`>=` | `lt`、`le`、`gt`、`ge` | Int × Int → Bool |
+| `==`、`!=`、`a.eq(b)`、`a.ne(b)` | `eq`、`ne` | 同じ Int、Bool、または Enum 型 |
+| `&&`、`\|\|`、`!a` | `all`、`any`、`not` | Bool |
+| `ite(c, a, b)` | `ite` | `c` は Bool、`a` と `b` は同じ型 |
+
+不変条件の結果は Bool にしてください。
+`&&` と `||` は左から評価し、値が決まった時点で右を評価しません。
+`ite` は構築時に両枝の型を検査し、モデル検査では選ばれた枝だけを評価します。
+整数のオーバーフローとゼロ除算は、既存の IR の評価規則に従います。
+
+Enum のラベルは比較の片側から型を決めます。
+ラベルが左右どちらにあっても構いません。
+両側ともラベルだけの場合、ラベルが型にない場合、異なる Enum 型を比較する場合は構築時に拒否します。
+
+```ruby
+Orders = Fmspec.define(:orders) do
+  status = enum(:status, :open, :closed)
+  state :status, status, initial: :open
+  state :pending, int(0..3), initial: 0
+  empty = 0
+
+  invariant_ast(:closed_is_empty, capture: {empty: empty}) do |s|
+    s.status != :closed || s.pending == empty
+  end
+end
+```
+
+`capture:` は Symbol をキーにした Hash で、値は符号付き64ビット整数、真偽値、Enum のラベルを表す Symbol に限られます。
+値は宣言時に IR のリテラルとして取り込みます。
+外側の変数や Hash を後から変更しても、構築済みモデルの IR は変わりません。
+モデルの再構築時は、その時点の値を取り込みます。
+ブロックの仮引数名と同じキーは使えません。
+取り込んだ名前は、外側に Ruby のローカル変数がなくてもブロック内で参照できる。
+実行環境から暗黙にローカル変数を取り込む経路はありません。
+
+代入、未登録のローカル変数、Ruby の定数参照、任意のメソッド呼び出し、`if`、引数展開、入れ子のブロックは拒否します。
+`acceptable(s.sold.eq(0))` のようなヘルパー呼び出しも拒否し、ヘルパーは実行しません。
+複合型、量化、プロセスや移行の状態への参照は、この試行版では対応していません。
+`guard`、更新式、遷移契約、合成時の不変条件、移行の `holds` も対象外です。
+
+宣言名はシンボルリテラルで書き、ブロックは `invariant_ast` に直接付けてください。
+呼び出し行と `Proc#source_location` のブロック開始行から、同じファイルの Prism AST にある候補を1つに特定します。
+ソースを読めない場合、構文解析に失敗した場合、候補が複数ある場合、別に定義した Proc を `&block` で渡した場合は `Fmspec::BuildError` になります。
+同じ行に複数のブロックが始まる場合も、ブロックを一意に特定できないため拒否する。
+`Fmspec.define` の直下で、定義と不変条件を同じ行に書く場合はこの限りではない。
+変換エラーには、不変条件名とファイル、行、列を報告します。
+ソースの読み込み時と変換時で、ファイルの内容が同じである必要があります。
+構築済みモデルの `Model#with` は、初回に読んだソースを再利用する。
+ソースの変更を反映するには、仕様を再定義する。
+
+既存の `invariant` と名前空間と検査条件を共有します。
+混在して同じ名前を宣言すると、従来どおり拒否します。
+変換に失敗した場合も、トレーシング版へ切り替えて実行することはありません。
+
 ## 式
 
 | 書き方 | 意味 |
@@ -286,6 +373,9 @@ invariant(:no_milk_alone) { |s| s.items.include?(:milk).implies(s.items.any? { |
 ```
 
 ## 記号ブロックで使えない構文
+
+この節の制限は、ブロックを実行して式を作るトレーシング版の語彙に適用します。
+`invariant_ast` はブロックを実行しないため、`==`、`!=`、`&&`、`||`、`!` を前節の表どおりに変換できます。
 
 記号ブロック（`action`、`step`、`advance`、`invariant`、`holds`、`terminal`、`trigger`、`response`、`ensures`、`on_accept`、`on_reject` のブロック）の中で、次の構文は使えない。
 

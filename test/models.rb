@@ -27,6 +27,28 @@ module TestModels
     end
   end
 
+  # 同じチケット仕様の不変条件を Prism AST から作る版。
+  def tickets_ast(guarded: true, initial: 0)
+    purchase_guard = guarded ? ->(s, quantity) { s.sold + quantity <= s.capacity } : ->(_s, _quantity) { true }
+    purchase_update = ->(s, quantity) { s.sold + quantity }
+    Fmspec.define(:tickets) do
+      state :sold, int(0..4), initial: initial
+      constant :capacity, 3
+
+      action :purchase, quantity: 1..2 do |s, quantity|
+        guard purchase_guard.call(s, quantity)
+        update sold: purchase_update.call(s, quantity)
+      end
+
+      action :cancel do |s|
+        guard s.sold > 0
+        update sold: s.sold - 1
+      end
+
+      invariant_ast(:capacity_respected) { |s| s.sold <= s.capacity }
+    end
+  end
+
   # 1状態で、同じ公開入力が内部選択に応じて success または forbidden を返す自己ループ。
   def responder
     Fmspec.define(:responder) do

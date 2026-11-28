@@ -8,6 +8,7 @@ require_relative "errors"
 require_relative "types"
 require_relative "expr"
 require_relative "lint"
+require_relative "invariant_ast"
 require_relative "builder"
 require_relative "process"
 require_relative "response"
@@ -42,8 +43,10 @@ module Fmspec
   def self.define(name, &block)
     raise BuildError, "Fmspec.define にはブロックが必要です" unless block
 
+    sources = InvariantAST::Sources.new
+    sources.snapshot(block.source_location.first)
     definition = lambda do |overrides|
-      builder = Builder.new(name, overrides)
+      builder = Builder.new(name, overrides, ast_sources: sources)
       builder.instance_eval(&block)
       builder.build(definition: definition)
     end

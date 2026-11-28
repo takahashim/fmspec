@@ -100,6 +100,7 @@ module Fmspec
 
     # 定数を上書きして、仕様を作り直す。`Fmspec.define` のブロックをもう一度実行する。
     # これまでの上書きに `overrides` を重ねる。値の型は、宣言した定数の型に合わなければならない。
+    # `invariant_ast` は初回に読んだソースを使う。ソースの変更を反映するには、仕様を再定義する。
     #
     #   Tickets.with(capacity: 4).check.verified?
     #

@@ -84,6 +84,31 @@ class SchemaTest < Minitest::Test
     end
   end
 
+  def test_ast_invariants_follow_the_schema_and_load
+    ir = TestModels.tickets_ast.to_ir
+    assert loads?(ir)
+    assert_schema_valid(ir, "tickets_ast")
+    assert_equal "capacity", ir["invariants"][0]["expr"]["le"][1]["const"]
+  end
+
+  def test_ast_constant_types_captures_and_composition_follow_the_schema
+    model = Fmspec.define(:ast_types) do
+      color = enum(:color, :red, :green)
+      constant :enabled, false
+      constant :default, color, :red
+      state :c, color, initial: :red
+      invariant_ast(:constants) { |s| s.enabled || s.c != s.default }
+      invariant_ast(:captured, capture: { flag: false, label: :red }) { |s| !flag && s.c == label }
+    end
+    composed = Fmspec.compose(:pair, left: model, right: model)
+
+    [model, composed].each do |target|
+      assert loads?(target.to_ir), target.name
+      assert_schema_valid(target.to_ir, target.name)
+    end
+    assert_equal %w[left.enabled left.default right.enabled right.default], composed.to_ir["constants"].map { |c| c["name"] }
+  end
+
   def test_symmetry_declarations_follow_the_schema
     model = Fmspec.define(:pair) do
       state :left, bool, initial: false
