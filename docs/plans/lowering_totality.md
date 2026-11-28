@@ -4,7 +4,9 @@
 作業の内容と手順を、別の作業者や別のセッションが引き継げるように書く。
 証明の現状は [verification.md](../verification.md) にある。
 
-## 現状の保証と足りないもの
+手順1〜7は完了した。以下の計画と棚卸しは着手時の記録である。その後、型付けの仕様 `type_of` は `value/infer.rs` の `ir_type_of` になり、下ろしの共通の事後条件は `lower/lowering.rs` の `low_ok` にまとまった。
+
+## 着手時の保証と足りなかったもの
 
 この節は、計画を立てたときの状態である。
 手順1〜5と7を終え、全域性は証明した（「手順2〜5と7の結果」の節）。残るのは手順6の整形式性である。
@@ -259,7 +261,7 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 ## 手順2〜5と7の結果
 
-手順1〜5と7を終えた。手順6（整形式性）は別のPRで扱う。
+手順1〜5と7を先に終えた。
 
 - **手順2**：`check` とその部品の事後条件を `type_of` との一致（同値）にした。型の付く式を `check` が拒否しないことも証明した。
 - **手順3と4**：`total.rs` に全域性の仕様を置いた。`tpre(e, cx, sc, n)` は、文脈が整形式で（`cx_wf`、`sc_wf`）、式に型が付き、部分式の型が大きさの条件を満たす（`lim_ok`）ことである。
@@ -280,6 +282,10 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 - 長さの上限が0のListの `shift` は、行のないスロットの列に既定値の行を1つ加え、スロットの数が型の幅より多くなっていた。上限が0なら行を加えないようにした（上限が0のListは常に空なので、`shift` は実行時には必ず失敗し、意味は変わらない）。
 
+## 手順6の結果
+
+`model_lower.rs` の `lower_model` は、入力が `sm_wf` を満たし、結果が `Ok(m)` なら `wf(m)` が成り立つことを事後条件に持つ。入力側の条件は、各列挙型にラベルがあり、各操作の公開引数のスロット数が全引数のスロット数以下で、同じ操作で同じ状態変数を重ねて更新しないことである。
+
 ## 各段階の確認
 
 各段階の終わりに次を通す。
@@ -292,8 +298,8 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 ```sh
 cd crates/fmspec-core
-$VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-module lowering
-$VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module lowering --verify-function low_core
+$VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-module lower::lowering
+$VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module lower::lower_core --verify-function low_core
 ```
 
 `VERUS` は、`rakelib/verus.rake` の `VERUS_VERSION` の版のVerusである。
@@ -307,15 +313,15 @@ $VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module l
 ## 完了後に更新する文書
 
 手順1〜5と7の分（全域性の定理、`fmspec-ir` の内部エラー、件数、下ろしの説明、`docs/ir.md`、`infer.rs` の冒頭）は更新した。
-手順6を終えたら、整形式性の分を更新する。
+手順6の整形式性も `verification.md` の「証明済みの性質」に反映した。以下は当初の更新項目である。
 
 - `docs/verification.md`：
   - 「証明済みの性質」の表に、全域性と整形式性の定理を加える。
   - 「信頼基盤」の `fmspec-ir` の説明を、2つの型検査のずれが内部エラーになることに合わせる。
   - 変異と `assert(false)` の件数を更新する。
   - 下ろしの説明の「下ろしは、型が合わないなど想定外の入力に `None` を返し」以降の段落を、全域性に合わせて書き直す。
-- `docs/ir.md`：式の型付けの規則が `infer.rs` の `type_of` にあることを書く。
-- `crates/fmspec-core/src/infer.rs` の冒頭の説明。
+- `docs/ir.md`：式の型付けの規則への参照を加える。現在の規則は `value/infer.rs` の `ir_type_of`。
+- `crates/fmspec-core/src/value/infer.rs` の冒頭の説明（当時は `src/infer.rs`）。
 - この計画書は、完了したら削除するか、結果の記録に書き換える。
 
 ## 後で検討すること

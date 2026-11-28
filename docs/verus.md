@@ -459,7 +459,7 @@ impl CheckedModel {
 }
 ```
 
-（`gate.rs`）
+（`kernel/checked.rs`）
 
 - `#[verifier::type_invariant]` を付けた spec 関数は、その型の値が常に満たす条件である。値を作るとき、フィールドを書き換えるときに、Verusが確かめる。
 - `use_type_invariant(x)` を proof の中で呼ぶと、`x` が型不変条件を満たすことが使える。上の例では、`CheckedModel` の中のモデルが整形式であることを取り出している。
@@ -563,7 +563,7 @@ Verusのエラーは、どの `ensures`、`requires`、`invariant`、`assert` �
 
 初めて読むときは、次の順が分かりやすい。
 
-1. `semantics.rs`：`reach`、`safe` など、判定の意味の定義。spec 関数だけで書いてある。
+1. `semantics.rs`：`reach`、`safe` など、判定の意味の定義。同じファイルには、不変条件や遷移契約を検査する実行関数もある。
 2. `gate.rs`：`verdict_sound` と `decide`。判定ゲートが保証することの全体。
 3. `cert.rs`：証明書の検査。spec の定義（`inductive`）、補題（`lemma_inductive_safe`）、実装（`check_certificate`）が1つのファイルにそろっている。
 4. `trace.rs`：トレースの検査。

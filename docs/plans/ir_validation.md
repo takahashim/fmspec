@@ -3,8 +3,8 @@
 ## 目的
 
 `fmspec-ir` は、IRのJSONを読み、名前を解決したモデル（`SModel`）と名前の表を組み立てる。
-今は、ここが証明の外にあり、信頼基盤に含まれる（`docs/verification.md` の「信頼基盤」）。
-型の合わない木を作る誤りは中核の `check_model` が拒否するが、型は合うが意図と違うモデルを作る誤り（同じ型の状態変数の取り違え、演算子の取り違え、局所変数の束縛の取り違えなど）は検出できない。
+実装前は、ここが証明の外にあり、信頼基盤に含まれていた（`docs/verification.md` の「信頼基盤」）。
+型の合わない木を作る誤りは中核の `check_model` が拒否するが、型は合うが意図と違うモデルを作る誤り（同じ型の状態変数の取り違え、演算子の取り違え、局所変数の束縛の取り違えなど）は検出できなかった。
 
 `fmspec-ir` の名前解決そのものは証明せず、組み立てた結果が入力のJSONと対応することを、検証済みのコードで確かめる（変換検証）。
 対応を、IRの各構文が `SModel` のどの構造になるかを直接書いた spec の関係 `ir_rel` として定義し、これをIRの意味の定義とする。
@@ -12,13 +12,12 @@
 
 ## 定理
 
-中核に、JSONの木（`Json`）、名前の表（`IrNames`）、`SModel` を受け取り、対応を確かめてから下ろす関数 `load_checked` を置く。
+中核に、JSONの木（`Json`）、名前の表（`IrNames`）、`SModel` を受け取りおよび詳細化の写像を受け取り、対応を確かめてから下ろす関数 `lower_checked` を置いた。
 
-- `load_checked(j, ns, sm)` が `Ok(m)` を返すなら、`ir_rel(j, ns, sm)` が成り立ち、`lowers_model(sm, m)` が成り立つ。
-  したがって、判定ゲートの定理と合わせて、`m` の検査の結果は、`j` が表すモデルの値の意味論での安全性と一致する。
-- `ir_rel` は、型の注釈を除いて `SModel` を一意に決める（後述の「型の注釈」）。
+- `lower_checked(j, ns, sm, maps)` が `Some` を返すなら `ir_rel(j, ns, sm)` が成り立つ。
+- `Some(Ok((m, slots)))` を返すなら `lowers_model(sm, m)` が成り立つ。さらに `sm_wf(sm)` のもとで `wf(m)` が成り立つ。`slots` は詳細化の写像を下ろした式の列である。
 
-信頼の対象は、`ir_rel` の定義がIRの意味として正しいこと、JSONの構文解析（`serde_json`）と、`serde_json::Value` から `Json` への機械的な変換だけになる。
+この変換検証の信頼基盤には、`ir_rel` の定義、JSONの構文解析（`serde_json`）、`serde_json::Value` から `Json` への変換が含まれる。IRの読み込み全体の信頼基盤は [証明の対象と信頼基盤](../verification.md#信頼基盤) にある。
 
 ## 対応の範囲
 
@@ -53,12 +52,12 @@
 
 `SModel` の式の一部は、オペランドの型から決まる注釈を持つ（`contains` の Set と List の区別、`SetContains` などの要素の型、量化の `Over` の種類とキーの型）。
 これらはJSONに書かれていないので、`ir_rel` は注釈を制約しない。
-注釈は中核の型付け `type_of` が検査し、型の付くモデルでは一意に決まる。
+注釈は中核の型付け `ir_type_of` が検査し、型の付くモデルでは一意に決まる。
 この一意性を補題として示すかは、手順4で判断する。
 
 ## 結果
 
-- 手順1〜3：`crates/fmspec-core/src/ir.rs` に `Json`、`IrNames` と、関係 `ty_rel`、`ex_rel`、`ir_rel` を置いた。`crates/fmspec-core/src/ir_check.rs` に検査 `check_ty`、`check_ex`、`check_ir` と、確かめてから下ろす `lower_checked` を置き、真を返すなら関係が成り立つことを証明した。
+- 手順1〜3：`crates/fmspec-core/src/ir/ir_json.rs` に `Json` と `IrNames`、`ir/ir.rs` に関係 `ty_rel`、`ex_rel`、`ir_rel` を置いた。`ir/ir_check.rs` に検査 `check_ty`、`check_ex`、`check_ir` と、確かめてから下ろす `lower_checked` を置き、真を返すなら関係が成り立つことを証明した。
   - 式の関係は、演算子のキーとオペランドの並びの表 `op_form` と、それ以外の構文の規則 `form_rel` に分けた。型の関係は、型の種類ごとの1行の規則にした。どちらも `docs/ir.md` の表と1行ずつ突き合わせられる。
   - 再帰の関係の量化子は、関係の適用でなく要素（`xs@[i]`）を引き金にする。関係の適用を引き金にすると、燃料を減らした定義の中の項と一致せず、展開できない。
 - 手順5：`fmspec-ir` の `parse_value` は、組み立て（`build`）のあと `lower_checked` で下ろす。対応しなければ内部エラー「名前を解決したモデルがIRと対応しません」にする。`serde_json::Value` から `Json` への変換と名前の表の組み立ては `fmspec-ir/src/ir_json.rs` にある。

@@ -12,6 +12,13 @@
     "actions": {"type": ["array", "null"], "items": {"$ref": "#/$defs/action"}},
     "invariants": {"type": ["array", "null"], "items": {"$ref": "#/$defs/invariant"}},
     "contracts": {"type": ["array", "null"], "items": {"$ref": "#/$defs/contract"}},
+    "symmetry": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "array", "minItems": 2,
+        "items": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "terminal": {"$ref": "#/$defs/optional_expr"},
     "initial_constraint": {"$ref": "#/$defs/optional_expr"}
   },

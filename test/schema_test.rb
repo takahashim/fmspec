@@ -84,6 +84,17 @@ class SchemaTest < Minitest::Test
     end
   end
 
+  def test_symmetry_declarations_follow_the_schema
+    model = Fmspec.define(:pair) do
+      state :left, bool, initial: false
+      state :right, bool, initial: false
+      symmetric [:left], [:right]
+    end
+
+    assert loads?(model.to_ir)
+    assert_schema_valid(model.to_ir, "symmetric pair")
+  end
+
   def test_generated_models_follow_the_schema
     300.times do |n|
       [ModelGenerator, CompositeGenerator].each do |generator|

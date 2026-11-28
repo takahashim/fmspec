@@ -117,10 +117,12 @@ end
 `setup` の直後は最初のステップ、§5.1、§6 の後はそこで決めた値になる。
 仕様は、各操作のあとに `job[i].pc` を照合する。
 
+`retry_on attempts:` は初回を含む実行回数である。仕様の `retries: n` には `attempts: n + 1` が対応する。
+
 | 実装の誤り | 不一致として見つかる時点 |
 |---|---|
-| `retry_on` の `attempts:` が仕様の `retries:` より少ない | 最後の再試行のクラッシュ。仕様は最初のステップ、実装は `:crashed` |
-| `retry_on` の `attempts:` が仕様の `retries:` より多い | 再試行が尽きたあとのクラッシュ。仕様は `:crashed`、実装は最初のステップ |
+| `retry_on` の `attempts:` が `retries + 1` より少ない | 最後の再試行のクラッシュ。仕様は最初のステップ、実装は `:crashed` |
+| `retry_on` の `attempts:` が `retries + 1` より多い | 再試行が尽きたあとのクラッシュ。仕様は `:crashed`、実装は最初のステップ |
 | `retry_on` が落ちた例外を捕まえない | 最初のクラッシュ（`:execution_error` ではなく、`:crashed` との不一致） |
 | `checkpoint` を書き落とした、別の位置に書いた | そのステップのあと。仕様は次のステップ、実装はその次のステップか `:done` |
 
@@ -132,7 +134,7 @@ end
 ### 6.1 `crash: :exception`
 
 止まっている `checkpoint` から、`error:` の例外を上げる。
-例外は `perform` の外へ伝わり、実装の `retry_on` と `discard_on` が処理する。
+ジョブ自身が例外を捕まえて次の `checkpoint` に進めば、そのステップを観測する。`perform` の外へ伝わった例外は、実装の `retry_on` と `discard_on` が処理する。
 
 - `retry_on` が積み直せば、プログラムカウンタを最初のステップにする。
 - 例外が `ActiveJob::Base.execute` の外へ出れば（`retry_on` の回数が尽きた）、または積み直さずに終われば（`discard_on`）、`:crashed` にする。仕様に `:crashed` がなければ、観測の不一致になる。
