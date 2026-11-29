@@ -41,6 +41,29 @@ module TestModels
     end
   end
 
+  # チケット例を invariant_ast（docs/plans/invariant_ast.md）で書いたもの。
+  # 定数 capacity を IR の名前参照（{"const": ...}）で使い、検査条件で選べる。
+  def ast_tickets
+    Fmspec.define(:tickets) do
+      state :sold, int(0..4), initial: 0
+      constant :capacity, 3
+
+      action :purchase, quantity: 1..2 do |s, quantity|
+        guard s.sold + quantity <= s.capacity
+        update sold: s.sold + quantity
+      end
+
+      action :cancel do |s|
+        guard s.sold > 0
+        update sold: s.sold - 1
+      end
+
+      invariant_ast(:within_capacity) do |s|
+        s.sold >= 0 && s.sold <= s.capacity
+      end
+    end
+  end
+
   # 0 から `max` まで1ずつ数えるカウンタを `width` 個持つ。到達可能な状態は (max + 1) ** width 個。
   def counters(width, max)
     Fmspec.define(:counters) do

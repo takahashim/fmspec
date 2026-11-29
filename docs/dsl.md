@@ -226,6 +226,41 @@ terminal { |s| s.sold.eq(s.capacity) }
 
 `terminal` が真になる状態は、有効な遷移がなくてもデッドロックとみなさない。
 
+### 不変条件を構文木から作る（試験的）
+
+`invariant_ast` は、ブロックを実行せずに、Prism の構文木からIRの式へ変換する（設計は [plans/invariant_ast.md](plans/invariant_ast.md)）。
+`invariant` のブロックは構築時に実行するので、呼び出すヘルパーの中で `if` や `&&` を記号式に使うと、Rubyが構築時の値で分岐して、書いたつもりの条件が式に残らないおそれがある。
+`invariant_ast` はブロックを実行しないので、このおそれがない。
+
+```ruby
+invariant_ast(:within_capacity) do |s|
+  s.sold >= 0 && s.sold <= s.capacity
+end
+```
+
+ブロックは通常の位置引数を1つ受け取り、本体は式1つで、Bool を返す。
+名前はシンボルリテラルで書く。
+使える構文は、整数リテラル、`true`、`false`、`s.名前`、`+` `-` `*` `/` `%`、`<` `<=` `>` `>=`、`==`、`!=`、`eq`、`ne`、`&&`、`||`、`!`、`ite` と、比較のもう一方の式から型が決まるシンボルリテラルである。
+Rubyのヘルパーの呼び出し、`if`、代入、取り込んでいないローカル変数への参照は、構築時の `Fmspec::BuildError` になる。
+変換の誤りには、不変条件名とファイルの行・列が付く。
+
+定数はIRで名前参照にするので、`Model#with` で作り直したモデルでは、その宣言の値で評価される。
+
+外側のローカル変数は、`capture:` に名前と値を渡すと参照できる。
+値は宣言の時点で取り込む。
+
+```ruby
+empty = 0
+invariant_ast(:closed_is_empty, capture: { empty: empty }) do |s|
+  s.status != :closed || s.pending == empty
+end
+```
+
+`capture:` の値は、符号付き64ビット整数、真偽値、またはEnumのラベルを表す Symbol に限る。
+取り込んだ Symbol は、比較の中でシンボルリテラルと同じ規則で解決する。
+
+これは試験的なAPIである。`invariant` と混在でき、重複した名前は従来どおり拒否される。
+
 ## 式
 
 | 書き方 | 意味 |

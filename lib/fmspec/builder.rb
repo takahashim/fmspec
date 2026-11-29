@@ -34,6 +34,8 @@ module Fmspec
       @enums = {}
       @states = []
       @constants = {}
+      @constant_types = {}
+      @ast_constants = []
       @actions = []
       @invariants = []
       @contracts = []
@@ -118,9 +120,12 @@ module Fmspec
       @constants[key] =
         if args.length == 1
           declared = Expr.lift(args[0], enums: declared_enums)
+          # IR の定数の節に出す型。型を書かない定数は、値の型（整数は範囲なし）から決める。
+          @constant_types[key] = Types.kind_type(declared.kind)
           overridden ? Expr.lift(value, declared.kind, enums: declared_enums).expect(declared.kind, "定数 #{name} の上書きの値") : declared
         else
           type = Types.coerce(args[0], "定数 #{name}")
+          @constant_types[key] = type
           type.check!(value, overridden ? "定数 #{name} の上書きの値" : "定数 #{name} の値")
           Expr.lift(value, type.kind, enums: declared_enums)
         end
@@ -224,6 +229,27 @@ module Fmspec
       nil
     end
 
+    # 状態不変条件の試行用の宣言（docs/plans/invariant_ast.md）。ブロックは実行せずに、Prism の構文木から
+    # IR の式へ変換する。ブロックは通常の位置引数を1つ受け取り、本体は式1つで、Bool を返す。
+    # 名前はシンボルリテラルで書く。外側のローカル変数は `capture:` に名前と値を渡すと、
+    # ブロックの中から参照できる（値は宣言の時点で取り込む）。
+    #
+    #   invariant_ast(:within_capacity) do |s|
+    #     s.sold >= 0 && s.sold <= s.capacity
+    #   end
+    #
+    # 定数は IR で名前参照（{"const": 名前}）にするので、`Model#with` で作り直したモデルでは、
+    # その宣言の値で評価される。
+    def invariant_ast(name, capture: {}, &block)
+      raise BuildError, "不変条件 #{name} にはブロックが必要です" unless block
+
+      claim(name, "不変条件", :invariant)
+      location = caller_locations(1, 1)&.first
+      expr = InvariantAst.convert(self, name, block, capture, location)
+      @invariants << { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
+      nil
+    end
+
     # 移行（仕様書 §12.5）。段階 `phases` を順に進む。ブロックの中の語彙（advance、holds）は
     # Fmspec::Migration::Body にある。意味は Fmspec::Migration を参照。
     #
@@ -319,6 +345,20 @@ module Fmspec
       raise BuildError, "未定義の状態変数または定数です: #{name}"
     end
 
+    # invariant_ast の変換で、記号的な状態から状態変数と定数を参照する。
+    # 定数は IR で名前参照（{"const": 名前}）にするため、参照した名前を記録し、to_ir で定数の節を出す。
+    def invariant_ast_reference(name)
+      key = name.to_sym
+      index = @states.index { |s| s[:name] == key }
+      return Expr.new({ "var" => index }, @states[index][:type].kind) if index
+      if @constants.key?(key)
+        @ast_constants << key unless @ast_constants.include?(key)
+        return Expr.new({ "const" => key.to_s }, @constants[key].kind)
+      end
+
+      raise BuildError, "未定義の状態変数または定数です: #{name}"
+    end
+
     # 状態変数か定数の名前か。
     def defined?(name) = @states.any? { |s| s[:name] == name.to_sym } || @constants.key?(name.to_sym)
 
@@ -385,6 +425,12 @@ module Fmspec
         "invariants" => @invariants,
         "contracts" => @contracts
       }
+      # invariant_ast が名前で参照した定数。宣言した値を、定数の節として出す。
+      unless @ast_constants.empty?
+        ir["constants"] = @ast_constants.map do |name|
+          { "name" => name.to_s, "type" => @constant_types.fetch(name).to_ir, "value" => @constants[name].node }
+        end
+      end
       terminal = @terminal || processes_done
       ir["terminal"] = terminal if terminal
       ir["initial_constraint"] = @initially if @initially
