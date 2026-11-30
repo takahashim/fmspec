@@ -13,6 +13,8 @@ use crate::ir::ast::{
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{ir_fresh, quant_cx, quant_rel};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
@@ -38,17 +40,33 @@ pub enum AstCheck {
     Mismatch,
 }
 
-/// インスタンスをたどるブロックの引数（[`Bound`] の実行版）。名前は構文木の文字列を指す。
+/// ブロックの引数（[`Bound`] の実行版）。名前は構文木とIRの文字列を指す。`ir` は、なければ空の列を表す。
 #[derive(Clone, Copy)]
 pub struct BoundExec<'a> {
     pub name: &'a Vec<char>,
     pub process: &'a Vec<char>,
     pub id: usize,
     pub number: bool,
+    pub quant: bool,
+    pub ir: Option<&'a Vec<char>>,
+}
+
+pub open spec fn opt_chars<'a>(o: Option<&'a Vec<char>>) -> Seq<char> {
+    match o {
+        Some(v) => v@,
+        None => Seq::empty(),
+    }
 }
 
 pub open spec fn bound_view<'a>(b: BoundExec<'a>) -> Bound {
-    Bound { name: b.name@, process: b.process@, id: b.id as nat, number: b.number }
+    Bound {
+        name: b.name@,
+        process: b.process@,
+        id: b.id as nat,
+        number: b.number,
+        quant: b.quant,
+        ir: opt_chars(b.ir),
+    }
 }
 
 pub open spec fn bounds<'a>(bs: Seq<BoundExec<'a>>) -> Seq<Bound> {
@@ -141,6 +159,34 @@ fn fresh_exec<'a>(cx: &Cx<'a>, w: &Vec<char>) -> (r: bool)
         r ==> fresh(actx(*cx), w@),
 {
     !chars_eq(w, cx.p) && lookup_exec(cx, w).is_none()
+}
+
+/// IRの名前 `n` が、外側の量化のIRの名前と重ならないか（[`ir_fresh`] の実行版）。
+fn ir_fresh_exec<'a>(cx: &Cx<'a>, n: &Vec<char>) -> (r: bool)
+    ensures
+        r ==> ir_fresh(actx(*cx), n@),
+{
+    let mut i = 0;
+    while i < cx.binds.len()
+        invariant
+            i <= cx.binds@.len(),
+            forall|q: int| 0 <= q < i && #[trigger] bounds(cx.binds@)[q].quant ==> bounds(cx.binds@)[q].ir != n@,
+        decreases cx.binds.len() - i,
+    {
+        let bd = cx.binds[i];
+        if bd.quant {
+            match bd.ir {
+                Some(v) => if chars_eq(v, n) {
+                    return false;
+                },
+                None => if n.len() == 0 {
+                    return false;
+                },
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 /// プロセス `pn` のインスタンスの数（[`proc_count`] の実行版）。
@@ -370,7 +416,7 @@ fn instance_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>
     if eqk(k, "local") {
         return match str_exec(x) {
             Some(w) => match lookup_exec(cx, w) {
-                Some(bd) => if bd.number {
+                Some(bd) => if bd.number || bd.quant {
                     None
                 } else {
                     Some((bd.process, bd.id))
@@ -823,7 +869,7 @@ fn integer_of_exec(a: &Json) -> (r: Option<i64>)
 }
 
 /// 構文木の式 `a` が、IRの式 `e` を表すかを確かめる。
-fn check_ast<'a>(a: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+fn check_ast<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> ast_rel(*a, *e, actx(*cx)),
     decreases a, 5nat,
@@ -839,7 +885,7 @@ fn check_ast<'a>(a: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
 }
 
 /// 構文木の節点が、IRの式 `e` を表すかを確かめる（[`node_rel`]）。
-fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r:
+fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
     AstCheck)
     ensures
         r is Verified ==> node_rel(k@, *b, *e, actx(*cx)),
@@ -959,19 +1005,31 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r:
             Some(bd) => bd,
             None => return AstCheck::Unsupported,
         };
+        let (key, x) = match one_exec(e) {
+            Some(kx) => kx,
+            None => return AstCheck::Mismatch,
+        };
+        if bd.quant {
+            let same = eqk(key, "local") && match (str_exec(x), bd.ir) {
+                (Some(n), Some(ir)) => chars_eq(n, ir),
+                _ => false,
+            };
+            return if same {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
+            };
+        }
         if !bd.number {
             return AstCheck::Unsupported;
         }
-        match one_exec(e) {
-            Some((key, x)) => match x {
-                Json::Int(m) => if eqk(key, "int") && *m >= 0 && (*m as i128) == (bd.id as i128) {
-                    AstCheck::Verified
-                } else {
-                    AstCheck::Mismatch
-                },
-                _ => AstCheck::Mismatch,
+        match x {
+            Json::Int(m) => if eqk(key, "int") && *m >= 0 && (*m as i128) == (bd.id as i128) {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
             },
-            None => AstCheck::Mismatch,
+            _ => AstCheck::Mismatch,
         }
     } else {
         AstCheck::Unsupported
@@ -979,7 +1037,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r:
 }
 
 /// `&&` と `||` の2つの式が、IRのキー `key` のオペランドを表すかを確かめる（[`pair_rel`]）。
-fn check_pair<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
+fn check_pair<'a>(b: &'a Json, e: &'a Json, key: &str, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         key.is_ascii(),
@@ -1011,7 +1069,7 @@ fn check_pair<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
 }
 
 /// 式の配列 `j` の各要素が、IRの式の列 `ys` の `from` 番目からを表すかを確かめる（[`args_rel`]）。
-fn check_list<'a>(j: &'a Json, ys: &Vec<Json>, from: usize, cx: &Cx<'a>) -> (r:
+fn check_list<'a>(j: &'a Json, ys: &'a Vec<Json>, from: usize, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         from <= ys@.len(),
@@ -1083,7 +1141,7 @@ fn is_on_state<'a>(b: &Json, cx: &Cx<'a>) -> (r: bool)
 }
 
 /// 呼び出しが、IRの式 `e` を表すかを確かめる（[`call_rel`]）。
-fn check_call<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> call_rel(*b, *e, actx(*cx)),
     decreases b, 3nat,
@@ -1099,7 +1157,11 @@ fn check_call<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
         reveal_strlit("const");
     }
     if present(b, "block").is_some() {
-        return check_iter(b, e, cx);
+        return if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
+            check_quant(b, e, cx)
+        } else {
+            check_iter(b, e, cx)
+        };
     }
     match get_exec(b, "safe_navigation") {
         Some(Json::Bool(false)) => {},
@@ -1177,9 +1239,130 @@ fn check_call<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     }
 }
 
+/// 量化が、IRの式 `e` を表すかを確かめる（[`quant_rel`]）。
+fn check_quant<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> quant_rel(*b, *e, actx(*cx)),
+    decreases b, 2nat,
+{
+    proof {
+        lemma_iter_body_dec(*b);
+        lemma_get_dec(*b);
+        reveal_strlit("block");
+        reveal_strlit("safe_navigation");
+        reveal_strlit("name");
+        reveal_strlit("arguments");
+        reveal_strlit("forall");
+        reveal_strlit("exists");
+        reveal_strlit("in");
+        reveal_strlit("type");
+        reveal_strlit("enum");
+        reveal_strlit("body");
+    }
+    match get_exec(b, "safe_navigation") {
+        Some(Json::Bool(false)) => {},
+        _ => return AstCheck::Unsupported,
+    }
+    let name = match get_exec(b, "name") {
+        Some(x) => match str_exec(x) {
+            Some(s) => s,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if !(eqk(name, "forall") || eqk(name, "exists")) {
+        return AstCheck::Unsupported;
+    }
+    let argj = match get_exec(b, "arguments") {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    proof {
+        lemma_arr_dec(*argj);
+    }
+    let args = match arr_exec(argj) {
+        Some(xs) => xs,
+        None => return AstCheck::Unsupported,
+    };
+    if args.len() != 1 {
+        return AstCheck::Unsupported;
+    }
+    let blk = match get_exec(b, "block") {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let (x, body) = match iter_block_exec(blk) {
+        Some((x, None, body)) => (x, body),
+        _ => return AstCheck::Unsupported,
+    };
+    if !fresh_exec(cx, x) {
+        return AstCheck::Unsupported;
+    }
+    let (k, o) = match one_exec(e) {
+        Some(ko) => ko,
+        None => return AstCheck::Mismatch,
+    };
+    if !chars_eq(k, name) {
+        return AstCheck::Mismatch;
+    }
+    let n = match get_exec(o, "name") {
+        Some(nj) => match str_exec(nj) {
+            Some(n) => n,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    if !ir_fresh_exec(cx, n) {
+        return AstCheck::Unsupported;
+    }
+    let ir_body = match get_exec(o, "body") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    match symbol_of_exec(&args[0]) {
+        Some(l) => {
+            if present(o, "in").is_some() {
+                return AstCheck::Mismatch;
+            }
+            let same = match get_exec(o, "type") {
+                Some(t) => match one_exec(t) {
+                    Some((tk, tv)) => eqk(tk, "enum") && match str_exec(tv) {
+                        Some(v) => chars_eq(v, l),
+                        None => false,
+                    },
+                    None => false,
+                },
+                None => false,
+            };
+            if !same {
+                return AstCheck::Mismatch;
+            }
+        },
+        None => {
+            if present(o, "type").is_some() {
+                return AstCheck::Mismatch;
+            }
+            let over = match get_exec(o, "in") {
+                Some(x) => x,
+                None => return AstCheck::Mismatch,
+            };
+            match check_ast(&args[0], over, cx) {
+                AstCheck::Verified => {},
+                other => return other,
+            }
+        },
+    }
+    let bq = BoundExec { name: x, process: x, id: 0, number: false, quant: true, ir: Some(n) };
+    let cq = push_bound(cx, bq);
+    proof {
+        assert(bound_view(bq) == Bound { name: x@, process: x@, id: 0, number: false, quant: true, ir: n@ });
+    }
+    check_ast(body, ir_body, &cq)
+}
+
 /// インスタンスをたどる書き方が、IRの式 `e` を表すかを確かめる（[`iter_rel`]）。
 #[verifier::loop_isolation(false)]
-fn check_iter<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+fn check_iter<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> iter_rel(*b, *e, actx(*cx)),
     decreases b, 2nat,
@@ -1268,17 +1451,31 @@ fn check_iter<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
             Some(c) => c,
             None => return AstCheck::Mismatch,
         };
-        let b1 = BoundExec { name: w, process: pn, id: j, number: false };
+        let b1 = BoundExec { name: w, process: pn, id: j, number: false, quant: false, ir: None };
         let c1 = push_bound(cx, b1);
         proof {
-            assert(bound_view(b1) == Bound { name: w@, process: pn@, id: j as nat, number: false });
+            assert(bound_view(b1) == Bound {
+                name: w@,
+                process: pn@,
+                id: j as nat,
+                number: false,
+                quant: false,
+                ir: Seq::empty(),
+            });
         }
         let cj = match num {
             Some(i) => {
-                let b2 = BoundExec { name: i, process: pn, id: j, number: true };
+                let b2 = BoundExec { name: i, process: pn, id: j, number: true, quant: false, ir: None };
                 let c2 = push_bound(&c1, b2);
                 proof {
-                    assert(bound_view(b2) == Bound { name: i@, process: pn@, id: j as nat, number: true });
+                    assert(bound_view(b2) == Bound {
+                        name: i@,
+                        process: pn@,
+                        id: j as nat,
+                        number: true,
+                        quant: false,
+                        ir: Seq::empty(),
+                    });
                     assert(numv == Some(i@));
                 }
                 c2
@@ -1298,7 +1495,7 @@ fn check_iter<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
 }
 
 /// 受け手のある呼び出しが、IRの式 `e` を表すかを確かめる（[`method_rel`]）。
-fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> method_rel(*b, name@, args@, *e, actx(*cx)),
     decreases b, 2nat,
@@ -1396,7 +1593,7 @@ fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &Json, c
 }
 
 /// 受け手と1つの引数が、IRのキー `key` の2つのオペランドを表すかを確かめる（[`bin_rel`]）。
-fn check_bin<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
+fn check_bin<'a>(b: &'a Json, e: &'a Json, key: &str, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         key.is_ascii(),
@@ -1426,7 +1623,7 @@ fn check_bin<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
 }
 
 /// 呼び出しの受け手が、IRの式 `e` を表すかを確かめる（[`receiver_rel`]）。
-fn check_receiver<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+fn check_receiver<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> receiver_rel(*b, *e, actx(*cx)),
     decreases b, 0nat,

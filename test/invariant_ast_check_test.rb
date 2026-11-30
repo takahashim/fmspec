@@ -42,17 +42,16 @@ class InvariantAstCheckTest < Minitest::Test
                   "safe_navigation" => false } }
   end
 
-  def test_declarations_in_the_relation_are_verified_and_the_others_are_reported
+  def test_declarations_are_verified
     checked = model do
       invariant_ast(:arithmetic) { |s| (s.n + 1) * 2 - s.limit / 2 % 3 >= -1 }
       invariant_ast(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
       invariant_ast(:label) { |s| s.c == :red && :green != s.c }
       invariant_ast(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
-      invariant_ast(:quantified) { |s| forall(:color) { |c| c == s.c || c != s.c } }
       invariant(:traced) { |s| s.n <= 3 }
     end
     assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "verified",
-                   "conditional" => "verified", "quantified" => "unsupported" }, checked.ast_checks)
+                   "conditional" => "verified" }, checked.ast_checks)
     assert_equal checked.ast_checks, checked.with(limit: 2).ast_checks
   end
 
@@ -93,6 +92,36 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end
       assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    end
+  end
+
+  # 量化。型の全体をたどるものと、Set、Map、List をたどるもの。入れ子の量化は外側の束縛変数を参照する。
+  def quantifiers
+    Fmspec.define(:quantifiers) do
+      color = enum(:color, :red, :green)
+      state :c, color, initial: :red
+      state :set, set_of(color), initial: Set[:red]
+      state :m, map_of(color, int(0..2)), initial: { red: 0, green: 1 }
+      state :l, list_of(int(0..2), max: 2), initial: [1]
+      invariant_ast(:type) { |s| forall(:color) { |x| x == s.c || exists(s.set) { |y| y != x } } }
+      invariant_ast(:collections) { |s| forall(s.m) { |k| s.m[k] >= 0 } && exists(s.l) { |v| v <= 2 } }
+    end
+  end
+
+  def test_quantifiers_are_verified
+    assert_equal({ "type" => "verified", "collections" => "verified" }, quantifiers.ast_checks)
+  end
+
+  def test_a_wrong_quantifier_is_detected
+    tampers = {
+      "forall と exists" => ->(node) { node.key?("forall") ? { "exists" => node["forall"] } : node },
+      "束縛変数の取り違え" => ->(node) { node.key?("ne") ? { "ne" => node["ne"].reverse } : node },
+      "束縛変数のIRの名前" => ->(node) { node.key?("exists") ? { "exists" => node["exists"].merge("name" => "_x") } : node },
+      "範囲の型" => ->(node) { node["type"] == { "enum" => "color" } ? node.merge("type" => { "enum" => "other" }) : node },
+      "範囲の式" => ->(node) { node["in"] == { "var" => 1 } ? node.merge("in" => { "var" => 3 }) : node }
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter(tamper) { quantifiers } }
     end
   end
 

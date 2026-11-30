@@ -175,15 +175,11 @@ class InvariantAstMatrixTest < Minitest::Test
     checks
   end
 
-  # 中核の対応の検査（crates/fmspec-core/src/ir/ast.rs）が対応を定めている構文だけでできた行。
-  # まだ対応を定めていないのは、量化（forall、exists）。
-  def in_relation?(ast)
-    ast !~ /forall|exists/
-  end
-
+  # 変換器が受け付ける構文には、すべて中核の対応（crates/fmspec-core/src/ir/ast.rs）を定めているので、
+  # どの行も対応を確かめられる。
   def assert_checked(rows, checks)
     rows.zip(checks).each do |(name, ast, _), status|
-      assert_equal(in_relation?(ast) ? "verified" : "unsupported", status, "#{name}: #{ast}")
+      assert_equal("verified", status, "#{name}: #{ast}")
     end
   end
 
@@ -191,7 +187,6 @@ class InvariantAstMatrixTest < Minitest::Test
     rows = generated_rows + hand_written_rows
     checks = assert_same_ir(rows)
     assert_checked(rows, checks)
-    assert_operator checks.count("verified"), :>=, 200
   end
 
   # 変換器の表のどの名前にも、行がある。表に名前を足して行を足し忘れると失敗する。
@@ -303,6 +298,5 @@ class InvariantAstMatrixTest < Minitest::Test
     end
     checks = assert_same_ir(rows)
     assert_checked(rows, checks)
-    assert_operator checks.count("verified"), :>=, count / 10
   end
 end

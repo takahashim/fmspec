@@ -393,11 +393,12 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    } else if d == 1 {\n        '1'", "    } else if d == 1 {\n        '2'", "インスタンスの番号の10進の表記を誤る"],
   ["ir/ast_check.rs", "    out.push('[');", "    out.push('(');", "インスタンスの状態変数の名前を誤る"],
   ["ir/ast_check.rs", "(n as i128) < (count as i128)", "(n as i128) <= (count as i128)", "インスタンスの番号がインスタンスの数より小さいかを確かめない"],
-  ["ir/ast_check.rs", "                Some(bd) => if bd.number {\n                    None", "                Some(bd) => if false {\n                    None", "番号を指す引数をインスタンスとして読む"],
+  ["ir/ast_check.rs", "                Some(bd) => if bd.number || bd.quant {\n                    None", "                Some(bd) => if bd.quant {\n                    None", "番号を指す引数をインスタンスとして読む"],
+  ["ir/ast_check.rs", "                Some(bd) => if bd.number || bd.quant {\n                    None", "                Some(bd) => if bd.number {\n                    None", "量化の束縛変数をインスタンスとして読む"],
   ["ir/ast_check.rs", "&inst_name_exec(pn, id, &pc_chars())", "&inst_name_exec(pn, id, name)", "done を pc でない状態変数と比べる"],
   ["ir/ast_check.rs", "                Some(x) => if chars_eq(x, name) {", "                Some(_) => if true {", "done と crashed のラベルを確かめない"],
-  ["ir/ast_check.rs", "BoundExec { name: w, process: pn, id: j, number: false }", "BoundExec { name: w, process: pn, id: 0, number: false }", "本体を常に0番目のインスタンスで読む"],
-  ["ir/ast_check.rs", "BoundExec { name: i, process: pn, id: j, number: true }", "BoundExec { name: i, process: pn, id: j, number: false }", "番号を指す引数をインスタンスにする"],
+  ["ir/ast_check.rs", "BoundExec { name: w, process: pn, id: j, number: false, quant: false, ir: None }", "BoundExec { name: w, process: pn, id: 0, number: false, quant: false, ir: None }", "本体を常に0番目のインスタンスで読む"],
+  ["ir/ast_check.rs", "BoundExec { name: i, process: pn, id: j, number: true, quant: false, ir: None }", "BoundExec { name: i, process: pn, id: j, number: false, quant: false, ir: None }", "番号を指す引数をインスタンスにする"],
   ["ir/ast_check.rs", "    if !fresh_exec(cx, w) {", "    if false {", "ブロックの引数が外側の名前と重ならないかを確かめない"],
   ["ir/ast_check.rs", "        ir_op_exec(e, \"all\")", "        ir_op_exec(e, \"any\")", "all? を any にする"],
   ["ir/ast_check.rs", "                ts.push(&ys[1]);", "                ts.push(&ys[0]);", "count の項を取り違える"],
@@ -406,7 +407,15 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        if !bd.number {", "        if false {", "インスタンスを指す引数を番号として読む"],
   ["ir/ast_check.rs", "        if n < 1 {", "        if false {", "インスタンスの数が1以上かを確かめない"],
   ["ir/ast_check.rs", "        if index_of_exec(states, &inst_name_exec(&ps[i], n, &pc)).is_some() {", "        if false {", "インスタンスの数より先のインスタンスがないかを確かめない"],
-  ["ir/ast_check.rs", "            if index_of_exec(states, &inst_name_exec(&ps[i], j, &pc)).is_none() {", "            if false {", "インスタンスの数までのインスタンスがあるかを確かめない"]
+  ["ir/ast_check.rs", "            if index_of_exec(states, &inst_name_exec(&ps[i], j, &pc)).is_none() {", "            if false {", "インスタンスの数までのインスタンスがあるかを確かめない"],
+  ["ir/ast_check.rs", "                Some(v) => if chars_eq(v, n) {\n                    return false;", "                Some(v) => if false {\n                    return false;", "量化のIRの名前が外側と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "    if !fresh_exec(cx, x) {", "    if false {", "量化の束縛変数が外側の名前と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "    if !chars_eq(k, name) {", "    if false {", "forall と exists を取り違える"],
+  ["ir/ast_check.rs", "                (Some(n), Some(ir)) => chars_eq(n, ir),", "                (Some(_), Some(_)) => true,", "束縛変数の参照のIRの名前を確かめない"],
+  ["ir/ast_check.rs", "                        Some(v) => chars_eq(v, l),", "                        Some(_) => true,", "量化でたどる型の名前を確かめない"],
+  ["ir/ast_check.rs", "            if present(o, \"in\").is_some() {", "            if false {", "型をたどる量化に in がないかを確かめない"],
+  ["ir/ast_check.rs", "            match check_ast(&args[0], over, cx) {", "            match AstCheck::Verified {", "量化でたどる式を確かめない"],
+  ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "    check_ast(body, ir_body, cx)", "量化の本体を束縛変数なしで読む"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -545,6 +554,8 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "            assert(rest[i as int] == ys@[k as int]);", "check_list のループ"],
   ["ir/ast_check.rs", "    Some(out)\n}\n\n} // verus!", "check_declarations"],
   ["ir/ast_check.rs", "        let name = name_of_exec(&xs[i]);", "read_instances のループ"],
+  ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "check_quant"],
+  ["ir/ast_check.rs", "        let bd = cx.binds[i];", "ir_fresh_exec のループ"],
   ["ir/ast_check.rs", "            assert(actx(cj) == iter_cx(actx(*cx), w@, numv, pn@, j as nat));", "check_iter のループ"],
   ["ir/ast_check.rs", "            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(", "check_procs のループ"]
 ].freeze

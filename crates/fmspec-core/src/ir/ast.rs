@@ -22,8 +22,8 @@
 //!
 //! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、状態変数と定数の参照、括弧、
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
-//! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）である。
-//! それ以外の構文（量化など）には対応を定めない（[`ast_rel`] は偽）。
+//! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
+//! 量化（`forall`、`exists`）である。それ以外の構文には対応を定めない（[`ast_rel`] は偽）。
 //! 検査は、それらを「対応を確かめられない」と報告し、対応したとは言わない。
 //!
 //! プロセスのインスタンスは、IRでは `プロセス[番号].名前` という名前の別々の状態変数である。
@@ -44,13 +44,18 @@ use vstd::prelude::*;
 
 verus! {
 
-/// インスタンスをたどるブロックの引数。`number` なら、インスタンスの番号 `id` を指す。
-/// そうでなければ、プロセス `process` の `id` 番目のインスタンスを指す。
+/// ブロックの引数（束縛変数）。
+///
+/// - `quant` なら、量化の束縛変数で、IRの局所変数 `ir` を指す
+/// - そうでなく `number` なら、インスタンスの番号 `id` を指す
+/// - どちらでもなければ、プロセス `process` の `id` 番目のインスタンスを指す
 pub struct Bound {
     pub name: Seq<char>,
     pub process: Seq<char>,
     pub id: nat,
     pub number: bool,
+    pub quant: bool,
+    pub ir: Seq<char>,
 }
 
 /// 式を読む文脈。ブロックの引数の名前（状態を指す）、IRの状態変数と定数の名前の列、
@@ -79,6 +84,11 @@ pub open spec fn lookup(cx: AstCtx, w: Seq<char>) -> Option<Bound> {
 /// 名前 `w` を新しく束縛できる（状態を指す引数とも、外側の引数とも重ならない）。
 pub open spec fn fresh(cx: AstCtx, w: Seq<char>) -> bool {
     w != cx.param && index_of(bound_names(cx.binds), w) is None
+}
+
+/// IRの局所変数の名前 `n` が、外側の量化の束縛変数のIRの名前と重ならない（内側の量化が外側の変数を隠さない）。
+pub open spec fn ir_fresh(cx: AstCtx, n: Seq<char>) -> bool {
+    forall|i: int| 0 <= i < cx.binds.len() && #[trigger] cx.binds[i].quant ==> cx.binds[i].ir != n
 }
 
 pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
@@ -298,7 +308,7 @@ pub open spec fn instance_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
         Some((k, x)) => if k == "local"@ {
             match str_of(x) {
                 Some(w) => match lookup(cx, w) {
-                    Some(bd) => if bd.number {
+                    Some(bd) => if bd.number || bd.quant {
                         None
                     } else {
                         Some((bd.process, bd.id))
@@ -419,11 +429,16 @@ pub open spec fn iter_block(blk: Json) -> Option<(Seq<char>, Option<Seq<char>>, 
 
 /// 本体を読む文脈。`w` はプロセス `pn` の `id` 番目のインスタンス、`num`（あれば）はその番号を指す。
 pub open spec fn iter_cx(cx: AstCtx, w: Seq<char>, num: Option<Seq<char>>, pn: Seq<char>, id: nat) -> AstCtx {
-    let c = with_bound(cx, Bound { name: w, process: pn, id, number: false });
+    let c = with_bound(cx, Bound { name: w, process: pn, id, number: false, quant: false, ir: Seq::empty() });
     match num {
-        Some(i) => with_bound(c, Bound { name: i, process: pn, id, number: true }),
+        Some(i) => with_bound(c, Bound { name: i, process: pn, id, number: true, quant: false, ir: Seq::empty() }),
         None => c,
     }
+}
+
+/// 量化の本体を読む文脈。`x` はIRの局所変数 `n` を指す（`process` と `id` は使わない）。
+pub open spec fn quant_cx(cx: AstCtx, x: Seq<char>, n: Seq<char>) -> AstCtx {
+    with_bound(cx, Bound { name: x, process: x, id: 0, number: false, quant: true, ir: n })
 }
 
 /// 構文木の式 `a` は、文脈 `cx` のもとで、IRの式 `e` を表す。
@@ -469,9 +484,12 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "call"@ {
         call_rel(b, e, cx)
     } else if k == "local"@ {
-        // インスタンスの番号を指す引数 i は {"int": 番号}
-        str_of(b) matches Some(w) && (lookup(cx, w) matches Some(bd) && bd.number && (one(e) matches Some((key, x)) && key
-            == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)))
+        // 量化の束縛変数は {"local": IRの名前}、インスタンスの番号を指す引数 i は {"int": 番号}
+        str_of(b) matches Some(w) && (lookup(cx, w) matches Some(bd) && (one(e) matches Some((key, x)) && if bd.quant {
+            key == "local"@ && str_of(x) == Some(bd.ir)
+        } else {
+            bd.number && key == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)
+        }))
     } else {
         false
     }
@@ -515,7 +533,7 @@ pub open spec fn on_state(b: Json, cx: AstCtx) -> bool {
 /// - 受け手のない `f(a, ...)`：[`function_key`] のキーで `{キー: [a, ...]}`
 /// - 受け手がインスタンス（[`instance_of`]）の `r.name`：[`member_rel`]
 /// - それ以外の受け手のある呼び出し：[`method_rel`]
-/// - ブロックを持つ呼び出し：[`iter_rel`]
+/// - ブロックを持つ呼び出し：受け手がなければ [`quant_rel`]、あれば [`iter_rel`]
 pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
     decreases b, 3nat,
     via call_rel_dec
@@ -547,9 +565,37 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                 }
             }
         }
+    } else if get(b, "receiver"@) == Some(Json::Null) {
+        quant_rel(b, e, cx)
     } else {
         iter_rel(b, e, cx)
     }
+}
+
+/// 量化 `forall(範囲) { |x| 本体 }`（`exists` も同じ）は、IRの式
+/// `{"forall": {"name": n, "type" か "in": 範囲, "body": 本体}}` を表す。本体は、`x` がIRの局所変数 `n` を指す文脈で読む。
+///
+/// - 範囲が Enum の名前のシンボル `:t` なら `"type": {"enum": t}`、それ以外の式なら `"in"` にその式
+/// - `x` は状態を指す引数とも外側の引数とも重ならない（[`fresh`]）。`n` は外側の量化のIRの名前と重ならない（[`ir_fresh`]）
+pub open spec fn quant_rel(b: Json, e: Json, cx: AstCtx) -> bool
+    decreases b, 2nat,
+    via quant_rel_dec
+{
+    &&& get(b, "safe_navigation"@) == Some(Json::Bool(false))
+    &&& get(b, "name"@) is Some
+    &&& str_of(at(b, "name"@)) is Some
+    &&& (call_name(b) == "forall"@ || call_name(b) == "exists"@)
+    &&& get(b, "arguments"@) is Some
+    &&& get(b, "block"@) is Some
+    &&& arr(at(b, "arguments"@)) matches Some(args) && args.len() == 1 && (iter_block(at(b, "block"@)) matches Some(
+        (x, num, body),
+    ) && num is None && fresh(cx, x) && (one(e) matches Some((k, o)) && k == call_name(b) && (get(o, "name"@) matches Some(
+        nj,
+    ) && str_of(nj) matches Some(n) && ir_fresh(cx, n) && get(o, "body"@) is Some && match symbol_of(args[0]) {
+        Some(l) => absent(o, "in"@) && (get(o, "type"@) matches Some(t) && (one(t) matches Some((tk, tv)) && tk == "enum"@
+            && str_of(tv) == Some(l))),
+        None => absent(o, "type"@) && get(o, "in"@) is Some && ast_rel(args[0], at(o, "in"@), cx),
+    } && ast_rel(body, at(o, "body"@), quant_cx(cx, x, n)))))
 }
 
 /// インスタンスをたどる書き方 `s.プロセス.all? { |w, i| 本体 }`（`any?`、`count` も同じ）は、IRの式 `e` を表す。
@@ -659,6 +705,15 @@ proof fn call_rel_dec(b: Json, e: Json, cx: AstCtx) {
 #[via_fn]
 proof fn iter_rel_dec(b: Json, e: Json, cx: AstCtx) {
     lemma_iter_body_dec(b);
+}
+
+#[via_fn]
+proof fn quant_rel_dec(b: Json, e: Json, cx: AstCtx) {
+    lemma_iter_body_dec(b);
+    lemma_get_dec(b);
+    if get(b, "arguments"@) is Some {
+        lemma_arr_dec(at(b, "arguments"@));
+    }
 }
 
 pub proof fn lemma_iter_body_dec(b: Json)

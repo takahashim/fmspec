@@ -301,6 +301,39 @@ mod tests {
         }
     }
 
+    // `forall(:c) { |x| forall(:c) { |y| x == y } }`
+    fn nested_quantifier() -> Value {
+        let quant = |x: &str, body: Value| {
+            json!({"call": {"receiver": null, "name": "forall", "arguments": [label("c")],
+                "block": {"block": {"parameters": [x], "body": [body]}}, "safe_navigation": false}})
+        };
+        let eq = call(json!({"local": "x"}), "==", vec![json!({"local": "y"})]);
+        quant("x", quant("y", eq))
+    }
+
+    fn nested_ir(outer: &str, inner: &str, left: &str, right: &str) -> Value {
+        let quant = |n: &str, body: Value| json!({"forall": {"name": n, "type": {"enum": "c"}, "body": body}});
+        quant(outer, quant(inner, json!({"eq": [{"local": left}, {"local": right}]})))
+    }
+
+    #[test]
+    fn quantifiers_bind_ir_locals_without_capture() {
+        let body = nested_quantifier();
+        assert_eq!(
+            status(body.clone(), nested_ir("_1", "_2", "_1", "_2")),
+            Some(AstStatus::Verified)
+        );
+        assert_eq!(
+            status(body.clone(), nested_ir("_1", "_2", "_2", "_1")),
+            Some(AstStatus::Mismatch)
+        );
+        // 内側が外側と同じIRの名前で束縛すると、x の参照が内側の変数を指してしまうので、対応しない。
+        assert_eq!(
+            status(body, nested_ir("_1", "_1", "_1", "_1")),
+            Some(AstStatus::Unsupported)
+        );
+    }
+
     #[test]
     fn a_declaration_missing_from_the_ir_is_a_mismatch() {
         let records = json!({"declarations": [{"kind": "invariant", "name": "other", "block": block(body())}]});
