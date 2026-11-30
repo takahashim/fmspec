@@ -238,7 +238,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/同じ型の式どうしを比べます/) do
       invariant_ast(:i) { |s| s.n == s.on }
     end
-    rejected(/invariant_ast の本体: bool の式が必要ですが、int の式です/) do
+    rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) do
       invariant_ast(:i) { |s| s.n + 1 }
     end
     rejected(/整数リテラルが符号付き64ビット整数に収まりません/) do

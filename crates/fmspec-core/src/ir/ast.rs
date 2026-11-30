@@ -59,7 +59,11 @@ pub struct Bound {
 }
 
 /// 式を読む文脈。ブロックの引数の名前（状態を指す）、IRの状態変数と定数の名前の列、
-/// プロセスの名前とインスタンスの数（同じ位置が対応する）、インスタンスをたどるブロックの引数。
+/// プロセスの名前とインスタンスの数（同じ位置が対応する）、ブロックの引数（束縛変数）。
+///
+/// 操作の中の式ブロック（guard_ast）では、さらに外側の名前を持つ。`params` は操作のブロックの公開引数の名前
+/// （位置の順）、`locals` は内部選択を代入した局所変数の名前、`choices` はIRの操作の内部選択の名前である。
+/// 不変条件と終端条件では、どれも空である。
 pub struct AstCtx {
     pub param: Seq<char>,
     pub states: Seq<Seq<char>>,
@@ -67,6 +71,9 @@ pub struct AstCtx {
     pub procs: Seq<Seq<char>>,
     pub counts: Seq<nat>,
     pub binds: Seq<Bound>,
+    pub params: Seq<Seq<char>>,
+    pub locals: Seq<Seq<char>>,
+    pub choices: Seq<Seq<char>>,
 }
 
 pub open spec fn bound_names(bs: Seq<Bound>) -> Seq<Seq<char>> {
@@ -81,9 +88,12 @@ pub open spec fn lookup(cx: AstCtx, w: Seq<char>) -> Option<Bound> {
     }
 }
 
-/// 名前 `w` を新しく束縛できる（状態を指す引数とも、外側の引数とも重ならない）。
+/// 名前 `w` を新しく束縛できる（状態を指す引数とも、外側の引数とも、操作の外側の名前とも重ならない）。
 pub open spec fn fresh(cx: AstCtx, w: Seq<char>) -> bool {
-    w != cx.param && index_of(bound_names(cx.binds), w) is None
+    &&& w != cx.param
+    &&& index_of(bound_names(cx.binds), w) is None
+    &&& index_of(cx.params, w) is None
+    &&& index_of(cx.locals, w) is None
 }
 
 /// IRの局所変数の名前 `n` が、外側の量化の束縛変数のIRの名前と重ならない（内側の量化が外側の変数を隠さない）。
@@ -92,7 +102,17 @@ pub open spec fn ir_fresh(cx: AstCtx, n: Seq<char>) -> bool {
 }
 
 pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
-    AstCtx { param: cx.param, states: cx.states, consts: cx.consts, procs: cx.procs, counts: cx.counts, binds: cx.binds.push(b) }
+    AstCtx {
+        param: cx.param,
+        states: cx.states,
+        consts: cx.consts,
+        procs: cx.procs,
+        counts: cx.counts,
+        binds: cx.binds.push(b),
+        params: cx.params,
+        locals: cx.locals,
+        choices: cx.choices,
+    }
 }
 
 /// プロセス `pn` のインスタンスの数。
@@ -484,14 +504,42 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "call"@ {
         call_rel(b, e, cx)
     } else if k == "local"@ {
-        // 量化の束縛変数は {"local": IRの名前}、インスタンスの番号を指す引数 i は {"int": 番号}
-        str_of(b) matches Some(w) && (lookup(cx, w) matches Some(bd) && (one(e) matches Some((key, x)) && if bd.quant {
-            key == "local"@ && str_of(x) == Some(bd.ir)
-        } else {
-            bd.number && key == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)
-        }))
+        // 量化の束縛変数は {"local": IRの名前}、インスタンスの番号を指す引数 i は {"int": 番号}。
+        // ブロックの引数でなければ、操作の外側の名前（[`outer_rel`]）
+        str_of(b) matches Some(w) && match lookup(cx, w) {
+            Some(bd) => one(e) matches Some((key, x)) && if bd.quant {
+                key == "local"@ && str_of(x) == Some(bd.ir)
+            } else {
+                bd.number && key == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)
+            },
+            None => outer_rel(w, e, cx),
+        }
     } else {
         false
+    }
+}
+
+/// IRの式が `{key: i}`（i は0以上の整数）なら、その i。
+pub open spec fn index_ref(e: Json, key: Seq<char>) -> Option<nat> {
+    match one(e) {
+        Some((k, x)) => if k == key {
+            nat_of(x)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 操作の外側の名前 `w` は、IRの式 `e` を表す。
+///
+/// - 操作のブロックの `i` 番目の公開引数の名前：`{"param": i}`
+/// - 内部選択を代入した局所変数（名前は内部選択と同じ）：`{"choice": j}`（j はIRの操作の内部選択の位置）
+pub open spec fn outer_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
+    match index_of(cx.params, w) {
+        Some(i) => index_ref(e, "param"@) == Some(i as nat),
+        None => index_of(cx.locals, w) is Some && (index_of(cx.choices, w) matches Some(j) && index_ref(e, "choice"@)
+            == Some(j as nat)),
     }
 }
 
@@ -778,7 +826,21 @@ pub open spec fn block_rel(
     one(a) matches Some((k, b)) && k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && (arr(
         at(b, "parameters"@),
     ) matches Some(ps) && ps.len() == 1 && (str_of(ps[0]) matches Some(p) && arr(at(b, "body"@)) matches Some(xs)
-        && xs.len() == 1 && ast_rel(xs[0], e, AstCtx { param: p, states, consts, procs, counts, binds: Seq::empty() })))
+        && xs.len() == 1 && ast_rel(
+        xs[0],
+        e,
+        AstCtx {
+            param: p,
+            states,
+            consts,
+            procs,
+            counts,
+            binds: Seq::empty(),
+            params: Seq::empty(),
+            locals: Seq::empty(),
+            choices: Seq::empty(),
+        },
+    )))
 }
 
 /// 宣言の記録の列 `{"declarations": [...], "instances": [...]}` の、プロセスの記録 `{"name", "count"}`。
@@ -828,18 +890,122 @@ pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     }
 }
 
-/// 宣言の記録 `{"kind", "name", "block"}` のブロックは、記録が指すIRの式（[`decl_target`]）に対応する。
-/// プロセスのインスタンスの数は `procs` と `counts` で読む。
-pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
-    &&& get(d, "block"@) is Some
-    &&& decl_target(d, ir) matches Some(e) && block_rel(
-        at(d, "block"@),
-        e,
+/// 文字列の配列なら、その文字列の列。
+pub open spec fn str_list(j: Json) -> Option<Seq<Seq<char>>> {
+    match arr(j) {
+        Some(xs) => if forall|i: int| 0 <= i < xs.len() ==> #[trigger] str_of(xs[i]) is Some {
+            Some(xs.map_values(|x: Json| str_of(x)->Some_0))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// IRの、名前 `name` の操作（最初に見つかったもの）。
+pub open spec fn action_of(ir: Json, name: Seq<char>) -> Option<Json> {
+    match (index_of(names_in(ir, "actions"@), name), opt_arr(ir, "actions"@)) {
+        (Some(i), Some(xs)) => Some(xs[i]),
+        _ => None,
+    }
+}
+
+/// 引数を取らないブロック `{"block": {"parameters": [], "body": [式]}}` は、IRの式 `e` を表す。
+pub open spec fn gblock_rel(a: Json, e: Json, cx: AstCtx) -> bool {
+    one(a) matches Some((k, b)) && k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && arr(
+        at(b, "parameters"@),
+    ) == Some(Seq::<Json>::empty()) && (arr(at(b, "body"@)) matches Some(xs) && xs.len() == 1 && ast_rel(xs[0], e, cx))
+}
+
+/// 操作の guard の記録 `{"kind": "guard", "name", "blocks": [ブロック, ...], "scope": {"parameters", "choices"}}` の
+/// 文脈。`parameters` は操作のブロックの引数の名前（状態と公開引数）、`choices` は内部選択を代入した局所変数の名前。
+pub open spec fn guard_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: Seq<Seq<char>>, procs: Seq<Seq<char>>, counts: Seq<nat>) -> Option<AstCtx> {
+    match get(d, "scope"@) {
+        Some(sc) => match (get(sc, "parameters"@), get(sc, "choices"@)) {
+            (Some(pj), Some(cj)) => match (str_list(pj), str_list(cj)) {
+                (Some(ps), Some(ls)) => if ps.len() >= 1 {
+                    Some(
+                        AstCtx {
+                            param: ps[0],
+                            states,
+                            consts,
+                            procs,
+                            counts,
+                            binds: Seq::empty(),
+                            params: ps.drop_first(),
+                            locals: ls,
+                            choices: names_in(act, "choices"@),
+                        },
+                    )
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// 操作の guard の記録のブロックの列は、IRの同じ名前の操作の guard に対応する。
+/// ブロックが1つなら guard そのもの、2つ以上なら guard は `{"all": [...]}` で、各ブロックが同じ位置の式に対応する。
+pub open spec fn guard_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
+    action_of(ir, name_of(d)) matches Some(act) && guard_act_rel(
+        d,
+        act,
         names_in(ir, "states"@),
         names_in(ir, "constants"@),
         procs,
         counts,
     )
+}
+
+/// 操作の guard の記録のブロックの列は、IRの操作 `act` の guard に対応する（[`guard_rel`]）。
+pub open spec fn guard_act_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    get(act, "guard"@) is Some && get(d, "blocks"@) is Some && (guard_cx(d, act, states, consts, procs, counts) matches Some(
+        cx,
+    ) && arr(at(d, "blocks"@)) matches Some(bs) && bs.len() >= 1 && if bs.len() == 1 {
+        gblock_rel(bs[0], at(act, "guard"@), cx)
+    } else {
+        ir_op(at(act, "guard"@), "all"@) matches Some(ys) && ys.len() == bs.len() && forall|i: int|
+            0 <= i < bs.len() ==> gblock_rel(#[trigger] bs[i], ys[i], cx)
+    })
+}
+
+pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
+    match get(d, "kind"@) {
+        Some(x) => str_of(x),
+        None => None,
+    }
+}
+
+/// 宣言の記録は、記録が指すIRに対応する。
+///
+/// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
+/// - 操作の guard：[`guard_rel`]
+///
+/// プロセスのインスタンスの数は `procs` と `counts` で読む。
+pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
+    if kind_of(d) == Some("guard"@) {
+        guard_rel(d, ir, procs, counts)
+    } else {
+        get(d, "block"@) is Some && (decl_target(d, ir) matches Some(e) && block_rel(
+            at(d, "block"@),
+            e,
+            names_in(ir, "states"@),
+            names_in(ir, "constants"@),
+            procs,
+            counts,
+        ))
+    }
 }
 
 } // verus!

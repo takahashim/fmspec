@@ -56,6 +56,31 @@ module Fmspec
       [expr, Projection.node(node)]
     end
 
+    # `ActionBuilder#guard_ast` から呼ぶ。操作のブロックの中の guard_ast のブロックを Bool の式に変換し、
+    # [式, ブロックの射影, 外側の名前の記録] を返す。ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、
+    # 内部選択を代入した局所変数を、外側の名前のまま参照する。
+    #
+    # `args` は公開引数の式（位置の順）、`choices` は内部選択の名前から式への Hash で、guard_ast を呼んだ時点のもの。
+    # 外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
+    # 中核の対応の検査に渡す。
+    def convert_in_action(builder:, action:, block:, location:, snapshot:, args:, choices:)
+      what = "操作 #{action} の guard"
+      where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
+      head = "#{what}: #{where}"
+      node, outer = Locator.block_node(block, nil, snapshot, head, method: :guard_ast, outer: true)
+      scope = Locator.action_scope(outer, head)
+      state, *params = scope.fetch("parameters")
+      unless params.length == args.length
+        raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
+      end
+
+      names = params.map(&:to_sym).zip(args).to_h
+      locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
+      locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
+      compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names)
+      [compiler.convert_value(node), Projection.node(node), scope.merge("choices" => locals)]
+    end
+
     # Prism の構文木を、中核の受理文法（crates/fmspec-core/src/ir/ast.rs の冒頭）のJSONに機械的に写す。
     #
     # ここは信頼基盤に含まれるので、意味の判断（どのメソッドがどの演算か、名前が状態か定数か）を含めない。
@@ -133,7 +158,8 @@ module Fmspec
       module_function
 
       # 宣言に渡されたブロックの BlockNode を返す。`head` はエラーの先頭に付ける「不変条件名: 位置」。
-      def block_node(block, name, snapshot, head, method: :invariant_ast)
+      # `outer` なら、[BlockNode, 外側のブロック] を返す。外側のブロックは、BlockNode を含む最も内側の BlockNode。
+      def block_node(block, name, snapshot, head, method: :invariant_ast, outer: false)
         if method == :invariant_ast && !name.is_a?(Symbol)
           raise BuildError, "#{head}: 不変条件の名前はシンボルリテラルで書きます: #{name.inspect}"
         end
@@ -160,7 +186,61 @@ module Fmspec
 
         call, node = found.first
         direct!(call, name, head, method)
-        node
+        return node unless outer
+
+        [node, enclosing_block(program, node)]
+      end
+
+      # `node` を含む最も内側の BlockNode と、それを直接持つ呼び出しの組。
+      def enclosing_block(root, node, parent = nil, chain = [])
+        return chain.last if root.equal?(node)
+        return unless root
+
+        chain += [[parent, root]] if root.is_a?(Prism::BlockNode)
+        root.compact_child_nodes.each do |child|
+          found = enclosing_block(child, node, root, chain)
+          return found if found
+        end
+        nil
+      end
+
+      # 局所変数への書き込み。
+      WRITES = [Prism::LocalVariableWriteNode, Prism::LocalVariableOperatorWriteNode, Prism::LocalVariableAndWriteNode,
+                Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
+
+      # guard_ast を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
+      # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
+      def action_scope(outer, head)
+        call, block = outer
+        unless call.is_a?(Prism::CallNode) && call.name == :action && call.receiver.nil? && call.block.equal?(block)
+          raise BuildError, "#{head}: guard_ast は、action のブロックに直接書きます（ほかのブロックの中には書けません）"
+        end
+
+        parameters = Projection.parameters(block)
+        raise BuildError, "#{head}: 操作のブロックの引数がありません" if parameters.empty?
+
+        writes = Hash.new { |hash, key| hash[key] = [] }
+        walk(block) { |node| writes[node.name.to_s] << node if WRITES.any? { |kind| node.is_a?(kind) } }
+        parameters.each do |name|
+          raise BuildError, "#{head}: 操作のブロックの引数 #{name} に代入しています" if writes.key?(name)
+        end
+        choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
+        { "parameters" => parameters, "choices" => choices }
+      end
+
+      def choice_write?(node, name)
+        value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
+        return false unless value.is_a?(Prism::CallNode) && value.name == :choose && value.receiver.nil?
+
+        first = value.arguments&.arguments&.first
+        first.is_a?(Prism::SymbolNode) && first.unescaped == name
+      end
+
+      def walk(node, &visit)
+        return unless node
+
+        yield node
+        node.compact_child_nodes.each { |child| walk(child, &visit) }
       end
 
       # ブロックの範囲 [開始行, 開始列, 終了行, 終了列]。列はバイト単位で、0 から数える。
@@ -197,8 +277,8 @@ module Fmspec
         if call.receiver || call.safe_navigation?
           raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
         end
-        if method == :terminal_ast
-          raise BuildError, "#{head}: terminal_ast は引数を取りません" if call.arguments
+        unless method == :invariant_ast
+          raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments
 
           return
         end
@@ -280,10 +360,15 @@ module Fmspec
                    "ite、implies、some、forall、exists、[]、some?、none?、include?、empty? です"
 
       # `file` はエラーの表示にだけ使う。
-      def initialize(builder, file, what)
+      # `state` と `outer` は、操作の中の式ブロック（guard_ast）のときに渡す。ブロックは引数を取らず、
+      # 状態は外側の名前 `state` で、公開引数と内部選択は `outer`（名前から式へ）で参照する。
+      def initialize(builder, file, what, state: nil, outer: {})
         @builder = builder
         @file = file
         @what = what
+        @state = state
+        # 外側の名前（操作の公開引数と内部選択）。名前から式へ。
+        @outer = outer
         # 量化の束縛変数と、インスタンスの番号。名前から式へ。
         @bound = {}
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
@@ -292,9 +377,21 @@ module Fmspec
 
       # BlockNode を、Bool の式（IR のノード）に変換する。
       def convert(block)
-        @parameter = parameter(block)
+        convert_value(block).node
+      end
+
+      # BlockNode を、Bool の式に変換する。
+      def convert_value(block)
+        if @state
+          unless block.parameters.nil?
+            fail_at(block, "#{@what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します")
+          end
+          @parameter = @state
+        else
+          @parameter = parameter(block)
+        end
         value = expression(body_of(block))
-        checked(block) { value.expect(:bool, "invariant_ast の本体") }.node
+        checked(block) { value.expect(:bool, "#{@what} の本体") }
       end
 
       private
@@ -321,7 +418,8 @@ module Fmspec
       # 新しく束縛する名前が、外側の名前と重ならないこと。
       def fresh!(block, names)
         names.each do |name|
-          next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || names.count(name) > 1
+          next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
+                      names.count(name) > 1
 
           fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
         end
@@ -413,6 +511,7 @@ module Fmspec
 
       def local(node)
         return @bound.fetch(node.name) if @bound.key?(node.name)
+        return @outer.fetch(node.name) if @outer.key?(node.name)
 
         if @instances.key?(node.name)
           process, = @instances.fetch(node.name)

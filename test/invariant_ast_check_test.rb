@@ -229,6 +229,137 @@ class InvariantAstCheckTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { model { terminal_ast(&body) } }
   end
 
+  # 操作の guard。操作のブロックの引数と、内部選択を同じ名前で代入した局所変数を参照する。
+  def shop_ast
+    Fmspec.define(:shop) do
+      state :sold, int(0..4), initial: 0
+      state :open, bool, initial: true
+      action :purchase, quantity: 1..2, gift: bool do |s, quantity, gift|
+        allowed = choose(:allowed, bool)
+        guard_ast { s.sold + quantity <= 4 && (gift || allowed) }
+        guard_ast { s.open }
+        update sold: s.sold + quantity
+      end
+    end
+  end
+
+  def test_guard_ast_is_verified_and_matches_the_tracing_form
+    tracing = Fmspec.define(:shop) do
+      state :sold, int(0..4), initial: 0
+      state :open, bool, initial: true
+      action :purchase, quantity: 1..2, gift: bool do |s, quantity, gift|
+        allowed = choose(:allowed, bool)
+        guard (s.sold + quantity <= 4) & (gift | allowed)
+        guard s.open
+        update sold: s.sold + quantity
+      end
+    end
+    ast = shop_ast
+    assert_equal({ [:guard, "purchase"] => "verified" }, ast.ast_checks)
+    without_source = ->(built) { built.to_ir["actions"].map { |act| act.except("source") } }
+    assert_equal without_source.(tracing), without_source.(ast)
+  end
+
+  def test_a_wrong_guard_is_detected
+    tampers = {
+      "公開引数" => ->(node) { node == { "param" => 0 } ? { "param" => 1 } : node },
+      "内部選択" => ->(node) { node == { "choice" => 0 } ? { "param" => 1 } : node },
+      "状態" => ->(node) { node == { "var" => 1 } ? { "var" => 0 } : node }
+    }
+    tampers.each do |what, tamper|
+      error = assert_raises(Fmspec::InternalError, what) { with_converter_value(tamper) { shop_ast } }
+      assert_match(/guard/, error.message, what)
+    end
+  end
+
+  def test_guard_ast_is_written_directly_in_the_action_block
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:mixed) do
+        state :open, bool, initial: true
+        action :close do |s|
+          guard s.open
+          guard_ast { s.open }
+          update open: false
+        end
+      end
+    end
+    assert_match(/guard と guard_ast/, error.message)
+    assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:nested) do
+        state :open, bool, initial: true
+        action :close do |s|
+          [1].each { guard_ast { s.open } }
+          update open: false
+        end
+      end
+    end
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:reassigned) do
+        state :sold, int(0..4), initial: 0
+        action :purchase, quantity: 1..2 do |s, quantity|
+          quantity += 0
+          guard_ast { s.sold + quantity <= 4 }
+          update sold: s.sold + quantity
+        end
+      end
+    end
+    assert_match(/quantity/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:local) do
+        state :sold, int(0..4), initial: 0
+        action :purchase do |s|
+          limit = 4
+          guard_ast { s.sold < limit }
+          update sold: s.sold + 1
+        end
+      end
+    end
+    assert_match(/limit/, error.message)
+  end
+
+  # guard_ast のブロックは構文木から変換するので、Ruby の演算子をそのまま書ける。
+  # 同じ操作のブロックのほかの部分は、これまでどおり記号的条件の誤用を検査する。
+  def test_lint_skips_only_guard_ast_blocks
+    built = Fmspec.define(:m) do
+      state :n, int(0..3), initial: 0
+      state :on, bool, initial: false
+      action :x do |s|
+        guard_ast { s.n < 3 && !s.on }
+        update n: s.n + 1
+      end
+    end
+    assert_equal({ [:guard, "x"] => "verified" }, built.ast_checks)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:m) do
+        state :on, bool, initial: false
+        action :x do |s|
+          guard_ast { !s.on }
+          update on: s.on && s.on
+        end
+      end
+    end
+    assert_match(/&& と and は使えません/, error.message)
+  end
+
+  # 変換器が作った式（guard_ast の Expr）の IR の各節点に `tamper` を当てる。
+  def with_converter_value(tamper)
+    original = Compiler.instance_method(:convert_value)
+    rewrite = lambda do |node|
+      case node
+      when Hash then tamper.(node.transform_values { |value| rewrite.(value) })
+      when Array then node.map { |item| rewrite.(item) }
+      else node
+      end
+    end
+    Compiler.define_method(:convert_value) do |block|
+      expr = original.bind(self).call(block)
+      Fmspec::Expr.new(rewrite.(expr.node), expr.kind)
+    end
+    yield
+  ensure
+    Compiler.define_method(:convert_value, original)
+  end
+
   def test_models_without_invariant_ast_have_no_checks
     assert_equal({}, model { invariant(:i) { |s| s.n <= 3 } }.ast_checks)
   end

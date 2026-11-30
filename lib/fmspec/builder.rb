@@ -24,7 +24,7 @@ module Fmspec
   class Builder
     include Functions
 
-    attr_reader :enums, :states
+    attr_reader :enums, :states, :ast_snapshot
 
     # `overrides` は、定数の名前から上書きする値への Hash（`Model#with` が渡す）。
     # `ast_snapshot` は、定義ブロックのあるファイルの写し（`Fmspec.define` が渡す）。invariant_ast が使う。
@@ -145,6 +145,7 @@ module Fmspec
       action, contracts = builder.build(&block)
       @actions << action
       @contracts.concat(contracts)
+      @ast_records << [builder.ast_record, nil] if builder.ast_record
       nil
     end
 
@@ -417,16 +418,20 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast と terminal_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる
-    # （docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件はシンボル :terminal）から、
+    # invariant_ast、terminal_ast、guard_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる
+    # （docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件はシンボル :terminal、操作の guard は
+    # [:guard, 操作の名前]）から、
     # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
     # 対応しなければ、変換器の誤りなので InternalError にする。
     def check_invariant_ast(ir)
       return {} if @ast_records.empty?
 
       # 不変条件の記録は、登録した宣言（entry）から名前を読む。終端条件の記録は、IRの terminal を指す。
+      # 操作の guard の記録は、操作の名前と、guard_ast のブロックの列と、外側の名前を持つ。
       records = @ast_records.map do |entry, projection|
-        { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name"), "block" => projection }
+        record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
+        record["block"] = projection if projection
+        record.merge(entry.slice("blocks", "scope"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -436,13 +441,16 @@ module Fmspec
       raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
 
       records.zip(body.fetch("results")).to_h do |record, status|
-        terminal = record["kind"] == "terminal"
+        key, what = case record["kind"]
+                    when "terminal" then [:terminal, "終端条件"]
+                    when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
+                    else [record.fetch("name"), "不変条件 #{record['name']}"]
+                    end
         if status == "mismatch"
-          what = terminal ? "終端条件" : "不変条件 #{record['name']}"
           raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
         end
 
-        [terminal ? :terminal : record.fetch("name"), status]
+        [key, status]
       end
     end
 
@@ -630,6 +638,16 @@ module Fmspec
       @condition = nil
       @branch = @always
       @ensures = []
+      # guard_ast のブロックの射影と、外側の名前の記録。
+      @ast_guards = []
+      @ast_scope = nil
+    end
+
+    # guard_ast を書いた操作の、構文木とIRの対応の記録。guard_ast がなければ nil。
+    def ast_record
+      return if @ast_guards.empty?
+
+      { "kind" => "guard", "name" => @name.to_s, "blocks" => @ast_guards, "scope" => @ast_scope }
     end
 
     # 操作のブロックを実行し、IRの操作と遷移契約を返す。
@@ -646,7 +664,12 @@ module Fmspec
         args << Expr.new({ "param" => i }, type.kind)
         [param, type]
       end
+      @args = args
       instance_exec(state, *args, &block)
+      unless @ast_guards.empty? || @ast_guards.length == @guards.length
+        raise BuildError, "操作 #{@name}: guard と guard_ast は一緒に書けません"
+      end
+
       updates, output = merge
       action = {
         "name" => @name.to_s,
@@ -667,6 +690,30 @@ module Fmspec
     def guard(condition)
       top_level!("guard")
       @guards << lift(condition).expect(:bool, "操作 #{@name} の guard")
+      nil
+    end
+
+    # Prism の構文木から作る、試行版の guard。ブロックは実行せず、本体の式1つを IR に変換する。
+    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、`名前 = choose(:名前, ...)` で
+    # 代入した内部選択を、そのままの名前で参照する。同じ操作に guard と一緒には書けない。
+    #
+    #   action :purchase, quantity: 1..2 do |s, quantity|
+    #     guard_ast { s.sold + quantity <= s.capacity }
+    #   end
+    def guard_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "操作 #{@name} の guard: #{where}: ブロックが必要です" unless block
+      raise BuildError, "操作 #{@name} の guard: #{where}: guard_ast は引数を取りません" unless rest.empty? && options.empty?
+
+      top_level!("guard_ast")
+      choices = @choices.each_with_index.to_h { |(name, type), i| [name, Expr.new({ "choice" => i }, type.kind)] }
+      expr, projection, scope = InvariantAST.convert_in_action(builder: @model, action: @name, block: block,
+                                                               location: location, snapshot: @model.ast_snapshot,
+                                                               args: @args, choices: choices)
+      @guards << expr
+      @ast_guards << projection
+      @ast_scope = scope
       nil
     end
 

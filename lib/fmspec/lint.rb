@@ -140,6 +140,9 @@ module Fmspec
       result.value
     end
 
+    # 構文木から式を作る語彙。ブロックは実行せず、変換器が構文を検査するので、ここでは検査しない。
+    AST_METHODS = %i[guard_ast].freeze
+
     def scan(block, file, what)
       walk(block) do |node|
         message = NODES[node.class]
@@ -188,7 +191,16 @@ module Fmspec
       return unless node
 
       yield node
-      node.compact_child_nodes.each { |child| walk(child, &visit) }
+      node.compact_child_nodes.each do |child|
+        next if ast_block?(node, child)
+
+        walk(child, &visit)
+      end
+    end
+
+    # 受け手のない AST_METHODS の呼び出しに直接付いたブロック。
+    def ast_block?(node, child)
+      node.is_a?(Prism::CallNode) && node.receiver.nil? && AST_METHODS.include?(node.name) && node.block.equal?(child)
     end
   end
 end

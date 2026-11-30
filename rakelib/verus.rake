@@ -389,7 +389,8 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "match ir_op_exec(e, \"tuple\") {", "match ir_op_exec(e, \"list\") {", "Tuple の値を list にする"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],
   ["ir/ast_check.rs", "                        Some(s) => chars_eq(s, name),", "                        Some(_) => true,", "定数の名前を確かめない"],
-  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;", "    if false {\n        return AstCheck::Unsupported;", "ブロックの節点かを確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;\n    }\n    let ps =", "    if false {\n        return AstCheck::Unsupported;\n    }\n    let ps =", "ブロックの節点かを確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;\n    }\n    match get_exec", "    if false {\n        return AstCheck::Unsupported;\n    }\n    match get_exec", "guard のブロックの節点かを確かめない"],
   ["ir/ast_check.rs", "    } else if d == 1 {\n        '1'", "    } else if d == 1 {\n        '2'", "インスタンスの番号の10進の表記を誤る"],
   ["ir/ast_check.rs", "    out.push('[');", "    out.push('(');", "インスタンスの状態変数の名前を誤る"],
   ["ir/ast_check.rs", "(n as i128) < (count as i128)", "(n as i128) <= (count as i128)", "インスタンスの番号がインスタンスの数より小さいかを確かめない"],
@@ -417,7 +418,19 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            match check_ast(&args[0], over, cx) {", "            match AstCheck::Verified {", "量化でたどる式を確かめない"],
   ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "    check_ast(body, ir_body, cx)", "量化の本体を束縛変数なしで読む"],
   ["ir/ast_check.rs", "            Some(t) => check_block(block, t, states, consts, procs, counts),", "            Some(_) => AstCheck::Verified,", "終端条件の式を確かめない"],
-  ["ir/ast_check.rs", "    let terminal = present(ir, \"terminal\");", "    let terminal = present(ir, \"initial_constraint\");", "終端条件として別の式を読む"]
+  ["ir/ast_check.rs", "    let terminal = present(ir, \"terminal\");", "    let terminal = present(ir, \"initial_constraint\");", "終端条件として別の式を読む"],
+  ["ir/ast_check.rs", "Some(i) => if is_index_ref(e, \"param\", i) {", "Some(i) => if is_index_ref(e, \"param\", 0) {", "公開引数の番号を確かめない"],
+  ["ir/ast_check.rs", "Some(j) => if is_index_ref(e, \"choice\", j) {", "Some(j) => if is_index_ref(e, \"param\", j) {", "内部選択を公開引数として読む"],
+  ["ir/ast_check.rs", "        None => match index_of_exec(cx.locals, w) {", "        None => match Some(0usize) {", "代入された局所変数かを確かめない"],
+  ["ir/ast_check.rs", "Some((k, x)) => eqk(k, key) && is_nat(x, i),", "Some((k, _)) => eqk(k, key),", "外側の名前の番号を確かめない"],
+  ["ir/ast_check.rs", "    !chars_eq(w, cx.p) && lookup_exec(cx, w).is_none() && index_of_exec(cx.params, w).is_none()", "    !chars_eq(w, cx.p) && lookup_exec(cx, w).is_none()", "束縛する名前が公開引数と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "    let mut i = 1;\n    while i < v.len()", "    let mut i = 0;\n    while i < v.len()", "状態の引数を公開引数に含める"],
+  ["ir/ast_check.rs", "            Some(ps) => if ps.len() != 0 {", "            Some(ps) => if false {", "guard のブロックが引数を取らないかを確かめない"],
+  ["ir/ast_check.rs", "    let choices = names_in_exec(act, \"choices\");", "    let choices = names_in_exec(act, \"params\");", "内部選択の名前を公開引数の名前から読む"],
+  ["ir/ast_check.rs", "    if bs.len() == 1 {\n        return check_gblock(&bs[0], g, &cx);", "    if bs.len() >= 1 {\n        return check_gblock(&bs[0], g, &cx);", "複数の guard の最初だけを確かめる"],
+  ["ir/ast_check.rs", "    if ys.len() != bs.len() {", "    if ys.len() < bs.len() {", "guard の数と all の要素の数を比べない"],
+  ["ir/ast_check.rs", "        match check_gblock(&bs[i], &ys[i], &cx) {", "        match check_gblock(&bs[0], &ys[i], &cx) {", "all の要素を最初の guard と比べる"],
+  ["ir/ast_check.rs", "        return check_guard(d, &acts[k], states, consts, procs, counts);", "        return check_guard(d, &acts[0], states, consts, procs, counts);", "guard を最初の操作と比べる"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -559,7 +572,11 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "check_quant"],
   ["ir/ast_check.rs", "        let bd = cx.binds[i];", "ir_fresh_exec のループ"],
   ["ir/ast_check.rs", "            assert(actx(cj) == iter_cx(actx(*cx), w@, numv, pn@, j as nat));", "check_iter のループ"],
-  ["ir/ast_check.rs", "            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(", "check_procs のループ"]
+  ["ir/ast_check.rs", "            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(", "check_procs のループ"],
+  ["ir/ast_check.rs", "        i += 1;\n    }\n    proof {\n        assert(strs(out@) =~= xs@", "str_list_exec のループ"],
+  ["ir/ast_check.rs", "        out.push(copy_chars(&v[i]));", "tail_names のループ"],
+  ["ir/ast_check.rs", "        match check_gblock(&bs[i], &ys[i], &cx) {", "check_guard のループ"],
+  ["ir/ast_check.rs", "    check_ast(&body[0], e, cx)\n}", "check_gblock の受理"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)
