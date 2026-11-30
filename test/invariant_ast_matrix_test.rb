@@ -145,7 +145,7 @@ class InvariantAstMatrixTest < Minitest::Test
     end
   end
 
-  # 行を宣言にして読み込み、AST版とトレーシング版のIRの組を返す。
+  # 行を宣言にして読み込み、AST版とトレーシング版のIRの組の列と、AST版の対応の検査の結果（行の順）を返す。
   def build(rows)
     declarations = rows.each_with_index.flat_map do |(_, ast, tracing), i|
       ["  invariant_ast(:a#{i}) { |s| #{ast} }", "  invariant(:t#{i}) { |s| #{tracing} }"]
@@ -154,24 +154,44 @@ class InvariantAstMatrixTest < Minitest::Test
     Dir.mktmpdir("fmspec-invariant-ast-matrix") do |directory|
       path = File.join(directory, "matrix.rb")
       File.write(path, source)
-      ir = eval(source, TOPLEVEL_BINDING, path).to_ir # rubocop:disable Security/Eval
+      model = eval(source, TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
+      ir = model.to_ir
       constants = (ir["constants"] || []).to_h { |constant| [constant["name"], constant["value"]] }
       by_name = ir["invariants"].to_h { |invariant| [invariant["name"], canonical_expr(invariant["expr"], constants)] }
-      rows.each_index.map { |i| [by_name.fetch("a#{i}"), by_name.fetch("t#{i}")] }
+      pairs = rows.each_index.map { |i| [by_name.fetch("a#{i}"), by_name.fetch("t#{i}")] }
+      [pairs, rows.each_index.map { |i| model.ast_checks.fetch("a#{i}") }]
     end
   end
 
+  # AST版とトレーシング版のIRが一致することを確かめ、AST版の対応の検査の結果を返す。
+  # 検査は構築時に行われ、対応しなければ InternalError で構築が失敗する。
   def assert_same_ir(rows)
-    pairs = build(rows)
+    pairs, checks = build(rows)
     mismatches = rows.zip(pairs).reject { |_, (ast, tracing)| ast == tracing }
     message = mismatches.first(5).map do |(name, ast, tracing), (ast_ir, tracing_ir)|
       "#{name}\n  AST版: #{ast}\n    #{ast_ir.inspect}\n  トレーシング版: #{tracing}\n    #{tracing_ir.inspect}"
     end.join("\n")
     assert_empty mismatches, message
+    checks
+  end
+
+  # 中核の対応の検査（crates/fmspec-core/src/ir/ast.rs）が対応を定めている構文だけでできた行。
+  # 整数と真偽値のリテラル、状態変数と定数の参照、括弧、&&、||、!、整数の演算、比較（== と != は型によらない）。
+  def in_relation?(ast)
+    ast !~ /ite\(|implies\(|some|forall|exists|all\?|any\?|count|\[|:\w|\.\w+\?/
+  end
+
+  def assert_checked(rows, checks)
+    rows.zip(checks).each do |(name, ast, _), status|
+      assert_equal(in_relation?(ast) ? "verified" : "unsupported", status, "#{name}: #{ast}")
+    end
   end
 
   def test_every_row_of_the_syntax_table_matches_the_tracing_form
-    assert_same_ir(generated_rows + hand_written_rows)
+    rows = generated_rows + hand_written_rows
+    checks = assert_same_ir(rows)
+    assert_checked(rows, checks)
+    assert_operator checks.count("verified"), :>=, 200
   end
 
   # 変換器の表のどの名前にも、行がある。表に名前を足して行を足し忘れると失敗する。
@@ -281,6 +301,8 @@ class InvariantAstMatrixTest < Minitest::Test
       ast, tracing = generator.bool(4)
       ["生成 #{i}（種 #{seed}）", ast, tracing]
     end
-    assert_same_ir(rows)
+    checks = assert_same_ir(rows)
+    assert_checked(rows, checks)
+    assert_operator checks.count("verified"), :>=, count / 10
   end
 end

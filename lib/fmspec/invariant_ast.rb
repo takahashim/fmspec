@@ -44,13 +44,78 @@ module Fmspec
 
     module_function
 
-    # `Builder#invariant_ast` から呼ぶ。ブロックの本体を Bool の式に変換する。
+    # `Builder#invariant_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、[式, ブロックの射影] を返す。
+    # 射影は、変換した BlockNode そのものを写したもので、変換と対応の検査（中核の ast_check）に渡す。
     # `location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
     def convert(builder:, name:, block:, location:, snapshot:)
       what = "不変条件 #{name}"
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}")
-      Compiler.new(builder, block.source_location.first, what).convert(node)
+      expr = Compiler.new(builder, block.source_location.first, what).convert(node)
+      [expr, Projection.node(node)]
+    end
+
+    # Prism の構文木を、中核の受理文法（crates/fmspec-core/src/ir/ast.rs の冒頭）のJSONに機械的に写す。
+    #
+    # ここは信頼基盤に含まれるので、意味の判断（どのメソッドがどの演算か、名前が状態か定数か）を含めない。
+    # 節点の種類と子を、そのまま写す。変換器が受理した構文木だけを写すので、表にない節点は内部の誤りとして拒否する。
+    # 意味を変えない書き方の違い（&& と and、. と ::）は写さない。演算子の優先順位は、木の形にすでに表れている。
+    module Projection
+      module_function
+
+      def node(node)
+        case node
+        when Prism::BlockNode then { "block" => { "parameters" => parameters(node), "body" => statements(node.body) } }
+        when Prism::IntegerNode then { "integer" => node.value }
+        when Prism::TrueNode then { "true" => {} }
+        when Prism::FalseNode then { "false" => {} }
+        when Prism::SymbolNode then { "symbol" => node.unescaped }
+        when Prism::ArrayNode then { "array" => node.elements.map { |element| node(element) } }
+        when Prism::ParenthesesNode then { "parentheses" => statements(node.body) }
+        when Prism::AndNode then { "and" => [node(node.left), node(node.right)] }
+        when Prism::OrNode then { "or" => [node(node.left), node(node.right)] }
+        when Prism::LocalVariableReadNode then { "local" => node.name.to_s }
+        when Prism::CallNode then { "call" => call(node) }
+        else unexpected(node)
+        end
+      end
+
+      def call(node)
+        block = node.block
+        unexpected(block) if block && !block.is_a?(Prism::BlockNode)
+        {
+          "receiver" => node.receiver && node(node.receiver),
+          "name" => node.name.to_s,
+          "arguments" => (node.arguments&.arguments || []).map { |argument| node(argument) },
+          "block" => block && node(block),
+          "safe_navigation" => node.safe_navigation?
+        }
+      end
+
+      def parameters(block)
+        list = block.parameters
+        return [] if list.nil?
+
+        list = list.parameters if list.is_a?(Prism::BlockParametersNode)
+        unexpected(block) unless list.is_a?(Prism::ParametersNode)
+        unless list.optionals.empty? && list.rest.nil? && list.posts.empty? && list.keywords.empty? &&
+               list.keyword_rest.nil? && list.block.nil? && list.requireds.all?(Prism::RequiredParameterNode)
+          unexpected(block)
+        end
+        list.requireds.map { |required| required.name.to_s }
+      end
+
+      def statements(body)
+        case body
+        when nil then []
+        when Prism::StatementsNode then body.body.map { |statement| node(statement) }
+        else [node(body)]
+        end
+      end
+
+      def unexpected(node)
+        raise InternalError, "invariant_ast: 構文木を写せません（#{node.class.name.split('::').last}）"
+      end
     end
 
     # ブロックの特定（docs/plans/invariant_ast.md の「ブロックの特定」）。

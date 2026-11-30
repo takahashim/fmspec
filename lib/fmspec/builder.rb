@@ -40,6 +40,8 @@ module Fmspec
       @ast_constants = {}
       @actions = []
       @invariants = []
+      # invariant_ast の宣言の記録。[登録した宣言, ブロックの射影] の列。
+      @ast_records = []
       @contracts = []
       @terminal = nil
       @initially = nil
@@ -245,8 +247,13 @@ module Fmspec
       end
 
       claim(name, "不変条件", :invariant)
-      expr = InvariantAST.convert(builder: self, name: name, block: block, location: location, snapshot: @ast_snapshot)
-      @invariants << { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
+      expr, projection = InvariantAST.convert(builder: self, name: name, block: block, location: location,
+                                              snapshot: @ast_snapshot)
+      # 宣言の記録は、モデルへの登録と同じステップで作り、登録した宣言を指す（docs/plans/ast_unification.md の
+      # 「検証したモデル」）。記録の名前は、登録した宣言の名前から読む。
+      entry = { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
+      @invariants << entry
+      @ast_records << [entry, projection]
       nil
     end
 
@@ -387,8 +394,31 @@ module Fmspec
       unknown = @overrides.keys - @overridden
       raise BuildError, "宣言していない定数は上書きできません: #{unknown.join(', ')}" unless unknown.empty?
 
-      Model.new(@name.to_sym, to_ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
-                                     processes: @processes, definition: definition, overrides: @overrides)
+      ir = to_ir
+      Model.new(@name.to_sym, ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
+                                  processes: @processes, definition: definition, overrides: @overrides,
+                                  ast_checks: check_invariant_ast(ir))
+    end
+
+    # invariant_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。
+    # 不変条件の名前から、"verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
+    # 対応しなければ、変換器の誤りなので InternalError にする。
+    def check_invariant_ast(ir)
+      return {} if @ast_records.empty?
+
+      records = @ast_records.map do |entry, projection|
+        { "kind" => "invariant", "name" => entry.fetch("name"), "block" => projection }
+      end
+      body = JSON.parse(Native.check_invariant_ast(JSON.generate({ "declarations" => records }), JSON.generate(ir)))
+      raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
+
+      records.zip(body.fetch("results")).to_h do |record, status|
+        if status == "mismatch"
+          raise InternalError, "不変条件 #{record['name']}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
+        end
+
+        [record.fetch("name"), status]
+      end
     end
 
     def declared_enums = @enums.values

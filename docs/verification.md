@@ -42,6 +42,7 @@ Verusで検証した定理と、仕様書§14.1の証明義務との対応を示
 | Lowering Totality（§14.1の表の外） | `lower_model` は、まず `check_model` でモデルの式の型と大きさの条件（`model_typed`）を確かめる。事後条件：失敗するなら、利用者の誤り（値の評価の失敗、初期状態の数、式が大きすぎること）か、`model_typed` が偽のときの型の誤り（状態変数と引数の型の `State`、`Args` と、それ以外の `Type`）である。式ごとには、`lower_prop` と `lower_stored` は、文脈が整形式で（`cx_wf`）、式に型が付き（`ir_type_of`）、部分式の型が大きさの条件を満たす（`lim_ok`）なら、束縛の深さの上限（`Fail::Depth`）でしか失敗せず、置く値は型の幅だけのスロットになる | `model_lower.rs`、`lowering.rs`、`total.rs`、`model_total.rs` |
 | Lowering Well-formedness（§14.1の表の外） | `lower_model` が `Ok(m)` を返し、名前を解決したモデルが `sm_wf`（各列挙型にラベルがあり、各操作の公開引数のスロット数が全引数のスロット数以下で、同じ状態変数に重ねて代入しない）を満たすなら、`m` は整形式（`wf`）である。式の型は、下ろしの各関数の事後条件「各スロットの式は、式の型のスロットの中核の型を持つ」（`ty_post`）から示す。束縛の列の各式の型は `Block` の ghost の型の列で追う | `model_wf.rs`、`lower_types.rs`、`lowering.rs` と `lower_*.rs` |
 | IR Correspondence（§14.1の表の外） | `lower_checked` がモデルを下ろしたなら、IRのJSONと、`fmspec-ir` が組み立てた名前を解決したモデルと名前の表は、関係 `ir_rel` で対応する。`ir_rel` は、IRの各構文が名前を解決したモデルのどの構造になるかを直接書いた定義で、IRの意味の定義である。`fmspec-ir` はIRを必ず `lower_checked` で下ろす | `ir.rs`、`ir_check.rs` |
+| AST Correspondence（§14.1の表の外） | `check_declarations` が宣言の記録に `Verified` を返したなら、`invariant_ast` のブロックの構文木（Prismの構文木の射影）と、IRの同じ名前の不変条件の式は、関係 `decl_rel`（式の部分は `ast_rel`）で対応する。`ast_rel` は、構文ごとにIRのどの式になるかを直接書いた定義である。今は、整数と真偽値のリテラル、状態変数と定数の参照、括弧、`&&`、`\|\|`、`!`、整数の演算、比較に対応を定めている。それ以外の構文を含む宣言は `Unsupported` で、対応を主張しない。Ruby側は、`invariant_ast` のあるモデルを組み立てるたびにこの検査を呼び、`Mismatch` なら内部エラーにする | `ast.rs`、`ast_check.rs` |
 | State Equality | 状態は符号化列そのもので、等価性は列の一致である。`lemma_decode_injective`：型に属する符号は値と一対一に対応する | `state_enc.rs` |
 | Certificate Soundness | `check_certificate` が受理したなら、証明書は帰納的で、`safe` が成り立つ | `cert.rs` |
 | Trace Validity | `check_trace` が受理したなら、トレースの開始状態は初期状態の1つで、`trace_ok` と `claim_holds` が成り立つ。`lemma_trace_reach`：初期状態から始まる有効なトレースの各状態は到達可能である | `trace.rs` |
@@ -211,10 +212,12 @@ DSLに意図的な誤り（比較演算子、Setの `&`、単項の `-`、`impli
 
 - Verus、SMTソルバー（Z3）、Rustコンパイラ、標準ライブラリに対する `vstd` の仕様。
 - 通常のcargoビルドでghostコードを消去する、`vstd` とVerusのマクロ。
+- `invariant_ast` の構文木とIRの対応の定義 `ast_rel`（`ast.rs`）。構文ごとに、IRのどの式になるかを書いた spec で、`docs/dsl.md` の「AST から作る不変条件」の表と照らし合わせて確かめる。
+- Prismの構文木を中核の受理文法のJSONに写す射影（`lib/fmspec/invariant_ast.rb` の `Projection`）と、その結果を中核のJSONの木にする変換。射影は節点の種類と子を写すだけで、意味の判断を含めない。形は `test/invariant_ast_check_test.rb` の契約テストで固定している。
 - IRの意味の定義 `ir_rel`（`ir.rs`）。IRの各構文が、名前を解決したモデルのどの構造になるかを書いた spec で、`docs/ir.md` の「モデル」「型と値」「式」の節と照らし合わせて確かめる。
 - IRのJSONの構文解析（`serde_json`）と、その結果を中核のJSONの木にする機械的な変換（`fmspec-ir` の `ir_json.rs`）。
 - `fmspec-ir` のうち、`ir_rel` の外にある部分。受理の条件（未知のキー、重複した名前、`in` の式が参照できる引数など）、証拠と値のJSONと値の木（`Val`）の形の対応（値の木とスロットの列の変換は検証済み）、値の木の意味の定義 `sval_of`（`val_codec.rs`）、検査の条件の名前の解決、対称性の宣言の読み込みと不変条件の像の追加、詳細化の写像の式を含む。名前の添字への解決と型付きの式の木の組み立ては、組み立てた結果が入力と `ir_rel` で対応することを中核の `check_ir` が確かめるので、信頼しない。`fmspec-ir` の型検査が誤って受理したモデルは、中核の `check_model` が内部エラーとして拒否する。
-- 仕様からIRを生成するRuby DSL。受理と拒否の条件式への変換、定数の埋め込み、記号ブロックの構文検査を含む。具体的な実行との比較テストで検査する（「DSLの具体的な実行との比較」）。`invariant_ast` の、Prismの構文木からの変換、型検査、ブロックを実行しないこと、定数の参照も、Ruby側の信頼対象で、`test/invariant_ast_test.rb` で検査する。`examples/` の不変条件を `invariant_ast` で書き直し、元のモデルの上でトレーシング版と比べるテスト（`test/invariant_ast_examples_test.rb`）と、構文表の行ごとの比較と深さを制限して生成した式の比較で、トレーシング版とIRが一致することを確かめるテスト（`test/invariant_ast_matrix_test.rb`）もある。
+- 仕様からIRを生成するRuby DSL。受理と拒否の条件式への変換、定数の埋め込み、記号ブロックの構文検査を含む。具体的な実行との比較テストで検査する（「DSLの具体的な実行との比較」）。`invariant_ast` の、Prismの構文木からの変換、型検査、ブロックを実行しないこと、定数の参照も、Ruby側の信頼対象で、`test/invariant_ast_test.rb` で検査する。構文木とIRの対応を `ast_rel` で確かめた宣言（`Model#ast_checks` が `"verified"`）では、変換の誤りは内部エラーになり、信頼しない。それ以外の宣言では変換を信頼する。`examples/` の不変条件を `invariant_ast` で書き直し、元のモデルの上でトレーシング版と比べるテスト（`test/invariant_ast_examples_test.rb`）と、構文表の行ごとの比較と深さを制限して生成した式の比較で、トレーシング版とIRが一致することを確かめるテスト（`test/invariant_ast_matrix_test.rb`）もある。
 - `invariant_ast` のブロックの特定（`lib/fmspec/invariant_ast.rb` の `Locator`）。変換した構文木が、宣言に実際に渡されたブロックのものであることは、次の3つを信頼する（[plans/invariant_ast.md](plans/invariant_ast.md#ブロックの特定)）。ソースの写しが、Rubyが読み込んだソースと同じ内容であること。読み込みから `Fmspec.define` の実行までの間の書き換えのうち、ブロックの範囲を変えないものは検出できない。CRubyの命令列が返すブロックの範囲（`RubyVM::InstructionSequence#to_a` の `code_location`）が、Prismの `BlockNode` の範囲と一致すること。これは内部形式なので、テストで固定している。Prismの解析が、Rubyの解析と同じ構造を返すこと。
 - RubyとRustの境界。Nupur、その下の `nupur_sys` と rb-sys、拡張のグルーコード。
 - 結果を表示するCLIと `Fmspec::Result`。

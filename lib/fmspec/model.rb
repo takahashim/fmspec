@@ -13,8 +13,9 @@ module Fmspec
     # `with` で上書きした定数の値。定数の名前（Symbol）から値への Hash。
     attr_reader :overrides
 
-    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {})
+    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {})
       @name = name
+      @ast_checks = ast_checks.dup.freeze
       @definition = definition
       @overrides = overrides.dup.freeze
       @ir = Model.deep_freeze(ir)
@@ -22,6 +23,10 @@ module Fmspec
       @processes = Model.deep_freeze(processes.transform_values(&:dup))
       @native = nil
     end
+
+    # invariant_ast の宣言ごとの、構文木とIRの対応の検査の結果。不変条件の名前から "verified"（中核の検証済みの検査で
+    # 対応を確かめた）か "unsupported"（対応を定めていない構文を含むので、確かめていない）への Hash。
+    attr_reader :ast_checks
 
     # 生成したIR（Hash）。エンジンに渡すものと同じ内容である。
     def to_ir = @ir

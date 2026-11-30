@@ -369,7 +369,18 @@ VERUS_MUTANTS = [
   ["ir/ir_check.rs", "        || !distinct_exec(&ns.actions) || !distinct_exec(&ns.fields) {", "        || !distinct_exec(&ns.fields) {", "操作の名前の重複を確かめない"],
   ["ir/ir_json.rs", "            return Some(i);\n        }\n        i += 1;\n    }\n    proof {\n        lemma_index_of(s, x@, i as int);", "            return Some(0);\n        }\n        i += 1;\n    }\n    proof {\n        lemma_index_of(s, x@, i as int);", "名前の位置を常に0にする"],
   ["ir/ir_check.rs", "(Some(x), None) => inits.len() == 1 && check_top(x, &inits[0], ns, 0, 0),", "(Some(x), None) => inits.len() >= 1 && check_top(x, &inits[0], ns, 0, 0),", "initial の候補を1つに限らない"],
-  ["ir/ir_json.rs", "Json::Int(n) => *n >= 0 && (*n as u128) == (x as u128),", "Json::Int(n) => (*n as u128) == (x as u128),", "負の数を添字として受け入れる"]
+  ["ir/ir_json.rs", "Json::Int(n) => *n >= 0 && (*n as u128) == (x as u128),", "Json::Int(n) => (*n as u128) == (x as u128),", "負の数を添字として受け入れる"],
+  # invariant_ast の構文木とIRの対応の検査
+  ["ir/ast_check.rs", "    } else if eqk(name, \"<=\") {\n        Some(\"le\")", "    } else if eqk(name, \"<=\") {\n        Some(\"lt\")", "<= を lt にする"],
+  ["ir/ast_check.rs", "if eqk(k, \"var\") && is_nat(x, i) {", "if eqk(k, \"var\") {", "状態変数の添字を確かめない"],
+  ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],
+  ["ir/ast_check.rs", "let want = eqk(k, \"true\");", "let want = eqk(k, \"false\");", "true と false を取り違える"],
+  ["ir/ast_check.rs", "check_pair(b, e, \"all\", p, states, consts)", "check_pair(b, e, \"any\", p, states, consts)", "&& を any にする"],
+  ["ir/ast_check.rs", "AstCheck::Verified => check_ast(&xs[1], &ys[1], p, states, consts),", "AstCheck::Verified => AstCheck::Verified,", "&& の右を確かめない"],
+  ["ir/ast_check.rs", "let r = check_ast(&args[0], &ys[1], p, states, consts);", "let r = check_ast(&args[0], &ys[0], p, states, consts);", "2項の演算子の右を左のオペランドと比べる"],
+  ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],
+  ["ir/ast_check.rs", "                        Some(s) => chars_eq(s, name),", "                        Some(_) => true,", "定数の名前を確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {", "    if false {", "ブロックの節点かを確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -503,7 +514,10 @@ VERUS_CANARIES = [
   ["ir/ir_check.rs", "                lemma_index_of_bound(strs(ns.actions@), an@);", "check_contract の操作"],
   ["ir/ir_check.rs", "    Some(lower_model_map(sm, maps))", "lower_checked"],
   ["ir/ir_json.rs", "        assert(a@.subrange(0, a@.len() as int) =~= a@);", "copy_chars"],
-  ["ir/ir.rs", "                vstd::std_specs::vec::axiom_vec_index_decreases(ms, i);", "lemma_get_dec"]
+  ["ir/ir.rs", "                vstd::std_specs::vec::axiom_vec_index_decreases(ms, i);", "lemma_get_dec"],
+  ["ir/ast_check.rs", "            assert(xs@.take(i as int + 1) =~= xs@.take(i as int).push(xs@[i as int]));", "names_in_exec のループ"],
+  ["ir/ast_check.rs", "                        assert(args_rel(*argj, ys@.drop_first(), cx));", "check_call の2項の演算子"],
+  ["ir/ast_check.rs", "    Some(out)\n}", "check_declarations"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)
