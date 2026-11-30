@@ -7,13 +7,21 @@
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel, decl_rel, function_key, integer_of};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{
+    bound_names, count_of, count_terms, dec, digit, fresh, inst_name, instance_of, instances, iter_block,
+};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{unary_key, AstCtx};
+use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ir_json::{arr, index_of, opt_arr, strs};
+use crate::ir::ir_json::{arr, index_of, lemma_index_of, opt_arr, strs};
 use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec, index_of_exec, is_nat, one_exec, present};
 use crate::ir::ir_json::{str_exec, Json};
 use vstd::prelude::*;
@@ -30,8 +38,617 @@ pub enum AstCheck {
     Mismatch,
 }
 
-pub open spec fn ctx(p: Seq<char>, states: Seq<Vec<char>>, consts: Seq<Vec<char>>) -> AstCtx {
-    AstCtx { param: p, states: strs(states), consts: strs(consts) }
+/// インスタンスをたどるブロックの引数（[`Bound`] の実行版）。名前は構文木の文字列を指す。
+#[derive(Clone, Copy)]
+pub struct BoundExec<'a> {
+    pub name: &'a Vec<char>,
+    pub process: &'a Vec<char>,
+    pub id: usize,
+    pub number: bool,
+}
+
+pub open spec fn bound_view<'a>(b: BoundExec<'a>) -> Bound {
+    Bound { name: b.name@, process: b.process@, id: b.id as nat, number: b.number }
+}
+
+pub open spec fn bounds<'a>(bs: Seq<BoundExec<'a>>) -> Seq<Bound> {
+    bs.map_values(|b: BoundExec<'a>| bound_view(b))
+}
+
+pub open spec fn nats(v: Seq<usize>) -> Seq<nat> {
+    v.map_values(|c: usize| c as nat)
+}
+
+/// 式を読む文脈（[`AstCtx`] の実行版）。
+pub struct Cx<'a> {
+    pub p: &'a Vec<char>,
+    pub states: &'a Vec<Vec<char>>,
+    pub consts: &'a Vec<Vec<char>>,
+    pub procs: &'a Vec<Vec<char>>,
+    pub counts: &'a Vec<usize>,
+    pub binds: Vec<BoundExec<'a>>,
+}
+
+pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
+    AstCtx {
+        param: cx.p@,
+        states: strs(cx.states@),
+        consts: strs(cx.consts@),
+        procs: strs(cx.procs@),
+        counts: nats(cx.counts@),
+        binds: bounds(cx.binds@),
+    }
+}
+
+/// 文脈に引数を足す（[`with_bound`] の実行版）。
+fn push_bound<'a>(cx: &Cx<'a>, b: BoundExec<'a>) -> (r: Cx<'a>)
+    ensures
+        actx(r) == with_bound(actx(*cx), bound_view(b)),
+{
+    let mut bs: Vec<BoundExec<'a>> = Vec::new();
+    let mut i = 0;
+    while i < cx.binds.len()
+        invariant
+            i <= cx.binds@.len(),
+            bs@ == cx.binds@.subrange(0, i as int),
+        decreases cx.binds.len() - i,
+    {
+        bs.push(cx.binds[i]);
+        i += 1;
+    }
+    bs.push(b);
+    proof {
+        assert(bs@ =~= cx.binds@.push(b));
+        assert(bounds(bs@) =~= bounds(cx.binds@).push(bound_view(b)));
+    }
+    Cx { p: cx.p, states: cx.states, consts: cx.consts, procs: cx.procs, counts: cx.counts, binds: bs }
+}
+
+/// 名前 `w` の引数（[`lookup`] の実行版）。
+fn lookup_exec<'a>(cx: &Cx<'a>, w: &Vec<char>) -> (r: Option<BoundExec<'a>>)
+    ensures
+        match r {
+            Some(b) => lookup(actx(*cx), w@) == Some(bound_view(b)),
+            None => lookup(actx(*cx), w@) is None && index_of(bound_names(actx(*cx).binds), w@) is None,
+        },
+{
+    let ghost names = bound_names(bounds(cx.binds@));
+    let mut i = 0;
+    while i < cx.binds.len()
+        invariant
+            i <= cx.binds@.len(),
+            names == bound_names(bounds(cx.binds@)),
+            forall|q: int| 0 <= q < i ==> names[q] != w@,
+        decreases cx.binds.len() - i,
+    {
+        if chars_eq(cx.binds[i].name, w) {
+            proof {
+                lemma_index_of(names, w@, i as int);
+            }
+            return Some(cx.binds[i]);
+        }
+        i += 1;
+    }
+    proof {
+        lemma_index_of(names, w@, i as int);
+    }
+    None
+}
+
+/// 名前 `w` を新しく束縛できるか（[`fresh`] の実行版）。
+fn fresh_exec<'a>(cx: &Cx<'a>, w: &Vec<char>) -> (r: bool)
+    ensures
+        r ==> fresh(actx(*cx), w@),
+{
+    !chars_eq(w, cx.p) && lookup_exec(cx, w).is_none()
+}
+
+/// プロセス `pn` のインスタンスの数（[`proc_count`] の実行版）。
+fn proc_count_exec<'a>(cx: &Cx<'a>, pn: &Vec<char>) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(n) => proc_count(actx(*cx), pn@) == Some(n as nat),
+            None => proc_count(actx(*cx), pn@) is None,
+        },
+{
+    match index_of_exec(cx.procs, pn) {
+        Some(i) => if i < cx.counts.len() {
+            Some(cx.counts[i])
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+fn digit_exec(d: usize) -> (r: char)
+    requires
+        d < 10,
+    ensures
+        r == digit(d as nat),
+{
+    if d == 0 {
+        '0'
+    } else if d == 1 {
+        '1'
+    } else if d == 2 {
+        '2'
+    } else if d == 3 {
+        '3'
+    } else if d == 4 {
+        '4'
+    } else if d == 5 {
+        '5'
+    } else if d == 6 {
+        '6'
+    } else if d == 7 {
+        '7'
+    } else if d == 8 {
+        '8'
+    } else {
+        '9'
+    }
+}
+
+/// 10進の表記（[`dec`] の実行版）。
+fn dec_exec(k: usize) -> (r: Vec<char>)
+    ensures
+        r@ == dec(k as nat),
+    decreases k,
+{
+    if k < 10 {
+        let mut v = Vec::new();
+        v.push(digit_exec(k));
+        proof {
+            assert(v@ =~= seq![digit(k as nat)]);
+        }
+        v
+    } else {
+        let mut v = dec_exec(k / 10);
+        v.push(digit_exec(k % 10));
+        v
+    }
+}
+
+fn append(out: &mut Vec<char>, s: &Vec<char>)
+    ensures
+        final(out)@ == old(out)@ + s@,
+{
+    let ghost before = out@;
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s@.len(),
+            out@ == before + s@.subrange(0, i as int),
+        decreases s.len() - i,
+    {
+        out.push(s[i]);
+        proof {
+            assert(before + s@.subrange(0, i as int + 1) =~= (before + s@.subrange(0, i as int)).push(s@[i as int]));
+        }
+        i += 1;
+    }
+    proof {
+        assert(s@.subrange(0, s@.len() as int) =~= s@);
+    }
+}
+
+/// インスタンスの状態変数の名前（[`inst_name`] の実行版）。
+fn inst_name_exec(pn: &Vec<char>, id: usize, x: &Vec<char>) -> (r: Vec<char>)
+    ensures
+        r@ == inst_name(pn@, id as nat, x@),
+{
+    let mut out = copy_chars(pn);
+    out.push('[');
+    append(&mut out, &dec_exec(id));
+    out.push(']');
+    out.push('.');
+    append(&mut out, x);
+    proof {
+        assert(out@ =~= inst_name(pn@, id as nat, x@));
+    }
+    out
+}
+
+fn pc_chars() -> (r: Vec<char>)
+    ensures
+        r@ == "pc"@,
+{
+    proof {
+        reveal_strlit("pc");
+    }
+    let mut v = Vec::new();
+    v.push('p');
+    v.push('c');
+    proof {
+        assert(v@ =~= "pc"@);
+    }
+    v
+}
+
+/// IRの式が `{"var": i}` か。
+fn is_var(e: &Json, i: usize) -> (r: bool)
+    ensures
+        r ==> var_of(*e) == Some(i as nat),
+{
+    proof {
+        reveal_strlit("var");
+    }
+    match one_exec(e) {
+        Some((k, x)) => eqk(k, "var") && is_nat(x, i),
+        None => false,
+    }
+}
+
+/// ブロックを持たず安全参照でない呼び出しの、名前と引数（[`plain_call`]）。
+fn plain_parts(c: &Json) -> (r: Option<(&Vec<char>, &Vec<Json>)>)
+    ensures
+        match r {
+            Some((name, args)) => plain_call(*c) && call_name(*c) == name@ && call_args(*c) == args@,
+            None => !plain_call(*c),
+        },
+{
+    proof {
+        reveal_strlit("block");
+        reveal_strlit("safe_navigation");
+        reveal_strlit("name");
+        reveal_strlit("arguments");
+    }
+    if present(c, "block").is_some() {
+        return None;
+    }
+    match get_exec(c, "safe_navigation") {
+        Some(Json::Bool(false)) => {},
+        _ => return None,
+    }
+    let name = match get_exec(c, "name") {
+        Some(x) => match str_exec(x) {
+            Some(s) => s,
+            None => return None,
+        },
+        None => return None,
+    };
+    let args = match get_exec(c, "arguments") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+        None => return None,
+    };
+    Some((name, args))
+}
+
+/// 受け手が `s.プロセス` なら、プロセスの名前とインスタンスの数（[`process_of`] の実行版）。
+fn process_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>, usize)>)
+    ensures
+        match res {
+            Some((pn, n)) => process_of(*r, actx(*cx)) == Some((pn@, n as nat)),
+            None => process_of(*r, actx(*cx)) is None,
+        },
+{
+    proof {
+        reveal_strlit("call");
+    }
+    let (k, x) = match one_exec(r) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if !eqk(k, "call") {
+        return None;
+    }
+    let (name, args) = match plain_parts(x) {
+        Some(na) => na,
+        None => return None,
+    };
+    if !is_on_state(x, cx) || args.len() != 0 {
+        return None;
+    }
+    match proc_count_exec(cx, name) {
+        Some(n) => Some((name, n)),
+        None => None,
+    }
+}
+
+/// 受け手が指すインスタンス（[`instance_of`] の実行版）。
+fn instance_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>, usize)>)
+    ensures
+        match res {
+            Some((pn, id)) => instance_of(*r, actx(*cx)) == Some((pn@, id as nat)),
+            None => instance_of(*r, actx(*cx)) is None,
+        },
+{
+    proof {
+        reveal_strlit("local");
+        reveal_strlit("call");
+        reveal_strlit("[]");
+        reveal_strlit("receiver");
+    }
+    let (k, x) = match one_exec(r) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if eqk(k, "local") {
+        return match str_exec(x) {
+            Some(w) => match lookup_exec(cx, w) {
+                Some(bd) => if bd.number {
+                    None
+                } else {
+                    Some((bd.process, bd.id))
+                },
+                None => None,
+            },
+            None => None,
+        };
+    }
+    if !eqk(k, "call") {
+        return None;
+    }
+    let (name, args) = match plain_parts(x) {
+        Some(na) => na,
+        None => return None,
+    };
+    if !eqk(name, "[]") || args.len() != 1 {
+        return None;
+    }
+    let rc = match get_exec(x, "receiver") {
+        Some(rc) => rc,
+        None => return None,
+    };
+    match (integer_of_exec(&args[0]), process_of_exec(rc, cx)) {
+        (Some(n), Some((pn, count))) => if 0 <= n && (n as i128) < (count as i128) {
+            Some((pn, n as usize))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// インスタンスの状態の参照が、IRの式 `e` を表すかを確かめる（[`member_rel`]）。
+fn check_member<'a>(pn: &Vec<char>, id: usize, name: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> member_rel(pn@, id as nat, name@, *e, actx(*cx)),
+{
+    proof {
+        reveal_strlit("done");
+        reveal_strlit("crashed");
+        reveal_strlit("eq");
+        reveal_strlit("enum");
+        reveal_strlit("type");
+        reveal_strlit("variant");
+    }
+    if eqk(name, "done") || eqk(name, "crashed") {
+        let ys = match ir_op_exec(e, "eq") {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        };
+        if ys.len() != 2 {
+            return AstCheck::Mismatch;
+        }
+        let i = match index_of_exec(cx.states, &inst_name_exec(pn, id, &pc_chars())) {
+            Some(i) => i,
+            None => return AstCheck::Mismatch,
+        };
+        if !is_var(&ys[0], i) {
+            return AstCheck::Mismatch;
+        }
+        let (key, o) = match one_exec(&ys[1]) {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        if !eqk(key, "enum") {
+            return AstCheck::Mismatch;
+        }
+        match get_exec(o, "type") {
+            Some(t) => if str_exec(t).is_none() {
+                return AstCheck::Mismatch;
+            },
+            None => return AstCheck::Mismatch,
+        }
+        match get_exec(o, "variant") {
+            Some(v) => match str_exec(v) {
+                Some(x) => if chars_eq(x, name) {
+                    AstCheck::Verified
+                } else {
+                    AstCheck::Mismatch
+                },
+                None => AstCheck::Mismatch,
+            },
+            None => AstCheck::Mismatch,
+        }
+    } else {
+        match index_of_exec(cx.states, &inst_name_exec(pn, id, name)) {
+            Some(i) => if is_var(e, i) {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
+            },
+            None => AstCheck::Unsupported,
+        }
+    }
+}
+
+pub open spec fn derefs(v: Seq<&Json>) -> Seq<Json> {
+    v.map_values(|r: &Json| *r)
+}
+
+/// `count` の項（[`count_terms`] の実行版）。
+fn count_terms_exec<'b>(e: &'b Json, n: usize) -> (r: Option<Vec<&'b Json>>)
+    ensures
+        r matches Some(v) ==> count_terms(*e, n as nat) == Some(derefs(v@)),
+    decreases n,
+{
+    proof {
+        reveal_strlit("add");
+    }
+    if n == 0 {
+        None
+    } else if n == 1 {
+        let mut v = Vec::new();
+        v.push(e);
+        proof {
+            assert(derefs(v@) =~= seq![*e]);
+        }
+        Some(v)
+    } else {
+        let ys = match ir_op_exec(e, "add") {
+            Some(ys) => ys,
+            None => return None,
+        };
+        if ys.len() != 2 {
+            return None;
+        }
+        match count_terms_exec(&ys[0], n - 1) {
+            Some(mut ts) => {
+                let ghost before = ts@;
+                ts.push(&ys[1]);
+                proof {
+                    assert(derefs(ts@) =~= derefs(before).push(ys@[1]));
+                }
+                Some(ts)
+            },
+            None => None,
+        }
+    }
+}
+
+/// インスタンスの数だけ並んだ項（[`iter_terms`] の実行版）。
+fn iter_terms_exec<'b>(name: &Vec<char>, e: &'b Json, n: usize) -> (r: Option<Vec<&'b Json>>)
+    ensures
+        r matches Some(v) ==> iter_terms(name@, *e, n as nat) == Some(derefs(v@)),
+{
+    proof {
+        reveal_strlit("all?");
+        reveal_strlit("any?");
+        reveal_strlit("count");
+        reveal_strlit("all");
+        reveal_strlit("any");
+    }
+    if eqk(name, "count") {
+        return count_terms_exec(e, n);
+    }
+    let ys = if eqk(name, "all?") {
+        ir_op_exec(e, "all")
+    } else if eqk(name, "any?") {
+        ir_op_exec(e, "any")
+    } else {
+        None
+    };
+    let ys = match ys {
+        Some(ys) => ys,
+        None => return None,
+    };
+    let mut out: Vec<&'b Json> = Vec::new();
+    let mut i = 0;
+    while i < ys.len()
+        invariant
+            i <= ys@.len(),
+            derefs(out@) =~= ys@.subrange(0, i as int),
+        decreases ys.len() - i,
+    {
+        let ghost before = out@;
+        out.push(&ys[i]);
+        proof {
+            assert(derefs(out@) =~= derefs(before).push(ys@[i as int]));
+            assert(ys@.subrange(0, i as int + 1) =~= ys@.subrange(0, i as int).push(ys@[i as int]));
+        }
+        i += 1;
+    }
+    proof {
+        assert(ys@.subrange(0, ys@.len() as int) =~= ys@);
+    }
+    Some(out)
+}
+
+/// 項から本体に対応する式を取り出す（[`term_body`] の実行版）。
+fn term_body_exec<'b>(name: &Vec<char>, t: &'b Json) -> (r: Option<&'b Json>)
+    ensures
+        r matches Some(c) ==> term_body(name@, *t) == Some(*c),
+{
+    proof {
+        reveal_strlit("count");
+        reveal_strlit("ite");
+        reveal_strlit("int");
+    }
+    if !eqk(name, "count") {
+        return Some(t);
+    }
+    let ys = match ir_op_exec(t, "ite") {
+        Some(ys) => ys,
+        None => return None,
+    };
+    if ys.len() != 3 {
+        return None;
+    }
+    let one_ok = match one_exec(&ys[1]) {
+        Some((k, Json::Int(m))) => eqk(k, "int") && *m == 1,
+        _ => false,
+    };
+    let zero_ok = match one_exec(&ys[2]) {
+        Some((k, Json::Int(m))) => eqk(k, "int") && *m == 0,
+        _ => false,
+    };
+    if one_ok && zero_ok {
+        Some(&ys[0])
+    } else {
+        None
+    }
+}
+
+pub open spec fn opt_view(o: Option<&Vec<char>>) -> Option<Seq<char>> {
+    match o {
+        Some(i) => Some(i@),
+        None => None,
+    }
+}
+
+/// インスタンスをたどるブロックの引数と本体（[`iter_block`] の実行版）。
+fn iter_block_exec<'b>(blk: &'b Json) -> (r: Option<(&'b Vec<char>, Option<&'b Vec<char>>, &'b Json)>)
+    ensures
+        r matches Some((w, num, body)) ==> iter_block(*blk) == Some((w@, opt_view(num), *body)),
+{
+    proof {
+        reveal_strlit("block");
+        reveal_strlit("parameters");
+        reveal_strlit("body");
+    }
+    let (k, bb) = match one_exec(blk) {
+        Some(x) => x,
+        None => return None,
+    };
+    if !eqk(k, "block") {
+        return None;
+    }
+    let ps = match get_exec(bb, "parameters") {
+        Some(x) => match arr_exec(x) {
+            Some(ps) => ps,
+            None => return None,
+        },
+        None => return None,
+    };
+    let xs = match get_exec(bb, "body") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+        None => return None,
+    };
+    if xs.len() != 1 {
+        return None;
+    }
+    if ps.len() == 1 {
+        match str_exec(&ps[0]) {
+            Some(w) => Some((w, None, &xs[0])),
+            None => None,
+        }
+    } else if ps.len() == 2 {
+        match (str_exec(&ps[0]), str_exec(&ps[1])) {
+            (Some(w), Some(i)) => Some((w, Some(i), &xs[0])),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 /// オブジェクトのキー `k` の値が配列なら、その配列（[`ir_op`] の実行版）。
@@ -206,9 +823,9 @@ fn integer_of_exec(a: &Json) -> (r: Option<i64>)
 }
 
 /// 構文木の式 `a` が、IRの式 `e` を表すかを確かめる。
-fn check_ast(a: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
+fn check_ast<'a>(a: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
-        r is Verified ==> ast_rel(*a, *e, ctx(p@, states@, consts@)),
+        r is Verified ==> ast_rel(*a, *e, actx(*cx)),
     decreases a, 5nat,
 {
     let (k, b) = match one_exec(a) {
@@ -218,14 +835,14 @@ fn check_ast(a: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts:
     proof {
         lemma_one_dec(*a);
     }
-    check_node(k, b, e, p, states, consts)
+    check_node(k, b, e, cx)
 }
 
 /// 構文木の節点が、IRの式 `e` を表すかを確かめる（[`node_rel`]）。
-fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r:
     AstCheck)
     ensures
-        r is Verified ==> node_rel(k@, *b, *e, ctx(p@, states@, consts@)),
+        r is Verified ==> node_rel(k@, *b, *e, actx(*cx)),
     decreases b, 4nat,
 {
     proof {
@@ -247,6 +864,7 @@ fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec
         reveal_strlit("call");
         reveal_strlit("all");
         reveal_strlit("any");
+        reveal_strlit("local");
     }
     if eqk(k, "integer") {
         let n = match b {
@@ -309,7 +927,7 @@ fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec
     } else if eqk(k, "array") {
         match ir_op_exec(e, "tuple") {
             Some(ys) => {
-                let r = check_list(b, ys, 0, p, states, consts);
+                let r = check_list(b, ys, 0, cx);
                 proof {
                     assert(ys@.skip(0) =~= ys@);
                 }
@@ -320,30 +938,53 @@ fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec
     } else if eqk(k, "parentheses") {
         match arr_exec(b) {
             Some(xs) => if xs.len() == 1 {
-                check_ast(&xs[0], e, p, states, consts)
+                check_ast(&xs[0], e, cx)
             } else {
                 AstCheck::Unsupported
             },
             None => AstCheck::Unsupported,
         }
     } else if eqk(k, "and") {
-        check_pair(b, e, "all", p, states, consts)
+        check_pair(b, e, "all", cx)
     } else if eqk(k, "or") {
-        check_pair(b, e, "any", p, states, consts)
+        check_pair(b, e, "any", cx)
     } else if eqk(k, "call") {
-        check_call(b, e, p, states, consts)
+        check_call(b, e, cx)
+    } else if eqk(k, "local") {
+        let w = match str_exec(b) {
+            Some(w) => w,
+            None => return AstCheck::Unsupported,
+        };
+        let bd = match lookup_exec(cx, w) {
+            Some(bd) => bd,
+            None => return AstCheck::Unsupported,
+        };
+        if !bd.number {
+            return AstCheck::Unsupported;
+        }
+        match one_exec(e) {
+            Some((key, x)) => match x {
+                Json::Int(m) => if eqk(key, "int") && *m >= 0 && (*m as i128) == (bd.id as i128) {
+                    AstCheck::Verified
+                } else {
+                    AstCheck::Mismatch
+                },
+                _ => AstCheck::Mismatch,
+            },
+            None => AstCheck::Mismatch,
+        }
     } else {
         AstCheck::Unsupported
     }
 }
 
 /// `&&` と `||` の2つの式が、IRのキー `key` のオペランドを表すかを確かめる（[`pair_rel`]）。
-fn check_pair(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+fn check_pair<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         key.is_ascii(),
     ensures
-        r is Verified ==> pair_rel(*b, ir_op(*e, key@), ctx(p@, states@, consts@)),
+        r is Verified ==> pair_rel(*b, ir_op(*e, key@), actx(*cx)),
     decreases b, 0nat,
 {
     proof {
@@ -363,19 +1004,19 @@ fn check_pair(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<cha
     if ys.len() != 2 {
         return AstCheck::Mismatch;
     }
-    match check_ast(&xs[0], &ys[0], p, states, consts) {
-        AstCheck::Verified => check_ast(&xs[1], &ys[1], p, states, consts),
+    match check_ast(&xs[0], &ys[0], cx) {
+        AstCheck::Verified => check_ast(&xs[1], &ys[1], cx),
         other => other,
     }
 }
 
 /// 式の配列 `j` の各要素が、IRの式の列 `ys` の `from` 番目からを表すかを確かめる（[`args_rel`]）。
-fn check_list(j: &Json, ys: &Vec<Json>, from: usize, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+fn check_list<'a>(j: &'a Json, ys: &Vec<Json>, from: usize, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         from <= ys@.len(),
     ensures
-        r is Verified ==> args_rel(*j, ys@.skip(from as int), ctx(p@, states@, consts@)),
+        r is Verified ==> args_rel(*j, ys@.skip(from as int), actx(*cx)),
     decreases j, 0nat,
 {
     proof {
@@ -403,13 +1044,13 @@ fn check_list(j: &Json, ys: &Vec<Json>, from: usize, p: &Vec<char>, states: &Vec
             from <= ys@.len(),
             arr(*j) == Some(xs@),
             forall|q: int| 0 <= q < xs@.len() ==> decreases_to!(*j => #[trigger] xs@[q]),
-            forall|q: int| 0 <= q < i ==> ast_rel(#[trigger] xs@[q], rest[q], ctx(p@, states@, consts@)),
+            forall|q: int| 0 <= q < i ==> ast_rel(#[trigger] xs@[q], rest[q], actx(*cx)),
         decreases xs.len() - i,
     {
         proof {
             assert(rest[i as int] == ys@[k as int]);
         }
-        match check_ast(&xs[i], &ys[k], p, states, consts) {
+        match check_ast(&xs[i], &ys[k], cx) {
             AstCheck::Verified => {},
             other => return other,
         }
@@ -420,10 +1061,11 @@ fn check_list(j: &Json, ys: &Vec<Json>, from: usize, p: &Vec<char>, states: &Vec
 }
 
 /// 呼び出しの受け手が、ブロックの引数（状態）か（[`on_state`]）。
-fn is_on_state(b: &Json, p: &Vec<char>) -> (r: bool)
+fn is_on_state<'a>(b: &Json, cx: &Cx<'a>) -> (r: bool)
     ensures
-        forall|states: Seq<Vec<char>>, consts: Seq<Vec<char>>| r == on_state(*b, #[trigger] ctx(p@, states, consts)),
+        r == on_state(*b, actx(*cx)),
 {
+    let p = cx.p;
     proof {
         reveal_strlit("receiver");
         reveal_strlit("local");
@@ -441,9 +1083,9 @@ fn is_on_state(b: &Json, p: &Vec<char>) -> (r: bool)
 }
 
 /// 呼び出しが、IRの式 `e` を表すかを確かめる（[`call_rel`]）。
-fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
+fn check_call<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
-        r is Verified ==> call_rel(*b, *e, ctx(p@, states@, consts@)),
+        r is Verified ==> call_rel(*b, *e, actx(*cx)),
     decreases b, 3nat,
 {
     proof {
@@ -457,7 +1099,7 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
         reveal_strlit("const");
     }
     if present(b, "block").is_some() {
-        return AstCheck::Unsupported;
+        return check_iter(b, e, cx);
     }
     match get_exec(b, "safe_navigation") {
         Some(Json::Bool(false)) => {},
@@ -478,20 +1120,17 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
         Some(xs) => xs,
         None => return AstCheck::Unsupported,
     };
-    if is_on_state(b, p) {
+    if is_on_state(b, cx) {
         if args.len() != 0 {
             return AstCheck::Unsupported;
         }
-        match index_of_exec(states, name) {
-            Some(i) => match one_exec(e) {
-                Some((k, x)) => if eqk(k, "var") && is_nat(x, i) {
-                    AstCheck::Verified
-                } else {
-                    AstCheck::Mismatch
-                },
-                None => AstCheck::Mismatch,
+        match index_of_exec(cx.states, name) {
+            Some(i) => if is_var(e, i) {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
             },
-            None => match index_of_exec(consts, name) {
+            None => match index_of_exec(cx.consts, name) {
                 Some(_) => match one_exec(e) {
                     Some((k, x)) => if eqk(k, "const") && match str_exec(x) {
                         Some(s) => chars_eq(s, name),
@@ -518,28 +1157,150 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
             Some(ys) => ys,
             None => return AstCheck::Mismatch,
         };
-        let r = check_list(argj, ys, 0, p, states, consts);
+        let r = check_list(argj, ys, 0, cx);
         proof {
             assert(ys@.skip(0) =~= ys@);
         }
         r
     } else {
-        check_method(b, name, args, e, p, states, consts)
+        match get_exec(b, "receiver") {
+            Some(r) => match instance_of_exec(r, cx) {
+                Some((pn, id)) => if args.len() != 0 {
+                    AstCheck::Unsupported
+                } else {
+                    check_member(pn, id, name, e, cx)
+                },
+                None => check_method(b, name, args, e, cx),
+            },
+            None => check_method(b, name, args, e, cx),
+        }
     }
 }
 
-/// 受け手のある呼び出しが、IRの式 `e` を表すかを確かめる（[`method_rel`]）。
-fn check_method(
-    b: &Json,
-    name: &Vec<char>,
-    args: &Vec<Json>,
-    e: &Json,
-    p: &Vec<char>,
-    states: &Vec<Vec<char>>,
-    consts: &Vec<Vec<char>>,
-) -> (r: AstCheck)
+/// インスタンスをたどる書き方が、IRの式 `e` を表すかを確かめる（[`iter_rel`]）。
+#[verifier::loop_isolation(false)]
+fn check_iter<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
-        r is Verified ==> method_rel(*b, name@, args@, *e, ctx(p@, states@, consts@)),
+        r is Verified ==> iter_rel(*b, *e, actx(*cx)),
+    decreases b, 2nat,
+{
+    proof {
+        lemma_iter_body_dec(*b);
+        reveal_strlit("block");
+        reveal_strlit("safe_navigation");
+        reveal_strlit("name");
+        reveal_strlit("arguments");
+        reveal_strlit("receiver");
+        reveal_strlit("all?");
+        reveal_strlit("any?");
+        reveal_strlit("count");
+    }
+    match get_exec(b, "safe_navigation") {
+        Some(Json::Bool(false)) => {},
+        _ => return AstCheck::Unsupported,
+    }
+    let name = match get_exec(b, "name") {
+        Some(x) => match str_exec(x) {
+            Some(s) => s,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if !(eqk(name, "all?") || eqk(name, "any?") || eqk(name, "count")) {
+        return AstCheck::Unsupported;
+    }
+    match get_exec(b, "arguments") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => if xs.len() != 0 {
+                return AstCheck::Unsupported;
+            },
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    }
+    let rcv = match get_exec(b, "receiver") {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let blk = match get_exec(b, "block") {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let (pn, n) = match process_of_exec(rcv, cx) {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let (w, num, body) = match iter_block_exec(blk) {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    if !fresh_exec(cx, w) {
+        return AstCheck::Unsupported;
+    }
+    if let Some(i) = num {
+        if !fresh_exec(cx, i) || chars_eq(i, w) {
+            return AstCheck::Unsupported;
+        }
+    }
+    let ts = match iter_terms_exec(name, e, n) {
+        Some(ts) => ts,
+        None => return AstCheck::Mismatch,
+    };
+    if ts.len() != n {
+        return AstCheck::Mismatch;
+    }
+    let ghost numv = opt_view(num);
+    let mut j = 0;
+    while j < n
+        invariant
+            j <= n,
+            ts@.len() == n,
+            decreases_to!(*b => *body),
+            forall|q: int|
+                0 <= q < j ==> (#[trigger] term_body(name@, derefs(ts@)[q]) matches Some(c) && ast_rel(
+                    *body,
+                    c,
+                    iter_cx(actx(*cx), w@, numv, pn@, q as nat),
+                )),
+        decreases n - j,
+    {
+        let c = match term_body_exec(name, ts[j]) {
+            Some(c) => c,
+            None => return AstCheck::Mismatch,
+        };
+        let b1 = BoundExec { name: w, process: pn, id: j, number: false };
+        let c1 = push_bound(cx, b1);
+        proof {
+            assert(bound_view(b1) == Bound { name: w@, process: pn@, id: j as nat, number: false });
+        }
+        let cj = match num {
+            Some(i) => {
+                let b2 = BoundExec { name: i, process: pn, id: j, number: true };
+                let c2 = push_bound(&c1, b2);
+                proof {
+                    assert(bound_view(b2) == Bound { name: i@, process: pn@, id: j as nat, number: true });
+                    assert(numv == Some(i@));
+                }
+                c2
+            },
+            None => c1,
+        };
+        proof {
+            assert(actx(cj) == iter_cx(actx(*cx), w@, numv, pn@, j as nat));
+        }
+        match check_ast(body, c, &cj) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
+        j += 1;
+    }
+    AstCheck::Verified
+}
+
+/// 受け手のある呼び出しが、IRの式 `e` を表すかを確かめる（[`method_rel`]）。
+fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> method_rel(*b, name@, args@, *e, actx(*cx)),
     decreases b, 2nat,
 {
     proof {
@@ -558,13 +1319,13 @@ fn check_method(
         if args.len() != 1 {
             return AstCheck::Unsupported;
         }
-        return check_bin(b, e, key, p, states, consts);
+        return check_bin(b, e, key, cx);
     }
     if eqk(name, "include?") {
         if args.len() != 1 {
             return AstCheck::Unsupported;
         }
-        return check_bin(b, e, "contains", p, states, consts);
+        return check_bin(b, e, "contains", cx);
     }
     if eqk(name, "[]") {
         if args.len() != 1 {
@@ -575,10 +1336,10 @@ fn check_method(
             None => return AstCheck::Mismatch,
         };
         if eqk(k, "get") {
-            return check_bin(b, e, "get", p, states, consts);
+            return check_bin(b, e, "get", cx);
         }
         if eqk(k, "at") {
-            return check_bin(b, e, "at", p, states, consts);
+            return check_bin(b, e, "at", cx);
         }
         let of = match get_exec(o, "of") {
             Some(x) => x,
@@ -599,7 +1360,7 @@ fn check_method(
             if !same {
                 return AstCheck::Mismatch;
             }
-            return check_receiver(b, of, p, states, consts);
+            return check_receiver(b, of, cx);
         }
         if eqk(k, "nth") {
             let n = match integer_of_exec(&args[0]) {
@@ -613,7 +1374,7 @@ fn check_method(
             if !same {
                 return AstCheck::Mismatch;
             }
-            return check_receiver(b, of, p, states, consts);
+            return check_receiver(b, of, cx);
         }
         return AstCheck::Mismatch;
     }
@@ -631,16 +1392,16 @@ fn check_method(
     if ys.len() != 1 {
         return AstCheck::Mismatch;
     }
-    check_receiver(b, &ys[0], p, states, consts)
+    check_receiver(b, &ys[0], cx)
 }
 
 /// 受け手と1つの引数が、IRのキー `key` の2つのオペランドを表すかを確かめる（[`bin_rel`]）。
-fn check_bin(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+fn check_bin<'a>(b: &'a Json, e: &Json, key: &str, cx: &Cx<'a>) -> (r:
     AstCheck)
     requires
         key.is_ascii(),
     ensures
-        r is Verified ==> bin_rel(*b, ir_op(*e, key@), ctx(p@, states@, consts@)),
+        r is Verified ==> bin_rel(*b, ir_op(*e, key@), actx(*cx)),
     decreases b, 1nat,
 {
     proof {
@@ -654,20 +1415,20 @@ fn check_bin(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<char
     if ys.len() != 2 {
         return AstCheck::Mismatch;
     }
-    match check_receiver(b, &ys[0], p, states, consts) {
+    match check_receiver(b, &ys[0], cx) {
         AstCheck::Verified => {},
         other => return other,
     }
     match get_exec(b, "arguments") {
-        Some(argj) => check_list(argj, ys, 1, p, states, consts),
+        Some(argj) => check_list(argj, ys, 1, cx),
         None => AstCheck::Unsupported,
     }
 }
 
 /// 呼び出しの受け手が、IRの式 `e` を表すかを確かめる（[`receiver_rel`]）。
-fn check_receiver(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
+fn check_receiver<'a>(b: &'a Json, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
-        r is Verified ==> receiver_rel(*b, *e, ctx(p@, states@, consts@)),
+        r is Verified ==> receiver_rel(*b, *e, actx(*cx)),
     decreases b, 0nat,
 {
     proof {
@@ -675,7 +1436,7 @@ fn check_receiver(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, co
         reveal_strlit("receiver");
     }
     match get_exec(b, "receiver") {
-        Some(r) => check_ast(r, e, p, states, consts),
+        Some(r) => check_ast(r, e, cx),
         None => AstCheck::Unsupported,
     }
 }
@@ -760,9 +1521,16 @@ fn names_in_exec(ir: &Json, k: &str) -> (r: Vec<Vec<char>>)
 }
 
 /// ブロックが、IRの式 `e` を表すかを確かめる（[`block_rel`]）。
-fn check_block(a: &Json, e: &Json, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
+fn check_block(
+    a: &Json,
+    e: &Json,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
+) -> (r: AstCheck)
     ensures
-        r is Verified ==> block_rel(*a, *e, strs(states@), strs(consts@)),
+        r is Verified ==> block_rel(*a, *e, strs(states@), strs(consts@), strs(procs@), nats(counts@)),
 {
     proof {
         reveal_strlit("block");
@@ -797,7 +1565,11 @@ fn check_block(a: &Json, e: &Json, states: &Vec<Vec<char>>, consts: &Vec<Vec<cha
         Some(p) => p,
         None => return AstCheck::Unsupported,
     };
-    check_ast(&body[0], e, p, states, consts)
+    let cx = Cx { p, states, consts, procs, counts, binds: Vec::new() };
+    proof {
+        assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+    }
+    check_ast(&body[0], e, &cx)
 }
 
 /// 宣言の記録の列 `{"declarations": [...]}` の要素。
@@ -816,6 +1588,8 @@ fn check_declaration(
     inv_names: &Vec<Vec<char>>,
     states: &Vec<Vec<char>>,
     consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
 ) -> (r: AstCheck)
     requires
         opt_arr(ir, "invariants"@) == Some(invs@),
@@ -823,7 +1597,7 @@ fn check_declaration(
         strs(states@) == names_in(ir, "states"@),
         strs(consts@) == names_in(ir, "constants"@),
     ensures
-        r is Verified ==> decl_rel(*d, ir),
+        r is Verified ==> decl_rel(*d, ir, strs(procs@), nats(counts@)),
 {
     proof {
         reveal_strlit("kind");
@@ -857,16 +1631,159 @@ fn check_declaration(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
-    check_block(block, expr, states, consts)
+    check_block(block, expr, states, consts, procs, counts)
 }
 
-/// 宣言の記録の列 `records`（`{"declarations": [{"kind", "name", "block"}, ...]}`）の各記録が、
-/// IRのJSON `ir` の同じ名前の宣言に対応するかを確かめる。結果は記録の順に並ぶ。
-/// 記録の列が読めなければ `None`。
+/// 宣言の記録の、プロセスの名前とインスタンスの数（[`proc_names`]、[`proc_counts`]）。
+/// 数が0以上1000000以下の整数でなければ `None`（1以上かは [`check_procs`] が確かめる）。
+fn read_instances(records: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<usize>)>)
+    ensures
+        r matches Some((ps, cs)) ==> strs(ps@) == proc_names(*records) && nats(cs@) == proc_counts(*records) && ps@.len()
+            == cs@.len() && forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] <= 1000000,
+{
+    proof {
+        reveal_strlit("instances");
+        reveal_strlit("count");
+    }
+    let empty: Vec<Json> = Vec::new();
+    let xs = match present(records, "instances") {
+        None => &empty,
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+    };
+    proof {
+        assert(instances(*records) =~= xs@);
+    }
+    let mut ps: Vec<Vec<char>> = Vec::new();
+    let mut cs: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < xs.len()
+        invariant
+            i <= xs@.len(),
+            instances(*records) == xs@,
+            ps@.len() == i,
+            cs@.len() == i,
+            strs(ps@) =~= xs@.take(i as int).map_values(|x: Json| name_of(x)),
+            nats(cs@) =~= xs@.take(i as int).map_values(|x: Json| count_of(x)),
+            forall|q: int| 0 <= q < cs@.len() ==> #[trigger] cs@[q] <= 1000000,
+        decreases xs.len() - i,
+    {
+        proof {
+            reveal_strlit("count");
+        }
+        let c = match get_exec(&xs[i], "count") {
+            Some(Json::Int(n)) => if 0 <= *n && *n <= 1000000 {
+                *n as usize
+            } else {
+                return None;
+            },
+            _ => return None,
+        };
+        let name = name_of_exec(&xs[i]);
+        let ghost (ps0, cs0) = (ps@, cs@);
+        ps.push(name);
+        cs.push(c);
+        proof {
+            assert(xs@.take(i as int + 1) =~= xs@.take(i as int).push(xs@[i as int]));
+            assert(strs(ps@) =~= strs(ps0).push(name_of(xs@[i as int])));
+            assert(nats(cs@) =~= nats(cs0).push(count_of(xs@[i as int])));
+            assert(xs@.take(i as int + 1).map_values(|x: Json| name_of(x)) =~= xs@.take(i as int).map_values(
+                |x: Json| name_of(x),
+            ).push(name_of(xs@[i as int])));
+            assert(xs@.take(i as int + 1).map_values(|x: Json| count_of(x)) =~= xs@.take(i as int).map_values(
+                |x: Json| count_of(x),
+            ).push(count_of(xs@[i as int])));
+        }
+        i += 1;
+    }
+    proof {
+        assert(xs@.take(xs@.len() as int) =~= xs@);
+    }
+    Some((ps, cs))
+}
+
+/// プロセスのインスタンスの数が、IRの状態変数と合うかを確かめる（[`procs_ok`]）。
+fn check_procs(ps: &Vec<Vec<char>>, cs: &Vec<usize>, states: &Vec<Vec<char>>) -> (r: bool)
+    requires
+        ps@.len() == cs@.len(),
+        forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] <= 1000000,
+    ensures
+        r ==> procs_ok(strs(ps@), nats(cs@), strs(states@)),
+{
+    let pc = pc_chars();
+    let ghost procs = strs(ps@);
+    let ghost counts = nats(cs@);
+    let ghost sts = strs(states@);
+    let mut i = 0;
+    while i < ps.len()
+        invariant
+            i <= ps@.len(),
+            ps@.len() == cs@.len(),
+            pc@ == "pc"@,
+            procs == strs(ps@),
+            counts == nats(cs@),
+            sts == strs(states@),
+            forall|q: int| 0 <= q < i ==> #[trigger] counts[q] >= 1 && index_of(sts, inst_name(procs[q], counts[q], "pc"@)) is None,
+            forall|q: int, j: nat| 0 <= q < i && j < counts[q] ==> index_of(sts, #[trigger] inst_name(procs[q], j, "pc"@)) is Some,
+        decreases ps.len() - i,
+    {
+        let n = cs[i];
+        if n < 1 {
+            return false;
+        }
+        if index_of_exec(states, &inst_name_exec(&ps[i], n, &pc)).is_some() {
+            return false;
+        }
+        let mut j = 0;
+        while j < n
+            invariant
+                j <= n,
+                n == cs@[i as int],
+                i < ps@.len(),
+                pc@ == "pc"@,
+                procs == strs(ps@),
+                sts == strs(states@),
+                forall|k: nat| k < j ==> index_of(sts, #[trigger] inst_name(procs[i as int], k, "pc"@)) is Some,
+            decreases n - j,
+        {
+            if index_of_exec(states, &inst_name_exec(&ps[i], j, &pc)).is_none() {
+                return false;
+            }
+            j += 1;
+        }
+        proof {
+            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(
+                sts,
+                #[trigger] inst_name(procs[q], k, "pc"@),
+            ) is Some by {
+                if q == i {
+                    assert(counts[q] == n as nat);
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+/// 宣言の記録の列 `records`（`{"declarations": [{"kind", "name", "block"}, ...], "instances": [{"name", "count"}, ...]}`）
+/// の各記録が、IRのJSON `ir` の同じ名前の宣言に対応するかを確かめる。結果は記録の順に並ぶ。
+/// 記録の列が読めないか、プロセスのインスタンスの数がIRの状態変数と合わなければ `None`。
 pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>>)
     ensures
-        r matches Some(rs) ==> rs@.len() == declarations(*records).len() && forall|i: int|
-            0 <= i < rs@.len() ==> (#[trigger] rs@[i] is Verified ==> decl_rel(declarations(*records)[i], *ir)),
+        r matches Some(rs) ==> rs@.len() == declarations(*records).len() && procs_ok(
+            proc_names(*records),
+            proc_counts(*records),
+            names_in(*ir, "states"@),
+        ) && forall|i: int|
+            0 <= i < rs@.len() ==> (#[trigger] rs@[i] is Verified ==> decl_rel(
+                declarations(*records)[i],
+                *ir,
+                proc_names(*records),
+                proc_counts(*records),
+            )),
 {
     proof {
         reveal_strlit("declarations");
@@ -891,6 +1808,13 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
     let inv_names = names_in_exec(ir, "invariants");
     let states = names_in_exec(ir, "states");
     let consts = names_in_exec(ir, "constants");
+    let (procs, counts) = match read_instances(records) {
+        Some(x) => x,
+        None => return None,
+    };
+    if !check_procs(&procs, &counts, &states) {
+        return None;
+    }
     let mut out: Vec<AstCheck> = Vec::new();
     let mut i = 0;
     while i < ds.len()
@@ -902,10 +1826,18 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             strs(inv_names@) == names_in(*ir, "invariants"@),
             strs(states@) == names_in(*ir, "states"@),
             strs(consts@) == names_in(*ir, "constants"@),
-            forall|q: int| 0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_rel(ds@[q], *ir)),
+            strs(procs@) == proc_names(*records),
+            nats(counts@) == proc_counts(*records),
+            forall|q: int|
+                0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_rel(
+                    ds@[q],
+                    *ir,
+                    proc_names(*records),
+                    proc_counts(*records),
+                )),
         decreases ds.len() - i,
     {
-        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts);
+        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts);
         out.push(r);
         i += 1;
     }

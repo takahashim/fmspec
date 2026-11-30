@@ -96,6 +96,49 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # プロセスの状態。インスタンスの参照と、インスタンスをたどる書き方（変換時に、インスタンスの数だけ本体を並べる）。
+  def processes(count = 3)
+    Fmspec.define(:processes) do
+      state :x, int(0..3), initial: 0
+      process :worker, count: count do |_id|
+        local :holding, bool, initial: false
+        step(:take) { |_s| update holding: true }
+        step(:drop) { |_s| update holding: false }
+      end
+      process :aborter, count: 1, crash: :abort do |_id|
+        step(:run) { |_s| update x: 1 }
+        step(:finish) { |_s| update x: 2 }
+      end
+      invariant_ast(:reference) { |s| s.worker[1].done || s.worker[0].pc == :take || !s.aborter[0].crashed }
+      invariant_ast(:all) { |s| s.worker.all? { |w, i| implies(w.pc == :take, s.x != i) } }
+      invariant_ast(:any) { |s| s.worker.any? { |w| w.holding && !w.done } }
+      invariant_ast(:count) { |s| s.worker.count { |w| w.holding } <= 1 }
+      invariant_ast(:nested) { |s| s.worker.all? { |w| s.worker.count { |v| v.holding == w.holding } >= 1 } }
+    end
+  end
+
+  def test_process_state_is_verified_for_any_instance_count
+    [2, 3].each do |count|
+      checks = processes(count).ast_checks
+      assert_equal %w[all any count nested reference].to_h { |name| [name, "verified"] }, checks.sort.to_h, count
+    end
+    # インスタンスが1つのときは worker[1] を参照できない。
+    error = assert_raises(Fmspec::BuildError) { processes(1) }
+    assert_match(/プロセス worker のインスタンスの番号は 0..0 です: 1/, error.message)
+  end
+
+  def test_a_wrong_instance_is_detected
+    tampers = {
+      "インスタンスの取り違え" => ->(node) { node == { "var" => 1 } ? { "var" => 4 } : node },
+      "番号の取り違え" => ->(node) { node.key?("ne") && node["ne"][1] == { "int" => 0 } ? { "ne" => [node["ne"][0], { "int" => 1 }] } : node },
+      "all? と any?" => ->(node) { node.key?("all") && node["all"].length == 3 ? { "any" => node["all"] } : node },
+      "本体の数" => ->(node) { node.key?("any") && node["any"].length == 3 ? { "any" => node["any"].first(2) } : node }
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter(tamper) { processes } }
+    end
+  end
+
   # 型によってIRが変わる構文は、候補のどれかに対応すればよいと定めている。型の合わない候補を選んだ変換は、
   # 対応の検査は通るが、モデルの読み込みで型の誤りとして拒否される（黙った誤りにはならない）。
   def test_an_ill_typed_candidate_is_rejected_when_the_model_is_loaded

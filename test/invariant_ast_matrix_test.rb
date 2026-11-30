@@ -176,9 +176,9 @@ class InvariantAstMatrixTest < Minitest::Test
   end
 
   # 中核の対応の検査（crates/fmspec-core/src/ir/ast.rs）が対応を定めている構文だけでできた行。
-  # まだ対応を定めていないのは、量化（forall、exists）と、プロセスの状態（インスタンスの参照とインスタンスをたどる書き方）。
+  # まだ対応を定めていないのは、量化（forall、exists）。
   def in_relation?(ast)
-    ast !~ /forall|exists|worker/
+    ast !~ /forall|exists/
   end
 
   def assert_checked(rows, checks)

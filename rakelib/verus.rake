@@ -11,7 +11,8 @@
 #
 # `rake verus` と `rake verus:proof` は、変異の検査を除いて、証明とその他の検査だけを行う。
 # 変異の検査は、変種ごとに crate 全体を検証し直すので、すべて回すと数時間かかる。CI では回さない。
-# 証明を変えたときに手元で、変えたファイルに絞って実行する。
+# 証明を変えたときに手元で、変えたファイルに絞って実行する。crate のどこからも証明を使われないモジュール
+# （VERUS_LEAF_MODULES）の変種は、そのモジュールだけを検証する。
 #
 #   VERUS_MUTANTS_FILES=cert.rs,trace.rs rake verus:mutants
 #
@@ -55,8 +56,9 @@ def verus_code(path)
 end
 
 # Verus を実行し、[成功したか, 検証した数, エラーの数, 出力] を返す。エラーの数が nil なら、検証まで進んでいない。
-def verus_run(dir)
-  out, status = Open3.capture2e(verus_bin, "--crate-type=lib", File.join(dir, "src/lib.rs"))
+def verus_run(dir, modules = [])
+  args = modules.flat_map { |m| ["--verify-module", m] }
+  out, status = Open3.capture2e(verus_bin, "--crate-type=lib", File.join(dir, "src/lib.rs"), *args)
   out.force_encoding(Encoding::UTF_8)
   m = out.match(/verification results:: (\d+) verified, (\d+) errors/)
   [status.success?, m && m[1].to_i, m && m[2].to_i, out]
@@ -372,12 +374,12 @@ VERUS_MUTANTS = [
   ["ir/ir_json.rs", "Json::Int(n) => *n >= 0 && (*n as u128) == (x as u128),", "Json::Int(n) => (*n as u128) == (x as u128),", "負の数を添字として受け入れる"],
   # invariant_ast の構文木とIRの対応の検査
   ["ir/ast_check.rs", "    } else if eqk(name, \"<=\") {\n        Some(\"le\")", "    } else if eqk(name, \"<=\") {\n        Some(\"lt\")", "<= を lt にする"],
-  ["ir/ast_check.rs", "if eqk(k, \"var\") && is_nat(x, i) {", "if eqk(k, \"var\") {", "状態変数の添字を確かめない"],
+  ["ir/ast_check.rs", "Some((k, x)) => eqk(k, \"var\") && is_nat(x, i),", "Some((k, _)) => eqk(k, \"var\"),", "状態変数の添字を確かめない"],
   ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],
   ["ir/ast_check.rs", "let want = eqk(k, \"true\");", "let want = eqk(k, \"false\");", "true と false を取り違える"],
-  ["ir/ast_check.rs", "check_pair(b, e, \"all\", p, states, consts)", "check_pair(b, e, \"any\", p, states, consts)", "&& を any にする"],
-  ["ir/ast_check.rs", "AstCheck::Verified => check_ast(&xs[1], &ys[1], p, states, consts),", "AstCheck::Verified => AstCheck::Verified,", "&& の右を確かめない"],
-  ["ir/ast_check.rs", "Some(argj) => check_list(argj, ys, 1, p, states, consts),", "Some(argj) => check_list(argj, ys, 0, p, states, consts),", "2項の演算子の引数を左のオペランドから比べる"],
+  ["ir/ast_check.rs", "check_pair(b, e, \"all\", cx)", "check_pair(b, e, \"any\", cx)", "&& を any にする"],
+  ["ir/ast_check.rs", "AstCheck::Verified => check_ast(&xs[1], &ys[1], cx),", "AstCheck::Verified => AstCheck::Verified,", "&& の右を確かめない"],
+  ["ir/ast_check.rs", "Some(argj) => check_list(argj, ys, 1, cx),", "Some(argj) => check_list(argj, ys, 0, cx),", "2項の演算子の引数を左のオペランドから比べる"],
   ["ir/ast_check.rs", "                Some(x) => if chars_eq(x, l) {", "                Some(_) => if true {", "ラベルの名前を確かめない"],
   ["ir/ast_check.rs", "                    Some(x) => chars_eq(x, l),", "                    Some(_) => true,", "Record のフィールドの名前を確かめない"],
   ["ir/ast_check.rs", "                Some(Json::Int(m)) => *m == n,", "                Some(Json::Int(_)) => true,", "Tuple の番号を確かめない"],
@@ -387,7 +389,24 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "match ir_op_exec(e, \"tuple\") {", "match ir_op_exec(e, \"list\") {", "Tuple の値を list にする"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],
   ["ir/ast_check.rs", "                        Some(s) => chars_eq(s, name),", "                        Some(_) => true,", "定数の名前を確かめない"],
-  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {", "    if false {", "ブロックの節点かを確かめない"]
+  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;", "    if false {\n        return AstCheck::Unsupported;", "ブロックの節点かを確かめない"],
+  ["ir/ast_check.rs", "    } else if d == 1 {\n        '1'", "    } else if d == 1 {\n        '2'", "インスタンスの番号の10進の表記を誤る"],
+  ["ir/ast_check.rs", "    out.push('[');", "    out.push('(');", "インスタンスの状態変数の名前を誤る"],
+  ["ir/ast_check.rs", "(n as i128) < (count as i128)", "(n as i128) <= (count as i128)", "インスタンスの番号がインスタンスの数より小さいかを確かめない"],
+  ["ir/ast_check.rs", "                Some(bd) => if bd.number {\n                    None", "                Some(bd) => if false {\n                    None", "番号を指す引数をインスタンスとして読む"],
+  ["ir/ast_check.rs", "&inst_name_exec(pn, id, &pc_chars())", "&inst_name_exec(pn, id, name)", "done を pc でない状態変数と比べる"],
+  ["ir/ast_check.rs", "                Some(x) => if chars_eq(x, name) {", "                Some(_) => if true {", "done と crashed のラベルを確かめない"],
+  ["ir/ast_check.rs", "BoundExec { name: w, process: pn, id: j, number: false }", "BoundExec { name: w, process: pn, id: 0, number: false }", "本体を常に0番目のインスタンスで読む"],
+  ["ir/ast_check.rs", "BoundExec { name: i, process: pn, id: j, number: true }", "BoundExec { name: i, process: pn, id: j, number: false }", "番号を指す引数をインスタンスにする"],
+  ["ir/ast_check.rs", "    if !fresh_exec(cx, w) {", "    if false {", "ブロックの引数が外側の名前と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "        ir_op_exec(e, \"all\")", "        ir_op_exec(e, \"any\")", "all? を any にする"],
+  ["ir/ast_check.rs", "                ts.push(&ys[1]);", "                ts.push(&ys[0]);", "count の項を取り違える"],
+  ["ir/ast_check.rs", "eqk(k, \"int\") && *m == 1,", "eqk(k, \"int\"),", "count の ite の 1 を確かめない"],
+  ["ir/ast_check.rs", "    if ts.len() != n {", "    if false {", "展開の数をインスタンスの数と比べない"],
+  ["ir/ast_check.rs", "        if !bd.number {", "        if false {", "インスタンスを指す引数を番号として読む"],
+  ["ir/ast_check.rs", "        if n < 1 {", "        if false {", "インスタンスの数が1以上かを確かめない"],
+  ["ir/ast_check.rs", "        if index_of_exec(states, &inst_name_exec(&ps[i], n, &pc)).is_some() {", "        if false {", "インスタンスの数より先のインスタンスがないかを確かめない"],
+  ["ir/ast_check.rs", "            if index_of_exec(states, &inst_name_exec(&ps[i], j, &pc)).is_none() {", "            if false {", "インスタンスの数までのインスタンスがあるかを確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -522,9 +541,12 @@ VERUS_CANARIES = [
   ["ir/ir_check.rs", "    Some(lower_model_map(sm, maps))", "lower_checked"],
   ["ir/ir_json.rs", "        assert(a@.subrange(0, a@.len() as int) =~= a@);", "copy_chars"],
   ["ir/ir.rs", "                vstd::std_specs::vec::axiom_vec_index_decreases(ms, i);", "lemma_get_dec"],
-  ["ir/ast_check.rs", "            assert(xs@.take(i as int + 1) =~= xs@.take(i as int).push(xs@[i as int]));", "names_in_exec のループ"],
+  ["ir/ast_check.rs", "        let n = name_of_exec(&xs[i]);", "names_in_exec のループ"],
   ["ir/ast_check.rs", "            assert(rest[i as int] == ys@[k as int]);", "check_list のループ"],
-  ["ir/ast_check.rs", "    Some(out)\n}", "check_declarations"]
+  ["ir/ast_check.rs", "    Some(out)\n}\n\n} // verus!", "check_declarations"],
+  ["ir/ast_check.rs", "        let name = name_of_exec(&xs[i]);", "read_instances のループ"],
+  ["ir/ast_check.rs", "            assert(actx(cj) == iter_cx(actx(*cx), w@, numv, pn@, j as nat));", "check_iter のループ"],
+  ["ir/ast_check.rs", "            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(", "check_procs のループ"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)
@@ -533,13 +555,31 @@ def verus_replace_once(text, from, to, what)
   text.sub(from) { to }
 end
 
+# crate のほかのモジュールから使われないモジュール。ファイルから、検証するモジュールの名前へ。
+# このモジュールを壊しても、ほかのモジュールの証明は変わらないので、変種はこのモジュールだけを検証する。
+VERUS_LEAF_MODULES = { "ir/ast_check.rs" => "ir::ast_check" }.freeze
+
+# 変種を検証するモジュール。ほかのファイルが使っていれば、使われないという前提が崩れているので止める。
+def verus_variant_modules(file)
+  mod = VERUS_LEAF_MODULES[file] or return []
+  name = mod.split("::").last
+  users = Dir[File.join(VERUS_CRATE, "src/**/*.rs")].reject do |path|
+    rel = path.delete_prefix(File.join(VERUS_CRATE, "src/"))
+    rel == file || rel.end_with?("/mod.rs") || rel == "lib.rs"
+  end.select { |path| File.read(path, encoding: Encoding::UTF_8).match?(/\b#{Regexp.escape(name)}::/) }
+  unless users.empty?
+    abort "verus: #{file} は #{users.join(', ')} から使われている。VERUS_LEAF_MODULES から外す"
+  end
+  [mod]
+end
+
 def verus_variant(name, file, description)
   dir = File.join(Dir.tmpdir, "fmspec-verus-#{Process.pid}", name)
   FileUtils.mkdir_p(dir)
   FileUtils.cp_r(File.join(VERUS_CRATE, "src"), dir)
   path = File.join(dir, "src", file)
   File.write(path, yield(File.read(path, encoding: Encoding::UTF_8)))
-  ok, verified, errors, out = verus_run(dir)
+  ok, verified, errors, out = verus_run(dir, verus_variant_modules(file))
   if ok || errors.nil? || errors.zero?
     reason = errors.nil? && !ok ? "検証まで進まなかった" : "証明が通ってしまった"
     return "#{file}: #{description}: #{reason}\n#{out.lines.last(15).join}"

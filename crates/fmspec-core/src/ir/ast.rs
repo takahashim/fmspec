@@ -21,9 +21,14 @@
 //! - `{"symbol": 名前}`：シンボルリテラル、`{"array": [...]}`：配列リテラル
 //!
 //! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、状態変数と定数の参照、括弧、
-//! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]` である。
-//! それ以外の構文（量化、プロセスの状態、インスタンスをたどる書き方など）には対応を定めない（[`ast_rel`] は偽）。
+//! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
+//! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）である。
+//! それ以外の構文（量化など）には対応を定めない（[`ast_rel`] は偽）。
 //! 検査は、それらを「対応を確かめられない」と報告し、対応したとは言わない。
+//!
+//! プロセスのインスタンスは、IRでは `プロセス[番号].名前` という名前の別々の状態変数である。
+//! インスタンスをたどる書き方は、インスタンスの数だけ本体を並べたIRに対応する。インスタンスの数は宣言の記録から受け取り、
+//! 検査は、その数がIRの状態変数と合うこと（[`procs_ok`]）も確かめる。
 //!
 //! 型の環境は持たない。型によってIRの式が変わる構文（ラベルの列挙型、`[]` が Map、List、Record、Tuple の
 //! どれの取り出しか）は、候補のどれかに対応すればよいと定める。型の合わない選び方をしたIRは、
@@ -39,11 +44,106 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 式を読む文脈。ブロックの引数の名前（状態を指す）と、IRの状態変数と定数の名前の列。
+/// インスタンスをたどるブロックの引数。`number` なら、インスタンスの番号 `id` を指す。
+/// そうでなければ、プロセス `process` の `id` 番目のインスタンスを指す。
+pub struct Bound {
+    pub name: Seq<char>,
+    pub process: Seq<char>,
+    pub id: nat,
+    pub number: bool,
+}
+
+/// 式を読む文脈。ブロックの引数の名前（状態を指す）、IRの状態変数と定数の名前の列、
+/// プロセスの名前とインスタンスの数（同じ位置が対応する）、インスタンスをたどるブロックの引数。
 pub struct AstCtx {
     pub param: Seq<char>,
     pub states: Seq<Seq<char>>,
     pub consts: Seq<Seq<char>>,
+    pub procs: Seq<Seq<char>>,
+    pub counts: Seq<nat>,
+    pub binds: Seq<Bound>,
+}
+
+pub open spec fn bound_names(bs: Seq<Bound>) -> Seq<Seq<char>> {
+    bs.map_values(|b: Bound| b.name)
+}
+
+/// 名前 `w` の、インスタンスをたどるブロックの引数。
+pub open spec fn lookup(cx: AstCtx, w: Seq<char>) -> Option<Bound> {
+    match index_of(bound_names(cx.binds), w) {
+        Some(i) => Some(cx.binds[i]),
+        None => None,
+    }
+}
+
+/// 名前 `w` を新しく束縛できる（状態を指す引数とも、外側の引数とも重ならない）。
+pub open spec fn fresh(cx: AstCtx, w: Seq<char>) -> bool {
+    w != cx.param && index_of(bound_names(cx.binds), w) is None
+}
+
+pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
+    AstCtx { param: cx.param, states: cx.states, consts: cx.consts, procs: cx.procs, counts: cx.counts, binds: cx.binds.push(b) }
+}
+
+/// プロセス `pn` のインスタンスの数。
+pub open spec fn proc_count(cx: AstCtx, pn: Seq<char>) -> Option<nat> {
+    match index_of(cx.procs, pn) {
+        Some(i) => if i < cx.counts.len() {
+            Some(cx.counts[i])
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 10進の1桁。
+pub open spec fn digit(d: nat) -> char {
+    if d == 0 {
+        '0'
+    } else if d == 1 {
+        '1'
+    } else if d == 2 {
+        '2'
+    } else if d == 3 {
+        '3'
+    } else if d == 4 {
+        '4'
+    } else if d == 5 {
+        '5'
+    } else if d == 6 {
+        '6'
+    } else if d == 7 {
+        '7'
+    } else if d == 8 {
+        '8'
+    } else {
+        '9'
+    }
+}
+
+/// 0以上の整数の10進の表記。
+pub open spec fn dec(k: nat) -> Seq<char>
+    decreases k,
+{
+    if k < 10 {
+        seq![digit(k)]
+    } else {
+        dec(k / 10).push(digit(k % 10))
+    }
+}
+
+/// プロセス `pn` の `id` 番目のインスタンスの状態変数 `x` の名前 `pn[id].x`（`lib/fmspec/builder.rb` の `process`）。
+pub open spec fn inst_name(pn: Seq<char>, id: nat, x: Seq<char>) -> Seq<char> {
+    pn + seq!['['] + dec(id) + seq![']', '.'] + x
+}
+
+/// 宣言の記録のプロセスの名前 `procs` とインスタンスの数 `counts` が、IRの状態変数 `states` と合う。
+/// 各プロセスで、`pn[0].pc` から `pn[n-1].pc` までがあり、`pn[n].pc` がない（`n` は1以上）。
+pub open spec fn procs_ok(procs: Seq<Seq<char>>, counts: Seq<nat>, states: Seq<Seq<char>>) -> bool {
+    &&& procs.len() == counts.len()
+    &&& forall|i: int| 0 <= i < procs.len() ==> #[trigger] counts[i] >= 1 && index_of(states, inst_name(procs[i], counts[i], "pc"@)) is None
+    &&& forall|i: int, j: nat| 0 <= i < procs.len() && j < counts[i] ==> index_of(states, #[trigger] inst_name(procs[i], j, "pc"@)) is Some
 }
 
 /// 2項の演算子のメソッド名と、IRのキー（`docs/dsl.md` の「AST から作る不変条件」の表）。
@@ -164,6 +264,168 @@ pub open spec fn nth_ok(o: Json, a: Json) -> bool {
     integer_of(a) matches Some(n) && get(o, "index"@) == Some(Json::Int(n))
 }
 
+/// IRの式が状態変数の参照 `{"var": i}` なら、その添字。
+pub open spec fn var_of(e: Json) -> Option<nat> {
+    match one(e) {
+        Some((k, x)) => if k == "var"@ {
+            nat_of(x)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 受け手 `r` が `s.プロセス` なら、プロセスの名前とインスタンスの数。
+pub open spec fn process_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
+    match one(r) {
+        Some((k, x)) => if k == "call"@ && plain_call(x) && on_state(x, cx) && call_args(x).len() == 0 {
+            match proc_count(cx, call_name(x)) {
+                Some(n) => Some((call_name(x), n)),
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 受け手 `r` が指すインスタンス（プロセスの名前と番号）。`s.プロセス[番号]`（番号は整数リテラル）か、
+/// インスタンスをたどるブロックの引数。
+pub open spec fn instance_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
+    match one(r) {
+        Some((k, x)) => if k == "local"@ {
+            match str_of(x) {
+                Some(w) => match lookup(cx, w) {
+                    Some(bd) => if bd.number {
+                        None
+                    } else {
+                        Some((bd.process, bd.id))
+                    },
+                    None => None,
+                },
+                None => None,
+            }
+        } else if k == "call"@ && plain_call(x) && call_name(x) == "[]"@ && call_args(x).len() == 1 && get(x, "receiver"@) is Some {
+            match (integer_of(call_args(x)[0]), process_of(at(x, "receiver"@), cx)) {
+                (Some(n), Some((pn, count))) => if 0 <= n < count {
+                    Some((pn, n as nat))
+                } else {
+                    None
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// インスタンス（プロセス `pn` の `id` 番目）の `name` は、IRの式 `e` を表す。
+///
+/// - `done`：`{"eq": [{"var": pn[id].pc の添字}, ラベル done]}`、`crashed` も同じ形（ラベルは crashed）
+/// - それ以外の名前（`pc`、`crashes`、ローカル変数）：`{"var": pn[id].name の添字}`
+pub open spec fn member_rel(pn: Seq<char>, id: nat, name: Seq<char>, e: Json, cx: AstCtx) -> bool {
+    if name == "done"@ || name == "crashed"@ {
+        ir_op(e, "eq"@) matches Some(ys) && ys.len() == 2 && (index_of(cx.states, inst_name(pn, id, "pc"@)) matches Some(i)
+            && var_of(ys[0]) == Some(i as nat)) && enum_variant(ys[1]) == Some(name)
+    } else {
+        index_of(cx.states, inst_name(pn, id, name)) matches Some(i) && var_of(e) == Some(i as nat)
+    }
+}
+
+/// `count` の展開 `ite(本体, 1, 0)` の和（左から足す）の、`n` 個の項。
+pub open spec fn count_terms(e: Json, n: nat) -> Option<Seq<Json>>
+    decreases n,
+{
+    if n == 0 {
+        None
+    } else if n == 1 {
+        Some(seq![e])
+    } else {
+        match ir_op(e, "add"@) {
+            Some(ys) => if ys.len() == 2 {
+                match count_terms(ys[0], (n - 1) as nat) {
+                    Some(ts) => Some(ts.push(ys[1])),
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// インスタンスをたどる書き方 `name` の、インスタンスの数 `n` だけ並んだ項。
+pub open spec fn iter_terms(name: Seq<char>, e: Json, n: nat) -> Option<Seq<Json>> {
+    if name == "all?"@ {
+        ir_op(e, "all"@)
+    } else if name == "any?"@ {
+        ir_op(e, "any"@)
+    } else if name == "count"@ {
+        count_terms(e, n)
+    } else {
+        None
+    }
+}
+
+/// 項から、本体に対応する式を取り出す。`count` の項は `{"ite": [本体, {"int": 1}, {"int": 0}]}`。
+pub open spec fn term_body(name: Seq<char>, t: Json) -> Option<Json> {
+    if name == "count"@ {
+        match ir_op(t, "ite"@) {
+            Some(ys) => if ys.len() == 3 && one(ys[1]) == Some(("int"@, Json::Int(1))) && one(ys[2]) == Some(
+                ("int"@, Json::Int(0)),
+            ) {
+                Some(ys[0])
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(t)
+    }
+}
+
+/// インスタンスをたどるブロック `{"block": {"parameters": [w] か [w, i], "body": [本体]}}` の、引数の名前と本体。
+pub open spec fn iter_block(blk: Json) -> Option<(Seq<char>, Option<Seq<char>>, Json)> {
+    match one(blk) {
+        Some((k, bb)) => if k == "block"@ && get(bb, "parameters"@) is Some && get(bb, "body"@) is Some {
+            match (arr(at(bb, "parameters"@)), arr(at(bb, "body"@))) {
+                (Some(ps), Some(xs)) => if xs.len() == 1 && ps.len() == 1 {
+                    match str_of(ps[0]) {
+                        Some(w) => Some((w, None, xs[0])),
+                        None => None,
+                    }
+                } else if xs.len() == 1 && ps.len() == 2 {
+                    match (str_of(ps[0]), str_of(ps[1])) {
+                        (Some(w), Some(i)) => Some((w, Some(i), xs[0])),
+                        _ => None,
+                    }
+                } else {
+                    None
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 本体を読む文脈。`w` はプロセス `pn` の `id` 番目のインスタンス、`num`（あれば）はその番号を指す。
+pub open spec fn iter_cx(cx: AstCtx, w: Seq<char>, num: Option<Seq<char>>, pn: Seq<char>, id: nat) -> AstCtx {
+    let c = with_bound(cx, Bound { name: w, process: pn, id, number: false });
+    match num {
+        Some(i) => with_bound(c, Bound { name: i, process: pn, id, number: true }),
+        None => c,
+    }
+}
+
 /// 構文木の式 `a` は、文脈 `cx` のもとで、IRの式 `e` を表す。
 pub open spec fn ast_rel(a: Json, e: Json, cx: AstCtx) -> bool
     decreases a, 5nat,
@@ -206,6 +468,10 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
         pair_rel(b, ir_op(e, "any"@), cx)
     } else if k == "call"@ {
         call_rel(b, e, cx)
+    } else if k == "local"@ {
+        // インスタンスの番号を指す引数 i は {"int": 番号}
+        str_of(b) matches Some(w) && (lookup(cx, w) matches Some(bd) && bd.number && (one(e) matches Some((key, x)) && key
+            == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)))
     } else {
         false
     }
@@ -247,29 +513,72 @@ pub open spec fn on_state(b: Json, cx: AstCtx) -> bool {
 ///
 /// - `s.名前`：名前が状態変数なら `{"var": 添字}`（最初に見つかった添字）、そうでなく定数なら `{"const": 名前}`
 /// - 受け手のない `f(a, ...)`：[`function_key`] のキーで `{キー: [a, ...]}`
-/// - 受け手のある呼び出し：[`method_rel`]
+/// - 受け手がインスタンス（[`instance_of`]）の `r.name`：[`member_rel`]
+/// - それ以外の受け手のある呼び出し：[`method_rel`]
+/// - ブロックを持つ呼び出し：[`iter_rel`]
 pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
     decreases b, 3nat,
     via call_rel_dec
 {
-    plain_call(b) && {
-        let name = call_name(b);
-        let args = call_args(b);
-        if on_state(b, cx) {
-            args.len() == 0 && match index_of(cx.states, name) {
-                Some(i) => one(e) matches Some((k, x)) && k == "var"@ && nat_of(x) == Some(i as nat),
-                None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(name)),
+    if absent(b, "block"@) {
+        plain_call(b) && {
+            let name = call_name(b);
+            let args = call_args(b);
+            if on_state(b, cx) {
+                args.len() == 0 && match index_of(cx.states, name) {
+                    Some(i) => var_of(e) == Some(i as nat),
+                    None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
+                        name,
+                    )),
+                }
+            } else if get(b, "receiver"@) == Some(Json::Null) {
+                function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(ys) && args_rel(
+                    at(b, "arguments"@),
+                    ys,
+                    cx,
+                ))
+            } else {
+                match get(b, "receiver"@) {
+                    Some(r) => match instance_of(r, cx) {
+                        Some((pn, id)) => args.len() == 0 && member_rel(pn, id, name, e, cx),
+                        None => method_rel(b, name, args, e, cx),
+                    },
+                    None => method_rel(b, name, args, e, cx),
+                }
             }
-        } else if get(b, "receiver"@) == Some(Json::Null) {
-            function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(ys) && args_rel(
-                at(b, "arguments"@),
-                ys,
-                cx,
-            ))
-        } else {
-            method_rel(b, name, args, e, cx)
         }
+    } else {
+        iter_rel(b, e, cx)
     }
+}
+
+/// インスタンスをたどる書き方 `s.プロセス.all? { |w, i| 本体 }`（`any?`、`count` も同じ）は、IRの式 `e` を表す。
+/// 本体を、`w` が `k` 番目のインスタンスを、`i` が番号 `k` を指す文脈で読んだ式を、インスタンスの数だけ並べる。
+///
+/// - `all?`：`{"all": [本体0, 本体1, ...]}`、`any?`：`{"any": [...]}`
+/// - `count`：`ite(本体k, 1, 0)` を左から足した `add`（インスタンスが1つなら `ite` だけ）
+///
+/// ブロックの引数の名前は、状態を指す引数とも外側の引数とも重ならない（[`fresh`]）。
+pub open spec fn iter_rel(b: Json, e: Json, cx: AstCtx) -> bool
+    decreases b, 2nat,
+    via iter_rel_dec
+{
+    &&& get(b, "safe_navigation"@) == Some(Json::Bool(false))
+    &&& get(b, "name"@) is Some
+    &&& str_of(at(b, "name"@)) is Some
+    &&& get(b, "arguments"@) is Some
+    &&& arr(at(b, "arguments"@)) matches Some(args) && args.len() == 0
+    &&& get(b, "receiver"@) is Some
+    &&& get(b, "block"@) is Some
+    &&& process_of(at(b, "receiver"@), cx) matches Some((pn, n)) && (iter_block(at(b, "block"@)) matches Some((w, num, body))
+        && fresh(cx, w) && (num matches Some(i) ==> fresh(cx, i) && i != w) && (iter_terms(call_name(b), e, n) matches Some(
+        ts,
+    ) && ts.len() == n && forall|j: int|
+        0 <= j < n ==> (#[trigger] term_body(call_name(b), ts[j]) matches Some(c) && ast_rel(
+            body,
+            c,
+            iter_cx(cx, w, num, pn, j as nat),
+        ))))
 }
 
 /// 受け手 `r` と引数を持つ呼び出しは、IRの式 `e` を表す。
@@ -348,6 +657,28 @@ proof fn call_rel_dec(b: Json, e: Json, cx: AstCtx) {
 }
 
 #[via_fn]
+proof fn iter_rel_dec(b: Json, e: Json, cx: AstCtx) {
+    lemma_iter_body_dec(b);
+}
+
+pub proof fn lemma_iter_body_dec(b: Json)
+    ensures
+        get(b, "block"@) is Some ==> (iter_block(at(b, "block"@)) matches Some((_, _, body)) ==> decreases_to!(b => body)),
+{
+    lemma_get_dec(b);
+    if get(b, "block"@) is Some {
+        let blk = at(b, "block"@);
+        lemma_one_dec(blk);
+        if let Some((_, bb)) = one(blk) {
+            lemma_get_dec(bb);
+            if get(bb, "body"@) is Some {
+                lemma_arr_dec(at(bb, "body"@));
+            }
+        }
+    }
+}
+
+#[via_fn]
 proof fn bin_rel_dec(b: Json, es: Option<Seq<Json>>, cx: AstCtx) {
     lemma_get_dec(b);
 }
@@ -381,15 +712,50 @@ pub open spec fn names_in(ir: Json, k: Seq<char>) -> Seq<Seq<char>> {
 }
 
 /// ブロック `{"block": {"parameters": [p], "body": [式]}}` は、IRの式 `e` を表す。引数 `p` が状態を指す。
-pub open spec fn block_rel(a: Json, e: Json, states: Seq<Seq<char>>, consts: Seq<Seq<char>>) -> bool {
+pub open spec fn block_rel(
+    a: Json,
+    e: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
     one(a) matches Some((k, b)) && k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && (arr(
         at(b, "parameters"@),
     ) matches Some(ps) && ps.len() == 1 && (str_of(ps[0]) matches Some(p) && arr(at(b, "body"@)) matches Some(xs)
-        && xs.len() == 1 && ast_rel(xs[0], e, AstCtx { param: p, states, consts })))
+        && xs.len() == 1 && ast_rel(xs[0], e, AstCtx { param: p, states, consts, procs, counts, binds: Seq::empty() })))
+}
+
+/// 宣言の記録の列 `{"declarations": [...], "instances": [...]}` の、プロセスの記録 `{"name", "count"}`。
+pub open spec fn instances(records: Json) -> Seq<Json> {
+    match opt_arr(records, "instances"@) {
+        Some(xs) => xs,
+        None => Seq::empty(),
+    }
+}
+
+/// プロセスの記録のインスタンスの数。読めなければ0。
+pub open spec fn count_of(j: Json) -> nat {
+    match get(j, "count"@) {
+        Some(x) => match nat_of(x) {
+            Some(n) => n,
+            None => 0,
+        },
+        None => 0,
+    }
+}
+
+pub open spec fn proc_names(records: Json) -> Seq<Seq<char>> {
+    instances(records).map_values(|x: Json| name_of(x))
+}
+
+pub open spec fn proc_counts(records: Json) -> Seq<nat> {
+    instances(records).map_values(|x: Json| count_of(x))
 }
 
 /// 宣言の記録 `{"kind": "invariant", "name", "block"}` は、IR `ir` の同じ名前の不変条件（最初に見つかったもの）に対応する。
-pub open spec fn decl_rel(d: Json, ir: Json) -> bool {
+/// プロセスのインスタンスの数は `procs` と `counts` で読む。
+pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
     &&& get(d, "kind"@) matches Some(x) && str_of(x) == Some("invariant"@)
     &&& get(d, "block"@) is Some
     &&& index_of(names_in(ir, "invariants"@), name_of(d)) matches Some(i) && (opt_arr(ir, "invariants"@) matches Some(
@@ -399,6 +765,8 @@ pub open spec fn decl_rel(d: Json, ir: Json) -> bool {
         at(is[i], "expr"@),
         names_in(ir, "states"@),
         names_in(ir, "constants"@),
+        procs,
+        counts,
     ))
 }
 

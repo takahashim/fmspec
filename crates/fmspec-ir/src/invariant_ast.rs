@@ -240,6 +240,67 @@ mod tests {
         );
     }
 
+    // プロセス w のインスタンス n 個の状態変数 `w[k].pc`（添字は k）。
+    fn process_ir(n: usize, expr: Value) -> Value {
+        let states: Vec<Value> = (0..n).map(|k| json!({"name": format!("w[{k}].pc")})).collect();
+        json!({"states": states, "invariants": [{"name": "i", "expr": expr}]})
+    }
+
+    fn process_records(count: i64, body: Value) -> Value {
+        json!({
+            "declarations": [{"kind": "invariant", "name": "i", "block": block(body)}],
+            "instances": [{"name": "w", "count": count}]
+        })
+    }
+
+    fn done(k: usize) -> Value {
+        json!({"eq": [{"var": k}, enum_lit("w.pc", "done")]})
+    }
+
+    // `s.w.count { |v| v.done } <= 1`
+    fn count_body() -> Value {
+        let iteration = json!({"call": {"receiver": state("w"), "name": "count", "arguments": [],
+            "block": {"block": {"parameters": ["v"], "body": [call(json!({"local": "v"}), "done", vec![])]}},
+            "safe_navigation": false}});
+        call(iteration, "<=", vec![json!({"integer": 1})])
+    }
+
+    fn count_expr(n: usize) -> Value {
+        let term = |k: usize| json!({"ite": [done(k), {"int": 1}, {"int": 0}]});
+        let sum = (1..n).fold(term(0), |acc, k| json!({"add": [acc, term(k)]}));
+        json!({"le": [sum, {"int": 1}]})
+    }
+
+    #[test]
+    fn iterations_expand_to_the_instance_count_in_the_records() {
+        for n in [1, 2, 12] {
+            let records = process_records(n as i64, count_body());
+            assert_eq!(
+                check_invariant_ast(&records, &process_ir(n, count_expr(n))),
+                Some(vec![AstStatus::Verified]),
+                "{n}"
+            );
+        }
+        // 展開の数が記録の数と違えば対応しない。
+        let records = process_records(3, count_body());
+        let mut ir = process_ir(3, count_expr(2));
+        assert_eq!(check_invariant_ast(&records, &ir), Some(vec![AstStatus::Mismatch]));
+        ir["invariants"][0]["expr"] = count_expr(3);
+        assert_eq!(check_invariant_ast(&records, &ir), Some(vec![AstStatus::Verified]));
+    }
+
+    #[test]
+    fn an_instance_count_that_disagrees_with_the_ir_is_rejected() {
+        let ir = process_ir(3, count_expr(3));
+        for count in [0, 2, 4] {
+            assert_eq!(
+                check_invariant_ast(&process_records(count, count_body()), &ir),
+                None,
+                "{count}"
+            );
+        }
+    }
+
     #[test]
     fn a_declaration_missing_from_the_ir_is_a_mismatch() {
         let records = json!({"declarations": [{"kind": "invariant", "name": "other", "block": block(body())}]});
