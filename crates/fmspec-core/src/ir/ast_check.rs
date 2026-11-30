@@ -5,14 +5,16 @@
 //! `Verified` なら [`crate::ir::ast::decl_rel`] が成り立つ。`Unsupported` と `Mismatch` は何も主張しない。
 
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{args_rel, ast_rel, binary_key, block_rel, call_rel, decl_rel, ir_op, name_of, names_in};
+use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel, decl_rel, function_key, integer_of};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{node_rel, on_state, pair_rel, receiver_rel, AstCtx};
+use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{unary_key, AstCtx};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
-use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec, index_of_exec, is_nat, one_exec, present};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ir_json::{index_of, opt_arr, strs};
+use crate::ir::ir_json::{arr, index_of, opt_arr, strs};
+use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec, index_of_exec, is_nat, one_exec, present};
 use crate::ir::ir_json::{str_exec, Json};
 use vstd::prelude::*;
 
@@ -111,11 +113,103 @@ fn binary_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
     }
 }
 
+/// 1項の演算子と述語のIRのキー（[`unary_key`] の実行版）。
+fn unary_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
+    ensures
+        match r {
+            Some(k) => k.is_ascii() && unary_key(name@) == Some(k@),
+            None => unary_key(name@) is None,
+        },
+{
+    proof {
+        reveal_strlit("!");
+        reveal_strlit("some?");
+        reveal_strlit("none?");
+        reveal_strlit("empty?");
+        reveal_strlit("not");
+        reveal_strlit("is_some");
+        reveal_strlit("is_none");
+        reveal_strlit("is_empty");
+    }
+    if eqk(name, "!") {
+        Some("not")
+    } else if eqk(name, "some?") {
+        Some("is_some")
+    } else if eqk(name, "none?") {
+        Some("is_none")
+    } else if eqk(name, "empty?") {
+        Some("is_empty")
+    } else {
+        None
+    }
+}
+
+/// 関数のIRのキーと引数の数（[`function_key`] の実行版）。
+fn function_key_exec(name: &Vec<char>) -> (r: Option<(&'static str, usize)>)
+    ensures
+        match r {
+            Some((k, n)) => k.is_ascii() && function_key(name@) == Some((k@, n as nat)),
+            None => function_key(name@) is None,
+        },
+{
+    proof {
+        reveal_strlit("ite");
+        reveal_strlit("implies");
+        reveal_strlit("some");
+    }
+    if eqk(name, "ite") {
+        Some(("ite", 3))
+    } else if eqk(name, "implies") {
+        Some(("implies", 2))
+    } else if eqk(name, "some") {
+        Some(("some", 1))
+    } else {
+        None
+    }
+}
+
+fn symbol_of_exec(a: &Json) -> (r: Option<&Vec<char>>)
+    ensures
+        match r {
+            Some(l) => symbol_of(*a) == Some(l@),
+            None => symbol_of(*a) is None,
+        },
+{
+    proof {
+        reveal_strlit("symbol");
+    }
+    match one_exec(a) {
+        Some((k, x)) => if eqk(k, "symbol") {
+            str_exec(x)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+fn integer_of_exec(a: &Json) -> (r: Option<i64>)
+    ensures
+        r == integer_of(*a),
+{
+    proof {
+        reveal_strlit("integer");
+    }
+    match one_exec(a) {
+        Some((k, Json::Int(n))) => if eqk(k, "integer") {
+            Some(*n)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 /// 構文木の式 `a` が、IRの式 `e` を表すかを確かめる。
 fn check_ast(a: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
     ensures
         r is Verified ==> ast_rel(*a, *e, ctx(p@, states@, consts@)),
-    decreases a, 3nat,
+    decreases a, 5nat,
 {
     let (k, b) = match one_exec(a) {
         Some(x) => x,
@@ -132,23 +226,27 @@ fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec
     AstCheck)
     ensures
         r is Verified ==> node_rel(k@, *b, *e, ctx(p@, states@, consts@)),
-    decreases b, 2nat,
+    decreases b, 4nat,
 {
     proof {
+        lemma_arr_dec(*b);
         reveal_strlit("integer");
         reveal_strlit("int");
         reveal_strlit("true");
         reveal_strlit("false");
         reveal_strlit("bool");
+        reveal_strlit("symbol");
+        reveal_strlit("enum");
+        reveal_strlit("type");
+        reveal_strlit("variant");
+        reveal_strlit("array");
+        reveal_strlit("tuple");
         reveal_strlit("parentheses");
         reveal_strlit("and");
         reveal_strlit("or");
         reveal_strlit("call");
         reveal_strlit("all");
         reveal_strlit("any");
-    }
-    proof {
-        lemma_arr_dec(*b);
     }
     if eqk(k, "integer") {
         let n = match b {
@@ -176,6 +274,46 @@ fn check_node(k: &Vec<char>, b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec
                     AstCheck::Mismatch
                 },
                 _ => AstCheck::Mismatch,
+            },
+            None => AstCheck::Mismatch,
+        }
+    } else if eqk(k, "symbol") {
+        let l = match str_exec(b) {
+            Some(l) => l,
+            None => return AstCheck::Unsupported,
+        };
+        let (key, o) = match one_exec(e) {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        if !eqk(key, "enum") {
+            return AstCheck::Mismatch;
+        }
+        match get_exec(o, "type") {
+            Some(t) => if str_exec(t).is_none() {
+                return AstCheck::Mismatch;
+            },
+            None => return AstCheck::Mismatch,
+        }
+        match get_exec(o, "variant") {
+            Some(v) => match str_exec(v) {
+                Some(x) => if chars_eq(x, l) {
+                    AstCheck::Verified
+                } else {
+                    AstCheck::Mismatch
+                },
+                None => AstCheck::Mismatch,
+            },
+            None => AstCheck::Mismatch,
+        }
+    } else if eqk(k, "array") {
+        match ir_op_exec(e, "tuple") {
+            Some(ys) => {
+                let r = check_list(b, ys, 0, p, states, consts);
+                proof {
+                    assert(ys@.skip(0) =~= ys@);
+                }
+                r
             },
             None => AstCheck::Mismatch,
         }
@@ -231,6 +369,56 @@ fn check_pair(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<cha
     }
 }
 
+/// 式の配列 `j` の各要素が、IRの式の列 `ys` の `from` 番目からを表すかを確かめる（[`args_rel`]）。
+fn check_list(j: &Json, ys: &Vec<Json>, from: usize, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+    AstCheck)
+    requires
+        from <= ys@.len(),
+    ensures
+        r is Verified ==> args_rel(*j, ys@.skip(from as int), ctx(p@, states@, consts@)),
+    decreases j, 0nat,
+{
+    proof {
+        lemma_arr_dec(*j);
+    }
+    let xs = match arr_exec(j) {
+        Some(xs) => xs,
+        None => return AstCheck::Unsupported,
+    };
+    let n = ys.len();
+    if xs.len() != n - from {
+        return AstCheck::Mismatch;
+    }
+    let ghost rest = ys@.skip(from as int);
+    let mut i = 0;
+    let mut k = from;
+    while i < xs.len()
+        invariant
+            i <= xs@.len(),
+            k == from + i,
+            n == ys@.len(),
+            xs@.len() == rest.len(),
+            xs@.len() + from == ys@.len(),
+            rest == ys@.skip(from as int),
+            from <= ys@.len(),
+            arr(*j) == Some(xs@),
+            forall|q: int| 0 <= q < xs@.len() ==> decreases_to!(*j => #[trigger] xs@[q]),
+            forall|q: int| 0 <= q < i ==> ast_rel(#[trigger] xs@[q], rest[q], ctx(p@, states@, consts@)),
+        decreases xs.len() - i,
+    {
+        proof {
+            assert(rest[i as int] == ys@[k as int]);
+        }
+        match check_ast(&xs[i], &ys[k], p, states, consts) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
+        i += 1;
+        k += 1;
+    }
+    AstCheck::Verified
+}
+
 /// 呼び出しの受け手が、ブロックの引数（状態）か（[`on_state`]）。
 fn is_on_state(b: &Json, p: &Vec<char>) -> (r: bool)
     ensures
@@ -256,9 +444,10 @@ fn is_on_state(b: &Json, p: &Vec<char>) -> (r: bool)
 fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
     ensures
         r is Verified ==> call_rel(*b, *e, ctx(p@, states@, consts@)),
-    decreases b, 1nat,
+    decreases b, 3nat,
 {
     proof {
+        lemma_get_dec(*b);
         reveal_strlit("block");
         reveal_strlit("safe_navigation");
         reveal_strlit("name");
@@ -266,12 +455,6 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
         reveal_strlit("receiver");
         reveal_strlit("var");
         reveal_strlit("const");
-        reveal_strlit("not");
-        reveal_strlit("!");
-    }
-    let ghost cx = ctx(p@, states@, consts@);
-    proof {
-        lemma_get_dec(*b);
     }
     if present(b, "block").is_some() {
         return AstCheck::Unsupported;
@@ -295,9 +478,6 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
         Some(xs) => xs,
         None => return AstCheck::Unsupported,
     };
-    proof {
-        lemma_arr_dec(*argj);
-    }
     if is_on_state(b, p) {
         if args.len() != 0 {
             return AstCheck::Unsupported;
@@ -326,57 +506,177 @@ fn check_call(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts
                 None => AstCheck::Unsupported,
             },
         }
-    } else {
-        let receiver = match get_exec(b, "receiver") {
+    } else if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
+        let (key, n) = match function_key_exec(name) {
             Some(x) => x,
             None => return AstCheck::Unsupported,
         };
-        match binary_key_exec(name) {
-            Some(key) => {
-                if args.len() != 1 {
-                    return AstCheck::Unsupported;
-                }
-                let ys = match ir_op_exec(e, key) {
-                    Some(ys) => ys,
-                    None => return AstCheck::Mismatch,
-                };
-                if ys.len() != 2 {
-                    return AstCheck::Mismatch;
-                }
-                match check_ast(receiver, &ys[0], p, states, consts) {
-                    AstCheck::Verified => {},
-                    other => return other,
-                }
-                let r = check_ast(&args[0], &ys[1], p, states, consts);
-                proof {
-                    if r is Verified {
-                        assert(ys@.drop_first()[0] == ys@[1]);
-                        assert(args_rel(*argj, ys@.drop_first(), cx));
-                        assert(receiver_rel(*b, ys@[0], cx));
-                    }
-                }
-                r
-            },
-            None => {
-                if !eqk(name, "!") || args.len() != 0 {
-                    return AstCheck::Unsupported;
-                }
-                let ys = match ir_op_exec(e, "not") {
-                    Some(ys) => ys,
-                    None => return AstCheck::Mismatch,
-                };
-                if ys.len() != 1 {
-                    return AstCheck::Mismatch;
-                }
-                let r = check_ast(receiver, &ys[0], p, states, consts);
-                proof {
-                    if r is Verified {
-                        assert(receiver_rel(*b, ys@[0], cx));
-                    }
-                }
-                r
-            },
+        if args.len() != n {
+            return AstCheck::Unsupported;
         }
+        let ys = match ir_op_exec(e, key) {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        };
+        let r = check_list(argj, ys, 0, p, states, consts);
+        proof {
+            assert(ys@.skip(0) =~= ys@);
+        }
+        r
+    } else {
+        check_method(b, name, args, e, p, states, consts)
+    }
+}
+
+/// 受け手のある呼び出しが、IRの式 `e` を表すかを確かめる（[`method_rel`]）。
+fn check_method(
+    b: &Json,
+    name: &Vec<char>,
+    args: &Vec<Json>,
+    e: &Json,
+    p: &Vec<char>,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+) -> (r: AstCheck)
+    ensures
+        r is Verified ==> method_rel(*b, name@, args@, *e, ctx(p@, states@, consts@)),
+    decreases b, 2nat,
+{
+    proof {
+        reveal_strlit("include?");
+        reveal_strlit("[]");
+        reveal_strlit("contains");
+        reveal_strlit("get");
+        reveal_strlit("at");
+        reveal_strlit("field");
+        reveal_strlit("nth");
+        reveal_strlit("of");
+        reveal_strlit("name");
+        reveal_strlit("index");
+    }
+    if let Some(key) = binary_key_exec(name) {
+        if args.len() != 1 {
+            return AstCheck::Unsupported;
+        }
+        return check_bin(b, e, key, p, states, consts);
+    }
+    if eqk(name, "include?") {
+        if args.len() != 1 {
+            return AstCheck::Unsupported;
+        }
+        return check_bin(b, e, "contains", p, states, consts);
+    }
+    if eqk(name, "[]") {
+        if args.len() != 1 {
+            return AstCheck::Unsupported;
+        }
+        let (k, o) = match one_exec(e) {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        if eqk(k, "get") {
+            return check_bin(b, e, "get", p, states, consts);
+        }
+        if eqk(k, "at") {
+            return check_bin(b, e, "at", p, states, consts);
+        }
+        let of = match get_exec(o, "of") {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        if eqk(k, "field") {
+            let l = match symbol_of_exec(&args[0]) {
+                Some(l) => l,
+                None => return AstCheck::Mismatch,
+            };
+            let same = match get_exec(o, "name") {
+                Some(nm) => match str_exec(nm) {
+                    Some(x) => chars_eq(x, l),
+                    None => false,
+                },
+                None => false,
+            };
+            if !same {
+                return AstCheck::Mismatch;
+            }
+            return check_receiver(b, of, p, states, consts);
+        }
+        if eqk(k, "nth") {
+            let n = match integer_of_exec(&args[0]) {
+                Some(n) => n,
+                None => return AstCheck::Mismatch,
+            };
+            let same = match get_exec(o, "index") {
+                Some(Json::Int(m)) => *m == n,
+                _ => false,
+            };
+            if !same {
+                return AstCheck::Mismatch;
+            }
+            return check_receiver(b, of, p, states, consts);
+        }
+        return AstCheck::Mismatch;
+    }
+    let key = match unary_key_exec(name) {
+        Some(key) => key,
+        None => return AstCheck::Unsupported,
+    };
+    if args.len() != 0 {
+        return AstCheck::Unsupported;
+    }
+    let ys = match ir_op_exec(e, key) {
+        Some(ys) => ys,
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() != 1 {
+        return AstCheck::Mismatch;
+    }
+    check_receiver(b, &ys[0], p, states, consts)
+}
+
+/// 受け手と1つの引数が、IRのキー `key` の2つのオペランドを表すかを確かめる（[`bin_rel`]）。
+fn check_bin(b: &Json, e: &Json, key: &str, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r:
+    AstCheck)
+    requires
+        key.is_ascii(),
+    ensures
+        r is Verified ==> bin_rel(*b, ir_op(*e, key@), ctx(p@, states@, consts@)),
+    decreases b, 1nat,
+{
+    proof {
+        lemma_get_dec(*b);
+        reveal_strlit("arguments");
+    }
+    let ys = match ir_op_exec(e, key) {
+        Some(ys) => ys,
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() != 2 {
+        return AstCheck::Mismatch;
+    }
+    match check_receiver(b, &ys[0], p, states, consts) {
+        AstCheck::Verified => {},
+        other => return other,
+    }
+    match get_exec(b, "arguments") {
+        Some(argj) => check_list(argj, ys, 1, p, states, consts),
+        None => AstCheck::Unsupported,
+    }
+}
+
+/// 呼び出しの受け手が、IRの式 `e` を表すかを確かめる（[`receiver_rel`]）。
+fn check_receiver(b: &Json, e: &Json, p: &Vec<char>, states: &Vec<Vec<char>>, consts: &Vec<Vec<char>>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> receiver_rel(*b, *e, ctx(p@, states@, consts@)),
+    decreases b, 0nat,
+{
+    proof {
+        lemma_get_dec(*b);
+        reveal_strlit("receiver");
+    }
+    match get_exec(b, "receiver") {
+        Some(r) => check_ast(r, e, p, states, consts),
+        None => AstCheck::Unsupported,
     }
 }
 

@@ -112,15 +112,132 @@ mod tests {
 
     #[test]
     fn reports_syntax_outside_the_relation_as_unsupported() {
-        // 演算子とIRのキーが合っていれば、ラベルのところで「確かめていない」になる。
-        let label = call(state("n"), "==", vec![json!({"symbol": "red"})]);
-        let enum_eq = json!({"eq": [{"var": 0}, {"enum": {"type": "color", "variant": "red"}}]});
-        assert_eq!(status(label.clone(), enum_eq), Some(AstStatus::Unsupported));
+        // 演算子とIRのキーが合っていれば、対応を定めていない構文（量化の束縛変数）のところで「確かめていない」になる。
+        let bound = call(state("n"), "==", vec![json!({"local": "x"})]);
+        let eq_local = json!({"eq": [{"var": 0}, {"local": "x"}]});
+        assert_eq!(status(bound.clone(), eq_local), Some(AstStatus::Unsupported));
         // 演算子とIRのキーが合わなければ、オペランドを見る前に「対応しない」になる。
-        assert_eq!(status(label, json!({"bool": true})), Some(AstStatus::Mismatch));
+        assert_eq!(status(bound, json!({"bool": true})), Some(AstStatus::Mismatch));
         let safe = json!({"call": {"receiver": {"local": "s"}, "name": "n", "arguments": [], "block": null,
                                    "safe_navigation": true}});
         assert_eq!(status(safe, json!({"var": 0})), Some(AstStatus::Unsupported));
+    }
+
+    fn label(l: &str) -> Value {
+        json!({"symbol": l})
+    }
+
+    fn enum_lit(t: &str, v: &str) -> Value {
+        json!({"enum": {"type": t, "variant": v}})
+    }
+
+    #[test]
+    fn labels_take_any_enum_type_but_the_same_variant() {
+        let body = call(state("n"), "==", vec![label("red")]);
+        let eq = |v: Value| json!({"eq": [{"var": 0}, v]});
+        assert_eq!(
+            status(body.clone(), eq(enum_lit("color", "red"))),
+            Some(AstStatus::Verified)
+        );
+        // 列挙型は制約しない。型の合わない選び方は中核の型付けが拒否する。
+        assert_eq!(
+            status(body.clone(), eq(enum_lit("shade", "red"))),
+            Some(AstStatus::Verified)
+        );
+        assert_eq!(
+            status(body.clone(), eq(enum_lit("color", "green"))),
+            Some(AstStatus::Mismatch)
+        );
+        assert_eq!(status(body, eq(json!({"int": 0}))), Some(AstStatus::Mismatch));
+    }
+
+    #[test]
+    fn indexing_matches_one_of_the_four_forms() {
+        let at = |a: Value| call(state("n"), "[]", vec![a]);
+        let of = json!({"var": 0});
+        let cases = [
+            (
+                at(label("red")),
+                json!({"get": [of, enum_lit("color", "red")]}),
+                AstStatus::Verified,
+            ),
+            (
+                at(json!({"integer": 0})),
+                json!({"at": [of, {"int": 0}]}),
+                AstStatus::Verified,
+            ),
+            (
+                at(label("x")),
+                json!({"field": {"of": of, "name": "x"}}),
+                AstStatus::Verified,
+            ),
+            (
+                at(json!({"integer": 1})),
+                json!({"nth": {"of": of, "index": 1}}),
+                AstStatus::Verified,
+            ),
+            (
+                at(label("x")),
+                json!({"field": {"of": of, "name": "y"}}),
+                AstStatus::Mismatch,
+            ),
+            (
+                at(json!({"integer": 1})),
+                json!({"nth": {"of": of, "index": 0}}),
+                AstStatus::Mismatch,
+            ),
+            (
+                at(json!({"integer": 1})),
+                json!({"field": {"of": of, "name": "x"}}),
+                AstStatus::Mismatch,
+            ),
+            (
+                at(json!({"integer": 0})),
+                json!({"at": [{"var": 1}, {"int": 0}]}),
+                AstStatus::Mismatch,
+            ),
+        ];
+        for (body, e, want) in cases {
+            assert_eq!(status(body, e.clone()), Some(want), "{e}");
+        }
+    }
+
+    #[test]
+    fn functions_and_predicates_keep_their_operands_in_order() {
+        let f = |name: &str, args: Vec<Value>| call(Value::Null, name, args);
+        let ite = f("ite", vec![state("on"), state("n"), json!({"integer": 2})]);
+        let ok = json!({"ite": [{"var": 1}, {"var": 0}, {"int": 2}]});
+        let swapped = json!({"ite": [{"var": 1}, {"int": 2}, {"var": 0}]});
+        assert_eq!(status(ite.clone(), ok), Some(AstStatus::Verified));
+        assert_eq!(status(ite, swapped), Some(AstStatus::Mismatch));
+        let implies = f("implies", vec![state("on"), json!({"false": {}})]);
+        assert_eq!(
+            status(implies.clone(), json!({"implies": [{"var": 1}, {"bool": false}]})),
+            Some(AstStatus::Verified)
+        );
+        assert_eq!(
+            status(implies, json!({"implies": [{"bool": false}, {"var": 1}]})),
+            Some(AstStatus::Mismatch)
+        );
+        let some = call(state("n"), "some?", vec![]);
+        assert_eq!(
+            status(some.clone(), json!({"is_some": [{"var": 0}]})),
+            Some(AstStatus::Verified)
+        );
+        assert_eq!(
+            status(some, json!({"is_none": [{"var": 0}]})),
+            Some(AstStatus::Mismatch)
+        );
+        let tuple = call(state("n"), "==", vec![json!({"array": [{"integer": 1}, label("red")]})]);
+        let t = |a: Value, b: Value| json!({"eq": [{"var": 0}, {"tuple": [a, b]}]});
+        assert_eq!(
+            status(tuple.clone(), t(json!({"int": 1}), enum_lit("c", "red"))),
+            Some(AstStatus::Verified)
+        );
+        assert_eq!(
+            status(tuple, t(enum_lit("c", "red"), json!({"int": 1}))),
+            Some(AstStatus::Mismatch)
+        );
     }
 
     #[test]

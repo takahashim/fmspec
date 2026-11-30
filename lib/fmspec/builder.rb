@@ -409,7 +409,11 @@ module Fmspec
       records = @ast_records.map do |entry, projection|
         { "kind" => "invariant", "name" => entry.fetch("name"), "block" => projection }
       end
-      body = JSON.parse(Native.check_invariant_ast(JSON.generate({ "declarations" => records }), JSON.generate(ir)))
+      # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
+      # （docs/plans/ast_unification.md の「インスタンスの数」）。
+      instances = @processes.map { |process, entry| { "name" => process.to_s, "count" => entry.fetch(:count) } }
+      document = { "declarations" => records, "instances" => instances }
+      body = JSON.parse(Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
       raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
 
       records.zip(body.fetch("results")).to_h do |record, status|

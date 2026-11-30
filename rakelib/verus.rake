@@ -377,7 +377,14 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "let want = eqk(k, \"true\");", "let want = eqk(k, \"false\");", "true と false を取り違える"],
   ["ir/ast_check.rs", "check_pair(b, e, \"all\", p, states, consts)", "check_pair(b, e, \"any\", p, states, consts)", "&& を any にする"],
   ["ir/ast_check.rs", "AstCheck::Verified => check_ast(&xs[1], &ys[1], p, states, consts),", "AstCheck::Verified => AstCheck::Verified,", "&& の右を確かめない"],
-  ["ir/ast_check.rs", "let r = check_ast(&args[0], &ys[1], p, states, consts);", "let r = check_ast(&args[0], &ys[0], p, states, consts);", "2項の演算子の右を左のオペランドと比べる"],
+  ["ir/ast_check.rs", "Some(argj) => check_list(argj, ys, 1, p, states, consts),", "Some(argj) => check_list(argj, ys, 0, p, states, consts),", "2項の演算子の引数を左のオペランドから比べる"],
+  ["ir/ast_check.rs", "                Some(x) => if chars_eq(x, l) {", "                Some(_) => if true {", "ラベルの名前を確かめない"],
+  ["ir/ast_check.rs", "                    Some(x) => chars_eq(x, l),", "                    Some(_) => true,", "Record のフィールドの名前を確かめない"],
+  ["ir/ast_check.rs", "                Some(Json::Int(m)) => *m == n,", "                Some(Json::Int(_)) => true,", "Tuple の番号を確かめない"],
+  ["ir/ast_check.rs", "        Some(\"is_some\")", "        Some(\"is_none\")", "some? を is_none にする"],
+  ["ir/ast_check.rs", "        Some((\"ite\", 3))", "        Some((\"ite\", 2))", "ite の引数の数を変える"],
+  ["ir/ast_check.rs", "        i += 1;\n        k += 1;", "        i += 1;", "式の列の比べる位置を進めない"],
+  ["ir/ast_check.rs", "match ir_op_exec(e, \"tuple\") {", "match ir_op_exec(e, \"list\") {", "Tuple の値を list にする"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],
   ["ir/ast_check.rs", "                        Some(s) => chars_eq(s, name),", "                        Some(_) => true,", "定数の名前を確かめない"],
   ["ir/ast_check.rs", "    if !eqk(k, \"block\") {", "    if false {", "ブロックの節点かを確かめない"]
@@ -516,7 +523,7 @@ VERUS_CANARIES = [
   ["ir/ir_json.rs", "        assert(a@.subrange(0, a@.len() as int) =~= a@);", "copy_chars"],
   ["ir/ir.rs", "                vstd::std_specs::vec::axiom_vec_index_decreases(ms, i);", "lemma_get_dec"],
   ["ir/ast_check.rs", "            assert(xs@.take(i as int + 1) =~= xs@.take(i as int).push(xs@[i as int]));", "names_in_exec のループ"],
-  ["ir/ast_check.rs", "                        assert(args_rel(*argj, ys@.drop_first(), cx));", "check_call の2項の演算子"],
+  ["ir/ast_check.rs", "            assert(rest[i as int] == ys@[k as int]);", "check_list のループ"],
   ["ir/ast_check.rs", "    Some(out)\n}", "check_declarations"]
 ].freeze
 

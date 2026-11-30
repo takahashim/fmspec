@@ -46,13 +46,31 @@ class InvariantAstCheckTest < Minitest::Test
     checked = model do
       invariant_ast(:arithmetic) { |s| (s.n + 1) * 2 - s.limit / 2 % 3 >= -1 }
       invariant_ast(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
-      invariant_ast(:label) { |s| s.c == :red }
-      invariant_ast(:conditional) { |s| ite(s.on, s.n, 0) == 0 }
+      invariant_ast(:label) { |s| s.c == :red && :green != s.c }
+      invariant_ast(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
+      invariant_ast(:quantified) { |s| forall(:color) { |c| c == s.c || c != s.c } }
       invariant(:traced) { |s| s.n <= 3 }
     end
-    assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "unsupported",
-                   "conditional" => "unsupported" }, checked.ast_checks)
+    assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "verified",
+                   "conditional" => "verified", "quantified" => "unsupported" }, checked.ast_checks)
     assert_equal checked.ast_checks, checked.with(limit: 2).ast_checks
+  end
+
+  # 複合型の式。[] は、受け手の型で Map の get、List の at、Record の field、Tuple の nth のどれかになる。
+  def test_composite_expressions_are_verified
+    checked = Fmspec.define(:composite) do
+      color = enum(:color, :red, :green)
+      state :m, map_of(color, int(0..2)), initial: { red: 0, green: 1 }
+      state :l, list_of(int(0..2), max: 2), initial: [1]
+      state :r, record(x: int(0..2), tag: color), initial: { x: 0, tag: :red }
+      state :t, tuple(int(0..2), color), initial: [1, :red]
+      state :o, option(color), initial: nil
+      state :set, set_of(color), initial: Set[:red]
+      invariant_ast(:index) { |s| s.m[:red] + s.l[0] >= s.r[:x] && s.t[1] == s.r[:tag] }
+      invariant_ast(:predicates) { |s| implies(s.o.some?, s.o == some(s.t[1])) || s.o.none? && !s.set.empty? }
+      invariant_ast(:membership) { |s| s.set.include?(:green) || s.l.include?(1) || s.t != [2, :green] }
+    end
+    assert_equal({ "index" => "verified", "predicates" => "verified", "membership" => "verified" }, checked.ast_checks)
   end
 
   # 変換器が誤ったIRを出せば、構築時に InternalError になる。誤りは、変換の結果のIRを書き換えて作る。
@@ -63,14 +81,33 @@ class InvariantAstCheckTest < Minitest::Test
       "整数" => ->(node) { node == { "int" => 1 } ? { "int" => 2 } : node },
       "定数" => ->(node) { node == { "const" => "limit" } ? { "int" => 3 } : node },
       "オペランドの順" => ->(node) { node.key?("add") ? { "add" => node["add"].reverse } : node },
-      "&& と ||" => ->(node) { node.key?("all") ? { "any" => node["all"] } : node }
+      "&& と ||" => ->(node) { node.key?("all") ? { "any" => node["all"] } : node },
+      "ラベル" => ->(node) { node["enum"] ? { "enum" => node["enum"].merge("variant" => "green") } : node },
+      "ite の枝" => ->(node) { node.key?("ite") ? { "ite" => node["ite"].values_at(0, 2, 1) } : node },
+      "implies の向き" => ->(node) { node.key?("implies") ? { "implies" => node["implies"].reverse } : node }
     }
     tampers.each do |what, tamper|
       error = assert_raises(Fmspec::InternalError, what) do
-        with_converter(tamper) { model { invariant_ast(:i) { |s| s.n + 1 <= s.limit && !s.on } } }
+        with_converter(tamper) do
+          model { invariant_ast(:i) { |s| s.n + 1 <= s.limit && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
+        end
       end
       assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
     end
+  end
+
+  # 型によってIRが変わる構文は、候補のどれかに対応すればよいと定めている。型の合わない候補を選んだ変換は、
+  # 対応の検査は通るが、モデルの読み込みで型の誤りとして拒否される（黙った誤りにはならない）。
+  def test_an_ill_typed_candidate_is_rejected_when_the_model_is_loaded
+    list_as_map = ->(node) { node.key?("at") ? { "get" => node["at"] } : node }
+    built = with_converter(list_as_map) do
+      Fmspec.define(:typed) do
+        state :l, list_of(int(0..2), max: 2), initial: [1]
+        invariant_ast(:i) { |s| s.l[0] <= 2 }
+      end
+    end
+    assert_equal({ "i" => "verified" }, built.ast_checks)
+    assert_raises(Fmspec::InvalidModelError) { built.check }
   end
 
   # 変換器の出したIRの各節点に `tamper` を当てる。

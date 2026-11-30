@@ -176,9 +176,9 @@ class InvariantAstMatrixTest < Minitest::Test
   end
 
   # 中核の対応の検査（crates/fmspec-core/src/ir/ast.rs）が対応を定めている構文だけでできた行。
-  # 整数と真偽値のリテラル、状態変数と定数の参照、括弧、&&、||、!、整数の演算、比較（== と != は型によらない）。
+  # まだ対応を定めていないのは、量化（forall、exists）と、プロセスの状態（インスタンスの参照とインスタンスをたどる書き方）。
   def in_relation?(ast)
-    ast !~ /ite\(|implies\(|some|forall|exists|all\?|any\?|count|\[|:\w|\.\w+\?/
+    ast !~ /forall|exists|worker/
   end
 
   def assert_checked(rows, checks)
