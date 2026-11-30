@@ -198,6 +198,37 @@ class InvariantAstCheckTest < Minitest::Test
     Compiler.define_method(:convert, original)
   end
 
+  # 終端条件。定数は名前で参照する（トレーシング版では値が埋め込まれる）。
+  def test_terminal_ast_is_verified
+    ast = model { terminal_ast { |s| s.n == s.limit || s.c == :green } }
+    assert_equal({ terminal: "verified" }, ast.ast_checks)
+    green = { "enum" => { "type" => "color", "variant" => "green" } }
+    assert_equal({ "any" => [{ "eq" => [{ "var" => 0 }, { "const" => "limit" }] }, { "eq" => [{ "var" => 2 }, green] }] },
+                 ast.to_ir["terminal"])
+  end
+
+  def test_a_wrong_terminal_is_detected
+    error = assert_raises(Fmspec::InternalError) do
+      with_converter(->(node) { node.key?("any") ? { "all" => node["any"] } : node }) do
+        model { terminal_ast { |s| s.n == 3 || s.on } }
+      end
+    end
+    assert_match(/終端条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
+  end
+
+  def test_terminal_ast_is_declared_once_with_a_direct_block
+    assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
+    error = assert_raises(Fmspec::BuildError) do
+      model do
+        terminal { |s| s.on }
+        terminal_ast { |s| s.on }
+      end
+    end
+    assert_match(/terminal は1つだけ/, error.message)
+    body = proc { |s| s.on }
+    assert_raises(Fmspec::BuildError) { model { terminal_ast(&body) } }
+  end
+
   def test_models_without_invariant_ast_have_no_checks
     assert_equal({}, model { invariant(:i) { |s| s.n <= 3 } }.ast_checks)
   end

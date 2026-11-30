@@ -44,13 +44,14 @@ module Fmspec
 
     module_function
 
-    # `Builder#invariant_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、[式, ブロックの射影] を返す。
-    # 射影は、変換した BlockNode そのものを写したもので、変換と対応の検査（中核の ast_check）に渡す。
-    # `location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
-    def convert(builder:, name:, block:, location:, snapshot:)
-      what = "不変条件 #{name}"
+    # `Builder#invariant_ast` と `Builder#terminal_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、
+    # [式, ブロックの射影] を返す。射影は、変換した BlockNode そのものを写したもので、変換と対応の検査
+    # （中核の ast_check）に渡す。`location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
+    # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant_ast か :terminal_ast）。
+    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast)
+      what = method == :terminal_ast ? "終端条件" : "不変条件 #{name}"
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
-      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}")
+      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       expr = Compiler.new(builder, block.source_location.first, what).convert(node)
       [expr, Projection.node(node)]
     end
@@ -122,17 +123,20 @@ module Fmspec
     #
     # 行番号だけで探すと、同じ行にある別のブロックを読みうる。そこで、ブロックの範囲（開始と終了の行と列）を
     # 命令列から得て、写しの構文木の BlockNode と完全に一致するものを探す。さらに、その BlockNode を直接持つ
-    # 呼び出しが invariant_ast であることを確かめる。別に作った Proc を & で渡した呼び出しや、send、別名、
-    # ラッパーのメソッドを経由した呼び出しは、ブロックを直接持つ呼び出しが invariant_ast ではないので拒否される。
+    # 呼び出しが invariant_ast（終端条件なら terminal_ast）であることを確かめる。別に作った Proc を & で渡した
+    # 呼び出しや、send、別名、ラッパーのメソッドを経由した呼び出しは、ブロックを直接持つ呼び出しがそのメソッドでは
+    # ないので拒否される。
     module Locator
-      DIRECT = "ブロックは invariant_ast に直接付けます。別に作った Proc を & で渡すことや、" \
+      DIRECT = "ブロックは宣言のメソッドに直接付けます。別に作った Proc を & で渡すことや、" \
                "send、別名、ラッパーのメソッドを経由することはできません"
 
       module_function
 
       # 宣言に渡されたブロックの BlockNode を返す。`head` はエラーの先頭に付ける「不変条件名: 位置」。
-      def block_node(block, name, snapshot, head)
-        raise BuildError, "#{head}: 不変条件の名前はシンボルリテラルで書きます: #{name.inspect}" unless name.is_a?(Symbol)
+      def block_node(block, name, snapshot, head, method: :invariant_ast)
+        if method == :invariant_ast && !name.is_a?(Symbol)
+          raise BuildError, "#{head}: 不変条件の名前はシンボルリテラルで書きます: #{name.inspect}"
+        end
 
         file, line = block.source_location
         unless snapshot && file && File.expand_path(file) == snapshot.path
@@ -155,7 +159,7 @@ module Fmspec
         end
 
         call, node = found.first
-        direct!(call, name, head)
+        direct!(call, name, head, method)
         node
       end
 
@@ -184,14 +188,19 @@ module Fmspec
         found
       end
 
-      # BlockNode を直接持つ呼び出しが、受け手のない invariant_ast(:名前) であること。
-      def direct!(call, name, head)
-        unless call.is_a?(Prism::CallNode) && call.name == :invariant_ast && call.block.is_a?(Prism::BlockNode)
+      # BlockNode を直接持つ呼び出しが、受け手のない invariant_ast(:名前)（終端条件なら引数のない terminal_ast）であること。
+      def direct!(call, name, head, method)
+        unless call.is_a?(Prism::CallNode) && call.name == method && call.block.is_a?(Prism::BlockNode)
           through = call.is_a?(Prism::CallNode) ? "（#{call.name} に付いています）" : ""
-          raise BuildError, "#{head}: ブロックが invariant_ast に直接付いていません#{through}。#{DIRECT}"
+          raise BuildError, "#{head}: ブロックが #{method} に直接付いていません#{through}。#{DIRECT}"
         end
         if call.receiver || call.safe_navigation?
-          raise BuildError, "#{head}: invariant_ast は受け手を付けずに呼びます"
+          raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
+        end
+        if method == :terminal_ast
+          raise BuildError, "#{head}: terminal_ast は引数を取りません" if call.arguments
+
+          return
         end
 
         arguments = call.arguments&.arguments || []

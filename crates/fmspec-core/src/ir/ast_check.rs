@@ -23,7 +23,7 @@ use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, v
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ir_json::{arr, index_of, lemma_index_of, opt_arr, strs};
+use crate::ir::ir_json::{absent, arr, at, index_of, lemma_index_of, opt_arr, strs};
 use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec, index_of_exec, is_nat, one_exec, present};
 use crate::ir::ir_json::{str_exec, Json};
 use vstd::prelude::*;
@@ -1787,9 +1787,14 @@ fn check_declaration(
     consts: &Vec<Vec<char>>,
     procs: &Vec<Vec<char>>,
     counts: &Vec<usize>,
+    terminal: Option<&Json>,
 ) -> (r: AstCheck)
     requires
         opt_arr(ir, "invariants"@) == Some(invs@),
+        match terminal {
+            Some(t) => !absent(ir, "terminal"@) && at(ir, "terminal"@) == *t,
+            None => absent(ir, "terminal"@),
+        },
         strs(inv_names@) == names_in(ir, "invariants"@),
         strs(states@) == names_in(ir, "states"@),
         strs(consts@) == names_in(ir, "constants"@),
@@ -1799,22 +1804,30 @@ fn check_declaration(
     proof {
         reveal_strlit("kind");
         reveal_strlit("invariant");
+        reveal_strlit("terminal");
         reveal_strlit("block");
         reveal_strlit("expr");
     }
-    match get_exec(d, "kind") {
+    let kind = match get_exec(d, "kind") {
         Some(x) => match str_exec(x) {
-            Some(s) => if !eqk(s, "invariant") {
-                return AstCheck::Unsupported;
-            },
+            Some(s) => s,
             None => return AstCheck::Mismatch,
         },
         None => return AstCheck::Mismatch,
-    }
+    };
     let block = match get_exec(d, "block") {
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    if eqk(kind, "terminal") {
+        return match terminal {
+            Some(t) => check_block(block, t, states, consts, procs, counts),
+            None => AstCheck::Mismatch,
+        };
+    }
+    if !eqk(kind, "invariant") {
+        return AstCheck::Unsupported;
+    }
     let name = name_of_exec(d);
     let i = match index_of_exec(inv_names, &name) {
         Some(i) => i,
@@ -1987,6 +2000,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         reveal_strlit("invariants");
         reveal_strlit("states");
         reveal_strlit("constants");
+        reveal_strlit("terminal");
     }
     let ds = match present(records, "declarations") {
         Some(x) => match arr_exec(x) {
@@ -2005,6 +2019,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
     let inv_names = names_in_exec(ir, "invariants");
     let states = names_in_exec(ir, "states");
     let consts = names_in_exec(ir, "constants");
+    let terminal = present(ir, "terminal");
     let (procs, counts) = match read_instances(records) {
         Some(x) => x,
         None => return None,
@@ -2025,6 +2040,10 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             strs(consts@) == names_in(*ir, "constants"@),
             strs(procs@) == proc_names(*records),
             nats(counts@) == proc_counts(*records),
+            match terminal {
+                Some(t) => !absent(*ir, "terminal"@) && at(*ir, "terminal"@) == *t,
+                None => absent(*ir, "terminal"@),
+            },
             forall|q: int|
                 0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_rel(
                     ds@[q],
@@ -2034,7 +2053,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                 )),
         decreases ds.len() - i,
     {
-        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts);
+        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal);
         out.push(r);
         i += 1;
     }

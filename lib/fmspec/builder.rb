@@ -257,6 +257,23 @@ module Fmspec
       nil
     end
 
+    # Prism の構文木から作る、試行版の終端条件。`invariant_ast` と同じく、ブロックは実行せず、本体の式1つを IR に変換する。
+    #
+    #   terminal_ast { |s| s.sold == s.capacity }
+    def terminal_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
+      raise BuildError, "終端条件: #{where}: terminal_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "terminal は1つだけ書けます" if @terminal
+
+      expr, projection = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                              snapshot: @ast_snapshot, method: :terminal_ast)
+      @terminal = expr
+      @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection]
+      nil
+    end
+
     # 移行（仕様書 §12.5）。段階 `phases` を順に進む。ブロックの中の語彙（advance、holds）は
     # Fmspec::Migration::Body にある。意味は Fmspec::Migration を参照。
     #
@@ -400,14 +417,16 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。
-    # 不変条件の名前から、"verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
+    # invariant_ast と terminal_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる
+    # （docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件はシンボル :terminal）から、
+    # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
     # 対応しなければ、変換器の誤りなので InternalError にする。
     def check_invariant_ast(ir)
       return {} if @ast_records.empty?
 
+      # 不変条件の記録は、登録した宣言（entry）から名前を読む。終端条件の記録は、IRの terminal を指す。
       records = @ast_records.map do |entry, projection|
-        { "kind" => "invariant", "name" => entry.fetch("name"), "block" => projection }
+        { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name"), "block" => projection }
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -417,11 +436,13 @@ module Fmspec
       raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
 
       records.zip(body.fetch("results")).to_h do |record, status|
+        terminal = record["kind"] == "terminal"
         if status == "mismatch"
-          raise InternalError, "不変条件 #{record['name']}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
+          what = terminal ? "終端条件" : "不変条件 #{record['name']}"
+          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
         end
 
-        [record.fetch("name"), status]
+        [terminal ? :terminal : record.fetch("name"), status]
       end
     end
 

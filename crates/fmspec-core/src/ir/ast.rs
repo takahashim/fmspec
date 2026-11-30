@@ -808,21 +808,38 @@ pub open spec fn proc_counts(records: Json) -> Seq<nat> {
     instances(records).map_values(|x: Json| count_of(x))
 }
 
-/// 宣言の記録 `{"kind": "invariant", "name", "block"}` は、IR `ir` の同じ名前の不変条件（最初に見つかったもの）に対応する。
+/// 宣言の記録が指すIRの式。
+///
+/// - `{"kind": "invariant", "name"}`：IRの同じ名前の不変条件（最初に見つかったもの）の式
+/// - `{"kind": "terminal"}`：IRの終端条件の式
+pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
+    match get(d, "kind"@) {
+        Some(x) => if str_of(x) == Some("invariant"@) {
+            match (index_of(names_in(ir, "invariants"@), name_of(d)), opt_arr(ir, "invariants"@)) {
+                (Some(i), Some(is)) => get(is[i], "expr"@),
+                _ => None,
+            }
+        } else if str_of(x) == Some("terminal"@) && !absent(ir, "terminal"@) {
+            Some(at(ir, "terminal"@))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 宣言の記録 `{"kind", "name", "block"}` のブロックは、記録が指すIRの式（[`decl_target`]）に対応する。
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
-    &&& get(d, "kind"@) matches Some(x) && str_of(x) == Some("invariant"@)
     &&& get(d, "block"@) is Some
-    &&& index_of(names_in(ir, "invariants"@), name_of(d)) matches Some(i) && (opt_arr(ir, "invariants"@) matches Some(
-        is,
-    ) && get(is[i], "expr"@) is Some && block_rel(
+    &&& decl_target(d, ir) matches Some(e) && block_rel(
         at(d, "block"@),
-        at(is[i], "expr"@),
+        e,
         names_in(ir, "states"@),
         names_in(ir, "constants"@),
         procs,
         counts,
-    ))
+    )
 }
 
 } // verus!

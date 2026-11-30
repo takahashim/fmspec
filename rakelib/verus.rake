@@ -415,7 +415,9 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "                        Some(v) => chars_eq(v, l),", "                        Some(_) => true,", "量化でたどる型の名前を確かめない"],
   ["ir/ast_check.rs", "            if present(o, \"in\").is_some() {", "            if false {", "型をたどる量化に in がないかを確かめない"],
   ["ir/ast_check.rs", "            match check_ast(&args[0], over, cx) {", "            match AstCheck::Verified {", "量化でたどる式を確かめない"],
-  ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "    check_ast(body, ir_body, cx)", "量化の本体を束縛変数なしで読む"]
+  ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "    check_ast(body, ir_body, cx)", "量化の本体を束縛変数なしで読む"],
+  ["ir/ast_check.rs", "            Some(t) => check_block(block, t, states, consts, procs, counts),", "            Some(_) => AstCheck::Verified,", "終端条件の式を確かめない"],
+  ["ir/ast_check.rs", "    let terminal = present(ir, \"terminal\");", "    let terminal = present(ir, \"initial_constraint\");", "終端条件として別の式を読む"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。

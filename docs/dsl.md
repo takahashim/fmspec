@@ -335,6 +335,14 @@ Rubyのヘルパーの呼び出し、`if`、条件演算子、代入、ローカ
 `invariant_ast` が受け付ける構文には、すべて対応を定めている。
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（`"verified"` は確かめた、`"unsupported"` は対応を定めていない構文を含む）。
+キーは不変条件の名前で、終端条件はシンボル `:terminal` である。
+
+終端条件も、同じ書き方の `terminal_ast` で書ける。
+ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
+
+```ruby
+terminal_ast { |s| s.sold == s.capacity }
+```
 変換器が受け付ける構文を足したのに対応を足し忘れると、`"unsupported"` になる。
 
 これは試験的なAPIである。
