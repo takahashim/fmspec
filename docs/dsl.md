@@ -248,24 +248,35 @@ end
 ブロックは通常の位置引数を1つ受け取り、本体は式1つで、Boolを返す。
 引数名は任意である。
 使える構文は次の表のものに限る。
+複合型の演算の意味は、「複合型の式」の同じ名前のメソッドと同じである。
 
 | 構文 | 意味 |
 |---|---|
 | 整数リテラル、`true`、`false` | 値。整数は符号付き64ビットの範囲内 |
-| `s.name` | 状態変数か定数。型は Int、Bool、Enum に限る |
+| `s.name` | 状態変数か定数 |
 | `(式)` | 内側の式 |
 | `a + b`、`a - b`、`a * b`、`a / b`、`a % b` | 整数の演算 |
 | `a < b`、`a <= b`、`a > b`、`a >= b` | 整数の比較 |
 | `a == b`、`a != b` | 同じ型どうしの等価性 |
 | `a && b`、`a \|\| b`、`!a` | 論理積、論理和、否定。左から評価し、結果が決まれば右を評価しない |
 | `ite(条件, x, y)` | 条件式。選ばれた枝だけを評価する |
+| `implies(a, b)` | 含意。`a` が偽なら `b` を評価しない |
+| `x[k]` | Mapのキーの値、Listの要素、Recordのフィールド（`r[:name]`）、Tupleの要素（`t[0]`） |
+| `o.some?`、`o.none?` | Optionの値の有無 |
+| `c.include?(x)`、`c.empty?` | SetかListの要素か、Set、Map、Listが空か |
+| `some(x)`、`[a, b]` | Optionの値と、Tupleの値 |
+| `forall(範囲) { \|x\| 式 }`、`exists(範囲) { \|x\| 式 }` | 量化。範囲はEnumの名前（`:color`）か、Set、Map（キー）、Listの式 |
+| `s.プロセス[番号].name` | プロセスのインスタンスの状態。番号は整数リテラル |
+| `s.プロセス.all? { \|w, i\| 式 }`、`any?`、`count` | インスタンスのすべてで真、どれかで真、真になるインスタンスの数 |
 
 書き方は `invariant` のブロックと違う。
 等価性は `==` と `!=` で、論理演算は `&&`、`||`、`!` で書く。
-`eq`、`ne`、`not_`、`&`、`|` は使えない。
+含意は `implies(a, b)` で、量化は `forall` と `exists` で書く。
+`eq`、`ne`、`not_`、`&`、`|`、`a.implies(b)`、Setなどの `all?` と `any?` は使えない。
 
-Enumのラベルは、`==` と `!=` のオペランドにシンボルリテラルで書く。
-型は、もう一方のオペランドの式から決まる。
+Enumのラベルは、シンボルリテラルで書く。
+Tupleの値は、配列リテラルで書く。
+どちらも、相手から型が決まる場所（`==` と `!=` のオペランド、Mapの添字、`include?` の引数）にだけ書ける。
 
 ```ruby
 status = enum(:status, :open, :closed)
@@ -274,6 +285,31 @@ state :pending, int(0..3), initial: 0
 constant :empty, 0
 
 invariant_ast(:closed_is_empty) { |s| s.status != :closed || s.pending == s.empty }
+```
+
+量化の範囲には、Enumの名前か、Set、Map、Listの式を書く。
+`invariant` のように、型を入れたローカル変数は書けない。
+有界Intの型には名前がないので、その型をキーにするMapがあれば、Mapのキーをたどる。
+
+```ruby
+node = enum(:node, :n1, :n2)
+state :cache, map_of(node, enum(:line, :invalid, :shared, :exclusive)), initial: { n1: :invalid, n2: :invalid }
+
+invariant_ast(:coherence) do |s|
+  forall(:node) do |i|
+    forall(:node) { |j| implies(i != j && s.cache[i] == :exclusive, s.cache[j] == :invalid) }
+  end
+end
+```
+
+プロセスのインスタンスにわたる条件は、`s.プロセス.all?`、`any?`、`count` で書く。
+ブロックの第1引数はインスタンスで、`w.pc`、`w.done`、`w.ローカル変数` の形で使う。
+第2引数は省略でき、書くとインスタンスの番号になる。
+インスタンスの数だけ本体を並べた式になり、番号順に評価して、結果が決まれば残りを評価しない。
+
+```ruby
+invariant_ast(:all_done_or_waiting) { |s| s.worker.all? { |w| w.done || w.pc == :wait } }
+invariant_ast(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding } + s.acked == s.messages }
 ```
 
 外側のRubyの値は、`constant` で宣言して `s.名前` で参照する。
@@ -296,7 +332,7 @@ Rubyのヘルパーの呼び出し、`if`、条件演算子、代入、ローカ
 
 これは試験的なAPIである。
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
-複合型、量化、プロセスや移行の状態への参照には、まだ対応していない。
+`let`、`min`、`max`、複合型のその他の演算（`size`、`key?`、集合の演算など）、移行の状態への参照には、まだ対応していない。
 `guard`、更新式、遷移契約、合成時の不変条件、移行の `holds` も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 

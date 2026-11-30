@@ -269,12 +269,15 @@ module Fmspec
         @counted = info[:crash] == :restart
       end
 
-      def [](id)
+      def [](id) = StateRef.new(instance(id), @ref)
+
+      # 番号 `id` のインスタンス。
+      def instance(id)
         unless id.is_a?(Integer) && id.between?(0, @count - 1)
           raise BuildError, "プロセス #{@name} のインスタンスの番号は 0..#{@count - 1} です: #{id.inspect}"
         end
 
-        StateRef.new(Instance.new(@model, "#{@name}[#{id}]", crashed: @crash == :abort, counted: @counted), @ref)
+        Instance.new(@model, "#{@name}[#{id}]", crashed: @crash == :abort, counted: @counted)
       end
 
       def inspect = "#<Fmspec::Process::Ref #{@name}>"

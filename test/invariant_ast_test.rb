@@ -22,9 +22,30 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  # 式の変換の誤り。不変条件名と、ファイルの行と列が付く。
-  def rejected(pattern, &block)
-    error = assert_raises(Fmspec::BuildError) { base(&block) }
+  # 複合型の状態変数とプロセスを持つモデル。
+  def composite(&block)
+    Fmspec.define(:composite) do
+      color = enum(:color, :red, :green)
+      state :m, map_of(color, int(0..2)), initial: { red: 0, green: 1 }
+      state :l, list_of(int(0..2), max: 2), initial: [1]
+      state :r, record(x: int(0..2), tag: color), initial: { x: 0, tag: :red }
+      state :t, tuple(int(0..2), color), initial: [1, :red]
+      state :o, option(color), initial: nil
+      state :set, set_of(color), initial: Set[:red]
+      state :n, int(0..2), initial: 0
+      constant :origin, tuple(int(0..2), color), [0, :red]
+      process :worker, count: 2 do |_id|
+        local :holding, bool, initial: false
+        step(:take) { |_s| update holding: true }
+        step(:drop) { |_s| update holding: false }
+      end
+      instance_eval(&block)
+    end
+  end
+
+  # 式の変換の誤り。不変条件名と、ファイルの行と列が付く。`model` は、宣言を置くモデル（base か composite）。
+  def rejected(pattern, model = :base, &block)
+    error = assert_raises(Fmspec::BuildError) { send(model, &block) }
     assert_match pattern, error.message
     assert_match(/不変条件 \S+: #{Regexp.escape(__FILE__)}:\d+:\d+: /, error.message)
     error
@@ -158,7 +179,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/列挙型 color に :blue はありません/) do
       invariant_ast(:i) { |s| s.c == :blue }
     end
-    rejected(/両側が Enum のラベルでは、比べる型が決まりません/) do
+    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/) do
       invariant_ast(:i) { |_s| :red == :green }
     end
     rejected(/同じ型の式どうしを比べます/) do
@@ -167,10 +188,10 @@ class InvariantAstTest < Minitest::Test
     rejected(/Enum のラベル :red は、int の式とは比べられません/) do
       invariant_ast(:i) { |s| s.n == :red }
     end
-    rejected(/Enum のラベル :red は、== と != のオペランドにだけ書けます/) do
+    rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
       invariant_ast(:i) { |_s| :red }
     end
-    rejected(/Enum のラベル :red は、== と != のオペランドにだけ書けます/) do
+    rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
       invariant_ast(:i) { |s| ite(s.on, :red, :green) == s.c }
     end
   end
@@ -223,13 +244,6 @@ class InvariantAstTest < Minitest::Test
     rejected(/整数リテラルが符号付き64ビット整数に収まりません/) do
       invariant_ast(:i) { |_s| 9223372036854775808 > 0 }
     end
-    error = assert_raises(Fmspec::BuildError) do
-      Fmspec.define(:compound) do
-        state :items, set_of(int(0..1)), initial: Set[]
-        invariant_ast(:i) { |s| s.items == s.items }
-      end
-    end
-    assert_match(/invariant_ast が参照できるのは Int、Bool、Enum だけです/, error.message)
   end
 
   def test_type_error_points_to_the_operand
@@ -265,6 +279,9 @@ class InvariantAstTest < Minitest::Test
         [s.n].map { |x| x > 0 }.first
       end
     end
+    rejected(/呼び出し acceptable は使えません。Ruby のヘルパーは呼べません/) do
+      invariant_ast(:i) { |s| acceptable(s.n == 0) }
+    end
     rejected(/and は使えません。&& を使います/) do
       invariant_ast(:i) { |s| s.on and true }
     end
@@ -292,7 +309,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/状態の参照 s\.n には、引数もブロックも付けられません/) do
       invariant_ast(:i) { |s| s.n() >= 0 }
     end
-    rejected(/入れ子のブロックは使えません/) do
+    rejected(/lambda は使えません/) do
       invariant_ast(:i) { |s| -> { s.on } }
     end
   end
@@ -634,8 +651,8 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  # docs/plans/invariant_ast_rewrite.md で「v0 で書ける」とした8件。トレーシング版と比べる。
-  # 定数を参照する30番だけは、リテラルが名前参照に変わる。
+  # docs/plans/invariant_ast_rewrite.md で「v0 で書ける」とした8件と、含意を足せば書ける2件（26番、28番）。
+  # トレーシング版と比べる。定数を参照する30番だけは、リテラルが名前参照に変わる。
   def test_the_rewritable_invariants_match_the_tracing_form
     model = Fmspec.define(:rewrite) do
       status = enum(:status, :pending, :paid, :cancelled)
@@ -659,8 +676,12 @@ class InvariantAstTest < Minitest::Test
       invariant_ast(:a24) { |s| s.charges <= 1 }
       invariant(:t25) { |s| s.fulfillments <= 1 }
       invariant_ast(:a25) { |s| s.fulfillments <= 1 }
+      invariant(:t26) { |s| s.status.eq(:paid).implies(s.charges.eq(1)) }
+      invariant_ast(:a26) { |s| implies(s.status == :paid, s.charges == 1) }
       invariant(:t27) { |s| s.status.eq(:paid).eq(s.fulfillments.eq(1)) }
       invariant_ast(:a27) { |s| (s.status == :paid) == (s.fulfillments == 1) }
+      invariant(:t28) { |s| s.status.eq(:cancelled).implies(s.charges.eq(0)) }
+      invariant_ast(:a28) { |s| implies(s.status == :cancelled, s.charges == 0) }
       invariant(:t29) { |s| (s.balance + s.withdrawn).eq(2) }
       invariant_ast(:a29) { |s| s.balance + s.withdrawn == 2 }
       invariant(:t30) { |s| s.sold <= s.capacity }
@@ -668,10 +689,10 @@ class InvariantAstTest < Minitest::Test
     end
 
     by_name = model.to_ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
-    %w[02 03 06 24 25 27 29].each { |n| assert_equal by_name.fetch("t#{n}"), by_name.fetch("a#{n}"), n }
+    %w[02 03 06 24 25 26 27 28 29].each { |n| assert_equal by_name.fetch("t#{n}"), by_name.fetch("a#{n}"), n }
     assert_equal({ "le" => [{ "var" => 6 }, { "int" => 3 }] }, by_name.fetch("t30"))
     assert_equal({ "le" => [{ "var" => 6 }, { "const" => "capacity" }] }, by_name.fetch("a30"))
-    %w[02 03 06 24 25 27 29 30].each do |n|
+    %w[02 03 06 24 25 26 27 28 29 30].each do |n|
       assert_equal model.check(invariants: [:"t#{n}"]).status, model.check(invariants: [:"a#{n}"]).status, n
     end
   end
@@ -725,8 +746,15 @@ class InvariantAstTest < Minitest::Test
     }
   end
 
-  # check_test.rb の test_expression_boundaries と同じ境界を、宣言ごとに書いたもの。
+  # check_test.rb の test_expression_boundaries と同じ8通りの境界を、宣言ごとに書いたもの
+  # （docs/plans/invariant_ast_rewrite.md の31番）。
   def test_overflow_boundaries_written_as_separate_declarations
+    assert_equal :verified, check_ast {
+      invariant_ast(:p) { |s| implies(false, s.big + 1 > 0) }
+    }
+    assert_equal :error, check_ast {
+      invariant_ast(:p) { |s| implies(true, s.big + 1 > 0) }
+    }
     assert_equal :verified, check_ast {
       invariant_ast(:p) { |s| ite(false, s.big + 1 > 0, true) }
     }
@@ -795,4 +823,300 @@ class InvariantAstTest < Minitest::Test
     assert_equal({ "const" => "capacity" }, overridden.to_ir["invariants"][0]["expr"]["le"][1])
     assert_equal({ "int" => 1 }, overridden.to_ir["constants"][0]["value"])
   end
+
+  # ---- v0 の後に足した語彙（含意、複合型、量化、プロセスの状態） ----
+
+  def test_added_vocabulary_matches_the_tracing_form
+    model = composite do
+      invariant(:t_implies) { |s| (s.n > 0).implies(s.n > 1) }
+      invariant_ast(:a_implies) { |s| implies(s.n > 0, s.n > 1) }
+      invariant(:t_map) { |s| s.m[:red] <= s.m[s.t[1]] }
+      invariant_ast(:a_map) { |s| s.m[:red] <= s.m[s.t[1]] }
+      invariant(:t_list) { |s| s.l[s.n].eq(s.l[0]) }
+      invariant_ast(:a_list) { |s| s.l[s.n] == s.l[0] }
+      invariant(:t_record) { |s| s.r[:tag].eq(:red) & (s.r[:x] < 2) }
+      invariant_ast(:a_record) { |s| s.r[:tag] == :red && s.r[:x] < 2 }
+      invariant(:t_tuple) { |s| s.t.ne([2, :green]) & s.t.eq(s.origin) }
+      invariant_ast(:a_tuple) { |s| s.t != [2, :green] && s.t == s.origin }
+      invariant(:t_tuple_of_expressions) { |s| s.t.eq([s.n, s.r[:tag]]) }
+      invariant_ast(:a_tuple_of_expressions) { |s| s.t == [s.n, s.r[:tag]] }
+      invariant(:t_option) { |s| s.o.none? | (s.o.some? & s.o.eq(some(s.r[:tag]))) }
+      invariant_ast(:a_option) { |s| s.o.none? || (s.o.some? && s.o == some(s.r[:tag])) }
+      invariant(:t_collections) { |s| s.set.include?(:red) & s.set.empty?.not_ & s.l.include?(1) & s.m.empty?.not_ }
+      invariant_ast(:a_collections) { |s| s.set.include?(:red) && !s.set.empty? && s.l.include?(1) && !s.m.empty? }
+      invariant(:t_forall_type) { |s| forall(enums[:color]) { |c| s.m[c] <= 2 } }
+      invariant_ast(:a_forall_type) { |s| forall(:color) { |c| s.m[c] <= 2 } }
+      invariant(:t_quantify_in) { |s| forall(s.set) { |c| exists(s.m) { |k| k.eq(c) } } & exists(s.l) { |x| x > 0 } }
+      invariant_ast(:a_quantify_in) { |s| forall(s.set) { |c| exists(s.m) { |k| k == c } } && exists(s.l) { |x| x > 0 } }
+      invariant(:t_process) { |s| (s.worker[0].pc.eq(:take) | s.worker[1].holding).implies(s.worker[1].done.not_) }
+      invariant_ast(:a_process) { |s| implies(s.worker[0].pc == :take || s.worker[1].holding, !s.worker[1].done) }
+    end
+
+    ir = model.to_ir
+    constants = ir["constants"].to_h { |constant| [constant["name"], constant["value"]] }
+    by_name = ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
+    names = by_name.keys.grep(/\At_/).map { |name| name.delete_prefix("t_") }
+    assert_equal 11, names.length
+    names.each do |name|
+      assert_equal canonical_expr(by_name.fetch("t_#{name}"), constants), canonical_expr(by_name.fetch("a_#{name}"), constants), name
+      assert_equal model.check(invariants: [:"t_#{name}"]).status, model.check(invariants: [:"a_#{name}"]).status, name
+    end
+
+    # 型の決まらないリテラルは、左に書いてもよい。
+    left = composite { invariant_ast(:i) { |s| [2, :green] != s.t } }.to_ir["invariants"][0]["expr"]
+    assert_equal by_name.fetch("a_tuple")["all"][0]["ne"].reverse, left["ne"]
+
+    # 複合型の定数も名前で参照し、定数の節に型と値を出す。
+    assert_equal({ "const" => "origin" }, by_name.fetch("a_tuple")["all"][1]["eq"][1])
+    assert_equal [{ "name" => "origin", "type" => { "tuple" => [{ "int" => { "min" => 0, "max" => 2 } }, { "enum" => "color" }] },
+                    "value" => { "tuple" => [{ "int" => 0 }, { "enum" => { "type" => "color", "variant" => "red" } }] } }],
+                 ir["constants"]
+  end
+
+  def test_quantifiers_are_evaluated_over_types_and_collections
+    model = composite do
+      invariant_ast(:every_value) { |s| forall(:color) { |c| s.m[c] <= 1 } }
+      invariant_ast(:some_value) { |s| exists(:color) { |c| s.m[c] == 1 && c == :green } }
+      invariant_ast(:nested) { |s| forall(:color) { |a| exists(:color) { |b| a != b } } }
+      invariant_ast(:no_large_item) { |s| exists(s.l) { |x| x > 1 } }
+    end
+    assert_equal :verified, model.check(invariants: %i[every_value some_value nested]).status
+    result = model.check
+    assert_equal :violated, result.status
+    assert_equal "no_large_item", result.property["name"]
+
+    # 束縛変数の名前は、IR では一意な名前に付け替える。
+    nested = model.to_ir["invariants"][2]["expr"]
+    outer = nested["forall"]["name"]
+    inner = nested["forall"]["body"]["exists"]["name"]
+    refute_equal outer, inner
+    assert_equal({ "ne" => [{ "local" => outer }, { "local" => inner }] }, nested["forall"]["body"]["exists"]["body"])
+  end
+
+  def test_implies_and_composite_errors_are_reported
+    rejected(/implies: bool の式が必要ですが、int の式です/, :composite) do
+      invariant_ast(:i) { |s| implies(s.n, true) }
+    end
+    rejected(/implies の引数は2個です（1個あります）/, :composite) do
+      invariant_ast(:i) { |s| implies(s.n > 0) }
+    end
+    rejected(/implies は使えません。implies\(a, b\) を使います/, :composite) do
+      invariant_ast(:i) { |s| (s.n > 0).implies(s.n > 1) }
+    end
+    rejected(/map のキー: .*の式が必要ですが、int の式です/, :composite) do
+      invariant_ast(:i) { |s| s.m[s.n] == 0 }
+    end
+    rejected(/列挙型 color に :blue はありません/, :composite) do
+      invariant_ast(:i) { |s| s.m[:blue] == 0 }
+    end
+    rejected(/record のフィールドは、シンボルリテラルで書きます/, :composite) do
+      invariant_ast(:i) { |s| s.r[s.n] == 0 }
+    end
+    rejected(/フィールド missing はありません/, :composite) do
+      invariant_ast(:i) { |s| s.r[:missing] == 0 }
+    end
+    rejected(/tuple の要素の位置は、整数リテラルで書きます/, :composite) do
+      invariant_ast(:i) { |s| s.t[s.n] == 0 }
+    end
+    rejected(/の要素の位置は 0 から 1 の整数です/, :composite) do
+      invariant_ast(:i) { |s| s.t[5] == 0 }
+    end
+    rejected(/\[\] は tuple、record、list_of、map_of の式に使います（int の式です）/, :composite) do
+      invariant_ast(:i) { |s| s.n[0] == 0 }
+    end
+    rejected(/\[\] は x\[k\] の形で書きます/, :composite) do
+      invariant_ast(:i) { |s| s.m.[](:red) == 0 }
+    end
+    rejected(/none\? は option の式に使います/, :composite) do
+      invariant_ast(:i) { |s| s.n.none? }
+    end
+    rejected(/none\? には、引数もブロックも付けられません/, :composite) do
+      invariant_ast(:i) { |s| s.o.none?(1) }
+    end
+    rejected(/include\? は set_of と list_of の式に使います/, :composite) do
+      invariant_ast(:i) { |s| s.m.include?(:red) }
+    end
+    rejected(/include\? の引数: .*の式が必要ですが、int の式です/, :composite) do
+      invariant_ast(:i) { |s| s.set.include?(1) }
+    end
+    rejected(/同じ型の式どうしを比べます/, :composite) do
+      invariant_ast(:i) { |s| s.o == s.r[:tag] }
+    end
+  end
+
+  # 型の決まらないリテラル（Enum のラベル、配列で書いた Tuple の値）は、相手から型が決まる場所にだけ書ける。
+  def test_untyped_literals_need_a_typed_counterpart
+    rejected(/要素が 2 個の Array が必要です/, :composite) do
+      invariant_ast(:i) { |s| s.t == [1] }
+    end
+    rejected(/配列で書いた Tuple の値は、int の式とは比べられません/, :composite) do
+      invariant_ast(:i) { |s| s.n == [1, 2] }
+    end
+    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
+      invariant_ast(:i) { |_s| [1, 2] == [1, 2] }
+    end
+    rejected(/配列で書いた Tuple の値 は、相手から型が決まる場所/, :composite) do
+      invariant_ast(:i) { |s| ite(s.n > 0, [1, :red], s.t) == s.t }
+    end
+    rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
+      invariant_ast(:i) { |s| s.t == [*[1], :red] }
+    end
+    rejected(/Enum のラベル :red は、相手から型が決まる場所/, :composite) do
+      invariant_ast(:i) { |s| some(:red) == s.o }
+    end
+  end
+
+  def test_quantifier_errors_are_reported
+    rejected(/列挙型 missing は宣言されていません/, :composite) do
+      invariant_ast(:i) { |_s| forall(:missing) { |c| c == c } }
+    end
+    rejected(/forall の範囲は、Enum の名前のシンボルか、set_of、map_of、list_of の式にします（int の式です）/, :composite) do
+      invariant_ast(:i) { |s| forall(s.n) { |c| c > 0 } }
+    end
+    rejected(/束縛変数 s は、外側の名前と重なっています/, :composite) do
+      invariant_ast(:i) { |s| forall(:color) { |s| true } }
+    end
+    rejected(/束縛変数 c は、外側の名前と重なっています/, :composite) do
+      invariant_ast(:i) { |_s| forall(:color) { |c| exists(:color) { |c| true } } }
+    end
+    rejected(/ブロックは通常の位置引数を1つ/, :composite) do
+      invariant_ast(:i) { |_s| forall(:color) { |c, d| true } }
+    end
+    rejected(/forall の本体: bool の式が必要ですが/, :composite) do
+      invariant_ast(:i) { |_s| forall(:color) { |c| c } }
+    end
+    rejected(/ブロックの本体は式1つにします/, :composite) do
+      invariant_ast(:i) do |s|
+        forall(:color) do |c|
+          s.m[c] > 0
+          true
+        end
+      end
+    end
+    rejected(/exists には、束縛変数を受け取るブロックを直接付けます/, :composite) do
+      invariant_ast(:i) { |_s| exists(:color) }
+    end
+    body = proc { |_c| true }
+    rejected(/forall には、束縛変数を受け取るブロックを直接付けます/, :composite) do
+      invariant_ast(:i) { |_s| forall(:color, &body) }
+    end
+    rejected(/all\? は使えません。forall\(範囲\) \{ \|x\| 式 \} を使います/, :composite) do
+      invariant_ast(:i) { |s| s.set.all? { |c| c == :red } }
+    end
+    # 束縛変数は、ブロックの外では使えない。
+    rejected(/呼び出し c は使えません/, :composite) do
+      invariant_ast(:i) { |_s| forall(:color) { |c| c == :red } && c == :red }
+    end
+  end
+
+  def test_process_state_errors_are_reported
+    rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
+      invariant_ast(:i) { |s| s.worker == 0 }
+    end
+    rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
+      invariant_ast(:i) { |s| s.worker[0] == 0 }
+    end
+    rejected(/プロセス worker のインスタンスの番号は、整数リテラルで書きます/, :composite) do
+      invariant_ast(:i) { |s| s.worker[s.n].holding }
+    end
+    rejected(/プロセス worker のインスタンスの番号は 0\.\.1 です/, :composite) do
+      invariant_ast(:i) { |s| s.worker[2].holding }
+    end
+    rejected(/未定義の状態変数または定数です: worker\[0\]\.missing/, :composite) do
+      invariant_ast(:i) { |s| s.worker[0].missing }
+    end
+    rejected(/worker\[0\]\.crashed は crash: :abort か retries: のプロセスで使えます/, :composite) do
+      invariant_ast(:i) { |s| s.worker[0].crashed }
+    end
+    rejected(/\[\] は x\[k\] の形で書きます/, :composite) do
+      invariant_ast(:i) { |s| s.worker.[](0).holding }
+    end
+  end
+
+
+  # ---- プロセスのインスタンスをたどる書き方 ----
+
+  def test_iterations_over_process_instances_are_expanded
+    model = composite do
+      invariant(:t_all) { |s| all(*[0, 1].map { |i| s.worker[i].holding.not_ }) }
+      invariant_ast(:a_all) { |s| s.worker.all? { |w| !w.holding } }
+      invariant(:t_any) { |s| any(*[0, 1].map { |i| s.worker[i].pc.eq(:take) | (s.n >= i) }) }
+      invariant_ast(:a_any) { |s| s.worker.any? { |w, i| w.pc == :take || s.n >= i } }
+      invariant(:t_count) { |s| [0, 1].map { |i| ite(s.worker[i].holding, 1, 0) }.reduce(:+) <= 2 }
+      invariant_ast(:a_count) { |s| s.worker.count { |w| w.holding } <= 2 }
+      invariant(:t_nested) do |s|
+        all(*[0, 1].map { |i| any(*[0, 1].map { |j| Fmspec.all(Fmspec::Expr.lift(i).ne(j), s.worker[j].done.eq(s.worker[i].done)) }) })
+      end
+      invariant_ast(:a_nested) { |s| s.worker.all? { |w, i| s.worker.any? { |o, j| i != j && o.done == w.done } } }
+    end
+
+    by_name = model.to_ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
+    %w[all any count nested].each do |name|
+      assert_equal by_name.fetch("t_#{name}"), by_name.fetch("a_#{name}"), name
+      assert_equal model.check(invariants: [:"t_#{name}"]).status, model.check(invariants: [:"a_#{name}"]).status, name
+    end
+    holding = [{ "var" => 8 }, { "var" => 10 }]
+    assert_equal({ "all" => holding.map { |var| { "not" => [var] } } }, by_name.fetch("a_all"))
+    assert_equal({ "le" => [{ "add" => holding.map { |var| { "ite" => [var, { "int" => 1 }, { "int" => 0 }] } } }, { "int" => 2 }] },
+                 by_name.fetch("a_count"))
+
+    # インスタンスの数は宣言から得るので、数が変わっても同じソースで済む。
+    counts = [1, 3].map do |count|
+      Fmspec.define(:workers) do
+        process(:worker, count: count) { |_id| step(:run) { |_s| unchanged } }
+        invariant_ast(:i) { |s| s.worker.count { |w| w.done } <= 3 }
+      end.to_ir["invariants"][0]["expr"]["le"][0]
+    end
+    assert_equal ["ite"], counts[0].keys
+    assert_equal 2, counts[1]["add"].length
+    assert_equal ["add"], counts[1]["add"][0].keys
+  end
+
+  def test_iteration_errors_are_reported
+    rejected(/all\? には、インスタンスを受け取るブロックを直接付けます/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? }
+    end
+    body = proc { |_w| true }
+    rejected(/count には、インスタンスを受け取るブロックを直接付けます/, :composite) do
+      invariant_ast(:i) { |s| s.worker.count(&body) == 0 }
+    end
+    rejected(/count の引数は0個です（1個あります）/, :composite) do
+      invariant_ast(:i) { |s| s.worker.count(1) { |w| w.holding } == 0 }
+    end
+    rejected(/ブロックは、インスタンスと、その番号（省略できる）を受け取ります/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w, i, extra| true } }
+    end
+    rejected(/ブロックは、インスタンスと、その番号（省略できる）を受け取ります/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { true } }
+    end
+    rejected(/束縛変数 s は、外側の名前と重なっています/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |s| true } }
+    end
+    rejected(/束縛変数 w は、外側の名前と重なっています/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w| s.worker.any? { |w| w.holding } } }
+    end
+    rejected(/束縛変数 i は、外側の名前と重なっています/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w, i| forall(:color) { |i| w.holding } } }
+    end
+    rejected(/w はプロセス worker のインスタンスです。w\.名前 で状態を参照します/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w| w } }
+    end
+    rejected(/未定義の状態変数または定数です: worker\[0\]\.missing/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w| w.missing } }
+    end
+    rejected(/any\? の本体: bool の式が必要ですが、int の式です/, :composite) do
+      invariant_ast(:i) { |s| s.worker.any? { |_w, i| i } }
+    end
+    rejected(/メソッド呼び出し count は使えません/, :composite) do
+      invariant_ast(:i) { |s| s.set.count { |c| c == :red } == 0 }
+    end
+    rejected(/メソッド呼び出し map は使えません/, :composite) do
+      invariant_ast(:i) { |s| s.worker.map { |w| w.holding } }
+    end
+    # インスタンスの変数は、ブロックの外では使えない。
+    rejected(/メソッド呼び出し holding は使えません/, :composite) do
+      invariant_ast(:i) { |s| s.worker.all? { |w| w.holding } && w.holding }
+    end
+  end
+
 end

@@ -140,28 +140,53 @@ module Fmspec
       end
     end
 
-    # 構文木を式へ変換する。受け付ける構文と型は、次のとおりである。表にないノードや呼び出しは、その場で拒否する。
+    # 構文木を式へ変換する。受け付ける構文は、次の表のものに限る。表にないノードや呼び出しは、その場で拒否する。
     #
     # | 構文 | IR | 型の条件 |
     # |---|---|---|
     # | 整数リテラル、true、false | int、bool | 整数は符号付き64ビットの範囲内 |
-    # | s.name | 状態変数なら var、定数なら const | 宣言の型。Int、Bool、Enum に限る |
-    # | == と != のオペランドに書くシンボルリテラル | enum | もう一方の式から決まる Enum 型 |
+    # | s.name | 状態変数なら var、定数なら const | 宣言の型 |
+    # | s.プロセス[番号].name | var、または pc との比較 | 番号は整数リテラル。name は pc、done、crashed、crashes、ローカル変数 |
+    # | 量化の束縛変数 | local | たどる値の型 |
     # | (式) | 内側の式 | 内側と同じ |
     # | a + b、a - b、a * b、a / b、a % b | add、sub、mul、div、mod | Int × Int → Int |
     # | a < b、a <= b、a > b、a >= b | lt、le、gt、ge | Int × Int → Bool |
-    # | a == b、a != b | eq、ne | Int 同士、Bool 同士、同じ Enum 型同士 → Bool |
+    # | a == b、a != b | eq、ne | 同じ型同士 → Bool |
     # | a && b、a \|\| b、!a | all、any、not | オペランドは Bool、結果も Bool |
     # | ite(c, a, b) | ite | c は Bool、枝は同じ型 |
+    # | implies(a, b) | implies | オペランドは Bool、結果も Bool |
+    # | x[k] | get、at、field、nth | Map はキーの式、List は位置の式、Record はシンボルリテラル、Tuple は整数リテラル |
+    # | o.some?、o.none? | is_some、is_none | Option → Bool |
+    # | c.include?(x) | contains | Set か List と、その要素 → Bool |
+    # | c.empty? | is_empty | Set、Map、List → Bool |
+    # | some(x) | some | x の型の Option |
+    # | forall(範囲) { \|x\| 式 }、exists(範囲) { \|x\| 式 } | forall、exists | 範囲は Enum の名前のシンボルリテラルか、Set、Map、List の式 |
+    # | s.プロセス.all? { \|w, i\| 式 }、any?、count | all、any、ite の和 | インスタンスの数だけ本体を並べる。下の説明を参照 |
+    #
+    # シンボルリテラル（Enum のラベル）と配列リテラル（Tuple の値）は、それだけでは型が決まらない。
+    # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数）にだけ書ける。
+    #
+    # プロセスのインスタンスは、IR では別々の状態変数なので、束縛変数を添字にして引けない。
+    # `s.プロセス.all? { |w, i| 式 }` は、変換時にインスタンスの数だけ本体を並べる。`w.name` はそのインスタンスの状態に、
+    # `i`（省略できる）はインスタンスの番号の整数リテラルになる。意味は並べた式そのもので、番号順に評価し、
+    # 値が決まれば打ち切る。`count` は、本体が真のインスタンスの数（ite(本体, 1, 0) の和）である。
     class Compiler
-      # Enum のラベル。比較の相手の式が持つ Enum 型から解決するまでの保留。
+      # 型が決まる前のリテラル。Enum のラベルと、Tuple の値。
       Label = Struct.new(:value, :node)
+      TupleLiteral = Struct.new(:items, :node)
 
       ARITHMETIC = { :+ => "add", :- => "sub", :* => "mul", :/ => "div", :% => "mod" }.freeze
       ORDERING = { :< => "lt", :<= => "le", :> => "gt", :>= => "ge" }.freeze
       EQUALITY = { :== => "eq", :!= => "ne" }.freeze
+      # 受け手のない呼び出しで書く関数。
+      FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier }.freeze
+      # プロセスのインスタンスをたどる書き方。
+      ITERATIONS = %i[all? any? count].freeze
+      # 式を受け手にする、引数のない述語。
+      PREDICATES = %i[some? none? empty?].freeze
       # 1つの演算には書き方を1つだけ与える。トレーシング版の書き方は、代わりの書き方を案内して拒否する。
-      TRACING = { eq: "==", ne: "!=", not_: "!" }.freeze
+      TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: "forall(範囲) { |x| 式 }",
+                  any?: "exists(範囲) { |x| 式 }" }.freeze
       SYNTAX = {
         Prism::IfNode => "if と条件演算子は使えません。ite(条件, 真の値, 偽の値) を使います",
         Prism::UnlessNode => "unless は使えません。ite(条件, 真の値, 偽の値) を使います",
@@ -174,60 +199,118 @@ module Fmspec
         Prism::ConstantWriteNode => "代入は使えません",
         Prism::ConstantReadNode => "Ruby の定数は参照できません。constant で宣言して、名前で参照します",
         Prism::ConstantPathNode => "Ruby の定数は参照できません。constant で宣言して、名前で参照します",
-        Prism::LambdaNode => "入れ子のブロックは使えません",
+        Prism::LambdaNode => "lambda は使えません",
         Prism::SelfNode => "self は使えません"
       }.freeze
+      VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
+                   "ite、implies、some、forall、exists、[]、some?、none?、include?、empty? です"
 
       # `file` はエラーの表示にだけ使う。
       def initialize(builder, file, what)
         @builder = builder
         @file = file
         @what = what
+        # 量化の束縛変数と、インスタンスの番号。名前から式へ。
+        @bound = {}
+        # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
+        @instances = {}
       end
 
       # BlockNode を、Bool の式（IR のノード）に変換する。
       def convert(block)
         @parameter = parameter(block)
-        body = block.body
-        statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
-        unless statements.length == 1
-          fail_at(block, "ブロックの本体は式1つにします（文が #{statements.length} 個あります）")
-        end
-
-        value = expression(statements.first)
-        checked(statements.first) { value.expect(:bool, "invariant_ast の本体") }.node
+        value = expression(body_of(block))
+        checked(block) { value.expect(:bool, "invariant_ast の本体") }.node
       end
 
       private
 
+      # ブロックの、ただ1つの通常の位置引数の名前。
       def parameter(block)
-        parameters = block.parameters
-        locals = parameters.is_a?(Prism::BlockParametersNode) ? parameters.locals : []
-        parameters = parameters.parameters if parameters.is_a?(Prism::BlockParametersNode)
-        valid = parameters.is_a?(Prism::ParametersNode) && locals.empty? &&
-                parameters.requireds.length == 1 && parameters.requireds.first.is_a?(Prism::RequiredParameterNode) &&
-                parameters.optionals.empty? && parameters.rest.nil? && parameters.posts.empty? &&
-                parameters.keywords.empty? && parameters.keyword_rest.nil? && parameters.block.nil?
-        fail_at(block, "ブロックは通常の位置引数を1つ受け取ります（例: |s|）") unless valid
-
-        parameters.requireds.first.name
+        parameters(block, 1..1) { "ブロックは通常の位置引数を1つ受け取ります（例: |s|）" }.first
       end
 
-      # Label を残さない式。
+      # ブロックの通常の位置引数の名前。数は `count` の範囲に収まること。
+      def parameters(block, count)
+        list = block.parameters
+        locals = list.is_a?(Prism::BlockParametersNode) ? list.locals : []
+        list = list.parameters if list.is_a?(Prism::BlockParametersNode)
+        valid = list.is_a?(Prism::ParametersNode) && locals.empty? && count.cover?(list.requireds.length) &&
+                list.requireds.all? { |required| required.is_a?(Prism::RequiredParameterNode) } &&
+                list.optionals.empty? && list.rest.nil? && list.posts.empty? &&
+                list.keywords.empty? && list.keyword_rest.nil? && list.block.nil?
+        fail_at(block, yield) unless valid
+
+        list.requireds.map(&:name)
+      end
+
+      # 新しく束縛する名前が、外側の名前と重ならないこと。
+      def fresh!(block, names)
+        names.each do |name|
+          next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || names.count(name) > 1
+
+          fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
+        end
+      end
+
+      # ブロックの本体の、ただ1つの式。
+      def body_of(block)
+        body = block.body
+        statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
+        return statements.first if statements.length == 1
+
+        fail_at(block, "ブロックの本体は式1つにします（文が #{statements.length} 個あります）")
+      end
+
+      # 型の決まった式。
       def expression(node)
         value = convert_node(node)
         return value if value.is_a?(Expr)
 
-        fail_at(node, "Enum のラベル #{value.value.inspect} は、== と != のオペランドにだけ書けます")
+        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数）にだけ書けます")
       end
 
-      # 式か、型が決まる前の Enum のラベル。
+      # `kind` の式。型の決まらないリテラルは、`kind` で読む。
+      def typed(node, kind, what)
+        value = convert_node(node)
+        elaborate(value, kind).then { |expr| checked(node) { expr.expect(kind, what) } }
+      end
+
+      # 型の決まらないリテラルを、`kind` の式にする。
+      def elaborate(value, kind)
+        return value if value.is_a?(Expr)
+
+        if value.is_a?(Label) && !kind.is_a?(Types::Enum)
+          fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
+        if value.is_a?(TupleLiteral) && !kind.is_a?(Types::TupleKind)
+          fail_at(value.node, "配列で書いた Tuple の値は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
+
+        checked(value.node) { Expr.lift(raw(value), kind) }
+      end
+
+      # 式の API に渡す値。ラベルは Symbol、Tuple の値は Array にする。
+      def raw(value)
+        case value
+        when Label then value.value
+        when TupleLiteral then value.items.map { |item| raw(item) }
+        else value
+        end
+      end
+
+      def describe(value)
+        value.is_a?(Label) ? "Enum のラベル #{value.value.inspect}" : "配列で書いた Tuple の値"
+      end
+
+      # 式か、型が決まる前のリテラル。
       def convert_node(node)
         case node
         when Prism::IntegerNode then checked(node) { Expr.lift(node.value) }
         when Prism::TrueNode then Expr.lift(true)
         when Prism::FalseNode then Expr.lift(false)
         when Prism::SymbolNode then label(node)
+        when Prism::ArrayNode then tuple(node)
         when Prism::ParenthesesNode then parentheses(node)
         when Prism::AndNode then logical(node, "&&")
         when Prism::OrNode then logical(node, "||")
@@ -243,7 +326,25 @@ module Fmspec
         Label.new(node.unescaped.to_sym, node)
       end
 
+      def tuple(node)
+        unless node.opening_loc&.slice == "["
+          fail_at(node, "Tuple の値は [a, b] の形で書きます")
+        end
+        if node.elements.any? { |element| element.is_a?(Prism::SplatNode) || element.is_a?(Prism::KeywordHashNode) }
+          fail_at(node, "配列の中に、引数展開やキーと値の組は書けません")
+        end
+
+        TupleLiteral.new(node.elements.map { |element| convert_node(element) }, node)
+      end
+
       def local(node)
+        return @bound.fetch(node.name) if @bound.key?(node.name)
+
+        if @instances.key?(node.name)
+          process, = @instances.fetch(node.name)
+          fail_at(node, "#{node.name} はプロセス #{process} のインスタンスです。#{node.name}.名前 で状態を参照します")
+        end
+
         if node.name == @parameter
           fail_at(node, "#{node.name} は記号的な状態です。#{node.name}.名前 で状態変数と定数を参照します")
         end
@@ -273,30 +374,108 @@ module Fmspec
 
         name = node.name
         return reference(node) if state_reference?(node)
-        return conditional(node) if name == :ite && node.receiver.nil?
-        return negation(node) if name == :! && node.receiver
-        return equality(node) if EQUALITY.key?(name) && node.receiver
-        return arithmetic(node) if (ARITHMETIC.key?(name) || ORDERING.key?(name)) && node.receiver
+        return instance_reference(node) if instance_reference?(node)
+        return instance_variable_reference(node) if instance_variable_reference?(node)
+        return iteration(node) if iteration?(node)
+        return function(node) if node.receiver.nil?
+        return negation(node) if name == :!
+        return equality(node) if EQUALITY.key?(name)
+        return arithmetic(node) if ARITHMETIC.key?(name) || ORDERING.key?(name)
+        return index(node) if name == :[]
+        return predicate(node) if PREDICATES.include?(name)
+        return inclusion(node) if name == :include?
 
-        if TRACING.key?(name) && node.receiver
-          fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います")
-        end
+        fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います") if TRACING.key?(name)
         fail_at(node, "状態の参照 #{@parameter}.#{name} には、引数もブロックも付けられません") if state?(node.receiver)
 
-        fail_at(node, "メソッド呼び出し #{name} は使えません。使えるのは、整数の演算（+ - * / %）、" \
-                      "比較（< <= > >= == !=）、&&、||、!、ite です")
+        fail_at(node, "メソッド呼び出し #{name} は使えません。#{VOCABULARY}")
       end
 
       def state?(node) = node.is_a?(Prism::LocalVariableReadNode) && node.name == @parameter
 
-      # `s.name` の形。引数もブロックもない。
-      def state_reference?(node)
-        state?(node.receiver) && node.call_operator_loc&.slice == "." &&
-          node.arguments.nil? && node.opening_loc.nil? && node.block.nil?
+      # 引数もブロックも括弧もない、`受け手.name` の形。
+      def plain_call?(node)
+        node.call_operator_loc&.slice == "." && node.arguments.nil? && node.opening_loc.nil? && node.block.nil?
       end
+
+      # `s.name` の形。
+      def state_reference?(node) = state?(node.receiver) && plain_call?(node)
 
       def reference(node)
         checked(node) { @builder.ast_reference(node.name) }
+      end
+
+      # `s.プロセス[番号].name` の形。番号は整数リテラルで書く。
+      def instance_reference?(node)
+        receiver = node.receiver
+        plain_call?(node) && receiver.is_a?(Prism::CallNode) && receiver.name == :[] &&
+          receiver.receiver.is_a?(Prism::CallNode) && state_reference?(receiver.receiver) &&
+          @builder.ast_process?(receiver.receiver.name)
+      end
+
+      def instance_reference(node)
+        subscript = node.receiver
+        process = subscript.receiver.name
+        bracket!(subscript)
+        number = arguments(subscript, 1).first
+        unless number.is_a?(Prism::IntegerNode)
+          fail_at(number, "プロセス #{process} のインスタンスの番号は、整数リテラルで書きます")
+        end
+
+        checked(node) { @builder.ast_instance_reference(process, number.value, node.name) }
+      end
+
+      # `w.name` の形。`w` は、インスタンスをたどるブロックの引数。
+      def instance_variable_reference?(node)
+        receiver = node.receiver
+        plain_call?(node) && receiver.is_a?(Prism::LocalVariableReadNode) && @instances.key?(receiver.name)
+      end
+
+      def instance_variable_reference(node)
+        process, id = @instances.fetch(node.receiver.name)
+        checked(node) { @builder.ast_instance_reference(process, id, node.name) }
+      end
+
+      # `s.プロセス.all? { ... }`、`any?`、`count` の形。
+      def iteration?(node)
+        receiver = node.receiver
+        ITERATIONS.include?(node.name) && receiver.is_a?(Prism::CallNode) && state_reference?(receiver) &&
+          @builder.ast_process?(receiver.name)
+      end
+
+      # インスタンスの数だけ本体を並べる。ブロックは実行せず、本体をインスタンスごとに変換する。
+      def iteration(node)
+        process = node.receiver.name
+        block = node.block
+        unless block.is_a?(Prism::BlockNode) && node.call_operator_loc&.slice == "."
+          fail_at(node, "#{node.name} には、インスタンスを受け取るブロックを直接付けます（例: #{@parameter}.#{process}.#{node.name} { |w| 式 }）")
+        end
+
+        arguments(node, 0, block: true)
+        names = parameters(block, 1..2) { "ブロックは、インスタンスと、その番号（省略できる）を受け取ります（例: |w| か |w, i|）" }
+        fresh!(block, names)
+        instance, number = names
+        bodies = (0...@builder.ast_process_count(process)).map do |id|
+          @instances[instance] = [process, id]
+          @bound[number] = Expr.lift(id) if number
+          operand(body_of(block), :bool, "#{node.name} の本体")
+        ensure
+          @instances.delete(instance)
+          @bound.delete(number)
+        end
+
+        case node.name
+        when :all? then Fmspec.all(*bodies)
+        when :any? then Fmspec.any(*bodies)
+        when :count then bodies.map { |body| Fmspec.ite(body, 1, 0) }.reduce(:+)
+        end
+      end
+
+      def function(node)
+        handler = FUNCTIONS[node.name]
+        return send(handler, node) if handler
+
+        fail_at(node, "呼び出し #{node.name} は使えません。Ruby のヘルパーは呼べません。#{VOCABULARY}")
       end
 
       def conditional(node)
@@ -305,6 +484,49 @@ module Fmspec
         a = expression(on_true)
         b = expression(on_false)
         checked(node) { Fmspec.ite(c, a, b) }
+      end
+
+      def implication(node)
+        premise, conclusion = arguments(node, 2)
+        operand(premise, :bool, "implies").implies(operand(conclusion, :bool, "implies"))
+      end
+
+      def some(node)
+        Fmspec.some(expression(arguments(node, 1).first))
+      end
+
+      # `forall(範囲) { |x| 式 }` と `exists(範囲) { |x| 式 }`。ブロックは実行せず、本体を束縛変数の式とともに変換する。
+      def quantifier(node)
+        block = node.block
+        fail_at(node, "#{node.name} には、束縛変数を受け取るブロックを直接付けます") unless block.is_a?(Prism::BlockNode)
+
+        domain = arguments(node, 1, block: true).first
+        variable = parameter(block)
+        fresh!(block, [variable])
+
+        body = lambda do |bound|
+          @bound[variable] = bound
+          operand(body_of(block), :bool, "#{node.name} の本体")
+        ensure
+          @bound.delete(variable)
+        end
+        if domain.is_a?(Prism::SymbolNode)
+          type = enum_type(domain)
+          Expr.quantify(node.name.to_s, { "type" => type.to_ir }, type, body)
+        else
+          over = expression(domain)
+          unless [Types::SetOf, Types::MapOf, Types::ListOf].any? { |collection| over.kind.is_a?(collection) }
+            fail_at(domain, "#{node.name} の範囲は、Enum の名前のシンボルか、set_of、map_of、list_of の式にします" \
+                            "（#{Types.kind_name(over.kind)} の式です）")
+          end
+
+          node.name == :forall ? over.all?(&body) : over.any?(&body)
+        end
+      end
+
+      def enum_type(node)
+        name = label(node).value
+        @builder.enums[name] or fail_at(node, "列挙型 #{name} は宣言されていません")
       end
 
       def negation(node)
@@ -319,20 +541,13 @@ module Fmspec
         operator!(node)
         left = convert_node(node.receiver)
         right = convert_node(arguments(node, 1).first)
-        fail_at(node, "両側が Enum のラベルでは、比べる型が決まりません") if left.is_a?(Label) && right.is_a?(Label)
-
-        left = resolve(left, right) if left.is_a?(Label)
-        right = resolve(right, left) if right.is_a?(Label)
-        checked(node) { node.name == :== ? left.eq(right) : left.ne(right) }
-      end
-
-      # Enum のラベルを、比較の相手の式が持つ Enum 型のリテラルにする。
-      def resolve(label, other)
-        unless other.kind.is_a?(Types::Enum)
-          fail_at(label.node, "Enum のラベル #{label.value.inspect} は、#{Types.kind_name(other.kind)} の式とは比べられません")
+        unless left.is_a?(Expr) || right.is_a?(Expr)
+          fail_at(node, "両側が型の決まらないリテラルでは、比べる型が決まりません")
         end
 
-        checked(label.node) { other.kind[label.value] }
+        left = elaborate(left, right.kind) unless left.is_a?(Expr)
+        right = elaborate(right, left.kind) unless right.is_a?(Expr)
+        checked(node) { node.name == :== ? left.eq(right) : left.ne(right) }
       end
 
       def arithmetic(node)
@@ -345,6 +560,53 @@ module Fmspec
         else
           Expr.binary(ORDERING.fetch(name), left, right, :int, :bool)
         end
+      end
+
+      # `x[k]`。受け手の型で、添字の読み方が決まる。
+      def index(node)
+        bracket!(node)
+        key = arguments(node, 1).first
+        receiver = expression(node.receiver)
+        case receiver.kind
+        when Types::MapOf then checked(node) { receiver[typed(key, receiver.kind.key.kind, "map のキー")] }
+        when Types::ListOf then checked(node) { receiver[typed(key, :int, "list の位置")] }
+        when Types::RecordKind
+          fail_at(key, "record のフィールドは、シンボルリテラルで書きます") unless key.is_a?(Prism::SymbolNode)
+
+          checked(node) { receiver[label(key).value] }
+        when Types::TupleKind
+          fail_at(key, "tuple の要素の位置は、整数リテラルで書きます") unless key.is_a?(Prism::IntegerNode)
+
+          checked(node) { receiver[key.value] }
+        else
+          fail_at(node, "[] は tuple、record、list_of、map_of の式に使います（#{Types.kind_name(receiver.kind)} の式です）")
+        end
+      end
+
+      def predicate(node)
+        fail_at(node, "#{node.name} には、引数もブロックも付けられません") unless plain_call?(node)
+
+        receiver = expression(node.receiver)
+        checked(node) do
+          case node.name
+          when :some? then receiver.some?
+          when :none? then receiver.none?
+          when :empty? then receiver.empty?
+          end
+        end
+      end
+
+      def inclusion(node)
+        fail_at(node, "include? は 受け手.include?(値) の形で書きます") unless node.call_operator_loc&.slice == "."
+
+        value = arguments(node, 1).first
+        receiver = expression(node.receiver)
+        kind = receiver.kind
+        unless kind.is_a?(Types::SetOf) || kind.is_a?(Types::ListOf)
+          fail_at(node, "include? は set_of と list_of の式に使います（#{Types.kind_name(kind)} の式です）")
+        end
+
+        checked(node) { receiver.include?(typed(value, kind.elem.kind, "include? の引数")) }
       end
 
       # 型を確かめたオペランド。型の誤りは、書いた演算子の名前で、オペランドの位置に報告する。
@@ -360,8 +622,16 @@ module Fmspec
         fail_at(node, "#{node.name} は演算子として書きます（例: a #{node.name} b）")
       end
 
-      def arguments(node, count)
-        fail_at(node, "#{node.name} にはブロックを付けられません") if node.block
+      # 添字は `x[k]` の形で書く。
+      def bracket!(node)
+        return if node.call_operator_loc.nil? && node.opening_loc&.slice == "["
+
+        fail_at(node, "[] は x[k] の形で書きます")
+      end
+
+      # 位置引数の並び。`block:` が真のときだけ、ブロックを付けられる。
+      def arguments(node, count, block: false)
+        fail_at(node, "#{node.name} にはブロックを付けられません") if node.block && !block
 
         list = node.arguments&.arguments || []
         if list.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }

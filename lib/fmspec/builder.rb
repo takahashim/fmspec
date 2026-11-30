@@ -348,30 +348,27 @@ module Fmspec
     # invariant_ast の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
     def ast_reference(name)
       index = @states.index { |s| s[:name] == name }
-      if index
-        type = @states[index][:type]
-        unless Types.scalar?(type.kind)
-          raise BuildError, "invariant_ast が参照できるのは Int、Bool、Enum だけです: #{name} は #{type} です"
-        end
-
-        return Expr.new({ "var" => index }, type.kind)
-      end
+      return Expr.new({ "var" => index }, @states[index][:type].kind) if index
 
       if @constants.key?(name)
-        type = @constant_types.fetch(name)
-        unless Types.scalar?(type.kind)
-          raise BuildError, "invariant_ast が参照できるのは Int、Bool、Enum だけです: #{name} は #{type} です"
-        end
-
         @ast_constants[name] = @constants[name]
-        return Expr.new({ "const" => name.to_s }, type.kind)
+        return Expr.new({ "const" => name.to_s }, @constant_types.fetch(name).kind)
       end
 
-      if @processes.key?(name) || @migrations.key?(name)
-        raise BuildError, "invariant_ast からプロセスや移行の状態は参照できません: #{name}"
+      if @processes.key?(name)
+        raise BuildError, "プロセス #{name} の状態は、#{name}[番号].名前 の形で参照します（番号は整数リテラル）"
       end
+      raise BuildError, "invariant_ast から移行の状態は参照できません: #{name}" if @migrations.key?(name)
 
       raise BuildError, "未定義の状態変数または定数です: #{name}"
+    end
+
+    def ast_process?(name) = @processes.key?(name)
+    def ast_process_count(name) = @processes.fetch(name)[:count]
+
+    # invariant_ast の、プロセスのインスタンスの状態への参照。`name` は pc、done、crashed、crashes か、ローカル変数。
+    def ast_instance_reference(process, id, name)
+      Process::Ref.new(self, process, @processes.fetch(process), "var").instance(id).reference(name, "var")
     end
 
     # 状態変数か定数の名前か。

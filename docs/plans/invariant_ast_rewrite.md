@@ -1,32 +1,31 @@
-# 既存の不変条件をAST版で書き直す机上の試行
+# 既存の不変条件をAST版で書き直す試行
 
 [invariant_ast.md](invariant_ast.md) の v0 に語彙を足す前に、既存の不変条件をAST版で書き直し、書けるものと書けないものを分類した。
 対象は、`examples/`、`fmspec-rails/`、`test/models.rb` にある `invariant` のブロック31件である。
+分類の結果から足す語彙を決めて実装し、いまは31件すべてをAST版で書ける。
 
-書き直しは紙の上で行った。
-機械で確かめた範囲は次のとおりである。
+書き直しは、はじめ紙の上で行い、語彙を実装したあとで機械で確かめた。
+確かめ方は次のとおりである。
 
-- 「v0 で書ける」とした8件と、含意を `||` に直した2件は、試行実装で変換し、トレーシング版のIRと比べた。8件の比較は `test/invariant_ast_test.rb` に入れてある。
-- 31番は、8通りの式のうち含意を使わない6通りを、宣言ごとに書いて検査し、元のテストと同じ判定になることを確かめた。これも同じテストに入れてある。
-- それ以外は、Prismで構文として読めることだけを確かめた。v0 にない語彙を使うので、変換はしていない。
+- `examples/` の22件（1番から23番のうち、6番を除く）は、例のソースの写しにAST版の宣言を足して読み込み、元のモデルの上でトレーシング版と比べた（`test/invariant_ast_examples_test.rb`）。15件はIRが一致した。IRの形が違う7件は、到達可能なすべての状態で値が一致した。
+- 6番と、`fmspec-rails/` と `test/models.rb` の7件（24番から30番）は、同じ型の状態変数を持つモデルを作って、トレーシング版とIRを比べた（`test/invariant_ast_test.rb`）。
+- 31番は、8通りの式を宣言ごとに書いて検査し、元のテストと同じ判定になることを確かめた（同じテスト）。
 
-## 書き直しに使う仮の書き方
+## 書き直しに使う書き方
 
-v0 にない語彙は、次の書き方を仮に置いて書き直した。
-どれも決定ではなく、分類のための仮定である。
+v0 にない語彙は、紙の上では仮の書き方を置いて書き直し、そのあと次の形に決めた。
+この文書の書き直しは、決めた形で書いてある。
 
-| 語彙 | 仮の書き方 |
+| 語彙 | 書き方 |
 |---|---|
 | 含意 | `implies(a, b)` |
 | Map、List、Tuple の要素 | `m[k]`、`l[i]`、`t[0]` |
 | Record のフィールド | `r[:name]` |
 | Option、Set の述語 | `o.none?`、`x.include?(y)`、`x.empty?` |
 | 複合型の値 | `some(x)`、Tuple の `[1, 3]` |
-| 量化 | `forall(型) { \|x\| 式 }`、`exists(型) { \|x\| 式 }` |
+| 量化 | `forall(範囲) { \|x\| 式 }`、`exists(範囲) { \|x\| 式 }`。範囲は Enum の名前（`:node`）か、Set、Map、List の式 |
 | プロセスの状態 | `s.worker[0].pc`、`s.worker[0].done`。添字は整数リテラル |
-
-量化の範囲には、外側のローカル変数が持つ型（`node` など）をそのまま書いた。
-この参照をどう書くかは決まっていない（「量化の範囲にする型の参照」）。
+| プロセスのインスタンスにわたる式 | `s.worker.all? { \|w, i\| 式 }`、`any?`、`count` |
 
 ## 分類の結果
 
@@ -45,6 +44,8 @@ Fの2件は、1つの宣言では書けない。
 4番はインスタンスの数ごとに、31番は式ごとに宣言を分ければ書ける。
 したがって、書けない不変条件はない。
 EとFで問われるのは、分けて書く手間をどこまで減らすかである。
+この分類は、インスタンスをたどる書き方を足す前のものである。
+足したあとは、Eの4件と4番を、インスタンスの数に依らない1つの宣言で書ける。
 
 ## 書き直しから分かること
 
@@ -65,14 +66,15 @@ EとFで問われるのは、分けて書く手間をどこまで減らすかで
 
 [ast_unification.md](ast_unification.md) は量化を最後の段階に置いているが、31件のうち9件は量化がなければ書けない。
 量化の変換そのものは軽く、重いのは束縛を含む対応の検証である。
-変換と検証の順序を分けて、変換は早い段階で足すのがよい。
+そこで、変換と検証の順序を分け、変換は先に足した。
 
 ### 量化の範囲にする型の参照
 
 量化の9件は、すべて型の全体をたどる（`forall(node)`）。
 その型は、どれも外側のローカル変数が持つ型のオブジェクトである。
 v0 はローカル変数の参照を受理しないので、型を指す書き方が要る。
-候補は次の3つである。
+候補は次の3つで、1つ目と2つ目を採った。
+Enum は名前で指し、名前のない有界Intの型は、Map のキーをたどる量化で代える。
 
 - **名前で指す**：Enum はIRに名前を持つので、`forall(:node)` と書ける。有界Intには名前がないので、型に名前を付ける宣言が別に要る。
 - **状態変数から得る**：9件とも、その型をキーにする Map の状態変数がある。`forall(s.cache.keys)` のように、Map のキーをたどる量化で書ける。型の参照は要らなくなるが、Map が全域でないモデルでは意味が変わる。
@@ -86,7 +88,7 @@ Rubyの繰り返しで式を組み立てている5件（4、7、19、20、21）�
 Map を使う状態変数（`s.y[i]`）は、同じ5件の中でも量化で書けている。
 
 生成の受け皿は、ヘルパー一般の問題としてではなく、この1点の問題として決められる。
-候補は次の3つで、1つ目を勧める。
+候補は次の3つで、1つ目を採った。
 
 **インスタンスをたどる書き方を足し、変換時に展開する。**
 `s.プロセス名` に、ブロック付きの `all?`、`any?`、`count` を受理する。
@@ -126,8 +128,8 @@ IRではインスタンスは `worker[0].holding` という名前の普通の状
 しかし、その変数が各インスタンスの状態と合っていることは別に確かめる必要があり、その条件は元の和そのものである。
 問題が移るだけなので、採らない。
 
-1つ目の書き方は、含意、添字、量化、プロセスの状態を足した後に入れる。
-それまでは、EとFの4番は場合ごとに宣言を書くか、トレーシング版のままにする。
+規則の全体は、[invariant_ast.md](invariant_ast.md#プロセスの状態) に定めた。
+対応を検査する側にインスタンスの数を渡す方法は、対応の検証を作る段階で決める。
 
 ### ヘルパーとローカル変数
 
@@ -140,6 +142,7 @@ IRではインスタンスは `worker[0].holding` という名前の普通の状
 ブロックの中でローカル変数に式や lambda を置く書き方は、4件（4、8、17、19）にあった。
 受理するなら、意味は「使った場所に式を置き換える」とするのがトレーシング版と合う。
 `let` に変換すると、式を1度だけ先に評価するので、評価エラーの出方が変わる。
+いまは受理せず、式に展開して書く。
 
 ### 型に依存する変換
 
@@ -165,16 +168,16 @@ Tuple の `[1, 3]` と `some(x)` も、比較の相手から型が決まる。
 v0 の受入基準は「トレーシング版とIRが一致する」だが、これが成り立つのは分類Aに限られる。
 語彙を足した後の比較は、IRの一致ではなく、判定とトレースの一致で行うことになる。
 
-## 次に決めること
+## 決めたことと、残っていること
 
-1. 含意の書き方。`implies(a, b)` か、`a.implies(b)` か、`||` で書かせるか。
-2. 量化の範囲にする型の参照の書き方。
-3. プロセスのインスタンスにわたる式の扱い。
-4. ブロックの中のローカル変数を受理するか。
+書き直しの結果から、次を決めて実装した。
 
-1と2が決まれば、分類Dまでの25件を書ける語彙が定まる。
-3は、Eの4件とFの4番を1つの宣言で書けるようにするかを決める。
-勧める案は「プロセスのインスタンスにわたる式」に書いた。
+1. 含意は `implies(a, b)` と書く。
+2. 量化の範囲は、Enum の名前か、Set、Map、List の式で書く。
+3. プロセスのインスタンスにわたる式は、インスタンスをたどる書き方で書き、変換時に展開する。
+
+残っているのは、ブロックの中のローカル変数を受理するかである。
+いまの31件は、受理しなくても書けている。
 
 ## 個別の書き直し
 
@@ -212,20 +215,22 @@ invariant_ast(:mutual_exclusion) { |s| !(s.p[0].pc == :cs && s.p[1].pc == :cs) }
 ```
 
 8番（`examples/tlaplus/models/ewd840.rb:36`）。元はローカル変数 `detected` に前件を置いている。
+量化の範囲は有界Intの型で名前がないので、その型をキーにする Map のキーをたどる。
+IRの形は変わるが、到達可能なすべての状態で値が一致した。
 
 ```ruby
 invariant_ast(:termination_detection) do |s|
   implies(s.tpos == 0 && s.tcolor == :white && s.color[0] == :white && !s.active[0],
-          forall(node) { |i| !s.active[i] })
+          forall(s.active) { |i| !s.active[i] })
 end
 ```
 
-9番（`examples/tlaplus/models/ewd840.rb:41`）。
+9番（`examples/tlaplus/models/ewd840.rb:41`）。8番と同じく、Map のキーをたどる。
 
 ```ruby
 invariant_ast(:inv) do |s|
-  forall(node) { |i| implies(s.tpos < i, !s.active[i]) } ||
-    exists(node) { |j| j <= s.tpos && s.color[j] == :black } ||
+  forall(s.active) { |i| implies(s.tpos < i, !s.active[i]) } ||
+    exists(s.color) { |j| j <= s.tpos && s.color[j] == :black } ||
     s.tcolor == :black
 end
 ```
@@ -234,8 +239,8 @@ end
 
 ```ruby
 invariant_ast(:coherence) do |s|
-  forall(node) do |i|
-    forall(node) do |j|
+  forall(:node) do |i|
+    forall(:node) do |j|
       implies(i != j,
               implies(s.cache[i] == :e, s.cache[j] == :i) &&
               implies(s.cache[i] == :s, s.cache[j] == :i || s.cache[j] == :s))
@@ -249,7 +254,7 @@ end
 ```ruby
 invariant_ast(:data_prop) do |s|
   implies(!s.ex_gntd, s.mem_data == s.aux_data) &&
-    forall(node) { |i| implies(s.cache[i][:state] != :i, s.cache[i][:data] == some(s.aux_data)) }
+    forall(:node) { |i| implies(s.cache[i][:state] != :i, s.cache[i][:data] == some(s.aux_data)) }
 end
 ```
 
@@ -263,7 +268,7 @@ invariant_ast(:transaction_consistency) { |s| (s.cur_cmd == :empty) == s.cur_ptr
 
 ```ruby
 invariant_ast(:directory_accurate) do |s|
-  forall(node) do |i|
+  forall(:node) do |i|
     implies(s.cache[i][:state] == :s || s.cache[i][:state] == :e, s.shr_set.include?(i))
   end
 end
@@ -273,9 +278,9 @@ end
 
 ```ruby
 invariant_ast(:exclusive_isolation) do |s|
-  forall(node) do |i|
+  forall(:node) do |i|
     implies(s.cache[i][:state] == :e,
-            s.ex_gntd && forall(node) { |j|
+            s.ex_gntd && forall(:node) { |j|
               i == j || (s.cache[j][:state] == :i && s.chan2[j][:cmd] != :gnt_s &&
                          s.chan2[j][:cmd] != :gnt_e && s.chan3[j][:cmd] != :inv_ack)
             })
@@ -287,9 +292,9 @@ end
 
 ```ruby
 invariant_ast(:writeback_carries_latest) do |s|
-  forall(node) do |i|
+  forall(:node) do |i|
     implies(s.chan3[i][:cmd] == :inv_ack && s.cur_cmd != :empty && s.ex_gntd,
-            s.chan3[i][:data] == some(s.aux_data) && forall(node) { |j|
+            s.chan3[i][:data] == some(s.aux_data) && forall(:node) { |j|
               i == j || (s.cache[j][:state] != :e && s.chan2[j][:cmd] != :gnt_e &&
                          s.chan3[j][:cmd] != :inv_ack)
             })
@@ -313,7 +318,7 @@ invariant_ast(:klotski_goal) { |s| s.square != [1, 3] }
 
 ```ruby
 invariant_ast(:consistent) do |s|
-  forall(rm) { |a| forall(rm) { |b| !(s.rm_state[a] == :aborted && s.rm_state[b] == :committed) } }
+  forall(:rm) { |a| forall(:rm) { |b| !(s.rm_state[a] == :aborted && s.rm_state[b] == :committed) } }
 end
 ```
 
@@ -344,8 +349,8 @@ end
 
 ```ruby
 invariant_ast(:coherence) do |s|
-  forall(node) do |i|
-    forall(node) do |j|
+  forall(:node) do |i|
+    forall(:node) do |j|
       implies(i != j,
               implies(s.cache[i][:state] == :e, s.cache[j][:state] == :i) &&
               implies(s.cache[i][:state] == :s, s.cache[j][:state] == :i || s.cache[j][:state] == :s))
@@ -440,11 +445,12 @@ end
 
 インスタンスの側は手で展開する。
 `s.y` は Map なので、量化で書ける。
+量化で書くと `any` の並びが `exists` になるので、IRの形は変わる。
 
 ```ruby
 invariant_ast(:p_correct) do |s|
   implies(s.worker[0].done && s.worker[1].done && s.worker[2].done && s.worker[3].done && s.worker[4].done,
-          exists(index) { |i| s.y[i] == 1 })
+          exists(s.y) { |i| s.y[i] == 1 })
 end
 ```
 
@@ -466,7 +472,43 @@ invariant_ast(:inv) do |s|
     implies(s.worker[3].pc == :b || s.worker[3].done, s.x[3] == 1) &&
     implies(s.worker[4].pc == :b || s.worker[4].done, s.x[4] == 1) &&
     (!s.worker[0].done || !s.worker[1].done || !s.worker[2].done || !s.worker[3].done || !s.worker[4].done ||
-     exists(index) { |i| s.y[i] == 1 })
+     exists(s.y) { |i| s.y[i] == 1 })
+end
+```
+
+インスタンスをたどる書き方を使うと、Eの4件はインスタンスの数に依らない宣言になる。
+20番と21番は、トレーシング版とIRが一致した。
+7番と19番は、IRの形は違うが、到達可能なすべての状態で値が一致した。
+
+```ruby
+# 7番。フォークを共有するのは、輪の上で隣り合う哲学者である。np は constant :np, np と宣言する。
+invariant_ast(:exclusive_access) do |s|
+  s.philosopher.all? do |p, i|
+    s.philosopher.all? do |q, j|
+      implies(i < j && (j == i + 1 || i + s.np == j + 1), !(p.pc == :eat && q.pc == :eat))
+    end
+  end
+end
+
+# 19番。「もう一方のインスタンス」は、入れ子にして番号の違いで書く。
+invariant_ast(:inv) do |s|
+  s.worker.all? { |w, i| s.c[i + 1] == (w.pc == :a2 || w.pc == :a3 || w.pc == :cs || w.pc == :a4) } &&
+    s.worker.all? { |w, i|
+      implies(w.pc == :cs || w.pc == :a4,
+              s.turn == i + 1 || s.worker.any? { |o, j| i != j && (o.pc == :a0 || o.pc == :a1 || o.pc == :a2) })
+    } &&
+    !s.worker.all? { |w| w.pc == :cs || w.pc == :a4 }
+end
+
+# 20番。
+invariant_ast(:p_correct) do |s|
+  implies(s.worker.all? { |w| w.done }, s.worker.any? { |_w, i| s.y[i] == 1 })
+end
+
+# 21番。
+invariant_ast(:inv) do |s|
+  s.worker.all? { |w, i| implies(w.pc == :b || w.done, s.x[i] == 1) } &&
+    (s.worker.any? { |w| !w.done } || s.worker.any? { |_w, i| s.y[i] == 1 })
 end
 ```
 
@@ -502,6 +544,13 @@ when 3
 else
   raise ArgumentError, "workers は 2 か 3 にします"
 end
+```
+
+インスタンスをたどる書き方を使うと、インスタンスの数がいくつでも同じ宣言で済む。
+2つと3つのどちらのモデルでも、トレーシング版とIRが一致した。
+
+```ruby
+invariant_ast(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding } + s.acked == s.messages }
 ```
 
 31番（`test/models.rb:84`）。
