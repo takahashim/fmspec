@@ -27,10 +27,11 @@ module Fmspec
     attr_reader :enums, :states
 
     # `overrides` は、定数の名前から上書きする値への Hash（`Model#with` が渡す）。
-    def initialize(name, overrides = {}, ast_sources: nil)
+    # `ast_snapshot` は、定義ブロックのあるファイルの写し（`Fmspec.define` が渡す）。invariant_ast が使う。
+    def initialize(name, overrides = {}, ast_snapshot: nil)
       @name = name
       @overrides = overrides.transform_keys(&:to_sym)
-      @ast_sources = ast_sources || InvariantAST::Sources.new
+      @ast_snapshot = ast_snapshot
       @overridden = []
       @enums = {}
       @states = []
@@ -228,18 +229,24 @@ module Fmspec
       nil
     end
 
-    # Prism の構文木から作る試行版の状態不変条件。ブロックは実行せず、式1つを IR に変換する。
-    def invariant_ast(name, capture: {}, &block)
+    # Prism の構文木から作る、試行版の状態不変条件（docs/plans/invariant_ast.md）。
+    # ブロックは実行せず、本体の式1つを IR に変換する。名前はシンボルリテラルで書き、ブロックは直接付ける。
+    #
+    #   invariant_ast(:within_capacity) { |s| s.sold >= 0 && s.sold <= s.capacity }
+    #
+    # 定数は IR で名前参照（{"const": 名前}）にするので、`Model#with` で作り直したモデルでは、その宣言の値で評価される。
+    def invariant_ast(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
-      unless block
-        where = location && "#{location.path}:#{location.lineno}"
-        raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です"
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
+      unless rest.empty? && options.empty?
+        raise BuildError, "不変条件 #{name}: #{where}: invariant_ast の引数は名前だけです。" \
+                          "外側の値は constant で宣言して、名前で参照します"
       end
 
       claim(name, "不変条件", :invariant)
-      expr = InvariantAST.convert(builder: self, name: name, capture: capture, block: block, location: location,
-                                  sources: @ast_sources, what: "不変条件 #{name}")
-      @invariants << { "name" => name.to_s, "expr" => expr.node, "source" => source_of([location]) }
+      expr = InvariantAST.convert(builder: self, name: name, block: block, location: location, snapshot: @ast_snapshot)
+      @invariants << { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
       nil
     end
 

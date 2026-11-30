@@ -91,14 +91,14 @@ class SchemaTest < Minitest::Test
     assert_equal "capacity", ir["invariants"][0]["expr"]["le"][1]["const"]
   end
 
-  def test_ast_constant_types_captures_and_composition_follow_the_schema
+  def test_ast_constant_types_and_composition_follow_the_schema
     model = Fmspec.define(:ast_types) do
       color = enum(:color, :red, :green)
       constant :enabled, false
       constant :default, color, :red
       state :c, color, initial: :red
       invariant_ast(:constants) { |s| s.enabled || s.c != s.default }
-      invariant_ast(:captured, capture: { flag: false, label: :red }) { |s| !flag && s.c == label }
+      invariant_ast(:labelled) { |s| !s.enabled && s.c == :red }
     end
     composed = Fmspec.compose(:pair, left: model, right: model)
 

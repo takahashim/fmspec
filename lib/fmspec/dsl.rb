@@ -43,10 +43,10 @@ module Fmspec
   def self.define(name, &block)
     raise BuildError, "Fmspec.define にはブロックが必要です" unless block
 
-    sources = InvariantAST::Sources.new
-    sources.snapshot(block.source_location.first)
+    # invariant_ast が変換するソースの写し。作り直すときも、ここで読んだ内容を使う。
+    snapshot = InvariantAST::Snapshot.take(block.source_location&.first)
     definition = lambda do |overrides|
-      builder = Builder.new(name, overrides, ast_sources: sources)
+      builder = Builder.new(name, overrides, ast_snapshot: snapshot)
       builder.instance_eval(&block)
       builder.build(definition: definition)
     end
