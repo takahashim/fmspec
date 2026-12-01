@@ -13,6 +13,8 @@ use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{assoc_rel, field_name, key_index, pair_key, record_rel, set_ctor};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{base_type_rel, int_type_is, is_type, range_of, type_call, type_rel};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{bound_names, count_of, count_terms, dec, digit};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{built_field_rel, built_rel, built_scalar_rel, built_value_rel, lit_kind, lit_rel, values_of};
@@ -2780,6 +2782,200 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     }
 }
 
+/// 受け手のない、ブロックを持たない呼び出し（[`type_call`] の実行版）。
+fn type_call_exec(a: &Json) -> (r: Option<&Json>)
+    ensures
+        match r {
+            Some(c) => type_call(*a) == Some(*c),
+            None => type_call(*a) is None,
+        },
+{
+    proof {
+        reveal_strlit("call");
+        reveal_strlit("receiver");
+    }
+    let (k, c) = match one_exec(a) {
+        Some(kc) => kc,
+        None => return None,
+    };
+    if !eqk(k, "call") || present(c, "receiver").is_some() {
+        return None;
+    }
+    match plain_parts(c) {
+        Some(_) => Some(c),
+        None => None,
+    }
+}
+
+/// 量化の範囲の型の書き方か（[`is_type`] の実行版）。
+fn is_type_exec(a: &Json) -> (r: bool)
+    ensures
+        r == is_type(*a),
+{
+    proof {
+        reveal_strlit("int");
+        reveal_strlit("bool");
+        reveal_strlit("option");
+    }
+    if symbol_of_exec(a).is_some() {
+        return true;
+    }
+    match type_call_exec(a) {
+        Some(c) => match plain_parts(c) {
+            Some((name, _)) => eqk(name, "int") || eqk(name, "bool") || eqk(name, "option"),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// 範囲の両端（[`range_of`] の実行版）。
+fn range_of_exec(a: &Json) -> (r: Option<(&Json, &Json)>)
+    ensures
+        match r {
+            Some((x, y)) => range_of(*a) == Some((*x, *y)),
+            None => range_of(*a) is None,
+        },
+{
+    proof {
+        reveal_strlit("range");
+    }
+    let (k, x) = match one_exec(a) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if !eqk(k, "range") {
+        return None;
+    }
+    match arr_exec(x) {
+        Some(xs) => if xs.len() == 2 {
+            Some((&xs[0], &xs[1]))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// IRの型が整数の型 `l..h` か（[`int_type_is`] の実行版）。
+fn int_type_is_exec(t: &Json, l: i128, h: i128) -> (r: bool)
+    ensures
+        r == int_type_is(*t, l as int, h as int),
+{
+    proof {
+        reveal_strlit("int");
+        reveal_strlit("min");
+        reveal_strlit("max");
+    }
+    let (k, o) = match one_exec(t) {
+        Some(ko) => ko,
+        None => return false,
+    };
+    if !eqk(k, "int") {
+        return false;
+    }
+    match o {
+        Json::Obj(ms) => if ms.len() != 2 {
+            return false;
+        },
+        _ => return false,
+    }
+    let low = match get_exec(o, "min") {
+        Some(Json::Int(m)) => *m as i128 == l,
+        _ => false,
+    };
+    let high = match get_exec(o, "max") {
+        Some(Json::Int(m)) => *m as i128 == h,
+        _ => false,
+    };
+    low && high
+}
+
+/// 入れ子のない型の書き方が、IRの型を表すかを確かめる（[`base_type_rel`]）。
+fn base_type_rel_exec<'a>(a: &'a Json, t: &'a Json, cx: &Cx<'a>) -> (r: bool)
+    ensures
+        r ==> base_type_rel(*a, *t, actx(*cx)),
+{
+    proof {
+        reveal_strlit("enum");
+        reveal_strlit("bool");
+        reveal_strlit("int");
+    }
+    if let Some(l) = symbol_of_exec(a) {
+        return match one_exec(t) {
+            Some((tk, tv)) => eqk(tk, "enum") && match str_exec(tv) {
+                Some(v) => chars_eq(v, l),
+                None => false,
+            },
+            None => false,
+        };
+    }
+    let c = match type_call_exec(a) {
+        Some(c) => c,
+        None => return false,
+    };
+    let (name, args) = match plain_parts(c) {
+        Some(na) => na,
+        None => return false,
+    };
+    if eqk(name, "bool") {
+        if args.len() != 0 {
+            return false;
+        }
+        return match one_exec(t) {
+            Some((tk, tv)) => eqk(tk, "bool") && match tv {
+                Json::Obj(ms) => ms.len() == 0,
+                _ => false,
+            },
+            None => false,
+        };
+    }
+    if !eqk(name, "int") || args.len() != 1 {
+        return false;
+    }
+    let (lo, hi) = match range_of_exec(&args[0]) {
+        Some(r) => r,
+        None => return false,
+    };
+    let l = match instance_number_exec(lo, cx) {
+        Some(l) => l,
+        None => return false,
+    };
+    let h = match instance_number_exec(hi, cx) {
+        Some(h) => h,
+        None => return false,
+    };
+    int_type_is_exec(t, l, h)
+}
+
+/// 型の書き方が、IRの型を表すかを確かめる（[`type_rel`]）。
+fn type_rel_exec<'a>(a: &'a Json, t: &'a Json, cx: &Cx<'a>) -> (r: bool)
+    ensures
+        r ==> type_rel(*a, *t, actx(*cx)),
+{
+    proof {
+        reveal_strlit("option");
+    }
+    if base_type_rel_exec(a, t, cx) {
+        return true;
+    }
+    let c = match type_call_exec(a) {
+        Some(c) => c,
+        None => return false,
+    };
+    let (name, args) = match plain_parts(c) {
+        Some(na) => na,
+        None => return false,
+    };
+    if !eqk(name, "option") || args.len() != 1 {
+        return false;
+    }
+    match one_exec(t) {
+        Some((tk, tv)) => eqk(tk, "option") && base_type_rel_exec(&args[0], tv, cx),
+        None => false,
+    }
+}
+
 /// 量化が、IRの式 `e` を表すかを確かめる（[`quant_rel`]）。
 fn check_quant<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
@@ -2860,38 +3056,29 @@ fn check_quant<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
-    match symbol_of_exec(&args[0]) {
-        Some(l) => {
-            if present(o, "in").is_some() {
-                return AstCheck::Mismatch;
-            }
-            let same = match get_exec(o, "type") {
-                Some(t) => match one_exec(t) {
-                    Some((tk, tv)) => eqk(tk, "enum") && match str_exec(tv) {
-                        Some(v) => chars_eq(v, l),
-                        None => false,
-                    },
-                    None => false,
-                },
-                None => false,
-            };
-            if !same {
-                return AstCheck::Mismatch;
-            }
-        },
-        None => {
-            if present(o, "type").is_some() {
-                return AstCheck::Mismatch;
-            }
-            let over = match get_exec(o, "in") {
-                Some(x) => x,
-                None => return AstCheck::Mismatch,
-            };
-            match check_ast(&args[0], over, cx) {
-                AstCheck::Verified => {},
-                other => return other,
-            }
-        },
+    if is_type_exec(&args[0]) {
+        if present(o, "in").is_some() {
+            return AstCheck::Mismatch;
+        }
+        let same = match get_exec(o, "type") {
+            Some(t) => type_rel_exec(&args[0], t, cx),
+            None => false,
+        };
+        if !same {
+            return AstCheck::Mismatch;
+        }
+    } else {
+        if present(o, "type").is_some() {
+            return AstCheck::Mismatch;
+        }
+        let over = match get_exec(o, "in") {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        match check_ast(&args[0], over, cx) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
     }
     let bq = BoundExec { name: x, process: x, id: 0, number: false, quant: true, ir: Some(n) };
     let cq = push_bound(cx, bq);
@@ -3046,6 +3233,9 @@ fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &'a Json
         reveal_strlit("delete");
         reveal_strlit("remove");
         reveal_strlit("[]");
+        reveal_strlit("-@");
+        reveal_strlit("sub");
+        reveal_strlit("int");
         reveal_strlit("contains");
         reveal_strlit("get");
         reveal_strlit("at");
@@ -3136,6 +3326,26 @@ fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &'a Json
             return check_receiver(b, of, cx);
         }
         return AstCheck::Mismatch;
+    }
+    if eqk(name, "-@") {
+        if args.len() != 0 {
+            return AstCheck::Unsupported;
+        }
+        let ys = match ir_op_exec(e, "sub") {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        };
+        if ys.len() != 2 {
+            return AstCheck::Mismatch;
+        }
+        let zero = match one_exec(&ys[0]) {
+            Some((k, Json::Int(0))) => eqk(k, "int"),
+            _ => false,
+        };
+        if !zero {
+            return AstCheck::Mismatch;
+        }
+        return check_receiver(b, &ys[1], cx);
     }
     let key = match unary_key_exec(name) {
         Some(key) => key,

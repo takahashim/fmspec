@@ -235,6 +235,7 @@ module Fmspec
       if Compiler::FUNCTIONS.key?(name)
         fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
       end
+      fail_at.(node, "#{name} は型の名前なので、定義の名前にできません") if Compiler::TYPE_NAMES.include?(name)
       fail_at.(node, "#{name} は定義済みです") if builder.ast_definition(name)
 
       parameters = definition_parameters(node) or
@@ -380,6 +381,8 @@ module Fmspec
         when Prism::HashNode then { "hash" => node.elements.map { |element| assoc(element) } }
         when Prism::ConstantReadNode then { "constant" => node.name.to_s }
         when Prism::ParenthesesNode then { "parentheses" => statements(node.body) }
+        # 終端を含む範囲 a..b だけを "range" と写す。終端を含まない a...b は別の種類にする（中核は受理しない）。
+        when Prism::RangeNode then { (node.exclude_end? ? "exclusive_range" : "range") => [node(node.left), node(node.right)] }
         when Prism::AndNode then { "and" => [node(node.left), node(node.right)] }
         when Prism::OrNode then { "or" => [node(node.left), node(node.right)] }
         when Prism::LocalVariableReadNode then { "local" => node.name.to_s }
@@ -712,6 +715,8 @@ module Fmspec
       ORDERING = { :< => "lt", :<= => "le", :> => "gt", :>= => "ge" }.freeze
       EQUALITY = { :== => "eq", :!= => "ne" }.freeze
       # 受け手のない呼び出しで書く関数。
+      # 量化の範囲に書く型の名前。定義の名前にはできない。
+      TYPE_NAMES = %i[int bool option].freeze
       FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
                     all: :junction, any: :junction,
                     min: :extremum, max: :extremum }.freeze
@@ -1135,6 +1140,7 @@ module Fmspec
         end
         return function(node) if node.receiver.nil?
         return negation(node) if name == :!
+        return minus(node) if name == :-@
         return equality(node) if EQUALITY.key?(name)
         return arithmetic(node) if ARITHMETIC.key?(name) || ORDERING.key?(name)
         return index(node) if name == :[]
@@ -1412,8 +1418,8 @@ module Fmspec
           @open.pop if @open.last == variable
           @bound.delete(variable)
         end
-        if domain.is_a?(Prism::SymbolNode)
-          type = enum_type(domain)
+        if type_form?(domain)
+          type = domain_type(domain)
           Expr.quantify(node.name.to_s, { "type" => type.to_ir }, type, body)
         else
           over = expression(domain)
@@ -1426,9 +1432,63 @@ module Fmspec
         end
       end
 
+      # 量化の範囲の型の書き方。Enum の名前のシンボルか、受け手とブロックのない int、bool、option の呼び出し。
+      def type_form?(node)
+        node.is_a?(Prism::SymbolNode) ||
+          (node.is_a?(Prism::CallNode) && node.receiver.nil? && node.block.nil? && TYPE_NAMES.include?(node.name))
+      end
+
+      # 量化の範囲の型。`int(下限..上限)` の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書く。
+      # option の中は、入れ子のない型（Enum の名前、bool、int）に限る。
+      def domain_type(node, nested: false)
+        return enum_type(node) if node.is_a?(Prism::SymbolNode)
+
+        usage = "量化の範囲の型は、:Enumの名前、bool、int(下限..上限)、option(型) で書きます"
+        fail_at(node, usage) unless type_form?(node) && !node.safe_navigation?
+        case node.name
+        when :bool
+          arguments(node, 0)
+          Types::BOOL
+        when :int
+          range = arguments(node, 1).first
+          unless range.is_a?(Prism::RangeNode) && !range.exclude_end? && range.left && range.right
+            fail_at(range, "int の範囲は、両端を含む 下限..上限 で書きます")
+          end
+          low, high = [range.left, range.right].map { |bound| type_bound(bound) }
+          fail_at(range, "int の範囲は、下限を上限以下にします（#{low}..#{high}）") if low > high
+          Types::Int.new(low, high)
+        else
+          fail_at(node, "option の中に option は書けません") if nested
+          Types::Option.new(domain_type(arguments(node, 1).first, nested: true))
+        end
+      end
+
+      # 型の範囲の端。インスタンスの番号と同じく、値が整数に決まるものに限る。
+      def type_bound(bound)
+        return bound.value if bound.is_a?(Prism::IntegerNode)
+
+        message = "int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます"
+        symbolic = [@arguments, @bound, @lets].any? { |names| names&.key?(bound.name) } if bound.respond_to?(:name)
+        fail_at(bound, message) if !bound.is_a?(Prism::LocalVariableReadNode) || symbolic
+
+        value = local(bound)
+        literal = value.is_a?(Expr) ? value.node : nil
+        fail_at(bound, message) unless literal.is_a?(Hash) && literal.keys == ["int"]
+
+        literal.fetch("int")
+      end
+
       def enum_type(node)
         name = label(node).value
         @builder.enums[name] or fail_at(node, "列挙型 #{name} は宣言されていません")
+      end
+
+      # 単項のマイナス `-a`。0 からの引き算にする。
+      def minus(node)
+        fail_at(node, "- は前置の演算子として書きます（例: -a）") if node.call_operator_loc
+
+        arguments(node, 0)
+        Expr.binary("sub", 0, operand(node.receiver, :int, "-"), :int, :int)
       end
 
       def negation(node)

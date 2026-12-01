@@ -455,6 +455,7 @@ module ConcreteDsl
 
       name = node.name
       return bool(!truth(node.receiver, env)) if name == :!
+      return int(0 - value(node.receiver, env).value) if name == :-@
       return equality(node, env) if %i[== !=].include?(name)
       return arithmetic(node, env) if ARITHMETIC.include?(name) || ORDERING.include?(name)
 
@@ -498,9 +499,8 @@ module ConcreteDsl
     def quantify(node, env)
       all = node.name == :forall
       over = arguments(node).first
-      elem, items = if over.is_a?(Prism::SymbolNode)
-                      enum = @model.enums.fetch(over.unescaped)
-                      [enum, enum.labels]
+      elem, items = if (type = domain_type(over))
+                      [type, type.values.sort_by { |x| type.rank(x) }]
                     else
                       elements(value(over, env))
                     end
@@ -519,7 +519,20 @@ module ConcreteDsl
       bool(all)
     end
 
-    # 量化でたどる値。要素（Set）、キー（Map）は正規順に、List は位置の順にたどる。
+    # 量化の範囲の型の書き方（:Enumの名前、bool、int(整数..整数)、option(型)）なら、その型。
+    def domain_type(node)
+      return @model.enums.fetch(node.unescaped) if node.is_a?(Prism::SymbolNode)
+      return unless node.is_a?(Prism::CallNode) && node.receiver.nil? && node.block.nil?
+
+      args = arguments(node)
+      case node.name
+      when :bool then T::BOOL
+      when :int then T::Int.new(args[0].left.value, args[0].right.value)
+      when :option then T::Option.new(domain_type(args[0]))
+      end
+    end
+
+    # 量化でたどる値。型は正規順に、要素（Set）、キー（Map）は正規順に、List は位置の順にたどる。
     def elements(c)
       case c.type
       when T::SetOf then [c.type.elem, c.value.sort_by { |x| c.type.elem.rank(x) }]
@@ -649,7 +662,7 @@ module ConcreteDsl
           type_of(block.body, definition_env(block, args, env))
         end
       elsif BOOLEAN.include?(node.name) then T::BOOL
-      elsif ARITHMETIC.include?(node.name) || node.name == :size then T::ANY_INT
+      elsif ARITHMETIC.include?(node.name) || node.name == :size || node.name == :-@ then T::ANY_INT
       else
         type = type_of(node.receiver, env)
         case node.name

@@ -37,13 +37,11 @@ class SchemaTest < Minitest::Test
   end
 
   # DSL の語彙をひととおり使う仕様。
-  # AST版の量化は整数の型を範囲にとれないので、0..1 の集合の定数 bits を範囲にする。
   def everything
     Fmspec.define(:everything) do
       user = enum(:user, :ann, :bob)
       constant :limit, 2
       constant :staff, set_of(user), Set[:ann]
-      constant :bits, set_of(int(0..1)), Set[0, 1]
       state :n, int(0..3), initial_in: 0..1
       state :who, option(user), initial: nil
       state :seen, set_of(user), initial_in: [Set[], Set[:bob]]
@@ -75,7 +73,7 @@ class SchemaTest < Minitest::Test
         update_ast(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
       end
 
-      invariant_ast(:bounded) { |s| forall(:user) { |x| exists(s.bits) { |k| k + s.n >= 0 } || x == :ann } }
+      invariant_ast(:bounded) { |s| forall(:user) { |x| exists(int(0..1)) { |k| k + s.n >= 0 } || x == :ann } }
       invariant_ast(:arith) { |s| s.n / 2 + s.n % 2 <= 3 && s.seen.size <= 2 }
       terminal_ast { |s| s.n == 3 }
     end

@@ -23,19 +23,14 @@ class NativeTest < Minitest::Test
   end
 
   # 1状態の検査に時間のかかる、100状態の証明書。
-  # AST版の量化は整数の型を範囲にとれないので、0..31 の集合の定数を範囲にし、4重に量化する（1状態あたり 32^4 = 1024^2 回の評価）。
-  # 大きな集合の定数はモデルの読み込みに時間がかかるので、要素を少なくして量化を深くする。
   def heavy_certificate
     model = Fmspec.define(:heavy) do
-      constant :range, set_of(int(0..31)), Set.new(0..31)
       state :n, int(0..99), initial: 0
       action :inc do |s|
         guard_ast { s.n < 99 }
         update_ast(:n) { s.n + 1 }
       end
-      invariant_ast(:slow) do |s|
-        forall(s.range) { |w| forall(s.range) { |x| forall(s.range) { |y| forall(s.range) { |z| (w + x + y + z + s.n) >= 0 } } } }
-      end
+      invariant_ast(:slow) { |s| forall(int(0..1023)) { |x| forall(int(0..1023)) { |y| (x + y + s.n) >= 0 } } }
     end
     conditions = { "actions" => ["inc"], "invariants" => ["slow"], "contracts" => [], "deadlock" => false }
     certificate = { "certificate_version" => 1, "model_digest" => model.digest,

@@ -132,13 +132,10 @@ class CompositeTest < Minitest::Test
 
   def test_division_rounds_toward_negative_infinity
     model = Fmspec.define(:arith) do
-      # AST版の量化の範囲は型にできないので、範囲の値を定数の Set にする。
-      constant :xs, set_of(int(-7..7)), Set.new(-7..7)
-      constant :ys, set_of(int(-3..3)), Set.new(-3..3)
       state :n, int(0..0), initial: 0
       invariant_ast(:floor) do |s|
-        forall(s.xs) do |x|
-          forall(s.ys) { |y| implies(y != 0, ((x / y) * y) + (x % y) == x && x % y != y) }
+        forall(int(-7..7)) do |x|
+          forall(int(-3..3)) { |y| implies(y != 0, ((x / y) * y) + (x % y) == x && x % y != y) }
         end
       end
       # 構築時の値は Ruby が計算し、式の中の演算は検査器が計算する。両者が一致することを確かめる。
@@ -152,11 +149,11 @@ class CompositeTest < Minitest::Test
     assert_predicate model.check, :verified?
   end
 
-  # 型を範囲にした量化は、トレーシング版だけが書ける（AST版の範囲は Enum の名前か、複合型の式）。
+  # 型を範囲にした量化。
   def test_quantifiers_over_a_type
     model = Fmspec.define(:types) do
       state :n, int(0..0), initial: 0
-      invariant(:exists_type) { exists(option(bool)) { |o| o.none? } }
+      invariant_ast(:exists_type) { |_s| exists(option(bool)) { |o| o.none? } }
     end
     assert_predicate model.check, :verified?
   end

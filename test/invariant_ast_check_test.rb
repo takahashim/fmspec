@@ -766,6 +766,72 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # 型を範囲にする量化と、単項のマイナス。int の範囲の両端には、構築時の整数の値も書ける。
+  def typed_quantifiers
+    top = 1
+    Fmspec.define(:typed_quantifiers) do
+      enum(:color, :red, :green)
+      state :x, int(-1..1), initial: 0
+      action(:flip) { |s| update_ast(:x) { -s.x } }
+      invariant_ast(:ints) { |s| exists(int(-1..top)) { |i| i == s.x && -i >= -1 } }
+      invariant_ast(:bools) { |s| forall(bool) { |b| b || !b } }
+      invariant_ast(:options) { |_s| forall(option(:color)) { |o| o.none? || o.some? } && exists(option(int(0..1))) { |o| o.none? } }
+    end
+  end
+
+  def test_typed_quantifiers_are_verified
+    model = typed_quantifiers
+    assert(model.ast_checks.values.all?("verified"), model.ast_checks.inspect)
+    ir = model.to_ir
+    assert_equal({ "int" => { "min" => -1, "max" => 1 } }, ir["invariants"][0]["expr"]["exists"]["type"])
+    assert_equal({ "sub" => [{ "int" => 0 }, { "var" => 0 }] }, ir["actions"][0]["updates"][0]["expr"])
+    assert_equal :verified, model.check.status
+  end
+
+  def test_a_wrong_typed_quantifier_is_detected
+    tampers = {
+      "int の上限" => ->(node) { node == { "int" => { "min" => -1, "max" => 1 } } ? { "int" => { "min" => -1, "max" => 0 } } : node },
+      "bool を enum に" => ->(node) { node == { "bool" => {} } ? { "enum" => "color" } : node },
+      "option の中" => ->(node) { node == { "option" => { "enum" => "color" } } ? { "option" => { "bool" => {} } } : node },
+      "型を in に" => ->(node) { node.key?("type") && node["type"] == { "bool" => {} } ? node.except("type").merge("in" => { "bool" => true }) : node },
+      "マイナスを 1 から" => ->(node) { node.key?("sub") && node["sub"][0] == { "int" => 0 } ? { "sub" => [{ "int" => 1 }, node["sub"][1]] } : node }
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter(tamper) { typed_quantifiers } }
+    end
+  end
+
+  def test_typed_quantifier_errors_are_reported
+    cases = {
+      "端を含まない範囲" => [/int の範囲は、両端を含む 下限..上限 で書きます/, "forall(int(0...2)) { |i| i >= 0 }"],
+      "式の端" => [/int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/,
+                   "forall(int(0..s.x)) { |i| i >= 0 }"],
+      "逆の範囲" => [/int の範囲は、下限を上限以下にします（2..0）/, "forall(int(2..0)) { |i| i >= 0 }"],
+      "option の入れ子" => [/option の中に option は書けません/, "forall(option(option(bool))) { |o| o.none? }"],
+      "bool の引数" => [/bool の引数は0個です/, "forall(bool(1)) { |b| b }"]
+    }
+    cases.each do |what, (message, body)|
+      source = <<~SOURCE
+        Fmspec.define(:typed_errors) do
+          state :x, int(0..1), initial: 0
+          invariant_ast(:i) { |s| #{body} }
+        end
+      SOURCE
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "typed_errors.rb")
+        File.write(path, source)
+        error = assert_raises(Fmspec::BuildError, what) { load path }
+        assert_match message, error.message, what
+      end
+    end
+    source = "Fmspec.define(:typed_errors) { define_ast(:int) { |x| x } }\n"
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "typed_errors.rb")
+      File.write(path, source)
+      assert_match(/int は型の名前なので、定義の名前にできません/, assert_raises(Fmspec::BuildError) { load path }.message)
+    end
+  end
+
   # 内部選択の動的ドメイン。ブロックは、操作のブロックの引数と、それより前の内部選択を参照する。
   def choices(ast: true)
     Fmspec.define(:choices) do

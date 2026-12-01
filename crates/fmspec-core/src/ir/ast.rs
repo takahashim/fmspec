@@ -1058,7 +1058,7 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
 /// 量化 `forall(範囲) { |x| 本体 }`（`exists` も同じ）は、IRの式
 /// `{"forall": {"name": n, "type" か "in": 範囲, "body": 本体}}` を表す。本体は、`x` がIRの局所変数 `n` を指す文脈で読む。
 ///
-/// - 範囲が Enum の名前のシンボル `:t` なら `"type": {"enum": t}`、それ以外の式なら `"in"` にその式
+/// - 範囲が型の書き方（[`is_type`]）なら `"type"` にその型（[`type_rel`]）、それ以外の式なら `"in"` にその式
 /// - `x` は状態を指す引数とも外側の引数とも重ならない（[`fresh`]）。`n` は外側の量化のIRの名前と重ならない（[`ir_fresh`]）
 pub open spec fn quant_rel(b: Json, e: Json, cx: AstCtx) -> bool
     decreases b, 2nat,
@@ -1074,11 +1074,95 @@ pub open spec fn quant_rel(b: Json, e: Json, cx: AstCtx) -> bool
         (x, num, body),
     ) && num is None && fresh(cx, x) && (one(e) matches Some((k, o)) && k == call_name(b) && (get(o, "name"@) matches Some(
         nj,
-    ) && str_of(nj) matches Some(n) && ir_fresh(cx, n) && get(o, "body"@) is Some && match symbol_of(args[0]) {
-        Some(l) => absent(o, "in"@) && (get(o, "type"@) matches Some(t) && (one(t) matches Some((tk, tv)) && tk == "enum"@
-            && str_of(tv) == Some(l))),
-        None => absent(o, "type"@) && get(o, "in"@) is Some && ast_rel(args[0], at(o, "in"@), cx),
+    ) && str_of(nj) matches Some(n) && ir_fresh(cx, n) && get(o, "body"@) is Some && if is_type(args[0]) {
+        absent(o, "in"@) && (get(o, "type"@) matches Some(t) && type_rel(args[0], t, cx))
+    } else {
+        absent(o, "type"@) && get(o, "in"@) is Some && ast_rel(args[0], at(o, "in"@), cx)
     } && ast_rel(body, at(o, "body"@), quant_cx(cx, x, n)))))
+}
+
+/// 受け手のない、ブロックを持たない呼び出し `{"call": c}` の `c`。型の書き方（`int(...)`、`bool`、`option(...)`）に使う。
+pub open spec fn type_call(a: Json) -> Option<Json> {
+    match one(a) {
+        Some((k, c)) => if k == "call"@ && absent(c, "receiver"@) && plain_call(c) {
+            Some(c)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 構文木の式が、量化の範囲の型の書き方である。Enum の名前のシンボル、または `int`、`bool`、`option` の呼び出し。
+pub open spec fn is_type(a: Json) -> bool {
+    symbol_of(a) is Some || (type_call(a) matches Some(c) && (call_name(c) == "int"@ || call_name(c) == "bool"@
+        || call_name(c) == "option"@))
+}
+
+/// 範囲 `a..b` の構文木の、両端。
+pub open spec fn range_of(a: Json) -> Option<(Json, Json)> {
+    match one(a) {
+        Some((k, x)) => if k == "range"@ {
+            match arr(x) {
+                Some(xs) => if xs.len() == 2 {
+                    Some((xs[0], xs[1]))
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// IRの型 `t` が、整数の型 `{"int": {"min": l, "max": h}}` である。
+pub open spec fn int_type_is(t: Json, l: int, h: int) -> bool {
+    match one(t) {
+        Some((k, o)) => k == "int"@ && (o matches Json::Obj(ms) && ms@.len() == 2) && (get(o, "min"@) matches Some(
+            Json::Int(m),
+        ) && m as int == l) && (get(o, "max"@) matches Some(Json::Int(m)) && m as int == h),
+        None => false,
+    }
+}
+
+/// 入れ子のない型の書き方 `a` が、IRの型 `t` を表す。
+///
+/// - `:名前`：`{"enum": 名前}`
+/// - `bool`：`{"bool": {}}`
+/// - `int(下限..上限)`：`{"int": {"min": 下限, "max": 上限}}`。両端は、インスタンスの番号と同じく、整数リテラル、
+///   プロセスのブロックの引数、整数の構築時の値のどれか（[`instance_number`]）
+pub open spec fn base_type_rel(a: Json, t: Json, cx: AstCtx) -> bool {
+    match symbol_of(a) {
+        Some(l) => one(t) matches Some((tk, tv)) && tk == "enum"@ && str_of(tv) == Some(l),
+        None => match type_call(a) {
+            Some(c) => if call_name(c) == "bool"@ {
+                call_args(c).len() == 0 && (one(t) matches Some((tk, tv)) && tk == "bool"@ && (tv matches Json::Obj(ms)
+                    && ms@.len() == 0))
+            } else if call_name(c) == "int"@ {
+                call_args(c).len() == 1 && match range_of(call_args(c)[0]) {
+                    Some((lo, hi)) => match (instance_number(lo, cx), instance_number(hi, cx)) {
+                        (Some(l), Some(h)) => int_type_is(t, l, h),
+                        _ => false,
+                    },
+                    None => false,
+                }
+            } else {
+                false
+            },
+            None => false,
+        },
+    }
+}
+
+/// 型の書き方 `a` が、IRの型 `t` を表す。入れ子のない型（[`base_type_rel`]）か、その `option(...)` の
+/// `{"option": 中の型}`。
+pub open spec fn type_rel(a: Json, t: Json, cx: AstCtx) -> bool {
+    base_type_rel(a, t, cx) || (type_call(a) matches Some(c) && call_name(c) == "option"@ && call_args(c).len() == 1 && (one(
+        t,
+    ) matches Some((tk, tv)) && tk == "option"@ && base_type_rel(call_args(c)[0], tv, cx)))
 }
 
 /// インスタンスをたどる書き方 `s.プロセス.all? { |w, i| 本体 }`（`any?`、`count` も同じ）は、IRの式 `e` を表す。
@@ -1115,6 +1199,7 @@ pub open spec fn iter_rel(b: Json, e: Json, cx: AstCtx) -> bool
 /// - `r 演算子 a`：[`binary_key`] のキーで `{キー: [r, a]}`
 /// - `r.include?(a)`：`{"contains": [r, a]}`
 /// - `!r`、`r.some?`、`r.none?`、`r.empty?`：[`unary_key`] のキーで `{キー: [r]}`
+/// - `-r`：`{"sub": [{"int": 0}, r]}`
 /// - `r[a]`：Map の `{"get": [r, a]}`、List の `{"at": [r, a]}`、Record の `{"field": {"of": r, "name": a}}`（`a` は
 ///   シンボル）、Tuple の `{"nth": {"of": r, "index": a}}`（`a` は整数）のどれか。受け手の型と合わない選び方は、
 ///   中核の型付けが拒否する
@@ -1136,6 +1221,11 @@ pub open spec fn method_rel(b: Json, name: Seq<char>, args: Seq<Json>, e: Json, 
                 (k, o),
             ) && get(o, "of"@) is Some && receiver_rel(b, at(o, "of"@), cx) && ((k == "field"@ && field_ok(o, args[0])) || (k
                 == "nth"@ && nth_ok(o, args[0])))))
+        } else if name == "-@"@ {
+            // 単項のマイナスは、0 からの引き算
+            args.len() == 0 && (ir_op(e, "sub"@) matches Some(ys) && ys.len() == 2 && one(ys[0]) == Some(
+                ("int"@, Json::Int(0)),
+            ) && receiver_rel(b, ys[1], cx))
         } else {
             unary_key(name) matches Some(key) && args.len() == 0 && (ir_op(e, key) matches Some(ys) && ys.len() == 1
                 && receiver_rel(b, ys[0], cx))

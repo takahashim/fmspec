@@ -301,8 +301,8 @@ class InvariantAstTest < Minitest::Test
     rejected(/メソッド呼び出し limit は使えません/) do
       invariant_ast(:i) { |s| self.limit == s.n }
     end
-    rejected(/メソッド呼び出し -@ は使えません/) do
-      invariant_ast(:i) { |s| -s.n <= 0 }
+    rejected(/- は前置の演算子として書きます/) do
+      invariant_ast(:i) { |s| s.n.-@ <= 0 }
     end
     rejected(/メソッド呼び出し n は使えません/) do
       invariant_ast(:i) { |s| (s).n >= 0 }

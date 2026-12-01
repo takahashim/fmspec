@@ -12,10 +12,9 @@
 # トレーシング版の生成器が書いていた次の書き方は、AST版に対応するものがないので生成しない。
 #
 # - 式の中の let（操作の let_ast と、モデルの define_ast で代える）
-# - 単項の -（0 - x で書く）
 # - Set の演算子（|、&、-、+、<=）。メソッド（union、intersection、difference、subset?）で書く
 # - 型.value(値)、型[:ラベル]、none(型)。List と Map の値のリテラル
-# - 整数と真偽値の型の量化（forall(int(0..2)) など）。量化の範囲は Enum の名前か、Set、Map、List の式にする
+# - 入れ子の option の型の量化（option(option(bool)) など）
 # - 2個以下の all と any（&& と || で書く）
 class DslGenerator
   COLORS = %i[red green blue].freeze
@@ -169,7 +168,7 @@ class DslGenerator
     when 0, 1 then "(#{sub.()} #{pick(%w[+ - *])} #{sub.()})"
     when 2 then "(#{pick(%w[1 2 -1])} #{pick(%w[+ - *])} #{sub.()})"
     when 3 then "(#{sub.()} #{pick(%w[/ %])} #{sub.()})"
-    when 4 then "(0 - #{sub.()})"
+    when 4 then chance(0.5) ? "(0 - #{sub.()})" : "(-(#{sub.()}))"
     when 5 then "#{pick(%w[min max])}(#{sub.()}, #{sub.()})"
     when 6 then "ite(#{bool_expr(scope, depth - 1)}, #{sub.()}, #{sub.()})"
     when 7 then call_definition([:int], scope, depth) || "(#{sub.()} + 1)"
@@ -215,6 +214,24 @@ class DslGenerator
     options
   end
 
+  # 量化の範囲に書く型と、束縛変数の型。
+  def quantified_type
+    base = lambda do
+      case @rng.rand(3)
+      when 0 then [":color", [:enum]]
+      when 1 then ["bool", [:bool]]
+      else
+        low = pick([-1, 0])
+        high = low + @rng.rand(3)
+        ["int(#{low}..#{high})", [:int, low, high]]
+      end
+    end
+    return base.() unless chance(0.25)
+
+    src, t = base.()
+    ["option(#{src})", [:option, t]]
+  end
+
   # define_ast の定義の呼び出し。本体の型が t の定義がなければ nil。
   #
   # 量化を含む定義の引数には、定義の呼び出し（それを含む let_ast の参照も）を書かない。展開すると量化の中に
@@ -256,7 +273,8 @@ class DslGenerator
       return "(#{int_leaf(scope)} >= 0)" unless @quantify
 
       v = local
-      "#{pick(%w[forall exists])}(:color) { |#{v}| #{bool_expr(scope + [[v, [:enum]]], d)} }"
+      domain, t = quantified_type
+      "#{pick(%w[forall exists])}(#{domain}) { |#{v}| #{bool_expr(scope + [[v, t]], d)} }"
     when 10 then call_definition([:bool], scope, depth) || "(#{int_leaf(scope)} != 1)"
     else pick(collection_bool(scope, d) + ["(#{int_leaf(scope)} >= 0)"])
     end
