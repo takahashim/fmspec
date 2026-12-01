@@ -517,7 +517,19 @@ VERUS_MUTANTS = [
   ["ir/ast_expand.rs", "        if !closed_exec(&eb, &ps) || !hygienic_exec(&eb, &ps, &eas) {", "        if !hygienic_exec(&eb, &ps, &eas) {", "本体が閉じていることを確かめない"],
   ["ir/ast_expand.rs", "        if !closed_exec(&eb, &ps) || !hygienic_exec(&eb, &ps, &eas) {", "        if !closed_exec(&eb, &ps) {", "名前が捕まらないことを確かめない"],
   ["ir/ast_expand.rs", "                match expand_exec(&xs[i], defs, n) {", "                match Some(copy_exec(&xs[i])) {", "配列の要素を展開しない"],
-  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "    let r = expand_exec(a, defs, 0);", "定義を使わずに展開する"]
+  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "    let r = expand_exec(a, defs, 0);", "定義を使わずに展開する"],
+  ["ir/ast_expand.rs", "    match arr_exec(body) {\n        Some(xs) => if ps.len() == 0 && xs.len() == 1 {", "    match arr_exec(body) {\n        Some(xs) => if xs.len() == 1 {", "引数のある let のブロックを受け付ける"],
+  ["ir/ast_expand.rs", "    scope_names_exec(d, \"choices\", &mut out);\n", "", "内部選択の名前を外側の名前に含めない"],
+  ["ir/ast_expand.rs", "    append_names(&mut out, &vn);\n", "", "構築時の値の名前を外側の名前に含めない"],
+  ["ir/ast_expand.rs", "                pp.push(copy_chars(w));\n", "", "プロセスのブロックの引数を外側の名前に含めない"],
+  ["ir/ast_expand.rs", "        if contains_exec(&ns, n) || contains_exec(&outer, n) || ", "        if contains_exec(&outer, n) || ", "let の名前どうしの重なりを確かめない"],
+  ["ir/ast_expand.rs", "        if contains_exec(&ns, n) || contains_exec(&outer, n) || ", "        if contains_exec(&ns, n) || ", "let の名前と外側の名前の重なりを確かめない"],
+  ["ir/ast_expand.rs", " || !hygienic_exec(body, &ns, &ebs) {", " {", "let の式で名前が捕まらないことを確かめない"],
+  ["ir/ast_expand.rs", "        let eb = subst_exec(body, &ns, &ebs);", "        let eb = copy_exec(body);", "let の式に前の let を代入しない"],
+  ["ir/ast_expand.rs", "        let v = if eqk(&ms[k].key, \"lets\") {", "        let v = if true {", "記録のどの要素にも let を代入しない"],
+  ["ir/ast_expand.rs", "            if !hygienic_exec(&ms[k].value, &ns, &ebs) {\n                return None;\n            }\n", "", "記録で名前が捕まらないことを確かめない"],
+  ["ir/ast_expand.rs", "            subst_exec(&ms[k].value, &ns, &ebs)\n", "            copy_exec(&ms[k].value)\n", "記録に let を代入しない"],
+  ["ir/ast_check.rs", "            Some(y) => match expand_all(&y, defs) {", "            Some(y) => match expand_all(&ds[i], defs) {", "let を代入する前の記録を展開する"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -695,7 +707,14 @@ VERUS_CANARIES = [
   ["ir/ast_expand.rs", "    true\n}\n\n/// 木 `a` の、最初の", "hygienic_exec の受理"],
   ["ir/ast_expand.rs", "        let x = subst_exec(&eb, &ps, &eas);", "expand_exec の呼び出しの展開"],
   ["ir/ast_expand.rs", "                match expand_exec(&ms[i].value, defs, n) {", "expand_exec の Object のループ"],
-  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "expand_all"]
+  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "expand_all"],
+  ["ir/ast_expand.rs", "            Some((n, &xs[0]))", "let_parts_exec の受理"],
+  ["ir/ast_expand.rs", "                append_names(out, &ns);\n                return;", "scope_names_exec の名前"],
+  ["ir/ast_expand.rs", "    append_names(&mut out, &pp);", "outer_names_exec"],
+  ["ir/ast_expand.rs", "        let eb = subst_exec(body, &ns, &ebs);", "expand_lets の let のループ"],
+  ["ir/ast_expand.rs", "            subst_exec(&ms[k].value, &ns, &ebs)\n", "expand_lets の記録の代入"],
+  ["ir/ast_expand.rs", "    let y = Json::Obj(zs);", "expand_lets の受理"],
+  ["ir/ast_check.rs", "                    let r = check_declaration(&x,", "check_declarations の let と定義の展開"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

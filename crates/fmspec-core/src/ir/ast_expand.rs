@@ -13,16 +13,20 @@
 //!   どの名前とも重ならない
 //!
 //! 展開した木は、展開の前の木と同じく、[`crate::ir::ast::ast_rel`] でIRと照らす。
+//!
+//! 操作の記録の `"lets": [{"name", "block"}, ...]` は、`let_ast` で名前を付けた式である。定義の展開の前に、記録の中の
+//! let の名前の参照に、その式を代入する（[`let_expands`]）。let の式は前の let だけを参照でき、名前は互いにも外側の
+//! 名前とも重ならず、代入で名前は捕まらない。
 
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{name_of, str_list};
-use crate::ir::ast_check::name_of_exec;
+use crate::ir::ast::{name_of, names_in, str_list};
+use crate::ir::ast_check::{name_of_exec, names_in_exec};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ir_json::{arr, get, index_of, one, str_of, strs};
+use crate::ir::ir_json::{arr, get, index_of, one, opt_arr, str_of, strs};
 use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec};
-use crate::ir::ir_json::{index_of_exec, one_exec, str_exec, Json, Member};
+use crate::ir::ir_json::{index_of_exec, one_exec, present, str_exec, Json, Member};
 use vstd::prelude::*;
 
 verus! {
@@ -253,6 +257,106 @@ pub open spec fn expands_call(
     &&& closed(eb, ps)
     &&& hygienic(eb, ps, eas)
     &&& substituted(eb, ps, eas, x)
+}
+
+/// let の記録 `{"name": 名前, "block": {"block": {"parameters": [], "body": [式]}}}` の名前と式。
+pub open spec fn let_parts(l: Json) -> Option<(Seq<char>, Json)> {
+    match (get(l, "name"@), get(l, "block"@)) {
+        (Some(nj), Some(b)) => match (str_of(nj), block_parts(b)) {
+            (Some(n), Some((ps, body))) => match arr(body) {
+                Some(xs) => if ps.len() == 0 && xs.len() == 1 {
+                    Some((n, xs[0]))
+                } else {
+                    None
+                },
+                None => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// 記録の `"scope"` の名前の列 `k`。なければ空。
+pub open spec fn scope_names(d: Json, k: Seq<char>) -> Seq<Seq<char>> {
+    match get(d, "scope"@) {
+        Some(sc) => match get(sc, k) {
+            Some(j) => match str_list(j) {
+                Some(ns) => ns,
+                None => Seq::empty(),
+            },
+            None => Seq::empty(),
+        },
+        None => Seq::empty(),
+    }
+}
+
+/// 記録の `"process"` のブロックの引数の名前。なければ空。
+pub open spec fn process_param(d: Json) -> Seq<Seq<char>> {
+    match get(d, "process"@) {
+        Some(pj) => match get(pj, "parameter"@) {
+            Some(q) => match str_of(q) {
+                Some(w) => seq![w],
+                None => Seq::empty(),
+            },
+            None => Seq::empty(),
+        },
+        None => Seq::empty(),
+    }
+}
+
+/// 操作のブロックの外側から見える名前。操作のブロックの引数、内部選択を代入した局所変数、構築時の値、
+/// プロセスのブロックの引数。let の名前は、これらと重ならない。
+pub open spec fn outer_names(d: Json) -> Seq<Seq<char>> {
+    scope_names(d, "parameters"@) + scope_names(d, "choices"@) + names_in(d, "values"@) + process_param(d)
+}
+
+/// let の記録 `l` は、名前 `n` の式で、その式の中の前の let の参照（名前 `ps`）に、それらの式 `eas` を
+/// 代入した木が `eb` である。代入で名前は捕まらない。
+pub open spec fn let_expanded(l: Json, n: Seq<char>, ps: Seq<Seq<char>>, eas: Seq<Json>, eb: Json) -> bool {
+    match let_parts(l) {
+        Some((m, body)) => m == n && substituted(body, ps, eas, eb) && hygienic(body, ps, eas),
+        None => false,
+    }
+}
+
+/// let の記録の列 `ls` の名前が `ns` で、前の let を代入した式が `ebs` である。名前は互いに重ならず、
+/// 外側の名前 `outer` とも重ならない。
+pub open spec fn lets_expanded(ls: Seq<Json>, ns: Seq<Seq<char>>, ebs: Seq<Json>, outer: Seq<Seq<char>>) -> bool {
+    &&& ns.len() == ls.len()
+    &&& ebs.len() == ls.len()
+    &&& forall|i: int|
+        0 <= i < ls.len() ==> #[trigger] let_expanded(ls[i], ns[i], ns.take(i), ebs.take(i), ebs[i])
+    &&& forall|i: int, j: int| 0 <= i < j < ns.len() ==> #[trigger] ns[i] != #[trigger] ns[j]
+    &&& forall|i: int| 0 <= i < ns.len() ==> !outer.contains(#[trigger] ns[i])
+}
+
+/// 記録の要素 `z` は、要素 `m` の値の let の参照に式を代入したものである。`"lets"` そのものは写すだけである。
+pub open spec fn member_let(m: Member, z: Member, ns: Seq<Seq<char>>, ebs: Seq<Json>) -> bool {
+    &&& m.key@ == z.key@
+    &&& if m.key@ == "lets"@ {
+        same(m.value, z.value)
+    } else {
+        substituted(m.value, ns, ebs, z.value) && hygienic(m.value, ns, ebs)
+    }
+}
+
+/// let の名前と式（[`let_expands`] の存在量化の引き金にだけ使う）。
+pub open spec fn let_witness(ns: Seq<Seq<char>>, ebs: Seq<Json>) -> bool {
+    true
+}
+
+/// `y` は、記録 `d` の `"lets"` の名前の参照に、その式を代入した記録である。
+///
+/// let の式は、前の let だけを参照できる（前の let を代入してから、記録に代入する）。記録の中のブロックの引数は、
+/// let の名前とも、let の式に現れるどの名前とも重ならない。`"lets"` がなければ、`y` は `d` と同じである。
+pub open spec fn let_expands(d: Json, y: Json) -> bool {
+    match (opt_arr(d, "lets"@), d, y) {
+        (Some(ls), Json::Obj(ms), Json::Obj(zs)) => exists|ns: Seq<Seq<char>>, ebs: Seq<Json>|
+            #[trigger] let_witness(ns, ebs) && lets_expanded(ls, ns, ebs, outer_names(d)) && ms@.len() == zs@.len()
+                && forall|i: int| 0 <= i < ms@.len() ==> member_let(#[trigger] ms@[i], zs@[i], ns, ebs),
+        _ => false,
+    }
 }
 
 #[via_fn]
@@ -1146,6 +1250,209 @@ pub fn expand_all(a: &Json, defs: &Vec<Json>) -> (r: Option<Json>)
         assert(defs@.take(defs@.len() as int) =~= defs@);
     }
     r
+}
+
+/// let の記録の名前と式（[`let_parts`]）。
+fn let_parts_exec(l: &Json) -> (r: Option<(&Vec<char>, &Json)>)
+    ensures
+        r matches Some((n, e)) ==> let_parts(*l) == Some((n@, *e)),
+{
+    proof {
+        reveal_strlit("name");
+        reveal_strlit("block");
+    }
+    let (nj, b) = match (get_exec(l, "name"), get_exec(l, "block")) {
+        (Some(nj), Some(b)) => (nj, b),
+        _ => return None,
+    };
+    let (n, (ps, body)) = match (str_exec(nj), block_parts_exec(b)) {
+        (Some(n), Some(x)) => (n, x),
+        _ => return None,
+    };
+    match arr_exec(body) {
+        Some(xs) => if ps.len() == 0 && xs.len() == 1 {
+            Some((n, &xs[0]))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 記録の `"scope"` の名前の列 `k`（[`scope_names`]）を、`out` に加える。
+fn scope_names_exec(d: &Json, k: &str, out: &mut Vec<Vec<char>>)
+    requires
+        k.is_ascii(),
+    ensures
+        strs(final(out)@) == strs(old(out)@) + scope_names(*d, k@),
+{
+    proof {
+        reveal_strlit("scope");
+    }
+    if let Some(sc) = get_exec(d, "scope") {
+        if let Some(j) = get_exec(sc, k) {
+            if let Some(ns) = str_list_full(j) {
+                append_names(out, &ns);
+                return;
+            }
+        }
+    }
+    proof {
+        assert(strs(out@) =~= strs(out@) + Seq::<Seq<char>>::empty());
+    }
+}
+
+/// 外側から見える名前（[`outer_names`]）。
+fn outer_names_exec(d: &Json) -> (r: Vec<Vec<char>>)
+    ensures
+        strs(r@) == outer_names(*d),
+{
+    proof {
+        reveal_strlit("parameters");
+        reveal_strlit("choices");
+        reveal_strlit("values");
+        reveal_strlit("process");
+        reveal_strlit("parameter");
+    }
+    let mut out: Vec<Vec<char>> = Vec::new();
+    scope_names_exec(d, "parameters", &mut out);
+    scope_names_exec(d, "choices", &mut out);
+    let vn = names_in_exec(d, "values");
+    append_names(&mut out, &vn);
+    let mut pp: Vec<Vec<char>> = Vec::new();
+    if let Some(pj) = get_exec(d, "process") {
+        if let Some(q) = get_exec(pj, "parameter") {
+            if let Some(w) = str_exec(q) {
+                pp.push(copy_chars(w));
+            }
+        }
+    }
+    proof {
+        assert(strs(pp@) =~= process_param(*d));
+    }
+    append_names(&mut out, &pp);
+    proof {
+        assert(strs(out@) =~= outer_names(*d));
+    }
+    out
+}
+
+/// 記録 `d` の let の参照に、その式を代入する（[`let_expands`]）。代入できなければ `None`。
+pub fn expand_lets(d: &Json) -> (r: Option<Json>)
+    ensures
+        r matches Some(y) ==> let_expands(*d, y),
+{
+    proof {
+        reveal_strlit("lets");
+    }
+    let empty: Vec<Json> = Vec::new();
+    let ls: &Vec<Json> = match present(d, "lets") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+        None => &empty,
+    };
+    let ms = match d {
+        Json::Obj(ms) => ms,
+        _ => return None,
+    };
+    let outer = outer_names_exec(d);
+    let mut ns: Vec<Vec<char>> = Vec::new();
+    let mut ebs: Vec<Json> = Vec::new();
+    let mut i = 0;
+    while i < ls.len()
+        invariant
+            i <= ls@.len(),
+            ns@.len() == i,
+            ebs@.len() == i,
+            strs(outer@) == outer_names(*d),
+            forall|q: int|
+                0 <= q < i ==> #[trigger] let_expanded(
+                    ls@[q],
+                    strs(ns@)[q],
+                    strs(ns@).take(q),
+                    ebs@.take(q),
+                    ebs@[q],
+                ),
+            forall|q: int, p: int| 0 <= q < p < i ==> #[trigger] strs(ns@)[q] != #[trigger] strs(ns@)[p],
+            forall|q: int| 0 <= q < i ==> !strs(outer@).contains(#[trigger] strs(ns@)[q]),
+        decreases ls.len() - i,
+    {
+        let (n, body) = match let_parts_exec(&ls[i]) {
+            Some(x) => x,
+            None => return None,
+        };
+        if contains_exec(&ns, n) || contains_exec(&outer, n) || !hygienic_exec(body, &ns, &ebs) {
+            return None;
+        }
+        let eb = subst_exec(body, &ns, &ebs);
+        let ghost ns0 = strs(ns@);
+        let ghost ebs0 = ebs@;
+        proof {
+            assert(let_expanded(ls@[i as int], n@, ns0, ebs0, eb));
+        }
+        ns.push(copy_chars(n));
+        ebs.push(eb);
+        proof {
+            assert(strs(ns@) =~= ns0.push(n@));
+            assert(ebs@ =~= ebs0.push(eb));
+            assert forall|q: int| 0 <= q <= i implies strs(ns@).take(q) =~= ns0.take(q) && ebs@.take(q) =~= ebs0.take(
+                q,
+            ) by {}
+            assert(ns0.take(i as int) =~= ns0);
+            assert(ebs0.take(i as int) =~= ebs0);
+            assert forall|q: int|
+                0 <= q < i + 1 implies #[trigger] let_expanded(
+                ls@[q],
+                strs(ns@)[q],
+                strs(ns@).take(q),
+                ebs@.take(q),
+                ebs@[q],
+            ) by {
+                assert(strs(ns@).take(q) =~= ns0.take(q));
+                assert(ebs@.take(q) =~= ebs0.take(q));
+            }
+            assert forall|q: int, p: int| 0 <= q < p < i + 1 implies #[trigger] strs(ns@)[q] != #[trigger] strs(
+                ns@,
+            )[p] by {
+                if p == i {
+                    assert(ns0[q] != n@);
+                }
+            }
+        }
+        i += 1;
+    }
+    let mut zs: Vec<Member> = Vec::new();
+    let mut k = 0;
+    while k < ms.len()
+        invariant
+            k <= ms@.len(),
+            zs@.len() == k,
+            ns@.len() == ebs@.len(),
+            forall|q: int| 0 <= q < k ==> member_let(#[trigger] ms@[q], zs@[q], strs(ns@), ebs@),
+        decreases ms.len() - k,
+    {
+        proof {
+            reveal_strlit("lets");
+        }
+        let v = if eqk(&ms[k].key, "lets") {
+            copy_exec(&ms[k].value)
+        } else {
+            if !hygienic_exec(&ms[k].value, &ns, &ebs) {
+                return None;
+            }
+            subst_exec(&ms[k].value, &ns, &ebs)
+        };
+        zs.push(Member { key: copy_chars(&ms[k].key), value: v });
+        k += 1;
+    }
+    let y = Json::Obj(zs);
+    proof {
+        assert(let_witness(strs(ns@), ebs@));
+        assert(lets_expanded(ls@, strs(ns@), ebs@, outer_names(*d)));
+    }
+    Some(y)
 }
 
 } // verus!

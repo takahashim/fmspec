@@ -463,7 +463,8 @@ module Fmspec
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
-        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos"))
+        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
+                                 "lets"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -695,6 +696,9 @@ module Fmspec
       @ast_contracts = []
       # 操作の式ブロックが読んだ構築時の値。名前からリテラルの射影へ。
       @ast_values = {}
+      # let_ast の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
+      @ast_lets = []
+      @let_bodies = {}
     end
 
     # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
@@ -707,6 +711,7 @@ module Fmspec
       # プロセスのステップでは、プロセスの名前、インスタンスの番号、ブロックの引数、ローカル変数を "process" に添える。
       values = @ast_values.empty? ? {} : { "values" => InvariantAST.value_records(@ast_values) }
       values = values.merge("process" => @ast_scope["process"]) if @ast_scope&.key?("process")
+      values = values.merge("lets" => @ast_lets) unless @ast_lets.empty?
       scope = @ast_scope&.except("process")
       record = lambda do |kind, extra|
         records << { "kind" => kind, "name" => @name.to_s, "scope" => scope }.merge(extra).merge(values)
@@ -799,6 +804,29 @@ module Fmspec
       expr, projection = convert_ast(block, location, :guard_ast, "操作 #{@name} の guard")
       @guards << expr
       @ast_guards << projection
+      nil
+    end
+
+    # Prism の構文木から作る、試行版の名前付きの式。`total = let_ast { s.sold + quantity }` と書くと、後に書く
+    # 操作の式ブロックで、total をこの式として参照できる。ブロックの書き方は guard_ast と同じで、式の型は参照した
+    # 位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。式には、ブロック（量化や繰り返し）を
+    # 書けない。式ブロックの中だけで参照でき、nil を返す（トレーシング版の式には使えない）。
+    #
+    #   action :purchase, quantity: 1..2 do |s, quantity|
+    #     total = let_ast { s.sold + quantity }
+    #     guard_ast { total <= s.capacity }
+    #     update_ast(:sold) { total }
+    #   end
+    def let_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "操作 #{@name} の let: #{where}: ブロックが必要です" unless block
+      raise BuildError, "操作 #{@name} の let: #{where}: let_ast は引数を取りません" unless rest.empty? && options.empty?
+
+      top_level!("let_ast")
+      body, projection, name = convert_ast(block, location, :let_ast, "操作 #{@name} の let", kind: nil)
+      @let_bodies[name] = body
+      @ast_lets << { "name" => name.to_s, "block" => projection }
       nil
     end
 
@@ -974,12 +1002,13 @@ module Fmspec
     # 構文木から作る式の記録に添える、プロセスの情報。操作ではなし（StepBuilder が上書きする）。
     def ast_process = nil
 
-    # 操作の式ブロックを変換し、[式, ブロックの射影] を返す。外側の名前の記録は @ast_scope に残す。
+    # 操作の式ブロックを変換し、[式, ブロックの射影, let_ast なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
-      expr, projection, @ast_scope, values = InvariantAST.convert_in_action(
+      expr, projection, @ast_scope, values, defined = InvariantAST.convert_in_action(
         builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
-        choices: choices, method: method, what: what, name: name, kind: kind, contract: contract, process: ast_process
+        choices: choices, method: method, what: what, name: name, kind: kind, contract: contract, process: ast_process,
+        lets: @let_bodies
       )
       # 同じ操作の式ブロックは同じ Ruby の局所変数を読み、2回以上代入される名前は読まないので、値は食い違わない。
       @ast_values.merge!(values) do |key, old, new|
@@ -987,7 +1016,7 @@ module Fmspec
 
         old
       end
-      [expr, projection]
+      [expr, projection, defined]
     end
 
     # 受理と拒否の枝の中の update_ast と returns_ast には、accept_if_ast が必要。

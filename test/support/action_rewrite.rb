@@ -14,6 +14,7 @@ require "prism"
 # `型.value(値)` は `値` にする。
 # 式に名前を付けた lambda（`名前 = ->(引数) { 式 }`）を `名前.(引数)` で呼ぶ書き方は、`名前(引数)` にし、
 # lambda の代入の後ろに、同じ式の定義 `define_ast(:名前) { |引数| 式 }` を加える。
+# 式をローカル変数に代入する文（`名前 = 式`）は、`名前 = let_ast { 式 }` にする。
 # ほかの部分はソースのまま残す。
 module ActionRewrite
   RENAMES = { :& => "&&", :| => "||", :eq => "==", :ne => "!=" }.freeze
@@ -28,7 +29,7 @@ module ActionRewrite
   module_function
 
   # 書き直せるブロックの列。ブロックの文が、guard（引数1つ）、update（キーと値の組だけ）、内部選択の代入、
-  # KEEP の文だけからなり、guard か update を1つ以上持つもの。
+  # ブロックを含まない式のローカル変数への代入、KEEP の文だけからなり、guard か update を1つ以上持つもの。
   def units(source)
     scan(source).map(&:first)
   end
@@ -134,7 +135,9 @@ module ActionRewrite
 
   def rewritable?(statement)
     if statement.is_a?(Prism::LocalVariableWriteNode)
-      return statement.value.is_a?(Prism::CallNode) && statement.value.name == :choose
+      return true if choose?(statement)
+
+      return !statement.value.is_a?(Prism::LambdaNode) && !block?(statement.value)
     end
     return false unless statement.is_a?(Prism::CallNode) && statement.receiver.nil? && statement.block.nil?
     return true if KEEP.include?(statement.name)
@@ -149,7 +152,16 @@ module ActionRewrite
     end
   end
 
+  def choose?(write) = write.value.is_a?(Prism::CallNode) && write.value.name == :choose
+
+  def block?(node) = node.is_a?(Prism::BlockNode) || node.compact_child_nodes.any? { |child| block?(child) }
+
   def statement(statement, indent, context)
+    if statement.is_a?(Prism::LocalVariableWriteNode)
+      return if choose?(statement)
+
+      return "#{statement.name} = let_ast { #{expr(statement.value, context)} }"
+    end
     return unless statement.is_a?(Prism::CallNode)
 
     case statement.name

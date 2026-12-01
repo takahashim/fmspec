@@ -71,13 +71,19 @@ module Fmspec
     # `process` はプロセスのステップの中の式ブロックのときに渡し、{"name", "instance", "locals"} とする。
     # 式ブロックは step のブロックに書き、process のブロックの引数（インスタンスの番号）を整数として参照できる。
     # 外側の名前の記録の "process" に、プロセスの情報とブロックの引数の名前（なければ空）を添える。
+    #
+    # `lets` は let_ast で定義した名前から、本体の式の構文木への Hash で、呼んだ時点のもの。式ブロックが let の
+    # 名前を参照すると、その位置で本体の式を変換する。let_ast のときは、式の代わりに本体の式の構文木を返し、
+    # 返す値の最後に定義する名前を添える（ほかは nil）。
     def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
-                          contract: nil, process: nil)
+                          contract: nil, process: nil, lets: {})
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       head = "#{what}: #{where}"
       node, chain = Locator.block_node(block, name, snapshot, head, method: method, outer: true)
       scope = Locator.action_scope(chain, head, method, step: !process.nil?)
       parameter = scope.delete("process_parameter")
+      let_names = scope.delete("lets")
+      defined = method == :let_ast ? Locator.let_name!(chain.last.last, node, head) : nil
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
         raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
@@ -86,14 +92,16 @@ module Fmspec
       names = params.map(&:to_sym).zip(args).to_h
       locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
       locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
+      bodies = let_names.map(&:to_sym).select { |name| lets.key?(name) }.to_h { |name| [name, lets.fetch(name)] }
       if process
         names[parameter.to_sym] = Expr.lift(process.fetch("instance")) if parameter
         scope = scope.merge("process" => process.merge("parameter" => parameter.to_s))
       end
       compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names,
-                                                                          contract: contract,
+                                                                          contract: contract, lets: bodies,
                                                                           build_time: BuildTime.new(block, chain))
-      [compiler.convert_value(node, kind), Projection.node(node), scope.merge("choices" => locals), compiler.values]
+      value = defined ? compiler.let_body(node) : compiler.convert_value(node, kind)
+      [value, Projection.node(node), scope.merge("choices" => locals), compiler.values, defined]
     end
 
     # 構築時の値（docs/plans/action_ast_rewrite.md）。式ブロックを作った時点の Ruby の局所変数を読む。
@@ -457,7 +465,11 @@ module Fmspec
           raise BuildError, "#{head}: 操作のブロックの引数 #{name} に代入しています" if writes.key?(name)
         end
         choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
-        scope = { "parameters" => parameters, "choices" => choices }
+        lets = writes.select { |_name, nodes| nodes.any? { |node| let_write?(node) } }
+        lets.each do |name, nodes|
+          raise BuildError, "#{head}: let_ast で定義した #{name} に、2回以上代入しています" if nodes.length > 1
+        end
+        scope = { "parameters" => parameters, "choices" => choices, "lets" => lets.keys }
         scope["process_parameter"] = process_parameter(chain.first(index), head) if step
         scope
       end
@@ -482,6 +494,27 @@ module Fmspec
       # `block` を直接持つ、受け手のない `names` のどれかの呼び出しか。
       def receiverless?(call, block, *names)
         call.is_a?(Prism::CallNode) && names.include?(call.name) && call.receiver.nil? && call.block.equal?(block)
+      end
+
+      def let_write?(node)
+        value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
+        value.is_a?(Prism::CallNode) && value.name == :let_ast && value.receiver.nil?
+      end
+
+      # let_ast のブロック `block` を値とする、操作のブロック `owner` の文 `名前 = let_ast { 式 }` の名前。
+      # 式は、ブロック（量化や繰り返し）を含まず、自分の名前を参照しない。
+      def let_name!(owner, block, head)
+        statements = owner.body.is_a?(Prism::StatementsNode) ? owner.body.body : []
+        write = statements.find { |statement| let_write?(statement) && statement.value.block.equal?(block) }
+        raise BuildError, "#{head}: let_ast は、操作のブロックに `名前 = let_ast { 式 }` の文として書きます" unless write
+
+        walk(block.body) do |node|
+          raise BuildError, "#{head}: let_ast の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
+          if node.is_a?(Prism::LocalVariableReadNode) && node.name == write.name
+            raise BuildError, "#{head}: let_ast の式は、定義する名前 #{write.name} を参照できません"
+          end
+        end
+        write.name
       end
 
       def choice_write?(node, name)
@@ -649,8 +682,10 @@ module Fmspec
       # `contract` は遷移契約（ensures_ast）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
       # 出力があれば出力を引数に取る。
       # `build_time` は構築時の値（[`BuildTime`]）。読んだ値は `values` に残す。
-      def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil)
+      # `lets` は、let_ast で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
+      def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil, lets: {})
         @builder = builder
+        @lets = lets
         @build_time = build_time
         # 読んだ構築時の値。名前から、リテラルの射影へ。
         @values = {}
@@ -680,6 +715,25 @@ module Fmspec
 
       # BlockNode を、`kind` の式に変換する。`kind` が nil なら、式から型を決める。
       def convert_value(block, kind = :bool)
+        body = prepare(block)
+        return expression(body) if kind.nil?
+        return typed(body, kind, "#{@what} の本体") unless kind == :bool
+
+        value = expression(body)
+        checked(block) { value.expect(:bool, "#{@what} の本体") }
+      end
+
+      # let_ast の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
+      def let_body(block)
+        body = prepare(block)
+        convert_node(body)
+        body
+      end
+
+      private
+
+      # ブロックの引数を読み、本体のただ1つの式を返す。
+      def prepare(block)
         if @state && @contract
           @parameter = @state
           count = @contract[:output] ? 1..2 : 1..1
@@ -696,15 +750,8 @@ module Fmspec
         else
           @parameter = parameter(block)
         end
-        body = body_of(block)
-        return expression(body) if kind.nil?
-        return typed(body, kind, "#{@what} の本体") unless kind == :bool
-
-        value = expression(body)
-        checked(block) { value.expect(:bool, "#{@what} の本体") }
+        body_of(block)
       end
-
-      private
 
       # ブロックの、ただ1つの通常の位置引数の名前。
       def parameter(block)
@@ -729,7 +776,7 @@ module Fmspec
       def fresh!(block, names)
         names.each do |name|
           next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
-                      name == @next || name == @out || names.count(name) > 1
+                      @lets.key?(name) || name == @next || name == @out || names.count(name) > 1
 
           fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
         end
@@ -895,6 +942,7 @@ module Fmspec
         end
         return @bound.fetch(node.name) if @bound.key?(node.name)
         return @outer.fetch(node.name) if @outer.key?(node.name)
+        return within(let_environment) { convert_node(@lets.fetch(node.name)) } if @lets.key?(node.name)
         return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
 
         if @next && node.name == @next
@@ -1048,6 +1096,12 @@ module Fmspec
 
       # 名前を解決する環境。
       def environment = ENVIRONMENT.map { |variable| instance_variable_get(variable) }
+
+      # let の本体を変換する環境。操作のブロックの直下と同じで、束縛変数も遷移後の状態も見えない。
+      def let_environment
+        top = { :@bound => {}, :@outer => @outer, :@instances => {}, :@parameter => @state }
+        ENVIRONMENT.map { |variable| top[variable] }
+      end
 
       def within(env)
         saved = environment

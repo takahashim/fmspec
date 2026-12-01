@@ -339,7 +339,7 @@ end
 ```
 
 - `Fmspec.define` のブロックの中で2回以上代入するローカル変数は参照できない。読んだ値が、名前を定義した1回の代入の値であるようにするためである。
-- 値が式（`poured = s.n + 1` のような、操作の中の中間の値）や文字列のローカル変数は参照できない。
+- 値が式（`poured = s.n + 1` のような、操作の中の中間の値）や文字列のローカル変数は参照できない。操作の中の中間の値には、`let_ast` で名前を付ける（下の `ensures_ast` の後の段落）。
 - 型を入れたローカル変数（`rm = enum(...)`）は参照できない。型は名前のシンボルで書き、値はリテラルで書く（`型.value(値)` は使えない）。
 - `Fmspec::LIMIT` のような `A::B` の形の定数は参照できない。
 
@@ -449,11 +449,34 @@ end
 - 遷移後の状態は `t.名前` で状態変数と定数を参照する。遷移後の状態から、プロセスの状態は参照できない。
 - ブロックの引数の名前は、操作のブロックの引数や内部選択の局所変数と重ねられない。
 
+操作の中の式に名前を付けるには、`let_ast` を使う。
+`名前 = let_ast { 式 }` を操作のブロックの文として書くと、後に書く式ブロックの中で、その名前を式として参照できる。
+参照は、名前を let の式に置き換えた式を表す。
+let の式は、参照した位置で変換するので、型は参照した位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。
+
+```ruby
+action :purchase, quantity: 1..2 do |s, quantity|
+  extra = choose(:extra, int(0..1))
+  total = let_ast { s.sold + quantity }
+  more = let_ast { total + extra }
+  guard_ast { more <= s.capacity }
+  update_ast(:sold) { more }
+end
+```
+
+- ブロックの書き方は `guard_ast` と同じで、操作のブロック（プロセスでは `step` のブロック）に直接書く。`on_accept` と `on_reject` の中には書けない。
+- let の式は、操作のブロックの引数、内部選択の局所変数、構築時の値と、それより前の let を参照できる。自分の名前は参照できない。
+- let の式には、ブロック（量化や繰り返し）を書けない。
+- let の名前には一度だけ代入する。式ブロックの中のブロックの引数は、let の名前と重ねられない。
+- `let_ast` は `nil` を返す。let の名前は、式ブロック（`guard_ast` など）の中だけで参照でき、トレーシング版の式（`guard` など）には使えない。
+
+中核は、記録に添えた let の式を、宣言の構文木の参照に代入してから（定義の展開より前に）IRと照らす。
+
 これは試験的なAPIである。
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
 `min`、`max` と、複合型のメソッド（`size`、`first`、`last`、`pop`、`shift`、`unwrap`、`keys`、`add`、`push`、`delete`、`key?`、`put`、`union`、`intersection`、`difference`、`subset?`）は書ける。
 集合の演算は、演算子（`|`、`&`、`-`、`<=`）ではなくメソッドの名前で書く。
-`let`、複合型の量化（`c.all? { |x| ... }` など）、移行の状態への参照には、まだ対応していない。
+不変条件の中の `let`、複合型の量化（`c.all? { |x| ... }` など）、移行の状態への参照には、まだ対応していない。
 合成時の不変条件、移行の `holds` も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
@@ -679,7 +702,7 @@ Counter.check.trace.steps.map(&:action)
 条件は、ほかの式と同じく遷移前の状態で評価する。
 PlusCal と違い、同じステップの `update` の結果は条件に現れない。
 
-ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast` と、条件のある `goto` を書く `goto_ast` を使える（「AST から作る不変条件」の節）。
+ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast`、`let_ast` と、条件のある `goto` を書く `goto_ast` を使える（「AST から作る不変条件」の節）。
 式ブロックは `step` のブロックに直接書く。
 式ブロックからは、`process` のブロックの引数（インスタンスの番号）を整数として、ローカル変数を `s.名前` で参照できる。
 `process` のブロックの中で計算した値（`this = id + 1`）は、構築時の値として参照できる。

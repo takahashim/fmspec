@@ -1053,6 +1053,147 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # 名前付きの式（let_ast）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
+  def lets(ast: true)
+    Fmspec.define(:lets) do
+      state :n, int(0..5), initial: 0
+      if ast
+        action :add, k: 1..2 do |s, k|
+          extra = choose(:extra, int(0..1))
+          total = let_ast { s.n + k }
+          more = let_ast { total + extra }
+          guard_ast { more <= 5 }
+          update_ast(:n) { more }
+          ensures_ast(:grows) { |t| t.n == more }
+        end
+        process :worker, count: 1 do |_id|
+          step(:a) do |s|
+            half = let_ast { s.n / 2 }
+            update_ast(:n) { ite(half > 0, half, s.n) }
+          end
+        end
+      else
+        action :add, k: 1..2 do |s, k|
+          extra = choose(:extra, int(0..1))
+          total = s.n + k
+          more = total + extra
+          guard more <= 5
+          update n: more
+          ensures(:grows) { |t| t.n.eq(more) }
+        end
+        process :worker, count: 1 do |_id|
+          step(:a) do |s|
+            half = s.n / 2
+            update n: ite(half > 0, half, s.n)
+          end
+        end
+      end
+    end
+  end
+
+  def test_lets_are_verified_and_match_the_tracing_form
+    ast = lets
+    assert_equal [[:contract, "grows"], [:guard, "add"], [:update, "add", "n"], [:update, "worker[0].a", "n"]],
+                 ast.ast_checks.keys.sort_by(&:inspect)
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    without_source = ->(built) { built.to_ir.slice("actions", "contracts").transform_values { |xs| xs.map { |x| x.except("source") } } }
+    assert_equal without_source.(lets(ast: false)), without_source.(ast)
+  end
+
+  # 中核は、let の記録の式を代入した記録をIRと照らす。式を書き換えれば対応せず、名前が外側の名前や
+  # ほかの let と重なれば、対応を定めていない構文として扱う。
+  def test_a_wrong_let_is_detected
+    original = Fmspec::ActionBuilder.instance_method(:ast_records)
+    rename = ->(names) { ->(ls) { ls.each_with_index.map { |l, i| l.merge("name" => names.fetch(i, l["name"])) } } }
+    tampers = {
+      "式" => [->(ls) { ls.map { |l| l.merge("block" => JSON.parse(JSON.generate(l["block"]).sub('"name":"+"', '"name":"-"'))) } }, :mismatch],
+      "順" => [->(ls) { ls.reverse }, :unsupported],
+      "外側の名前" => [rename.(%w[total k]), :unsupported],
+      "重なる名前" => [rename.(%w[total total]), :unsupported]
+    }
+    tampers.each do |what, (tamper, outcome)|
+      Fmspec::ActionBuilder.define_method(:ast_records) do
+        original.bind(self).call.map { |r| r.key?("lets") ? r.merge("lets" => tamper.(r["lets"])) : r }
+      end
+      if outcome == :mismatch
+        assert_raises(Fmspec::InternalError, what) { lets }
+      else
+        assert_includes lets.ast_checks.values, "unsupported", what
+      end
+    end
+  ensure
+    Fmspec::ActionBuilder.define_method(:ast_records, original)
+  end
+
+  # rubocop:disable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
+  def test_let_ast_errors_are_reported
+    cases = {
+      /let_ast は、操作のブロックに `名前 = let_ast \{ 式 \}` の文として書きます/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            let_ast { s.n }
+            update_ast(:n) { s.n }
+          end
+        end
+      end,
+      /let_ast の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
+        Fmspec.define(:lets) do
+          enum :node, :a, :b
+          state :n, int(0..5), initial: 0
+          action(:add) { |s| all = let_ast { forall(:node) { |j| j == :a } && s.n > 0 } }
+        end
+      end,
+      /let_ast の式は、定義する名前 total を参照できません/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action(:add) { |_s| total = let_ast { total } }
+        end
+      end,
+      /let_ast で定義した total に、2回以上代入しています/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            total = let_ast { s.n }
+            total = let_ast { s.n + 1 }
+            update_ast(:n) { total }
+          end
+        end
+      end,
+      /let_ast は引数を取りません/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action(:add) { |s| total = let_ast(:x) { s.n } }
+        end
+      end,
+      /let_ast は on_accept と on_reject の外に書きます/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            accept_if_ast { s.n > 0 }
+            on_accept { total = let_ast { s.n } }
+          end
+        end
+      end,
+      /束縛変数 total は、外側の名前と重なっています/ => lambda do
+        Fmspec.define(:lets) do
+          enum :node, :a, :b
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            total = let_ast { s.n }
+            guard_ast { forall(:node) { |total| total == :a } }
+            update_ast(:n) { total }
+          end
+        end
+      end
+    }
+    cases.each do |pattern, run|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { run.call }
+      assert_match pattern, error.message
+    end
+  end
+  # rubocop:enable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
+
   def test_step_blocks_refer_to_the_instance_but_not_the_program_counter
     cases = {
       /ステップの式ブロックからプログラムカウンタ pc は参照できません/ => lambda do

@@ -36,9 +36,9 @@ use crate::ir::ast::{method_key, minmax_key, nary_rel};
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_scope, user_guard};
-use crate::ir::ast_expand::expand_all;
+use crate::ir::ast_expand::{expand_all, expand_lets};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast_expand::expands;
+use crate::ir::ast_expand::{expands, let_expands};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
@@ -2595,7 +2595,7 @@ pub(crate) fn name_of_exec(j: &Json) -> (r: Vec<char>)
 }
 
 /// IRの定義の列 `k` の名前の列（[`names_in`] の実行版）。
-fn names_in_exec(ir: &Json, k: &str) -> (r: Vec<Vec<char>>)
+pub(crate) fn names_in_exec(ir: &Json, k: &str) -> (r: Vec<Vec<char>>)
     requires
         k.is_ascii(),
     ensures
@@ -3644,9 +3644,12 @@ pub open spec fn definitions(records: Json) -> Seq<Json> {
     }
 }
 
-/// 宣言の記録 `d` の定義の呼び出しを展開した記録が、IRの同じ名前の宣言に対応する（[`decl_rel`]、[`expands`]）。
+/// 宣言の記録 `d` の let の参照に式を代入し、定義の呼び出しを展開した記録が、IRの同じ名前の宣言に対応する
+/// （[`decl_rel`]、[`let_expands`]、[`expands`]）。
 pub open spec fn decl_holds(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>, defs: Seq<Json>) -> bool {
-    exists|x: Json| #[trigger] expands(d, x, defs) && decl_rel(x, ir, procs, counts)
+    exists|y: Json, x: Json|
+        #![trigger let_expands(d, y), expands(y, x, defs)]
+        let_expands(d, y) && expands(y, x, defs) && decl_rel(x, ir, procs, counts)
 }
 
 /// 宣言の記録の列 `{"declarations": [...]}` の要素。
@@ -4015,15 +4018,19 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                 )),
         decreases ds.len() - i,
     {
-        let r = match expand_all(&ds[i], defs) {
-            Some(x) => {
-                let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
-                proof {
-                    if r is Verified {
-                        assert(expands(ds@[i as int], x, defs@));
+        let r = match expand_lets(&ds[i]) {
+            Some(y) => match expand_all(&y, defs) {
+                Some(x) => {
+                    let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
+                    proof {
+                        if r is Verified {
+                            assert(let_expands(ds@[i as int], y));
+                            assert(expands(y, x, defs@));
+                        }
                     }
-                }
-                r
+                    r
+                },
+                None => AstCheck::Unsupported,
             },
             None => AstCheck::Unsupported,
         };
