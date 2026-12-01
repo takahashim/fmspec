@@ -647,6 +647,24 @@ Counter.check.trace.steps.map(&:action)
 条件は、ほかの式と同じく遷移前の状態で評価する。
 PlusCal と違い、同じステップの `update` の結果は条件に現れない。
 
+ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast` を使える（「AST から作る不変条件」の節）。
+式ブロックは `step` のブロックに直接書く。
+式ブロックからは、`process` のブロックの引数（インスタンスの番号）を整数として、ローカル変数を `s.名前` で参照できる。
+`process` のブロックの中で計算した値（`this = id + 1`）は、構築時の値として参照できる。
+プログラムカウンタ `s.pc` は参照できない。
+
+```ruby
+process :worker, count: 2 do |id|
+  this = id + 1
+  step(:a1) { |s| update_ast(:c) { s.c.put(this, true) } }
+  step(:a3) { |s| guard_ast { !s.c[3 - this] || s.turn == this } }
+end
+```
+
+- インスタンスの番号は、中核が、IRの操作の名前（`worker[1].a1`）の番号と照らして確かめる。
+- `process` のブロックの中で、そのブロックの引数に代入すると拒否する。
+- `goto` の条件と `on_crash` のブロックは、まだAST版で書けない。
+
 ```ruby
 step(:loop) do |s|
   update forks: ...

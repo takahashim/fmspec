@@ -31,6 +31,8 @@ use crate::ir::ast::{method_key, minmax_key, nary_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{proc_scope, user_guard};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir_json::one;
@@ -103,6 +105,10 @@ pub struct Cx<'a> {
     pub post: &'a Vec<Vec<char>>,
     pub vnames: &'a Vec<Vec<char>>,
     pub vals: &'a Vec<Json>,
+    pub pname: &'a Vec<char>,
+    pub pid: usize,
+    pub pparam: &'a Vec<char>,
+    pub plocals: &'a Vec<Vec<char>>,
 }
 
 pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
@@ -119,6 +125,10 @@ pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
         post: strs(cx.post@),
         vnames: strs(cx.vnames@),
         vals: cx.vals@,
+        pname: cx.pname@,
+        pid: cx.pid as nat,
+        pparam: cx.pparam@,
+        plocals: strs(cx.plocals@),
     }
 }
 
@@ -156,6 +166,10 @@ fn push_bound<'a>(cx: &Cx<'a>, b: BoundExec<'a>) -> (r: Cx<'a>)
         post: cx.post,
         vnames: cx.vnames,
         vals: cx.vals,
+        pname: cx.pname,
+        pid: cx.pid,
+        pparam: cx.pparam,
+        plocals: cx.plocals,
     }
 }
 
@@ -222,6 +236,7 @@ fn check_outer<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     proof {
         reveal_strlit("param");
         reveal_strlit("choice");
+        reveal_strlit("int");
     }
     match index_of_exec(cx.params, w) {
         Some(i) => if is_index_ref(e, "param", i) {
@@ -238,7 +253,148 @@ fn check_outer<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
                 },
                 None => AstCheck::Mismatch,
             },
-            None => check_built(w, e, cx),
+            None => if cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {
+                match one_exec(e) {
+                    Some((key, x)) => match x {
+                        Json::Int(m) => if eqk(key, "int") && *m >= 0 && (*m as i128) == (cx.pid as i128) {
+                            AstCheck::Verified
+                        } else {
+                            AstCheck::Mismatch
+                        },
+                        _ => AstCheck::Mismatch,
+                    },
+                    None => AstCheck::Mismatch,
+                }
+            } else {
+                check_built(w, e, cx)
+            },
+        },
+    }
+}
+
+/// `s` が `pre` で始まるか。
+fn starts_with_exec(s: &Vec<char>, pre: &Vec<char>) -> (r: bool)
+    ensures
+        r == (s@.len() >= pre@.len() && s@.take(pre@.len() as int) == pre@),
+{
+    if s.len() < pre.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < pre.len()
+        invariant
+            i <= pre@.len(),
+            pre@.len() <= s@.len(),
+            forall|q: int| 0 <= q < i ==> s@[q] == pre@[q],
+        decreases pre.len() - i,
+    {
+        if s[i] != pre[i] {
+            proof {
+                assert(s@.take(pre@.len() as int)[i as int] != pre@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(s@.take(pre@.len() as int) =~= pre@);
+    }
+    true
+}
+
+/// 記録のプロセスの名前、インスタンスの番号、プロセスのブロックの引数、ローカル変数（[`proc_scope`]）。
+fn proc_scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<char>, usize, Vec<char>, Vec<Vec<char>>)>)
+    ensures
+        r matches Some((pn, pid, pp, pl)) ==> proc_scope(*d, *act) == Some((pn@, pid as nat, pp@, strs(pl@))),
+{
+    proof {
+        reveal_strlit("process");
+        reveal_strlit("name");
+        reveal_strlit("instance");
+        reveal_strlit("parameter");
+        reveal_strlit("locals");
+    }
+    let pj = match present(d, "process") {
+        None => {
+            let pn: Vec<char> = Vec::new();
+            let pp: Vec<char> = Vec::new();
+            let pl: Vec<Vec<char>> = Vec::new();
+            proof {
+                assert(strs(pl@) =~= Seq::<Seq<char>>::empty());
+                assert(pn@ =~= Seq::<char>::empty());
+                assert(pp@ =~= Seq::<char>::empty());
+            }
+            return Some((pn, 0, pp, pl));
+        },
+        Some(pj) => pj,
+    };
+    let pn = match get_exec(pj, "name") {
+        Some(x) => match str_exec(x) {
+            Some(s) => copy_chars(s),
+            None => return None,
+        },
+        None => return None,
+    };
+    let pid = match get_exec(pj, "instance") {
+        Some(Json::Int(n)) => if *n >= 0 && *n <= 1000000 {
+            *n as usize
+        } else {
+            return None;
+        },
+        _ => return None,
+    };
+    let pp = match get_exec(pj, "parameter") {
+        Some(x) => match str_exec(x) {
+            Some(s) => copy_chars(s),
+            None => return None,
+        },
+        None => return None,
+    };
+    let pl = match get_exec(pj, "locals") {
+        Some(x) => match str_list_exec(x) {
+            Some(v) => v,
+            None => return None,
+        },
+        None => return None,
+    };
+    if pn.len() == 0 {
+        return None;
+    }
+    let empty: Vec<char> = Vec::new();
+    let pre = inst_name_exec(&pn, pid, &empty);
+    let name = name_of_exec(act);
+    if !starts_with_exec(&name, &pre) {
+        return None;
+    }
+    proof {
+        assert(empty@ =~= Seq::<char>::empty());
+    }
+    Some((pn, pid, pp, pl))
+}
+
+/// 操作の guard のうち、式ブロックが対応する部分（[`user_guard`]）。
+fn user_guard_exec<'b>(d: &Json, act: &'b Json) -> (r: Option<&'b Json>)
+    ensures
+        r matches Some(g) ==> get(*act, "guard"@) is Some && user_guard(*d, *act) == Some(*g),
+{
+    proof {
+        reveal_strlit("guard");
+        reveal_strlit("process");
+        reveal_strlit("all");
+    }
+    let g = match get_exec(act, "guard") {
+        Some(g) => g,
+        None => return None,
+    };
+    match present(d, "process") {
+        None => Some(g),
+        Some(_) => match ir_op_exec(g, "all") {
+            Some(ys) => if ys.len() == 2 {
+                Some(&ys[1])
+            } else {
+                None
+            },
+            None => None,
         },
     }
 }
@@ -1533,6 +1689,17 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         if args.len() != 0 {
             return AstCheck::Unsupported;
         }
+        if index_of_exec(cx.plocals, name).is_some() {
+            let q = inst_name_exec(cx.pname, cx.pid, name);
+            return match index_of_exec(cx.states, &q) {
+                Some(i) => if is_var(e, i) {
+                    AstCheck::Verified
+                } else {
+                    AstCheck::Mismatch
+                },
+                None => AstCheck::Mismatch,
+            };
+        }
         match index_of_exec(cx.states, name) {
             Some(i) => if is_var(e, i) {
                 AstCheck::Verified
@@ -1557,6 +1724,17 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     } else if is_on_next(b, cx) {
         if args.len() != 0 {
             return AstCheck::Unsupported;
+        }
+        if index_of_exec(cx.plocals, name).is_some() {
+            let q = inst_name_exec(cx.pname, cx.pid, name);
+            return match index_of_exec(cx.states, &q) {
+                Some(i) => if is_index_ref(e, "next", i) {
+                    AstCheck::Verified
+                } else {
+                    AstCheck::Mismatch
+                },
+                None => AstCheck::Mismatch,
+            };
         }
         match index_of_exec(cx.states, name) {
             Some(i) => if is_index_ref(e, "next", i) {
@@ -2198,6 +2376,7 @@ fn check_block(
         None => return AstCheck::Unsupported,
     };
     let none: Vec<Vec<char>> = Vec::new();
+    let nochars: Vec<char> = Vec::new();
     let cx = Cx {
         p,
         states,
@@ -2211,6 +2390,10 @@ fn check_block(
         post: &none,
         vnames,
         vals,
+        pname: &nochars,
+        pid: 0,
+        pparam: &nochars,
+        plocals: &none,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2322,7 +2505,7 @@ fn check_gblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
 /// 返すのは、操作のブロックの引数の名前、そのうちの公開引数の名前、内部選択を代入した局所変数の名前、IRの内部選択の名前。
 fn scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<Vec<char>>, Vec<Vec<char>>, Vec<Vec<char>>)>)
     ensures
-        r matches Some((ps, params, ls, choices)) ==> ps@.len() >= 1 && forall|
+        r matches Some((ps, params, ls, choices)) ==> ps@.len() >= 1 && (proc_scope(*d, *act) is Some ==> forall|
             st: Seq<Seq<char>>,
             co: Seq<Seq<char>>,
             pr: Seq<Seq<char>>,
@@ -2342,8 +2525,12 @@ fn scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<Vec<char>
                     post: Seq::empty(),
                     vnames: names_in(*d, "values"@),
                     vals: values_of(*d),
+                    pname: proc_scope(*d, *act)->Some_0.0,
+                    pid: proc_scope(*d, *act)->Some_0.1,
+                    pparam: proc_scope(*d, *act)->Some_0.2,
+                    plocals: proc_scope(*d, *act)->Some_0.3,
                 },
-            ),
+            )),
 {
     proof {
         reveal_strlit("scope");
@@ -2489,6 +2676,10 @@ fn check_update(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2503,6 +2694,10 @@ fn check_update(
         post: &none,
         vnames: &vn,
         vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2605,6 +2800,10 @@ fn check_output(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2619,6 +2818,10 @@ fn check_output(
         post: &none,
         vnames: &vn,
         vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2645,7 +2848,7 @@ fn check_guard(
         reveal_strlit("blocks");
         reveal_strlit("all");
     }
-    let g = match get_exec(act, "guard") {
+    let g = match user_guard_exec(d, act) {
         Some(g) => g,
         None => return AstCheck::Mismatch,
     };
@@ -2672,6 +2875,10 @@ fn check_guard(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2686,6 +2893,10 @@ fn check_guard(
         post: &none,
         vnames: &vn,
         vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2777,6 +2988,10 @@ fn check_cblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         post: &ps,
         vnames: cx.vnames,
         vals: cx.vals,
+        pname: cx.pname,
+        pid: cx.pid,
+        pparam: cx.pparam,
+        plocals: cx.plocals,
     };
     proof {
         assert(bounds(cp.binds@) =~= bounds(cx.binds@));
@@ -2873,6 +3088,10 @@ fn check_contract(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2887,6 +3106,10 @@ fn check_contract(
         post: &none,
         vnames: &vn,
         vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());

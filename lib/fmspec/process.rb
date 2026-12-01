@@ -81,12 +81,15 @@ module Fmspec
 
     # ステップのブロックから見た名前の解決。ローカル変数とプログラムカウンタを、インスタンスの状態変数にする。
     class Scope
-      attr_reader :prefix
+      attr_reader :prefix, :process, :instance, :locals
 
-      def initialize(model, prefix, locals)
+      # `process` と `instance` は、プロセスの名前とインスタンスの番号（構文木から作る式の記録に使う）。
+      def initialize(model, prefix, locals, process: nil, instance: nil)
         @model = model
         @prefix = prefix
         @locals = locals
+        @process = process
+        @instance = instance
       end
 
       def states = @model.states
@@ -106,6 +109,21 @@ module Fmspec
       end
 
       def claim_contract(name) = @model.claim_contract(qualify(name))
+
+      # 構文木から作る式（guard_ast など）の、状態の参照。ローカル変数はインスタンスの状態変数にする。
+      # プログラムカウンタは goto で変えるので、式からは参照しない。
+      def ast_reference(name, ref = "var")
+        raise BuildError, "ステップの式ブロックからプログラムカウンタ pc は参照できません" if name.to_sym == :pc
+        return @model.ast_reference(:"#{@prefix}.#{name}", ref) if local?(name)
+
+        @model.ast_reference(name, ref)
+      end
+
+      def ast_process?(name) = @model.ast_process?(name)
+      def ast_process_count(name) = @model.ast_process_count(name)
+      def ast_instance_reference(process, id, name) = @model.ast_instance_reference(process, id, name)
+      def enums = @model.enums
+      def ast_snapshot = @model.ast_snapshot
 
       # 遷移契約の名前に、インスタンスの接頭辞を付ける。
       def qualify(name)
@@ -141,6 +159,11 @@ module Fmspec
         target = label(step)
         @gotos << [target, condition.nil? ? nil : lift(condition).expect(:bool, "操作 #{@name} の goto の条件")]
         nil
+      end
+
+      # 構文木から作る式の記録に添える、プロセスの名前、インスタンスの番号、ローカル変数の名前。
+      def ast_process
+        { "name" => @model.process.to_s, "instance" => @model.instance, "locals" => @model.locals.map(&:to_s) }
       end
 
       def build(&block)

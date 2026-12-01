@@ -675,6 +675,113 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # プロセスのステップの式ブロック。process のブロックの引数はインスタンスの番号に、ローカル変数はインスタンスの状態変数に
+  # 対応する。Peterson の排他アルゴリズムの一部（examples/tlaplus/models/peterson.rb）。
+  def peterson_ast
+    Fmspec.define(:peterson) do
+      me = int(1..2)
+      state :c, map_of(me, bool), initial: { 1 => false, 2 => false }
+      state :turn, me, initial: 1
+      process :worker, count: 2 do |id|
+        local :seen, int(0..3), initial: 0
+        this = id + 1
+        other = this == 1 ? 2 : 1
+        step(:a1) { |s| update_ast(:c) { s.c.put(this, true) } }
+        step(:a2) { |_s| update_ast(:turn) { other } }
+        step(:a3) do |s|
+          guard_ast { !s.c[other] || s.turn == this }
+          update_ast(:seen) { ite(s.seen < 3, s.seen + 1, s.seen) }
+        end
+        step(:a4) do |s|
+          guard_ast { s.seen >= 0 }
+          update_ast(:c) { s.c.put(id + 1, false) }
+          ensures_ast(:reset) { |t| t.seen == s.seen }
+          goto :a1
+        end
+      end
+    end
+  end
+
+  def test_steps_are_verified_and_match_the_tracing_form
+    tracing = Fmspec.define(:peterson) do
+      me = int(1..2)
+      state :c, map_of(me, bool), initial: { 1 => false, 2 => false }
+      state :turn, me, initial: 1
+      process :worker, count: 2 do |id|
+        local :seen, int(0..3), initial: 0
+        mine = id + 1
+        theirs = mine == 1 ? 2 : 1
+        step(:a1) { |s| update c: s.c.put(mine, true) }
+        step(:a2) { |_s| update turn: theirs }
+        step(:a3) do |s|
+          guard s.c[theirs].not_ | s.turn.eq(mine)
+          update seen: ite(s.seen < 3, s.seen + 1, s.seen)
+        end
+        step(:a4) do |s|
+          guard s.seen >= 0
+          update c: s.c.put(Fmspec::Expr.lift(id) + 1, false)
+          ensures(:reset) { |t| t.seen.eq(s.seen) }
+          goto :a1
+        end
+      end
+    end
+    ast = peterson_ast
+    assert_equal 14, ast.ast_checks.size
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    assert_equal "verified", ast.ast_checks.fetch([:contract, "worker[1].reset"])
+    without_source = ->(built) { built.to_ir.slice("actions", "contracts").transform_values { |xs| xs.map { |x| x.except("source") } } }
+    assert_equal without_source.(tracing), without_source.(ast)
+  end
+
+  def test_a_wrong_instance_is_detected_in_steps
+    # 記録のインスタンスの番号を変えると、IRの操作の名前（worker[番号].ステップ）と合わないので検出する。
+    original = Fmspec::Process::StepBuilder.instance_method(:ast_process)
+    Fmspec::Process::StepBuilder.define_method(:ast_process) do
+      record = original.bind(self).call
+      record.merge("instance" => 1 - record.fetch("instance"))
+    end
+    assert_raises(Fmspec::InternalError) { peterson_ast }
+    Fmspec::Process::StepBuilder.define_method(:ast_process, original)
+    # ローカル変数を、別のインスタンスの状態変数に変換すると検出する。
+    reference = Fmspec::Process::Scope.instance_method(:ast_reference)
+    Fmspec::Process::Scope.define_method(:ast_reference) do |name, ref = "var"|
+      return reference.bind(self).call(name, ref) unless name.to_sym == :seen
+
+      other = prefix == "worker[0]" ? "worker[1]" : "worker[0]"
+      instance_variable_get(:@model).ast_reference(:"#{other}.seen", ref)
+    end
+    assert_raises(Fmspec::InternalError) { peterson_ast }
+  ensure
+    Fmspec::Process::StepBuilder.define_method(:ast_process, original) if original
+    Fmspec::Process::Scope.define_method(:ast_reference, reference) if reference
+  end
+
+  def test_step_blocks_refer_to_the_instance_but_not_the_program_counter
+    cases = {
+      /ステップの式ブロックからプログラムカウンタ pc は参照できません/ => lambda do
+        Fmspec.define(:steps) do
+          state :n, int(0..3), initial: 0
+          process :worker, count: 2 do |_id|
+            step(:a) { |s| guard_ast { s.pc == :a } }
+          end
+        end
+      end,
+      /プロセスのブロックの引数 slot に代入しています/ => lambda do
+        Fmspec.define(:steps) do
+          state :n, int(0..3), initial: 0
+          process :worker, count: 2 do |slot|
+            slot += 0
+            step(:a) { |s| guard_ast { s.n < slot } }
+          end
+        end
+      end
+    }
+    cases.each do |message, build|
+      error = assert_raises(Fmspec::BuildError) { build.() }
+      assert_match message, error.message
+    end
+  end
+
   def test_models_without_invariant_ast_have_no_checks
     assert_equal({}, model { invariant(:i) { |s| s.n <= 3 } }.ast_checks)
   end

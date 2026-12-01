@@ -445,7 +445,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        Some(j) => if j == 1 && is_empty_ref(e, \"output\") {", "        Some(_) => if is_empty_ref(e, \"output\") {", "遷移後の状態を指す引数を出力として読む"],
   ["ir/ast_check.rs", "            Json::Obj(ms) => ms.len() == 0,", "            Json::Obj(_) => true,", "出力の参照の中身を確かめない"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, t),", "                Some(_) => true,", "遷移後の状態を指す引数かを確かめない"],
-  ["ir/ast_check.rs", "            Some(i) => if is_index_ref(e, \"next\", i) {", "            Some(i) => if is_index_ref(e, \"var\", i) {", "遷移後の状態を遷移前の状態として読む"],
+  ["ir/ast_check.rs", "        match index_of_exec(cx.states, name) {\n            Some(i) => if is_index_ref(e, \"next\", i) {", "        match index_of_exec(cx.states, name) {\n            Some(i) => if is_index_ref(e, \"var\", i) {", "遷移後の状態を遷移前の状態として読む"],
   ["ir/ast_check.rs", ").is_none() && index_of_exec(cx.post, w).is_none()", ").is_none()", "束縛する名前が遷移契約の引数と重ならないかを確かめない"],
   ["ir/ast_check.rs", "    if !fresh_exec(cx, &ps[0]) {", "    if false {", "遷移後の状態を指す引数が外側の名前と重ならないかを確かめない"],
   ["ir/ast_check.rs", "            Some(s) => if !chars_eq(s, an) {", "            Some(_) => if false {", "遷移契約の操作を確かめない"],
@@ -462,10 +462,16 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            Some((k, _)) => if eqk(k, \"remove\") {\n                check_bin(b, e, \"remove\", cx)", "            Some((k, _)) => if eqk(k, \"remove\") {\n                AstCheck::Verified", "Set の delete を確かめない"],
   ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {", "    if ys.len() < 1 {", "複合型のメソッドのオペランドの数を確かめない"],
   ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }", "複合型のメソッドの受け手を確かめない"],
-  ["ir/ast_check.rs", "            None => check_built(w, e, cx),", "            None => AstCheck::Verified,", "構築時の値を確かめない"],
+  ["ir/ast_check.rs", "            } else {\n                check_built(w, e, cx)\n            },", "            } else {\n                AstCheck::Verified\n            },", "構築時の値を確かめない"],
   ["ir/ast_check.rs", "    if chars_eq(w, cx.p) {\n        return AstCheck::Unsupported;", "    if false {\n        return AstCheck::Unsupported;", "状態を指す引数の名前を構築時の値として読む"],
   ["ir/ast_check.rs", "    let i = match index_of_exec(cx.vnames, w) {", "    let i = match index_of_exec(cx.locals, w) {", "構築時の値を内部選択の局所変数の名前で引く"],
-  ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "    let v = match get_exec(&cx.vals[0], \"value\") {", "最初の構築時の値と比べる"]
+  ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "    let v = match get_exec(&cx.vals[0], \"value\") {", "最初の構築時の値と比べる"],
+  ["ir/ast_check.rs", "    if !starts_with_exec(&name, &pre) {", "    if false {", "インスタンスの番号をIRの操作の名前と照らさない"],
+  ["ir/ast_check.rs", "        if s[i] != pre[i] {", "        if false {", "接頭辞の文字を比べない"],
+  ["ir/ast_check.rs", "                Some(&ys[1])", "                Some(&ys[0])", "ステップの guard を pc の条件と比べる"],
+  ["ir/ast_check.rs", "            let q = inst_name_exec(cx.pname, cx.pid, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "            let q = inst_name_exec(cx.pname, 0, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "ローカル変数を最初のインスタンスの状態変数として読む"],
+  ["ir/ast_check.rs", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_index_ref(e, \"next\", i) {", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "遷移後のローカル変数を遷移前の状態として読む"],
+  ["ir/ast_check.rs", "*m >= 0 && (*m as i128) == (cx.pid as i128) {", "*m >= 0 {", "インスタンスの番号の値を確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -620,7 +626,9 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "            return check_list(argj, ys, 1, cx);", "check_call の min と max"],
   ["ir/ast_check.rs", "        return check_nary(b, e, key, n, cx);", "check_method の複合型のメソッド"],
   ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "check_built"],
-  ["ir/ast_check.rs", "    match present(d, \"values\") {", "values_exec"]
+  ["ir/ast_check.rs", "    match present(d, \"values\") {", "values_exec"],
+  ["ir/ast_check.rs", "    Some((pn, pid, pp, pl))\n}", "proc_scope_exec の受理"],
+  ["ir/ast_check.rs", "    match present(d, \"process\") {\n        None => Some(g),", "user_guard_exec"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

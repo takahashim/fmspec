@@ -26,6 +26,8 @@
 //! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
 //! ブロックの引数でも操作の外側の名前でもないローカル変数は、宣言の記録に添えた構築時の値
 //! （`"values": [{"name", "value"}]`、値はリテラルの節点）のリテラルに対応する（[`built_rel`]）。
+//! プロセスのステップの式ブロックでは、記録の `"process"` のインスタンスの番号を、IRの操作の名前と照らして確かめ
+//! （[`proc_scope`]）、`process` のブロックの引数をその番号に、`s.ローカル変数` をそのインスタンスの状態変数に対応させる。
 //! それ以外の構文には対応を定めない（[`ast_rel`] は偽）。
 //! 検査は、それらを「対応を確かめられない」と報告し、対応したとは言わない。
 //!
@@ -82,6 +84,12 @@ pub struct AstCtx {
     /// 構築時の値の名前と、記録の `"values"` の要素 `{"name", "value"}`（同じ位置が対応する）。
     pub vnames: Seq<Seq<char>>,
     pub vals: Seq<crate::ir::ir_json::Json>,
+    /// プロセスのステップの式ブロックでは、プロセスの名前、インスタンスの番号、プロセスのブロックの引数の名前
+    /// （インスタンスの番号を指す。なければ空）、プロセスのローカル変数の名前。ステップでなければ、空と0。
+    pub pname: Seq<char>,
+    pub pid: nat,
+    pub pparam: Seq<char>,
+    pub plocals: Seq<Seq<char>>,
 }
 
 pub open spec fn bound_names(bs: Seq<Bound>) -> Seq<Seq<char>> {
@@ -124,6 +132,10 @@ pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
         post: cx.post,
         vnames: cx.vnames,
         vals: cx.vals,
+        pname: cx.pname,
+        pid: cx.pid,
+        pparam: cx.pparam,
+        plocals: cx.plocals,
     }
 }
 
@@ -623,13 +635,19 @@ pub open spec fn index_ref(e: Json, key: Seq<char>) -> Option<nat> {
 ///
 /// - 操作のブロックの `i` 番目の公開引数の名前：`{"param": i}`
 /// - 内部選択を代入した局所変数（名前は内部選択と同じ）：`{"choice": j}`（j はIRの操作の内部選択の位置）
-/// - どちらでもなければ、構築時の値（[`built_rel`]）
+/// - プロセスのステップで、プロセスのブロックの引数の名前：`{"int": インスタンスの番号}`
+/// - どれでもなければ、構築時の値（[`built_rel`]）
 pub open spec fn outer_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
     match index_of(cx.params, w) {
         Some(i) => index_ref(e, "param"@) == Some(i as nat),
         None => match index_of(cx.locals, w) {
             Some(_) => index_of(cx.choices, w) matches Some(j) && index_ref(e, "choice"@) == Some(j as nat),
-            None => built_rel(w, e, cx),
+            // プロセスのブロックの引数は、インスタンスの番号 {"int": 番号}
+            None => if cx.pparam.len() > 0 && w == cx.pparam {
+                one(e) matches Some((key, x)) && key == "int"@ && (x matches Json::Int(n) && n as int == cx.pid as int)
+            } else {
+                built_rel(w, e, cx)
+            },
         },
     }
 }
@@ -700,18 +718,29 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
             let name = call_name(b);
             let args = call_args(b);
             if on_state(b, cx) {
-                args.len() == 0 && match index_of(cx.states, name) {
+                // プロセスのステップでは、ローカル変数 `s.名前` はインスタンスの状態変数 `プロセス[番号].名前`
+                args.len() == 0 && if index_of(cx.plocals, name) is Some {
+                    index_of(cx.states, inst_name(cx.pname, cx.pid, name)) matches Some(i) && var_of(e) == Some(i as nat)
+                } else {
+                    match index_of(cx.states, name) {
                     Some(i) => var_of(e) == Some(i as nat),
                     None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
                         name,
                     )),
+                    }
                 }
             } else if on_next(b, cx) {
-                args.len() == 0 && match index_of(cx.states, name) {
+                args.len() == 0 && if index_of(cx.plocals, name) is Some {
+                    index_of(cx.states, inst_name(cx.pname, cx.pid, name)) matches Some(i) && index_ref(e, "next"@) == Some(
+                        i as nat,
+                    )
+                } else {
+                    match index_of(cx.states, name) {
                     Some(i) => index_ref(e, "next"@) == Some(i as nat),
                     None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
                         name,
                     )),
+                    }
                 }
             } else if get(b, "receiver"@) == Some(Json::Null) {
                 match minmax_key(name) {
@@ -998,6 +1027,10 @@ pub open spec fn block_rel(
             post: Seq::empty(),
             vnames,
             vals,
+            pname: Seq::empty(),
+            pid: 0,
+            pparam: Seq::empty(),
+            plocals: Seq::empty(),
         },
     )))
 }
@@ -1076,13 +1109,56 @@ pub open spec fn gblock_rel(a: Json, e: Json, cx: AstCtx) -> bool {
     ) == Some(Seq::<Json>::empty()) && (arr(at(b, "body"@)) matches Some(xs) && xs.len() == 1 && ast_rel(xs[0], e, cx))
 }
 
+/// 記録の `"process": {"name", "instance", "parameter", "locals"}`（プロセスのステップの式ブロック）の、
+/// プロセスの名前、インスタンスの番号、プロセスのブロックの引数の名前、ローカル変数の名前。なければ空と0。
+/// IRの操作の名前が `プロセス[番号].` で始まらなければ（記録の番号がIRの操作のインスタンスでなければ）`None`。
+pub open spec fn proc_scope(d: Json, act: Json) -> Option<(Seq<char>, nat, Seq<char>, Seq<Seq<char>>)> {
+    if absent(d, "process"@) {
+        Some((Seq::empty(), 0, Seq::empty(), Seq::empty()))
+    } else {
+        let pj = at(d, "process"@);
+        match (get(pj, "name"@), get(pj, "instance"@), get(pj, "parameter"@), get(pj, "locals"@)) {
+            (Some(nj), Some(ij), Some(qj), Some(lj)) => match (str_of(nj), nat_of(ij), str_of(qj), str_list(lj)) {
+                (Some(pn), Some(pid), Some(pp), Some(pl)) => {
+                    let pre = inst_name(pn, pid, Seq::empty());
+                    if pn.len() > 0 && name_of(act).len() >= pre.len() && name_of(act).take(pre.len() as int) == pre {
+                        Some((pn, pid, pp, pl))
+                    } else {
+                        None
+                    }
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// 操作の guard のうち、式ブロックが対応する部分。プロセスのステップの guard は `{"all": [pc の条件, guard]}` なので、
+/// その2つ目（pc の条件は、展開が作る）。
+pub open spec fn user_guard(d: Json, act: Json) -> Option<Json> {
+    if absent(d, "process"@) {
+        Some(at(act, "guard"@))
+    } else {
+        match ir_op(at(act, "guard"@), "all"@) {
+            Some(ys) => if ys.len() == 2 {
+                Some(ys[1])
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
 /// 操作の式の記録（guard、更新式、出力）の文脈。記録の `"scope": {"parameters", "choices"}` の
 /// `parameters` は操作のブロックの引数の名前（状態と公開引数）、`choices` は内部選択を代入した局所変数の名前。
 pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: Seq<Seq<char>>, procs: Seq<Seq<char>>, counts: Seq<nat>) -> Option<AstCtx> {
     match get(d, "scope"@) {
         Some(sc) => match (get(sc, "parameters"@), get(sc, "choices"@)) {
             (Some(pj), Some(cj)) => match (str_list(pj), str_list(cj)) {
-                (Some(ps), Some(ls)) => if ps.len() >= 1 {
+                (Some(ps), Some(ls)) => if ps.len() >= 1 && proc_scope(d, act) is Some {
+                    let (pn, pid, pp, pl) = proc_scope(d, act)->Some_0;
                     Some(
                         AstCtx {
                             param: ps[0],
@@ -1097,6 +1173,10 @@ pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: S
                             post: Seq::empty(),
                             vnames: names_in(d, "values"@),
                             vals: values_of(d),
+                            pname: pn,
+                            pid,
+                            pparam: pp,
+                            plocals: pl,
                         },
                     )
                 } else {
@@ -1122,10 +1202,10 @@ pub open spec fn guard_act_rel(
 ) -> bool {
     get(act, "guard"@) is Some && get(d, "blocks"@) is Some && (action_cx(d, act, states, consts, procs, counts) matches Some(
         cx,
-    ) && arr(at(d, "blocks"@)) matches Some(bs) && bs.len() >= 1 && if bs.len() == 1 {
-        gblock_rel(bs[0], at(act, "guard"@), cx)
+    ) && user_guard(d, act) matches Some(g) && arr(at(d, "blocks"@)) matches Some(bs) && bs.len() >= 1 && if bs.len() == 1 {
+        gblock_rel(bs[0], g, cx)
     } else {
-        ir_op(at(act, "guard"@), "all"@) matches Some(ys) && ys.len() == bs.len() && forall|i: int|
+        ir_op(g, "all"@) matches Some(ys) && ys.len() == bs.len() && forall|i: int|
             0 <= i < bs.len() ==> gblock_rel(#[trigger] bs[i], ys[i], cx)
     })
 }
@@ -1238,6 +1318,10 @@ pub open spec fn with_post(cx: AstCtx, ps: Seq<Seq<char>>) -> AstCtx {
         post: ps,
         vnames: cx.vnames,
         vals: cx.vals,
+        pname: cx.pname,
+        pid: cx.pid,
+        pparam: cx.pparam,
+        plocals: cx.plocals,
     }
 }
 

@@ -67,12 +67,17 @@ module Fmspec
     # 呼んだ時点のもの。外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
     # 中核の対応の検査に渡す。
     # `contract` は ensures_ast のときに渡し、{output: 出力の型（なければ nil）} とする。
+    #
+    # `process` はプロセスのステップの中の式ブロックのときに渡し、{"name", "instance", "locals"} とする。
+    # 式ブロックは step のブロックに書き、process のブロックの引数（インスタンスの番号）を整数として参照できる。
+    # 外側の名前の記録の "process" に、プロセスの情報とブロックの引数の名前（なければ空）を添える。
     def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
-                          contract: nil)
+                          contract: nil, process: nil)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       head = "#{what}: #{where}"
       node, chain = Locator.block_node(block, name, snapshot, head, method: method, outer: true)
-      scope = Locator.action_scope(chain, head, method)
+      scope = Locator.action_scope(chain, head, method, step: !process.nil?)
+      parameter = scope.delete("process_parameter")
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
         raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
@@ -81,6 +86,10 @@ module Fmspec
       names = params.map(&:to_sym).zip(args).to_h
       locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
       locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
+      if process
+        names[parameter.to_sym] = Expr.lift(process.fetch("instance")) if parameter
+        scope = scope.merge("process" => process.merge("parameter" => parameter.to_s))
+      end
       compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names,
                                                                           contract: contract,
                                                                           build_time: BuildTime.new(block, chain))
@@ -258,13 +267,18 @@ module Fmspec
       # 操作の式ブロック（guard_ast など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
       # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
       # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
-      def action_scope(chain, head, method)
-        call, block = chain.last
+      # プロセスのステップ（`step`）なら、step のブロックに書き、step を含む process のブロックの引数の名前を
+      # "process_parameter" に返す（引数がなければ nil）。
+      def action_scope(chain, head, method, step: false)
+        index = chain.length - 1
+        call, block = chain[index]
         if BRANCHED.include?(method) && receiverless?(call, block, :on_accept, :on_reject) && chain.length >= 2
-          call, block = chain[-2]
+          index -= 1
+          call, block = chain[index]
         end
-        unless receiverless?(call, block, :action)
-          where = BRANCHED.include?(method) ? "action のブロックか、その中の on_accept と on_reject のブロック" : "action のブロック"
+        owner = step ? :step : :action
+        unless receiverless?(call, block, owner)
+          where = BRANCHED.include?(method) ? "#{owner} のブロックか、その中の on_accept と on_reject のブロック" : "#{owner} のブロック"
           raise BuildError, "#{head}: #{method} は、#{where}に直接書きます（ほかのブロックの中には書けません）"
         end
 
@@ -277,7 +291,26 @@ module Fmspec
           raise BuildError, "#{head}: 操作のブロックの引数 #{name} に代入しています" if writes.key?(name)
         end
         choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
-        { "parameters" => parameters, "choices" => choices }
+        scope = { "parameters" => parameters, "choices" => choices }
+        scope["process_parameter"] = process_parameter(chain.first(index), head) if step
+        scope
+      end
+
+      # step を含む process のブロックの引数（インスタンスの番号）の名前。引数がなければ nil。
+      # 引数は、process のブロックの中で書き換えられていないこと。
+      def process_parameter(outer, head)
+        call, block = outer.reverse.find { |c, b| receiverless?(c, b, :process) }
+        raise BuildError, "#{head}: step のブロックが process のブロックの中にありません" unless call
+
+        name = Projection.parameters(block).first
+        return unless name
+
+        walk(block) do |node|
+          if WRITES.any? { |kind| node.is_a?(kind) } && node.name.to_s == name
+            raise BuildError, "#{head}: プロセスのブロックの引数 #{name} に代入しています"
+          end
+        end
+        name
       end
 
       # `block` を直接持つ、受け手のない `names` のどれかの呼び出しか。

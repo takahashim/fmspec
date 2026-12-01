@@ -436,7 +436,7 @@ module Fmspec
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
-        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values"))
+        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -524,7 +524,7 @@ module Fmspec
     # プロセスのインスタンス `id` のステップを、操作に展開する。
     def process_steps(name, id, body, pc)
       prefix = "#{name}[#{id}]"
-      scope = Process::Scope.new(self, prefix, body.locals.map(&:first))
+      scope = Process::Scope.new(self, prefix, body.locals.map(&:first), process: name, instance: id)
       index = state_index(:"#{prefix}.pc")
       labels = pc.labels
       body.steps.each_with_index do |(label, block, location), k|
@@ -535,6 +535,11 @@ module Fmspec
         built, contracts = builder.build(&block)
         @actions << built
         @contracts.concat(contracts)
+        # 遷移契約の名前は、IRと同じく、インスタンスの接頭辞を付けた名前にする。
+        builder.ast_records.each do |record|
+          record = record.merge("name" => scope.qualify(record["name"])) if record["kind"] == "contract"
+          @ast_records << [record, nil]
+        end
       end
     end
 
@@ -668,16 +673,19 @@ module Fmspec
     # 合わせて、IRの ite に対応させる。
     def ast_records
       records = []
+      # プロセスのステップでは、プロセスの名前、インスタンスの番号、ブロックの引数、ローカル変数を "process" に添える。
       values = @ast_values.empty? ? {} : { "values" => InvariantAST.value_records(@ast_values) }
+      values = values.merge("process" => @ast_scope["process"]) if @ast_scope&.key?("process")
+      scope = @ast_scope&.except("process")
       record = lambda do |kind, extra|
-        records << { "kind" => kind, "name" => @name.to_s, "scope" => @ast_scope }.merge(extra).merge(values)
+        records << { "kind" => kind, "name" => @name.to_s, "scope" => scope }.merge(extra).merge(values)
       end
       record.("guard", "blocks" => @ast_guards) unless @ast_guards.empty?
       @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
       record.("output", "value" => @always.ast_output) if @always.ast_output
       branch_records(record) if @ast_condition
       @ast_contracts.each do |name, block|
-        records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => @ast_scope,
+        records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => scope,
                      "block" => block }.merge(values)
       end
       records
@@ -928,12 +936,15 @@ module Fmspec
 
     def state_name(index) = @model.states[index][:name].to_s
 
+    # 構文木から作る式の記録に添える、プロセスの情報。操作ではなし（StepBuilder が上書きする）。
+    def ast_process = nil
+
     # 操作の式ブロックを変換し、[式, ブロックの射影] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
       expr, projection, @ast_scope, values = InvariantAST.convert_in_action(
         builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
-        choices: choices, method: method, what: what, name: name, kind: kind, contract: contract
+        choices: choices, method: method, what: what, name: name, kind: kind, contract: contract, process: ast_process
       )
       # 同じ操作の式ブロックは同じ Ruby の局所変数を読み、2回以上代入される名前は読まないので、値は食い違わない。
       @ast_values.merge!(values) do |key, old, new|
