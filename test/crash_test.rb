@@ -284,4 +284,27 @@ class CrashTest < Minitest::Test
     assert_equal "mail_sent", result.property["name"]
     assert_equal %i[request[0].save request[0].crash], result.trace.steps.map(&:action)
   end
+
+  # 初期値の候補が複数あるローカル変数を選び直すクラッシュでも、on_crash に guard を書ける。
+  # 選び直しの条件は、展開が作る guard の前置きの部分に入り、on_crash の guard はその後に続く。
+  def test_on_crash_guards_follow_the_reset_of_local_variables
+    model = Fmspec.define(:reset) do
+      state :budget, int(0..1), initial: 1
+      process :job, crash: :restart do
+        local :slot, int(0..2), initial_in: [0, 2]
+        step(:take) { |_s| update(:slot) { 1 } }
+        step(:done_with) { |_s| unchanged }
+        on_crash do |s|
+          guard { s.budget > 0 }
+          update(:budget) { s.budget - 1 }
+        end
+      end
+    end
+    crash = model.to_ir["actions"].find { |a| a["name"] == "job[0].crash" }
+    choice = { "choice" => 0 }
+    assert_equal({ "any" => [{ "eq" => [choice, { "int" => 0 }] }, { "eq" => [choice, { "int" => 2 }] }] }, crash["guard"]["all"][2])
+    assert_equal({ "gt" => [{ "var" => 0 }, { "int" => 0 }] }, crash["guard"]["all"][3])
+    assert_equal "verified", model.ast_checks.fetch([:guard, "job[0].crash"])
+    assert model.check.verified?
+  end
 end

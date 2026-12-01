@@ -242,8 +242,8 @@ module Fmspec
 
       def ast_owner = :on_crash
 
-      # 構文木から作る式の記録。guard の all のうち、展開が作る前の要素（クラッシュの位置と、回数の上限）の数を
-      # "prefix" に添える（中核の guard_prefix）。
+      # 構文木から作る式の記録。guard の all のうち、展開が作る前の要素（クラッシュの位置、回数の上限、ローカル変数の
+      # 初期値の選び直し）の数を "prefix" に添える（中核の guard_prefix）。
       def ast_records
         super.map { |record| record.merge("prefix" => @guard_prefix) }
       end
@@ -255,12 +255,15 @@ module Fmspec
         end
 
         plan = @plan
+        # ローカル変数の初期値を選び直す内部選択の条件。on_crash の guard より前に置く。
+        @reset_guards = []
         action, contracts = super() do |s|
           instance_exec(s, &block)
           reset(plan)
         end
         guards = [crash_point.node]
         guards << (counter < plan[:max_crashes]).node if plan[:mode] == :restart && !plan[:discard]
+        guards.concat(@reset_guards.map(&:node))
         @guard_prefix = guards.length
         guards << action["guard"] unless action["guard"] == { "bool" => true }
         action["guard"] = guards.length == 1 ? guards[0] : { "all" => guards }
@@ -309,7 +312,7 @@ module Fmspec
         return candidates[0] if candidates.length == 1
 
         value = choose!(name, entry[:type])
-        @guards << Expr.new({ "any" => candidates.map { |c| value.eq(c).node } }, :bool)
+        @reset_guards << Expr.new({ "any" => candidates.map { |c| value.eq(c).node } }, :bool)
         value
       end
     end

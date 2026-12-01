@@ -772,9 +772,6 @@ module Fmspec
       @args = args
       instance_exec(Placeholder.new("操作 #{@name} の状態"),
                     *@params.map { |param, _| Placeholder.new("操作 #{@name} の引数 #{param}") }, &block)
-      unless @ast_guards.empty? || @ast_guards.length == @guards.length
-        raise BuildError, "操作 #{@name}: guard と、組み立てが加える guard（on_crash のローカル変数の初期値の選択）は一緒に書けません"
-      end
 
       updates, output = merge
       action = {
