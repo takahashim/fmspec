@@ -107,7 +107,26 @@ class InvariantAstMatrixTest < Minitest::Test
     count: [["s.worker.count { |w| !w.holding } == s.n",
              "(ite(s.worker[0].holding.not_, 1, 0) + ite(s.worker[1].holding.not_, 1, 0)).eq(s.n)"]],
     literals: [["true", "Fmspec::Expr.lift(true)"], ["s.c == s.default && s.t != s.origin", "s.c.eq(s.default) & s.t.ne(s.origin)"]],
-    process: [["s.worker[0].pc == :take || s.worker[1].holding", "s.worker[0].pc.eq(:take) | s.worker[1].holding"]]
+    process: [["s.worker[0].pc == :take || s.worker[1].holding", "s.worker[0].pc.eq(:take) | s.worker[1].holding"]],
+    min: [["min(s.n, s.k) == 1", "min(s.n, s.k).eq(1)"], ["min(s.n + 1, 2) < s.limit", "min(s.n + 1, 2) < s.limit"]],
+    max: [["max(s.n, 2) >= s.k", "max(s.n, 2) >= s.k"]],
+    size: [["s.set.size + s.m.size + s.l.size == 2", "(s.set.size + s.m.size + s.l.size).eq(2)"]],
+    first: [["s.l.first == 1", "s.l.first.eq(1)"]],
+    last: [["s.l.last == s.n", "s.l.last.eq(s.n)"]],
+    pop: [["s.l.pop == s.l2", "s.l.pop.eq(s.l2)"]],
+    shift: [["s.l.shift == s.l2", "s.l.shift.eq(s.l2)"]],
+    unwrap: [["s.p.unwrap == :red", "s.p.unwrap.eq(:red)"]],
+    keys: [["s.m.keys == s.set", "s.m.keys.eq(s.set)"]],
+    add: [["s.set.add(:green) == s.set2", "s.set.add(:green).eq(s.set2)"], ["s.set.add(s.c).include?(s.d)", "s.set.add(s.c).include?(s.d)"]],
+    push: [["s.l.push(s.n) == s.l2", "s.l.push(s.n).eq(s.l2)"]],
+    delete: [["s.set.delete(:red).empty?", "s.set.delete(:red).empty?"], ["s.m.delete(s.c) == s.m2", "s.m.delete(s.c).eq(s.m2)"]],
+    key?: [["s.m.key?(:red)", "s.m.key?(:red)"]],
+    put: [["s.m.put(:red, 2) == s.m2", "s.m.put(:red, 2).eq(s.m2)"],
+          ["s.m.put(s.c, s.m[s.d]) != s.m", "s.m.put(s.c, s.m[s.d]).ne(s.m)"]],
+    union: [["s.set.union(s.set2) == s.set", "s.set.union(s.set2).eq(s.set)"]],
+    intersection: [["s.set.intersection(s.set2).empty?", "s.set.intersection(s.set2).empty?"]],
+    difference: [["s.set.difference(s.set2) == s.set", "s.set.difference(s.set2).eq(s.set)"]],
+    subset?: [["s.set2.subset?(s.set)", "s.set2.subset?(s.set)"]]
   }.freeze
 
   # 2項の演算子の行を、変換器の表から生成する。リテラルどうしの組は、トレーシング版でも IR になるよう lift する。
@@ -193,7 +212,8 @@ class InvariantAstMatrixTest < Minitest::Test
   def test_every_name_in_the_converter_tables_has_rows
     called = (generated_rows + hand_written_rows).flat_map { |_, ast, _| calls_in(ast) }.uniq
     names = Compiler::ARITHMETIC.keys + Compiler::ORDERING.keys + Compiler::EQUALITY.keys + Compiler::FUNCTIONS.keys +
-            Compiler::ITERATIONS + Compiler::PREDICATES + %i[[] include? ! && ||]
+            Compiler::ITERATIONS + Compiler::PREDICATES + Compiler::ACCESSORS + Compiler::COLLECTION_METHODS.keys +
+            %i[[] include? ! && ||]
     assert_empty names - called
     # == と != は、受理するすべての型で行を持つ。
     assert_equal %i[int bool enum tuple option record set map list].sort, EQUALITY_OPERANDS.keys.sort

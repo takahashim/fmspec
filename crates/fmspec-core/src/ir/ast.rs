@@ -231,6 +231,54 @@ pub open spec fn unary_key(name: Seq<char>) -> Option<Seq<char>> {
         Some("is_none"@)
     } else if name == "empty?"@ {
         Some("is_empty"@)
+    } else if name == "size"@ {
+        Some("size"@)
+    } else if name == "first"@ {
+        Some("first"@)
+    } else if name == "last"@ {
+        Some("last"@)
+    } else if name == "pop"@ {
+        Some("pop"@)
+    } else if name == "shift"@ {
+        Some("shift"@)
+    } else if name == "unwrap"@ {
+        Some("unwrap"@)
+    } else if name == "keys"@ {
+        Some("keys"@)
+    } else {
+        None
+    }
+}
+
+/// 引数を取る複合型のメソッド名と、IRのキーと、引数の数（`delete` と `include?`、`[]` を除く）。
+pub open spec fn method_key(name: Seq<char>) -> Option<(Seq<char>, nat)> {
+    if name == "add"@ {
+        Some(("insert"@, 1))
+    } else if name == "push"@ {
+        Some(("push"@, 1))
+    } else if name == "key?"@ {
+        Some(("has_key"@, 1))
+    } else if name == "union"@ {
+        Some(("union"@, 1))
+    } else if name == "intersection"@ {
+        Some(("intersection"@, 1))
+    } else if name == "difference"@ {
+        Some(("difference"@, 1))
+    } else if name == "subset?"@ {
+        Some(("subset"@, 1))
+    } else if name == "put"@ {
+        Some(("put"@, 2))
+    } else {
+        None
+    }
+}
+
+/// 2つの引数を取る関数 `min` と `max` の名前と、比較のIRのキー。
+pub open spec fn minmax_key(name: Seq<char>) -> Option<Seq<char>> {
+    if name == "min"@ {
+        Some("le"@)
+    } else if name == "max"@ {
+        Some("ge"@)
     } else {
         None
     }
@@ -630,11 +678,21 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                     )),
                 }
             } else if get(b, "receiver"@) == Some(Json::Null) {
-                function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(ys) && args_rel(
-                    at(b, "arguments"@),
-                    ys,
-                    cx,
-                ))
+                match minmax_key(name) {
+                    // min(a, b) は {"ite": [{"le": [a, b]}, a, b]}、max は "ge"（`Functions#min`）。
+                    // 比較のオペランドも枝も、引数 a、b を表す
+                    Some(cmp) => args.len() == 2 && (ir_op(e, "ite"@) matches Some(ys) && ys.len() == 3 && (ir_op(
+                        ys[0],
+                        cmp,
+                    ) matches Some(zs) && args_rel(at(b, "arguments"@), zs, cx) && args_rel(
+                        at(b, "arguments"@),
+                        ys.skip(1),
+                        cx,
+                    ))),
+                    None => function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(
+                        ys,
+                    ) && args_rel(at(b, "arguments"@), ys, cx)),
+                }
             } else {
                 match get(b, "receiver"@) {
                     Some(r) => match instance_of(r, cx) {
@@ -722,6 +780,12 @@ pub open spec fn method_rel(b: Json, name: Seq<char>, args: Seq<Json>, e: Json, 
         Some(key) => args.len() == 1 && bin_rel(b, ir_op(e, key), cx),
         None => if name == "include?"@ {
             args.len() == 1 && bin_rel(b, ir_op(e, "contains"@), cx)
+        } else if name == "delete"@ {
+            // Set なら remove、Map なら delete。型は制約しない（`[]` と同じ）
+            args.len() == 1 && (bin_rel(b, ir_op(e, "remove"@), cx) || bin_rel(b, ir_op(e, "delete"@), cx))
+        } else if method_key(name) is Some {
+            let (key, n) = method_key(name)->Some_0;
+            args.len() == n && nary_rel(b, ir_op(e, key), n, cx)
         } else if name == "[]"@ {
             args.len() == 1 && (bin_rel(b, ir_op(e, "get"@), cx) || bin_rel(b, ir_op(e, "at"@), cx) || (one(e) matches Some(
                 (k, o),
@@ -744,6 +808,15 @@ pub open spec fn bin_rel(b: Json, es: Option<Seq<Json>>, cx: AstCtx) -> bool
         ys.skip(1),
         cx,
     )
+}
+
+/// 受け手と `n` 個の引数が、IRのオペランドの配列 `es`（`n + 1` 個）を表す。
+pub open spec fn nary_rel(b: Json, es: Option<Seq<Json>>, n: nat, cx: AstCtx) -> bool
+    decreases b, 1nat,
+    via nary_rel_dec
+{
+    es matches Some(ys) && ys.len() == n + 1 && receiver_rel(b, ys[0], cx) && get(b, "arguments"@) is Some
+        && args_rel(at(b, "arguments"@), ys.skip(1), cx)
 }
 
 /// 呼び出しの受け手が、IRの式 `e` を表す。
@@ -815,6 +888,11 @@ pub proof fn lemma_iter_body_dec(b: Json)
 
 #[via_fn]
 proof fn bin_rel_dec(b: Json, es: Option<Seq<Json>>, cx: AstCtx) {
+    lemma_get_dec(b);
+}
+
+#[via_fn]
+proof fn nary_rel_dec(b: Json, es: Option<Seq<Json>>, n: nat, cx: AstCtx) {
     lemma_get_dec(b);
 }
 

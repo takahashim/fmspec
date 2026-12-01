@@ -25,6 +25,8 @@ use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, p
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{method_key, minmax_key, nary_rel};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
@@ -899,6 +901,13 @@ fn unary_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
         reveal_strlit("is_some");
         reveal_strlit("is_none");
         reveal_strlit("is_empty");
+        reveal_strlit("size");
+        reveal_strlit("first");
+        reveal_strlit("last");
+        reveal_strlit("pop");
+        reveal_strlit("shift");
+        reveal_strlit("unwrap");
+        reveal_strlit("keys");
     }
     if eqk(name, "!") {
         Some("not")
@@ -908,6 +917,85 @@ fn unary_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
         Some("is_none")
     } else if eqk(name, "empty?") {
         Some("is_empty")
+    } else if eqk(name, "size") {
+        Some("size")
+    } else if eqk(name, "first") {
+        Some("first")
+    } else if eqk(name, "last") {
+        Some("last")
+    } else if eqk(name, "pop") {
+        Some("pop")
+    } else if eqk(name, "shift") {
+        Some("shift")
+    } else if eqk(name, "unwrap") {
+        Some("unwrap")
+    } else if eqk(name, "keys") {
+        Some("keys")
+    } else {
+        None
+    }
+}
+
+/// 引数を取る複合型のメソッドのIRのキーと引数の数（[`method_key`] の実行版）。
+fn method_key_exec(name: &Vec<char>) -> (r: Option<(&'static str, usize)>)
+    ensures
+        match r {
+            Some((k, n)) => k.is_ascii() && method_key(name@) == Some((k@, n as nat)),
+            None => method_key(name@) is None,
+        },
+{
+    proof {
+        reveal_strlit("add");
+        reveal_strlit("insert");
+        reveal_strlit("push");
+        reveal_strlit("key?");
+        reveal_strlit("has_key");
+        reveal_strlit("union");
+        reveal_strlit("intersection");
+        reveal_strlit("difference");
+        reveal_strlit("subset?");
+        reveal_strlit("subset");
+        reveal_strlit("put");
+    }
+    if eqk(name, "add") {
+        Some(("insert", 1))
+    } else if eqk(name, "push") {
+        Some(("push", 1))
+    } else if eqk(name, "key?") {
+        Some(("has_key", 1))
+    } else if eqk(name, "union") {
+        Some(("union", 1))
+    } else if eqk(name, "intersection") {
+        Some(("intersection", 1))
+    } else if eqk(name, "difference") {
+        Some(("difference", 1))
+    } else if eqk(name, "subset?") {
+        Some(("subset", 1))
+    } else if eqk(name, "put") {
+        Some(("put", 2))
+    } else {
+        None
+    }
+}
+
+/// `min` と `max` の比較のIRのキー（[`minmax_key`] の実行版）。
+fn minmax_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
+    ensures
+        match r {
+            Some(k) => k.is_ascii() && minmax_key(name@) == Some(k@),
+            None => minmax_key(name@) is None,
+        },
+{
+    proof {
+        reveal_strlit("min");
+        reveal_strlit("max");
+        reveal_strlit("le");
+        reveal_strlit("ge");
+    }
+    if eqk(name, "min") {
+        Some("le")
+    } else if eqk(name, "max") {
+        Some("ge")
     } else {
         None
     }
@@ -1315,6 +1403,7 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         reveal_strlit("var");
         reveal_strlit("const");
         reveal_strlit("next");
+        reveal_strlit("ite");
     }
     if present(b, "block").is_some() {
         return if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
@@ -1380,6 +1469,30 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
             None => check_const_ref(name, e, cx),
         }
     } else if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
+        if let Some(cmp) = minmax_key_exec(name) {
+            if args.len() != 2 {
+                return AstCheck::Unsupported;
+            }
+            let ys = match ir_op_exec(e, "ite") {
+                Some(ys) => ys,
+                None => return AstCheck::Mismatch,
+            };
+            if ys.len() != 3 {
+                return AstCheck::Mismatch;
+            }
+            let zs = match ir_op_exec(&ys[0], cmp) {
+                Some(zs) => zs,
+                None => return AstCheck::Mismatch,
+            };
+            match check_list(argj, zs, 0, cx) {
+                AstCheck::Verified => {},
+                other => return other,
+            }
+            proof {
+                assert(zs@.skip(0) =~= zs@);
+            }
+            return check_list(argj, ys, 1, cx);
+        }
         let (key, n) = match function_key_exec(name) {
             Some(x) => x,
             None => return AstCheck::Unsupported,
@@ -1674,6 +1787,8 @@ fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &'a Json
 {
     proof {
         reveal_strlit("include?");
+        reveal_strlit("delete");
+        reveal_strlit("remove");
         reveal_strlit("[]");
         reveal_strlit("contains");
         reveal_strlit("get");
@@ -1695,6 +1810,25 @@ fn check_method<'a>(b: &'a Json, name: &Vec<char>, args: &Vec<Json>, e: &'a Json
             return AstCheck::Unsupported;
         }
         return check_bin(b, e, "contains", cx);
+    }
+    if eqk(name, "delete") {
+        if args.len() != 1 {
+            return AstCheck::Unsupported;
+        }
+        return match one_exec(e) {
+            Some((k, _)) => if eqk(k, "remove") {
+                check_bin(b, e, "remove", cx)
+            } else {
+                check_bin(b, e, "delete", cx)
+            },
+            None => AstCheck::Mismatch,
+        };
+    }
+    if let Some((key, n)) = method_key_exec(name) {
+        if args.len() != n {
+            return AstCheck::Unsupported;
+        }
+        return check_nary(b, e, key, n, cx);
     }
     if eqk(name, "[]") {
         if args.len() != 1 {
@@ -1782,6 +1916,35 @@ fn check_bin<'a>(b: &'a Json, e: &'a Json, key: &str, cx: &Cx<'a>) -> (r:
         None => return AstCheck::Mismatch,
     };
     if ys.len() != 2 {
+        return AstCheck::Mismatch;
+    }
+    match check_receiver(b, &ys[0], cx) {
+        AstCheck::Verified => {},
+        other => return other,
+    }
+    match get_exec(b, "arguments") {
+        Some(argj) => check_list(argj, ys, 1, cx),
+        None => AstCheck::Unsupported,
+    }
+}
+
+/// 受け手と `n` 個の引数が、IRのキー `key` の `n + 1` 個のオペランドを表すかを確かめる（[`nary_rel`]）。
+fn check_nary<'a>(b: &'a Json, e: &'a Json, key: &str, n: usize, cx: &Cx<'a>) -> (r: AstCheck)
+    requires
+        key.is_ascii(),
+    ensures
+        r is Verified ==> nary_rel(*b, ir_op(*e, key@), n as nat, actx(*cx)),
+    decreases b, 1nat,
+{
+    proof {
+        lemma_get_dec(*b);
+        reveal_strlit("arguments");
+    }
+    let ys = match ir_op_exec(e, key) {
+        Some(ys) => ys,
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() < 1 || ys.len() - 1 != n {
         return AstCheck::Mismatch;
     }
     match check_receiver(b, &ys[0], cx) {

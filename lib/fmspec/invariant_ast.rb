@@ -337,6 +337,10 @@ module Fmspec
     # | c.include?(x) | contains | Set か List と、その要素 → Bool |
     # | c.empty? | is_empty | Set、Map、List → Bool |
     # | some(x) | some | x の型の Option |
+    # | min(a, b)、max(a, b) | ite と le、ge | Int × Int → Int |
+    # | c.size、l.first、l.last、l.pop、l.shift、o.unwrap、m.keys | size、first、last、pop、shift、unwrap、keys | 式の API と同じ |
+    # | s.add(x)、l.push(x)、c.delete(x)、m.key?(k)、m.put(k, v) | insert、push、remove か delete、has_key、put | 式の API と同じ |
+    # | a.union(b)、intersection、difference、subset? | union、intersection、difference、subset | Set × Set |
     # | forall(範囲) { \|x\| 式 }、exists(範囲) { \|x\| 式 } | forall、exists | 範囲は Enum の名前のシンボルリテラルか、Set、Map、List の式 |
     # | s.プロセス.all? { \|w, i\| 式 }、any?、count | all、any、ite の和 | インスタンスの数だけ本体を並べる。下の説明を参照 |
     #
@@ -356,11 +360,17 @@ module Fmspec
       ORDERING = { :< => "lt", :<= => "le", :> => "gt", :>= => "ge" }.freeze
       EQUALITY = { :== => "eq", :!= => "ne" }.freeze
       # 受け手のない呼び出しで書く関数。
-      FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier }.freeze
+      FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
+                    min: :extremum, max: :extremum }.freeze
       # プロセスのインスタンスをたどる書き方。
       ITERATIONS = %i[all? any? count].freeze
       # 式を受け手にする、引数のない述語。
       PREDICATES = %i[some? none? empty?].freeze
+      # 式を受け手にする、引数のない複合型のメソッド。
+      ACCESSORS = %i[size first last pop shift unwrap keys].freeze
+      # 式を受け手にする、引数を取る複合型のメソッドと、引数の数。
+      COLLECTION_METHODS = { add: 1, push: 1, delete: 1, key?: 1, union: 1, intersection: 1, difference: 1, subset?: 1,
+                             put: 2 }.freeze
       # 1つの演算には書き方を1つだけ与える。トレーシング版の書き方は、代わりの書き方を案内して拒否する。
       TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: "forall(範囲) { |x| 式 }",
                   any?: "exists(範囲) { |x| 式 }" }.freeze
@@ -380,7 +390,9 @@ module Fmspec
         Prism::SelfNode => "self は使えません"
       }.freeze
       VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
-                   "ite、implies、some、forall、exists、[]、some?、none?、include?、empty? です"
+                   "ite、implies、some、min、max、forall、exists、[]、some?、none?、include?、empty?、" \
+                   "size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、" \
+                   "union、intersection、difference、subset? です"
 
       # `file` はエラーの表示にだけ使う。
       # `state` と `outer` は、操作の中の式ブロック（guard_ast）のときに渡す。ブロックは引数を取らず、
@@ -600,6 +612,8 @@ module Fmspec
         return arithmetic(node) if ARITHMETIC.key?(name) || ORDERING.key?(name)
         return index(node) if name == :[]
         return predicate(node) if PREDICATES.include?(name)
+        return accessor(node) if ACCESSORS.include?(name)
+        return collection_method(node) if COLLECTION_METHODS.key?(name)
         return inclusion(node) if name == :include?
 
         fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います") if TRACING.key?(name)
@@ -816,6 +830,37 @@ module Fmspec
           when :empty? then receiver.empty?
           end
         end
+      end
+
+      # `c.size` など、引数のない複合型のメソッド。意味は式の API（Expr）のメソッドと同じ。
+      def accessor(node)
+        fail_at(node, "#{node.name} には、引数もブロックも付けられません") unless plain_call?(node)
+
+        receiver = expression(node.receiver)
+        checked(node) { receiver.public_send(node.name) }
+      end
+
+      # `m.put(k, v)` など、引数を取る複合型のメソッド。引数の型の決まらないリテラル（Enum のラベル、Tuple の値）は、
+      # 式の API が受け手の型から読む。
+      def collection_method(node)
+        unless node.call_operator_loc&.slice == "."
+          fail_at(node, "#{node.name} は 受け手.#{node.name}(引数) の形で書きます")
+        end
+
+        values = arguments(node, COLLECTION_METHODS.fetch(node.name)).map do |argument|
+          value = convert_node(argument)
+          value.is_a?(Expr) ? value : raw(value)
+        end
+        receiver = expression(node.receiver)
+        checked(node) { receiver.public_send(node.name, *values) }
+      end
+
+      # `min(a, b)` と `max(a, b)`。トレーシング版と同じく、ite と比較の式になる。
+      def extremum(node)
+        left, right = arguments(node, 2)
+        a = operand(left, :int, node.name)
+        b = operand(right, :int, node.name)
+        checked(node) { node.name == :min ? Fmspec.min(a, b) : Fmspec.max(a, b) }
       end
 
       def inclusion(node)

@@ -274,7 +274,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/ite の引数は3個です（2個あります）/) do
       invariant_ast(:i) { |s| ite(s.on, true) }
     end
-    rejected(/メソッド呼び出し first は使えません/) do
+    rejected(/メソッド呼び出し map は使えません/) do
       invariant_ast(:i) do |s|
         [s.n].map { |x| x > 0 }.first
       end

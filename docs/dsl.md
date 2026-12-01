@@ -401,7 +401,9 @@ end
 
 これは試験的なAPIである。
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
-`let`、`min`、`max`、複合型のその他の演算（`size`、`key?`、集合の演算など）、移行の状態への参照には、まだ対応していない。
+`min`、`max` と、複合型のメソッド（`size`、`first`、`last`、`pop`、`shift`、`unwrap`、`keys`、`add`、`push`、`delete`、`key?`、`put`、`union`、`intersection`、`difference`、`subset?`）は書ける。
+集合の演算は、演算子（`|`、`&`、`-`、`<=`）ではなくメソッドの名前で書く。
+`let`、複合型の量化（`c.all? { |x| ... }` など）、移行の状態への参照には、まだ対応していない。
 合成時の不変条件、移行の `holds` も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 

@@ -379,7 +379,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "let want = eqk(k, \"true\");", "let want = eqk(k, \"false\");", "true と false を取り違える"],
   ["ir/ast_check.rs", "check_pair(b, e, \"all\", cx)", "check_pair(b, e, \"any\", cx)", "&& を any にする"],
   ["ir/ast_check.rs", "AstCheck::Verified => check_ast(&xs[1], &ys[1], cx),", "AstCheck::Verified => AstCheck::Verified,", "&& の右を確かめない"],
-  ["ir/ast_check.rs", "Some(argj) => check_list(argj, ys, 1, cx),", "Some(argj) => check_list(argj, ys, 0, cx),", "2項の演算子の引数を左のオペランドから比べる"],
+  ["ir/ast_check.rs", "    if ys.len() != 2 {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }\n    match get_exec(b, \"arguments\") {\n        Some(argj) => check_list(argj, ys, 1, cx),", "    if ys.len() != 2 {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }\n    match get_exec(b, \"arguments\") {\n        Some(argj) => check_list(argj, ys, 0, cx),", "2項の演算子の引数を左のオペランドから比べる"],
   ["ir/ast_check.rs", "                Some(x) => if chars_eq(x, l) {", "                Some(_) => if true {", "ラベルの名前を確かめない"],
   ["ir/ast_check.rs", "                    Some(x) => chars_eq(x, l),", "                    Some(_) => true,", "Record のフィールドの名前を確かめない"],
   ["ir/ast_check.rs", "                Some(Json::Int(m)) => *m == n,", "                Some(Json::Int(_)) => true,", "Tuple の番号を確かめない"],
@@ -451,7 +451,17 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            Some(s) => if !chars_eq(s, an) {", "            Some(_) => if false {", "遷移契約の操作を確かめない"],
   ["ir/ast_check.rs", "    let c = &cons[i];", "    let c = &cons[0];", "最初の遷移契約と比べる"],
   ["ir/ast_check.rs", "    let act = &acts[k];", "    let act = &acts[0];", "遷移契約の外側の名前を最初の操作から読む"],
-  ["ir/ast_check.rs", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(s) => chars_eq(s, name),", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(_) => true,", "遷移後の状態の定数の名前を確かめない"]
+  ["ir/ast_check.rs", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(s) => chars_eq(s, name),", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(_) => true,", "遷移後の状態の定数の名前を確かめない"],
+  ["ir/ast_check.rs", "    } else if eqk(name, \"last\") {\n        Some(\"last\")", "    } else if eqk(name, \"last\") {\n        Some(\"first\")", "last を first にする"],
+  ["ir/ast_check.rs", "    } else if eqk(name, \"pop\") {\n        Some(\"pop\")", "    } else if eqk(name, \"pop\") {\n        Some(\"shift\")", "pop を shift にする"],
+  ["ir/ast_check.rs", "        Some((\"union\", 1))", "        Some((\"intersection\", 1))", "union を intersection にする"],
+  ["ir/ast_check.rs", "        Some((\"put\", 2))", "        Some((\"put\", 1))", "put の引数の数を1にする"],
+  ["ir/ast_check.rs", "    if eqk(name, \"min\") {\n        Some(\"le\")", "    if eqk(name, \"min\") {\n        Some(\"ge\")", "min を ge の比較にする"],
+  ["ir/ast_check.rs", "            match check_list(argj, zs, 0, cx) {\n                AstCheck::Verified => {},\n                other => return other,\n            }", "", "min と max の比較のオペランドを確かめない"],
+  ["ir/ast_check.rs", "            return check_list(argj, ys, 1, cx);", "            return AstCheck::Verified;", "min と max の枝を確かめない"],
+  ["ir/ast_check.rs", "            Some((k, _)) => if eqk(k, \"remove\") {\n                check_bin(b, e, \"remove\", cx)", "            Some((k, _)) => if eqk(k, \"remove\") {\n                AstCheck::Verified", "Set の delete を確かめない"],
+  ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {", "    if ys.len() < 1 {", "複合型のメソッドのオペランドの数を確かめない"],
+  ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }", "複合型のメソッドの受け手を確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -602,7 +612,9 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    check_arm(get_exec(b, \"reject\"), &ys[2], cx, keep)\n}", "check_value の受理"],
   ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "check_output"],
   ["ir/ast_check.rs", "    check_ast(&body[0], e, &cp)\n}", "check_cblock"],
-  ["ir/ast_check.rs", "    check_cblock(block, e, &cx)\n}", "check_contract"]
+  ["ir/ast_check.rs", "    check_cblock(block, e, &cx)\n}", "check_contract"],
+  ["ir/ast_check.rs", "            return check_list(argj, ys, 1, cx);", "check_call の min と max"],
+  ["ir/ast_check.rs", "        return check_nary(b, e, key, n, cx);", "check_method の複合型のメソッド"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)
