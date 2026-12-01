@@ -698,26 +698,13 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  def test_ast_and_tracing_tickets_have_the_same_meaning
-    tracing = TestModels.tickets
-    ast = TestModels.tickets_ast
-    assert_equal tracing.check.status, ast.check.status
-    assert_equal tracing.check.visited_states, ast.check.visited_states
-    assert_equal tracing.with(capacity: 4).check.status, ast.with(capacity: 4).check.status
-
-    constants = ast.to_ir["constants"].to_h { |constant| [constant["name"], constant["value"]] }
-    inline = ->(node) do
-      case node
-      when Hash
-        return constants.fetch(node["const"]) if node.keys == ["const"]
-        node.transform_values { |value| inline.call(value) }
-      when Array then node.map { |value| inline.call(value) }
-      else node
-      end
-    end
-    tracing_expr = tracing.to_ir["invariants"][0]["expr"]
-    ast_expr = inline.call(ast.to_ir["invariants"][0]["expr"])
-    assert_equal tracing_expr, ast_expr
+  # 定数は名前で参照するので、with で定数を変えて作り直すと、不変条件の意味も変わる。
+  def test_ast_tickets_refer_to_constants_by_name
+    ast = TestModels.tickets
+    assert_equal({ "le" => [{ "var" => 0 }, { "const" => "capacity" }] }, ast.to_ir["invariants"][0]["expr"])
+    assert_equal :verified, ast.check.status
+    assert_equal :verified, ast.with(capacity: 4).check.status
+    assert_equal({ "capacity" => { "int" => 3 } }, ast.to_ir["constants"].to_h { |c| [c["name"], c["value"]] })
 
     violated = TestModels.tickets_ast(guarded: false).check
     assert_equal :violated, violated.status
@@ -1090,6 +1077,11 @@ class InvariantAstTest < Minitest::Test
       define_ast(:other) { |x| exists(:color) { |c| c != x } }
       invariant_ast(:i) { |_s| forall(:color) { |c| other(c) } }
     end
+    # 引数の式の量化が、展開で本体の同じ名前の束縛変数の量化の中に入る展開も拒否する。
+    rejected(/束縛変数 c は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります/, :composite) do
+      define_ast(:every) { |x| forall(:color) { |c| x } }
+      invariant_ast(:i) { |_s| every(every(true)) }
+    end
     rejected(/lambda は呼べません。式に名前を付けるには、define_ast\(:名前\)/, :composite) do
       inc = ->(x) { x + 1 }
       invariant_ast(:i) { |s| inc.(s.n) <= 2 }
@@ -1099,6 +1091,22 @@ class InvariantAstTest < Minitest::Test
       define_ast(:low) { |s| s.n < 2 }
       invariant_ast(:i) { |s| low(s) }
     end
+  end
+
+  # let の本体の量化も、定義の本体の量化の中に入るなら、同じ名前の束縛変数を拒否する。
+  def test_a_let_that_nests_a_binder_of_the_same_name_is_rejected
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:nested_let) do
+        enum(:color, :red, :green)
+        state :n, int(0..1), initial: 0
+        define_ast(:every) { |x| forall(:color) { |c| x } }
+        action :go do |_s|
+          v = let_ast { every(true) }
+          guard_ast { every(v) }
+        end
+      end
+    end
+    assert_match(/操作 go の guard: .*束縛変数 c は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります/, error.message)
   end
 
   def test_process_state_errors_are_reported

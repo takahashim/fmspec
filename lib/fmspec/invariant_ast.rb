@@ -770,6 +770,9 @@ module Fmspec
         @outer = outer.dup
         # 量化の束縛変数と、インスタンスの番号。名前から式へ。
         @bound = {}
+        # 作っているIRで、いま中にいる量化の束縛変数の名前。定義の引数や let の本体は、呼び出し側の環境で変換するが、
+        # IRでは定義の本体の量化の中に入るので、名前の環境（@bound など）とは別に、IRの入れ子で数える。
+        @open = []
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
         @instances = {}
         # 定義の本体を変換している間の、定義の引数。名前から [引数の構文木, 呼び出し側の環境] へ。
@@ -1167,12 +1170,12 @@ module Fmspec
         end
         fail_at(node, "定義 #{name} の呼び出しにブロックは渡せません") if node.block
         arguments = arguments(node, definition.parameters.length)
+        hygienic!(node)
         caller = environment
         body = [{}, {}, {}, nil, nil, nil, definition.parameters.zip(arguments.map { |a| [a, caller] }).to_h,
                 definition.index]
         value = within(body) { convert_node(definition.body) }
         definition.used = true
-        hygienic!(node)
         value
       end
 
@@ -1396,11 +1399,17 @@ module Fmspec
         domain = arguments(node, 1, block: true).first
         variable = parameter(block)
         fresh!(block, [variable])
+        if @open.include?(variable)
+          fail_at(block, "束縛変数 #{variable} は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります。" \
+                         "どちらかを別の名前にします")
+        end
 
         body = lambda do |bound|
           @bound[variable] = bound
+          @open.push(variable)
           operand(body_of(block), :bool, "#{node.name} の本体")
         ensure
+          @open.pop if @open.last == variable
           @bound.delete(variable)
         end
         if domain.is_a?(Prism::SymbolNode)

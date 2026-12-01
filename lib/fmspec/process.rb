@@ -254,7 +254,7 @@ module Fmspec
         @plan = plan
       end
 
-      %i[returns accept_if on_accept on_reject goto].each do |word|
+      %i[returns accept_if on_accept on_reject goto returns_ast accept_if_ast goto_ast].each do |word|
         define_method(word) { |*| raise BuildError, "操作 #{@name}: on_crash では #{word} を使えません" }
       end
 
