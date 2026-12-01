@@ -416,7 +416,7 @@ module Fmspec
     # | s.プロセス.all? { \|w, i\| 式 }、any?、count | all、any、ite の和 | インスタンスの数だけ本体を並べる。下の説明を参照 |
     #
     # シンボルリテラル（Enum のラベル）と配列リテラル（Tuple の値）は、それだけでは型が決まらない。
-    # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数）にだけ書ける。
+    # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝、更新式と出力）にだけ書ける。
     #
     # プロセスのインスタンスは、IR では別々の状態変数なので、束縛変数を添字にして引けない。
     # `s.プロセス.all? { |w, i| 式 }` は、変換時にインスタンスの数だけ本体を並べる。`w.name` はそのインスタンスの状態に、
@@ -426,6 +426,8 @@ module Fmspec
       # 型が決まる前のリテラル。Enum のラベルと、Tuple の値。
       Label = Struct.new(:value, :node)
       TupleLiteral = Struct.new(:items, :node)
+      # 両方の枝が型の決まらないリテラルの ite。型が決まる場所で、枝をその型で読む。
+      Conditional = Struct.new(:condition, :on_true, :on_false, :node)
 
       ARITHMETIC = { :+ => "add", :- => "sub", :* => "mul", :/ => "div", :% => "mod" }.freeze
       ORDERING = { :< => "lt", :<= => "le", :> => "gt", :>= => "ge" }.freeze
@@ -567,7 +569,7 @@ module Fmspec
         value = convert_node(node)
         return value if value.is_a?(Expr)
 
-        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数）にだけ書けます")
+        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝）にだけ書けます")
       end
 
       # `kind` の式。型の決まらないリテラルは、`kind` で読む。
@@ -579,6 +581,11 @@ module Fmspec
       # 型の決まらないリテラルを、`kind` の式にする。
       def elaborate(value, kind)
         return value if value.is_a?(Expr)
+        if value.is_a?(Conditional)
+          on_true = elaborate(value.on_true, kind)
+          on_false = elaborate(value.on_false, kind)
+          return checked(value.node) { Fmspec.ite(value.condition, on_true, on_false) }
+        end
 
         if value.is_a?(Label) && !kind.is_a?(Types::Enum)
           fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません")
@@ -600,7 +607,11 @@ module Fmspec
       end
 
       def describe(value)
-        value.is_a?(Label) ? "Enum のラベル #{value.value.inspect}" : "配列で書いた Tuple の値"
+        case value
+        when Label then "Enum のラベル #{value.value.inspect}"
+        when Conditional then "両方の枝が型の決まらないリテラルの ite"
+        else "配列で書いた Tuple の値"
+        end
       end
 
       # 式か、型が決まる前のリテラル。
@@ -818,8 +829,13 @@ module Fmspec
       def conditional(node)
         condition, on_true, on_false = arguments(node, 3)
         c = expression(condition)
-        a = expression(on_true)
-        b = expression(on_false)
+        a = convert_node(on_true)
+        b = convert_node(on_false)
+        # 型の決まらないリテラル（Enum のラベル、Tuple の値）の枝は、もう一方の枝の型で読む。
+        return Conditional.new(c, a, b, node) unless a.is_a?(Expr) || b.is_a?(Expr)
+
+        a = elaborate(a, b.kind) unless a.is_a?(Expr)
+        b = elaborate(b, a.kind) unless b.is_a?(Expr)
         checked(node) { Fmspec.ite(c, a, b) }
       end
 

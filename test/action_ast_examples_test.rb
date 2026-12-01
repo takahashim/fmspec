@@ -43,9 +43,6 @@ class ActionAstExamplesTest < Minitest::Test
     # Ruby の定数。
     ["crash/queue_worker.rb", "handle"] => /Ruby の定数は参照できません/,
     ["tlaplus/models/dining_philosophers.rb", "take_left"] => /Ruby の定数は参照できません/,
-    # ite の枝の Enum のラベルに型が付かない。
-    ["tlaplus/models/ewd840.rb", "pass_token"] => /Enum のラベル :black は、相手から型が決まる場所/,
-    ["tlaplus/models/ewd840.rb", "send_msg"] => /Enum のラベル :black は、相手から型が決まる場所/,
     # Record のリテラル。
     ["tlaplus/models/channel.rb", "send"] => /使えない構文です（HashNode）/,
     ["tlaplus/models/channel.rb", "rcv"] => /使えない構文です（HashNode）/,

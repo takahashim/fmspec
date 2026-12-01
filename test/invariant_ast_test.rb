@@ -191,8 +191,8 @@ class InvariantAstTest < Minitest::Test
     rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
       invariant_ast(:i) { |_s| :red }
     end
-    rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
-      invariant_ast(:i) { |s| ite(s.on, :red, :green) == s.c }
+    rejected(/両方の枝が型の決まらないリテラルの ite は、相手から型が決まる場所/) do
+      invariant_ast(:i) { |s| ite(s.on, :red, :green) }
     end
   end
 
@@ -956,8 +956,8 @@ class InvariantAstTest < Minitest::Test
     rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
       invariant_ast(:i) { |_s| [1, 2] == [1, 2] }
     end
-    rejected(/配列で書いた Tuple の値 は、相手から型が決まる場所/, :composite) do
-      invariant_ast(:i) { |s| ite(s.n > 0, [1, :red], s.t) == s.t }
+    rejected(/両方の枝が型の決まらないリテラルの ite は、相手から型が決まる場所/, :composite) do
+      invariant_ast(:i) { |s| ite(s.n > 0, [1, :red], [2, :green]) }
     end
     rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
       invariant_ast(:i) { |s| s.t == [*[1], :red] }
