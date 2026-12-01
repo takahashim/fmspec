@@ -74,6 +74,8 @@ pub struct AstCtx {
     pub params: Seq<Seq<char>>,
     pub locals: Seq<Seq<char>>,
     pub choices: Seq<Seq<char>>,
+    /// 遷移契約のブロックの引数の名前。遷移後の状態と、（あれば）出力。遷移契約でなければ空。
+    pub post: Seq<Seq<char>>,
 }
 
 pub open spec fn bound_names(bs: Seq<Bound>) -> Seq<Seq<char>> {
@@ -94,6 +96,7 @@ pub open spec fn fresh(cx: AstCtx, w: Seq<char>) -> bool {
     &&& index_of(bound_names(cx.binds), w) is None
     &&& index_of(cx.params, w) is None
     &&& index_of(cx.locals, w) is None
+    &&& index_of(cx.post, w) is None
 }
 
 /// IRの局所変数の名前 `n` が、外側の量化の束縛変数のIRの名前と重ならない（内側の量化が外側の変数を隠さない）。
@@ -112,6 +115,7 @@ pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
         params: cx.params,
         locals: cx.locals,
         choices: cx.choices,
+        post: cx.post,
     }
 }
 
@@ -512,10 +516,24 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
             } else {
                 bd.number && key == "int"@ && (x matches Json::Int(n) && n as int == bd.id as int)
             },
-            None => outer_rel(w, e, cx),
+            None => post_rel(w, e, cx),
         }
     } else {
         false
+    }
+}
+
+/// IRの式が空のオブジェクトを値に持つ `{key: {}}` か。
+pub open spec fn empty_ref(e: Json, key: Seq<char>) -> bool {
+    one(e) matches Some((k, x)) && k == key && (x matches Json::Obj(ms) && ms@.len() == 0)
+}
+
+/// ブロックの引数でない名前 `w` は、IRの式 `e` を表す。遷移契約の出力を指す引数なら `{"output": {}}`
+/// （遷移後の状態を指す引数は、それだけでは式にならない）。そうでなければ操作の外側の名前（[`outer_rel`]）。
+pub open spec fn post_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
+    match index_of(cx.post, w) {
+        Some(j) => j == 1 && empty_ref(e, "output"@),
+        None => outer_rel(w, e, cx),
     }
 }
 
@@ -575,9 +593,16 @@ pub open spec fn on_state(b: Json, cx: AstCtx) -> bool {
     get(b, "receiver"@) matches Some(r) && (one(r) matches Some((k, x)) && k == "local"@ && str_of(x) == Some(cx.param))
 }
 
+/// 受け手が遷移契約の遷移後の状態を指す引数である。
+pub open spec fn on_next(b: Json, cx: AstCtx) -> bool {
+    cx.post.len() >= 1 && (get(b, "receiver"@) matches Some(r) && (one(r) matches Some((k, x)) && k == "local"@
+        && str_of(x) == Some(cx.post[0])))
+}
+
 /// 呼び出し（中身 `b`）は、IRの式 `e` を表す。
 ///
 /// - `s.名前`：名前が状態変数なら `{"var": 添字}`（最初に見つかった添字）、そうでなく定数なら `{"const": 名前}`
+/// - 遷移契約の `t.名前`：名前が状態変数なら `{"next": 添字}`、そうでなく定数なら `{"const": 名前}`
 /// - 受け手のない `f(a, ...)`：[`function_key`] のキーで `{キー: [a, ...]}`
 /// - 受け手がインスタンス（[`instance_of`]）の `r.name`：[`member_rel`]
 /// - それ以外の受け手のある呼び出し：[`method_rel`]
@@ -593,6 +618,13 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
             if on_state(b, cx) {
                 args.len() == 0 && match index_of(cx.states, name) {
                     Some(i) => var_of(e) == Some(i as nat),
+                    None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
+                        name,
+                    )),
+                }
+            } else if on_next(b, cx) {
+                args.len() == 0 && match index_of(cx.states, name) {
+                    Some(i) => index_ref(e, "next"@) == Some(i as nat),
                     None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
                         name,
                     )),
@@ -839,6 +871,7 @@ pub open spec fn block_rel(
             params: Seq::empty(),
             locals: Seq::empty(),
             choices: Seq::empty(),
+            post: Seq::empty(),
         },
     )))
 }
@@ -935,6 +968,7 @@ pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: S
                             params: ps.drop_first(),
                             locals: ls,
                             choices: names_in(act, "choices"@),
+                            post: Seq::empty(),
                         },
                     )
                 } else {
@@ -1061,6 +1095,69 @@ pub open spec fn action_kind(k: Seq<char>) -> bool {
     k == "guard"@ || k == "update"@ || k == "output"@
 }
 
+/// 文脈に、遷移契約のブロックの引数の名前を置く。
+pub open spec fn with_post(cx: AstCtx, ps: Seq<Seq<char>>) -> AstCtx {
+    AstCtx {
+        param: cx.param,
+        states: cx.states,
+        consts: cx.consts,
+        procs: cx.procs,
+        counts: cx.counts,
+        binds: cx.binds,
+        params: cx.params,
+        locals: cx.locals,
+        choices: cx.choices,
+        post: ps,
+    }
+}
+
+/// 遷移契約のブロック `{"block": {"parameters": [t] か [t, out], "body": [式]}}` は、IRの式 `e` を表す。
+/// `t` は遷移後の状態を、`out` は出力を指す。どちらも、操作の外側の名前と重ならず、互いにも重ならない。
+pub open spec fn cblock_rel(a: Json, e: Json, cx: AstCtx) -> bool {
+    match one(a) {
+        Some((k, b)) => k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && match (
+            str_list(at(b, "parameters"@)),
+            arr(at(b, "body"@)),
+        ) {
+            (Some(ps), Some(xs)) => {
+                &&& 1 <= ps.len() <= 2
+                &&& fresh(cx, ps[0])
+                &&& ps.len() == 2 ==> fresh(cx, ps[1]) && ps[1] != ps[0]
+                &&& xs.len() == 1
+                &&& ast_rel(xs[0], e, with_post(cx, ps))
+            },
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// 遷移契約の記録 `{"kind": "contract", "name", "action", "scope", "block"}` は、IRの同じ名前の遷移契約
+/// （最初に見つかったもの）に対応する。IRの遷移契約が記録と同じ操作のものであり、ブロックがその式を表す。
+/// 外側の名前は、その操作のもの（[`action_cx`]）。
+pub open spec fn contract_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
+    match (get(d, "block"@), get(d, "action"@)) {
+        (Some(blk), Some(aj)) => match str_of(aj) {
+            Some(an) => match (action_of(ir, an), index_of(names_in(ir, "contracts"@), name_of(d)), opt_arr(
+                ir,
+                "contracts"@,
+            )) {
+                (Some(act), Some(i), Some(cs)) => match (
+                    action_cx(d, act, names_in(ir, "states"@), names_in(ir, "constants"@), procs, counts),
+                    get(cs[i], "action"@),
+                    get(cs[i], "expr"@),
+                ) {
+                    (Some(cx), Some(ca), Some(e)) => str_of(ca) == Some(an) && cblock_rel(blk, e, cx),
+                    _ => false,
+                },
+                _ => false,
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
     match get(d, "kind"@) {
         Some(x) => str_of(x),
@@ -1072,6 +1169,7 @@ pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
 ///
 /// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
 /// - 操作の guard、更新式、出力 `{"kind", "name", "scope", ...}`：IRの同じ名前の操作に対応する（[`act_rel`]）
+/// - 遷移契約：[`contract_rel`]
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
@@ -1085,6 +1183,8 @@ pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<
             procs,
             counts,
         )
+    } else if kind_of(d) == Some("contract"@) {
+        contract_rel(d, ir, procs, counts)
     } else {
         get(d, "block"@) is Some && (decl_target(d, ir) matches Some(e) && block_rel(
             at(d, "block"@),

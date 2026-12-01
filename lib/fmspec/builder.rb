@@ -371,15 +371,17 @@ module Fmspec
     end
 
     # invariant_ast の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
-    def ast_reference(name)
+    # `ref` は、遷移前の状態なら "var"、遷移契約の遷移後の状態なら "next"。
+    def ast_reference(name, ref = "var")
       index = @states.index { |s| s[:name] == name }
-      return Expr.new({ "var" => index }, @states[index][:type].kind) if index
+      return Expr.new({ ref => index }, @states[index][:type].kind) if index
 
       if @constants.key?(name)
         @ast_constants[name] = @constants[name]
         return Expr.new({ "const" => name.to_s }, @constant_types.fetch(name).kind)
       end
 
+      raise BuildError, "遷移後の状態からは、プロセス #{name} の状態を参照できません" if @processes.key?(name) && ref == "next"
       if @processes.key?(name)
         raise BuildError, "プロセス #{name} の状態は、#{name}[番号].名前 の形で参照します（番号は整数リテラル）"
       end
@@ -418,10 +420,10 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast、terminal_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast）の宣言ごとに、構文木とIRの
+    # invariant_ast、terminal_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の宣言ごとに、構文木とIRの
     # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
     # シンボル :terminal、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
-    # 出力は [:output, 操作の名前]）から、
+    # 出力は [:output, 操作の名前]、遷移契約は [:contract, 遷移契約の名前]）から、
     # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
     # 対応しなければ、変換器の誤りなので InternalError にする。
     def check_invariant_ast(ir)
@@ -432,7 +434,7 @@ module Fmspec
       records = @ast_records.map do |entry, projection|
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
-        record.merge(entry.slice("blocks", "scope", "target", "value"))
+        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -448,6 +450,7 @@ module Fmspec
                     when "update" then [[:update, record["name"], record["target"]],
                                         "操作 #{record['name']} の #{record['target']} の更新"]
                     when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
+                    when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
         if status == "mismatch"
@@ -650,9 +653,11 @@ module Fmspec
       @ast_guards = []
       @ast_condition = nil
       @ast_scope = nil
+      # ensures_ast の、遷移契約の名前とブロックの射影。
+      @ast_contracts = []
     end
 
-    # 操作の式ブロック（guard_ast、update_ast、returns_ast）の、構文木とIRの対応の記録の列。
+    # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
     #
     # 外側の名前の記録は、最後に変換したときのものを使う。内部選択は増えるだけなので、それより前に変換した
     # ブロックが参照する名前も含む。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と
@@ -663,18 +668,25 @@ module Fmspec
       record.("guard", "blocks" => @ast_guards) unless @ast_guards.empty?
       @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
       record.("output", "value" => @always.ast_output) if @always.ast_output
-      return records unless @ast_condition
+      branch_records(record) if @ast_condition
+      @ast_contracts.each do |name, block|
+        records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => @ast_scope,
+                     "block" => block }
+      end
+      records
+    end
 
+    # 受理と拒否の枝の update_ast と returns_ast の記録。
+    def branch_records(record)
       accept = @accept || Branch.empty
       reject = @reject || Branch.empty
       (accept.ast_updates.keys | reject.ast_updates.keys).each do |target|
         value = branch_value(accept.ast_updates[target], reject.ast_updates[target])
         record.("update", "target" => state_name(target), "value" => value)
       end
-      if accept.ast_output || reject.ast_output
-        record.("output", "value" => branch_value(accept.ast_output, reject.ast_output))
-      end
-      records
+      return unless accept.ast_output || reject.ast_output
+
+      record.("output", "value" => branch_value(accept.ast_output, reject.ast_output))
     end
 
     # 操作のブロックを実行し、IRの操作と遷移契約を返す。
@@ -869,6 +881,24 @@ module Fmspec
       nil
     end
 
+    # Prism の構文木から作る、試行版の遷移契約。ブロックは遷移後の状態（と、出力を宣言していれば出力）を受け取り、
+    # 遷移前の状態と引数と内部選択は、guard_ast と同じく操作のブロックの名前のまま参照する。
+    #
+    #   ensures_ast(:sold_grows) { |t| t.sold >= s.sold }
+    def ensures_ast(name = nil, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, "操作 #{@name} の遷移契約 #{name}: ブロックが必要です" unless block
+      unless name.is_a?(Symbol) && rest.empty? && options.empty?
+        raise BuildError, "操作 #{@name}: ensures_ast の引数は、遷移契約の名前のシンボル1つです"
+      end
+
+      top_level!("ensures_ast")
+      @model.claim_contract(name)
+      source = location && { "file" => location.path, "line" => location.lineno }
+      @ensures << [name, nil, source, nil, [block, location]]
+      nil
+    end
+
     # 指定した状態変数が、この操作で変わらないことを遷移契約にする。
     def preserves(*names)
       top_level!("preserves")
@@ -892,11 +922,11 @@ module Fmspec
     def state_name(index) = @model.states[index][:name].to_s
 
     # 操作の式ブロックを変換し、[式, ブロックの射影] を返す。外側の名前の記録は @ast_scope に残す。
-    def convert_ast(block, location, method, what, name: nil, kind: :bool)
+    def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
       expr, projection, @ast_scope = InvariantAST.convert_in_action(
         builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
-        choices: choices, method: method, what: what, name: name, kind: kind
+        choices: choices, method: method, what: what, name: name, kind: kind, contract: contract
       )
       [expr, projection]
     end
@@ -1023,8 +1053,16 @@ module Fmspec
     def contracts(output)
       after = StateRef.new(@model, "next")
       result = output && Expr.new({ "output" => {} }, output[1].kind)
-      @ensures.map do |name, block, source, fixed|
-        expr = fixed || lift(block.call(after, result)).expect(:bool, "遷移契約 #{name}")
+      @ensures.map do |name, block, source, fixed, ast|
+        expr = if ast
+                 # 出力の型は、操作のブロックを最後まで実行してから決まるので、ここで変換する。
+                 converted, projection = convert_ast(*ast, :ensures_ast, "遷移契約 #{name}", name: name,
+                                                                                           contract: { output: result&.kind })
+                 @ast_contracts << [name, projection]
+                 converted
+               else
+                 fixed || lift(block.call(after, result)).expect(:bool, "遷移契約 #{name}")
+               end
         { "name" => name.to_s, "action" => @name.to_s, "expr" => expr.node, "source" => source }
       end
     end

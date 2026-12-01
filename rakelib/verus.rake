@@ -389,7 +389,8 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "match ir_op_exec(e, \"tuple\") {", "match ir_op_exec(e, \"list\") {", "Tuple の値を list にする"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],
   ["ir/ast_check.rs", "                        Some(s) => chars_eq(s, name),", "                        Some(_) => true,", "定数の名前を確かめない"],
-  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;\n    }\n    let ps =", "    if false {\n        return AstCheck::Unsupported;\n    }\n    let ps =", "ブロックの節点かを確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;\n    }\n    let ps = match get_exec(b, \"parameters\") {\n        Some(x) => match arr_exec", "    if false {\n        return AstCheck::Unsupported;\n    }\n    let ps = match get_exec(b, \"parameters\") {\n        Some(x) => match arr_exec", "ブロックの節点かを確かめない"],
+  ["ir/ast_check.rs", " || chars_eq(&ps[1], &ps[0]))", ")", "遷移後の状態と出力を指す引数が重ならないかを確かめない"],
   ["ir/ast_check.rs", "    if !eqk(k, \"block\") {\n        return AstCheck::Unsupported;\n    }\n    match get_exec", "    if false {\n        return AstCheck::Unsupported;\n    }\n    match get_exec", "guard のブロックの節点かを確かめない"],
   ["ir/ast_check.rs", "    } else if d == 1 {\n        '1'", "    } else if d == 1 {\n        '2'", "インスタンスの番号の10進の表記を誤る"],
   ["ir/ast_check.rs", "    out.push('[');", "    out.push('(');", "インスタンスの状態変数の名前を誤る"],
@@ -440,7 +441,17 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            Some(tj) => if is_nat(tj, i) {", "            Some(_) => if true {", "更新先の状態変数の番号を確かめない"],
   ["ir/ast_check.rs", "                return match check_value(v, e, &cx, Some(i)) {", "                return match check_value(v, e, &cx, Some(0)) {", "書かれていない枝を最初の状態変数で埋める"],
   ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "    check_value(v, e, &cx, Some(0))\n}", "出力の書かれていない枝を状態変数で埋める"],
-  ["ir/ast_check.rs", "            check_update(d, &acts[k], states, consts, procs, counts)", "            check_output(d, &acts[k], states, consts, procs, counts)", "更新式を出力として確かめる"]
+  ["ir/ast_check.rs", "            check_update(d, &acts[k], states, consts, procs, counts)", "            check_output(d, &acts[k], states, consts, procs, counts)", "更新式を出力として確かめる"],
+  ["ir/ast_check.rs", "        Some(j) => if j == 1 && is_empty_ref(e, \"output\") {", "        Some(_) => if is_empty_ref(e, \"output\") {", "遷移後の状態を指す引数を出力として読む"],
+  ["ir/ast_check.rs", "            Json::Obj(ms) => ms.len() == 0,", "            Json::Obj(_) => true,", "出力の参照の中身を確かめない"],
+  ["ir/ast_check.rs", "                Some(s) => chars_eq(s, t),", "                Some(_) => true,", "遷移後の状態を指す引数かを確かめない"],
+  ["ir/ast_check.rs", "            Some(i) => if is_index_ref(e, \"next\", i) {", "            Some(i) => if is_index_ref(e, \"var\", i) {", "遷移後の状態を遷移前の状態として読む"],
+  ["ir/ast_check.rs", ").is_none() && index_of_exec(cx.post, w).is_none()", ").is_none()", "束縛する名前が遷移契約の引数と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "    if !fresh_exec(cx, &ps[0]) {", "    if false {", "遷移後の状態を指す引数が外側の名前と重ならないかを確かめない"],
+  ["ir/ast_check.rs", "            Some(s) => if !chars_eq(s, an) {", "            Some(_) => if false {", "遷移契約の操作を確かめない"],
+  ["ir/ast_check.rs", "    let c = &cons[i];", "    let c = &cons[0];", "最初の遷移契約と比べる"],
+  ["ir/ast_check.rs", "    let act = &acts[k];", "    let act = &acts[0];", "遷移契約の外側の名前を最初の操作から読む"],
+  ["ir/ast_check.rs", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(s) => chars_eq(s, name),", "            Some((k, x)) => if eqk(k, \"const\") && match str_exec(x) {\n                Some(_) => true,", "遷移後の状態の定数の名前を確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -589,7 +600,9 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    check_ast(&body[0], e, cx)\n}", "check_gblock の受理"],
   ["ir/ast_check.rs", "                return match check_value(v, e, &cx, Some(i)) {", "check_update のループ"],
   ["ir/ast_check.rs", "    check_arm(get_exec(b, \"reject\"), &ys[2], cx, keep)\n}", "check_value の受理"],
-  ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "check_output"]
+  ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "check_output"],
+  ["ir/ast_check.rs", "    check_ast(&body[0], e, &cp)\n}", "check_cblock"],
+  ["ir/ast_check.rs", "    check_cblock(block, e, &cx)\n}", "check_contract"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

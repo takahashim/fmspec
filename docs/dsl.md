@@ -336,7 +336,7 @@ Rubyのヘルパーの呼び出し、`if`、条件演算子、代入、ローカ
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（`"verified"` は確かめた、`"unsupported"` は対応を定めていない構文を含む）。
 変換器が受け付ける構文を足したのに対応を足し忘れると、`"unsupported"` になる。
-キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]` である。
+キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
 
 終端条件も、同じ書き方の `terminal_ast` で書ける。
 ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
@@ -384,10 +384,25 @@ end
 - `update_ast` と `returns_ast` は、操作のブロックか、その中の `on_accept` と `on_reject` のブロックに直接書く。
 - `on_accept` と `on_reject` の中に書くには、受理条件を `accept_if_ast` で書く。`accept_if_ast` を書いた操作の `on_accept` と `on_reject` では、`update` と `returns` は使えない。受理と拒否の枝は、受理条件と合わせて1つの条件式として確かめるからである。
 
+遷移契約は、`ensures_ast` で書ける。
+ブロックは、遷移後の状態と、出力を宣言した操作なら出力を引数に取る。
+遷移前の状態、公開引数、内部選択は、`guard_ast` と同じく操作のブロックの名前で参照する。
+
+```ruby
+action :purchase, quantity: 1..2 do |s, quantity|
+  update sold: s.sold + quantity
+  returns true
+  ensures_ast(:sold_grows) { |t, ok| ok && t.sold == s.sold + quantity }
+end
+```
+
+- 遷移後の状態は `t.名前` で状態変数と定数を参照する。遷移後の状態から、プロセスの状態は参照できない。
+- ブロックの引数の名前は、操作のブロックの引数や内部選択の局所変数と重ねられない。
+
 これは試験的なAPIである。
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
 `let`、`min`、`max`、複合型のその他の演算（`size`、`key?`、集合の演算など）、移行の状態への参照には、まだ対応していない。
-遷移契約、合成時の不変条件、移行の `holds` も対象外である。
+合成時の不変条件、移行の `holds` も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
 ## 式

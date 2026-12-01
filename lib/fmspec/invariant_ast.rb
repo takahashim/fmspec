@@ -64,7 +64,9 @@ module Fmspec
     # 更新先の状態変数の名前。`args` は公開引数の式（位置の順）、`choices` は内部選択の名前から式への Hash で、
     # 呼んだ時点のもの。外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
     # 中核の対応の検査に渡す。
-    def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool)
+    # `contract` は ensures_ast のときに渡し、{output: 出力の型（なければ nil）} とする。
+    def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
+                          contract: nil)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       head = "#{what}: #{where}"
       node, chain = Locator.block_node(block, name, snapshot, head, method: method, outer: true)
@@ -77,7 +79,8 @@ module Fmspec
       names = params.map(&:to_sym).zip(args).to_h
       locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
       locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
-      compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names)
+      compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names,
+                                                                          contract: contract)
       [compiler.convert_value(node, kind), Projection.node(node), scope.merge("choices" => locals)]
     end
 
@@ -210,7 +213,7 @@ module Fmspec
                 Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
-      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前" }.freeze
+      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update_ast returns_ast].freeze
 
@@ -382,8 +385,11 @@ module Fmspec
       # `file` はエラーの表示にだけ使う。
       # `state` と `outer` は、操作の中の式ブロック（guard_ast）のときに渡す。ブロックは引数を取らず、
       # 状態は外側の名前 `state` で、公開引数と内部選択は `outer`（名前から式へ）で参照する。
-      def initialize(builder, file, what, state: nil, outer: {})
+      # `contract` は遷移契約（ensures_ast）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
+      # 出力があれば出力を引数に取る。
+      def initialize(builder, file, what, state: nil, outer: {}, contract: nil)
         @builder = builder
+        @contract = contract
         @file = file
         @what = what
         @state = state
@@ -402,7 +408,15 @@ module Fmspec
 
       # BlockNode を、`kind` の式に変換する。`kind` が nil なら、式から型を決める。
       def convert_value(block, kind = :bool)
-        if @state
+        if @state && @contract
+          @parameter = @state
+          count = @contract[:output] ? 1..2 : 1..1
+          names = parameters(block, count) do
+            @contract[:output] ? "ブロックは遷移後の状態と出力を受け取ります（例: |t| か |t, out|）" : "ブロックは遷移後の状態を受け取ります（例: |t|）"
+          end
+          fresh!(block, names)
+          @next, @out = names
+        elsif @state
           unless block.parameters.nil?
             fail_at(block, "#{@what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します")
           end
@@ -443,7 +457,7 @@ module Fmspec
       def fresh!(block, names)
         names.each do |name|
           next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
-                      names.count(name) > 1
+                      name == @next || name == @out || names.count(name) > 1
 
           fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
         end
@@ -536,6 +550,11 @@ module Fmspec
       def local(node)
         return @bound.fetch(node.name) if @bound.key?(node.name)
         return @outer.fetch(node.name) if @outer.key?(node.name)
+        return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
+
+        if @next && node.name == @next
+          fail_at(node, "#{node.name} は遷移後の状態です。#{node.name}.名前 で状態変数と定数を参照します")
+        end
 
         if @instances.key?(node.name)
           process, = @instances.fetch(node.name)
@@ -571,6 +590,7 @@ module Fmspec
 
         name = node.name
         return reference(node) if state_reference?(node)
+        return checked(node) { @builder.ast_reference(name, "next") } if next_reference?(node)
         return instance_reference(node) if instance_reference?(node)
         return instance_variable_reference(node) if instance_variable_reference?(node)
         return iteration(node) if iteration?(node)
@@ -589,6 +609,11 @@ module Fmspec
       end
 
       def state?(node) = node.is_a?(Prism::LocalVariableReadNode) && node.name == @parameter
+
+      # 遷移契約の `t.name` の形。`t` は遷移後の状態を指すブロックの引数。
+      def next_reference?(node)
+        @next && node.receiver.is_a?(Prism::LocalVariableReadNode) && node.receiver.name == @next && plain_call?(node)
+      end
 
       # 引数もブロックも括弧もない、`受け手.name` の形。
       def plain_call?(node)

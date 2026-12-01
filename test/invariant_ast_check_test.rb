@@ -466,6 +466,90 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # 遷移契約。ブロックの引数は遷移後の状態と出力で、遷移前の状態と引数は操作のブロックの名前で参照する。
+  def counter(&body)
+    Fmspec.define(:counter) do
+      state :sold, int(0..4), initial: 0
+      action :purchase, quantity: 1..2 do |s, quantity|
+        allowed = choose(:allowed, bool)
+        guard s.sold + quantity <= 4
+        update sold: ite(allowed, s.sold + quantity, s.sold)
+        returns allowed
+        instance_exec(s, quantity, allowed, &body)
+      end
+    end
+  end
+
+  def counter_ast
+    Fmspec.define(:counter) do
+      state :sold, int(0..4), initial: 0
+      action :purchase, quantity: 1..2 do |s, quantity|
+        allowed = choose(:allowed, bool)
+        guard s.sold + quantity <= 4
+        update sold: ite(allowed, s.sold + quantity, s.sold)
+        returns allowed
+        ensures_ast(:grows) { |t, ok| t.sold >= s.sold && implies(ok, t.sold == s.sold + quantity) }
+        ensures_ast(:bounded) { |t| t.sold <= 4 || !allowed }
+      end
+    end
+  end
+
+  def test_contracts_are_verified_and_match_the_tracing_form
+    tracing = counter do |s, quantity, allowed|
+      ensures(:grows) { |t, ok| (t.sold >= s.sold) & ok.implies(t.sold.eq(s.sold + quantity)) }
+      ensures(:bounded) { |t| (t.sold <= 4) | allowed.not_ }
+    end
+    ast = counter_ast
+    assert_equal({ [:contract, "grows"] => "verified", [:contract, "bounded"] => "verified" }, ast.ast_checks)
+    without_source = ->(built) { built.to_ir["contracts"].map { |contract| contract.except("source") } }
+    assert_equal without_source.(tracing), without_source.(ast)
+    assert_equal :verified, ast.check.status
+  end
+
+  def test_a_wrong_contract_is_detected
+    tampers = {
+      "遷移後の状態" => ->(node) { node == { "next" => 0 } ? { "var" => 0 } : node },
+      "出力" => ->(node) { node == { "output" => {} } ? { "choice" => 0 } : node },
+      "内部選択" => ->(node) { node == { "choice" => 0 } ? { "output" => {} } : node }
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter_value(tamper) { counter_ast } }
+    end
+  end
+
+  def test_contract_blocks_take_the_next_state_and_the_output
+    cases = {
+      /束縛変数 s は、外側の名前と重なっています/ => lambda do
+        Fmspec.define(:shadow) do
+          state :sold, int(0..4), initial: 0
+          action(:purchase) { |s| ensures_ast(:x) { |s| s.sold >= 0 } } # rubocop:disable Lint/ShadowingOuterLocalVariable
+        end
+      end,
+      /遷移後の状態を受け取ります/ => lambda do
+        Fmspec.define(:no_output) do
+          state :sold, int(0..4), initial: 0
+          action(:purchase) { |_s| ensures_ast(:x) { |t, _out| t.sold >= 0 } }
+        end
+      end,
+      /t は遷移後の状態です/ => lambda do
+        Fmspec.define(:bare) do
+          state :sold, int(0..4), initial: 0
+          action(:purchase) { |_s| ensures_ast(:x) { |t| t == t } }
+        end
+      end,
+      /遷移契約の名前のシンボル/ => lambda do
+        Fmspec.define(:named) do
+          state :sold, int(0..4), initial: 0
+          action(:purchase) { |_s| ensures_ast("x") { |t| t.sold >= 0 } }
+        end
+      end
+    }
+    cases.each do |pattern, build|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { build.call }
+      assert_match pattern, error.message
+    end
+  end
+
   # 変換器が作った式（guard_ast の Expr）の IR の各節点に `tamper` を当てる。
   def with_converter_value(tamper)
     original = Compiler.instance_method(:convert_value)

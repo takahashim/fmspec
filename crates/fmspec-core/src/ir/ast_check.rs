@@ -17,6 +17,8 @@ use crate::ir::ast::{
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_fresh, quant_cx, quant_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
@@ -26,6 +28,8 @@ use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup,
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ir_json::one;
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir_json::{absent, arr, at, get, index_of, lemma_index_of, nat_of, opt_arr, str_of, strs};
 use crate::ir::ir_json::{arr_exec, chars_eq, copy_chars, eqk, get_exec, index_of_exec, is_nat, one_exec, present};
@@ -92,6 +96,7 @@ pub struct Cx<'a> {
     pub params: &'a Vec<Vec<char>>,
     pub locals: &'a Vec<Vec<char>>,
     pub choices: &'a Vec<Vec<char>>,
+    pub post: &'a Vec<Vec<char>>,
 }
 
 pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
@@ -105,6 +110,7 @@ pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
         params: strs(cx.params@),
         locals: strs(cx.locals@),
         choices: strs(cx.choices@),
+        post: strs(cx.post@),
     }
 }
 
@@ -139,6 +145,7 @@ fn push_bound<'a>(cx: &Cx<'a>, b: BoundExec<'a>) -> (r: Cx<'a>)
         params: cx.params,
         locals: cx.locals,
         choices: cx.choices,
+        post: cx.post,
     }
 }
 
@@ -181,7 +188,7 @@ fn fresh_exec<'a>(cx: &Cx<'a>, w: &Vec<char>) -> (r: bool)
     !chars_eq(w, cx.p) && lookup_exec(cx, w).is_none() && index_of_exec(cx.params, w).is_none() && index_of_exec(
         cx.locals,
         w,
-    ).is_none()
+    ).is_none() && index_of_exec(cx.post, w).is_none()
 }
 
 /// IRの式が `{key: i}` か（[`index_ref`]）。
@@ -223,6 +230,40 @@ fn check_outer<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
             },
             None => AstCheck::Unsupported,
         },
+    }
+}
+
+/// IRの式が `{key: {}}` か（[`empty_ref`]）。
+fn is_empty_ref(e: &Json, key: &str) -> (r: bool)
+    requires
+        key.is_ascii(),
+    ensures
+        r ==> empty_ref(*e, key@),
+{
+    match one_exec(e) {
+        Some((k, x)) => eqk(k, key) && match x {
+            Json::Obj(ms) => ms.len() == 0,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// ブロックの引数でない名前が、IRの式 `e` を表すかを確かめる（[`post_rel`]）。
+fn check_post<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> post_rel(w@, *e, actx(*cx)),
+{
+    proof {
+        reveal_strlit("output");
+    }
+    match index_of_exec(cx.post, w) {
+        Some(j) => if j == 1 && is_empty_ref(e, "output") {
+            AstCheck::Verified
+        } else {
+            AstCheck::Mismatch
+        },
+        None => check_outer(w, e, cx),
     }
 }
 
@@ -1068,7 +1109,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         };
         let bd = match lookup_exec(cx, w) {
             Some(bd) => bd,
-            None => return check_outer(w, e, cx),
+            None => return check_post(w, e, cx),
         };
         let (key, x) = match one_exec(e) {
             Some(kx) => kx,
@@ -1205,6 +1246,59 @@ fn is_on_state<'a>(b: &Json, cx: &Cx<'a>) -> (r: bool)
     }
 }
 
+/// 受け手が遷移契約の遷移後の状態を指す引数か（[`on_next`]）。
+fn is_on_next<'a>(b: &Json, cx: &Cx<'a>) -> (r: bool)
+    ensures
+        r == on_next(*b, actx(*cx)),
+{
+    proof {
+        reveal_strlit("receiver");
+        reveal_strlit("local");
+    }
+    if cx.post.len() < 1 {
+        return false;
+    }
+    let t = &cx.post[0];
+    proof {
+        assert(strs(cx.post@)[0] == t@);
+    }
+    match get_exec(b, "receiver") {
+        Some(r) => match one_exec(r) {
+            Some((k, x)) => eqk(k, "local") && match str_exec(x) {
+                Some(s) => chars_eq(s, t),
+                None => false,
+            },
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// 状態変数でない名前 `name` が、定数の参照 `{"const": name}` を表すかを確かめる。
+fn check_const_ref<'a>(name: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> index_of(strs(cx.consts@), name@) is Some && (one(*e) matches Some((k, x)) && k == "const"@
+            && str_of(x) == Some(name@)),
+{
+    proof {
+        reveal_strlit("const");
+    }
+    match index_of_exec(cx.consts, name) {
+        Some(_) => match one_exec(e) {
+            Some((k, x)) => if eqk(k, "const") && match str_exec(x) {
+                Some(s) => chars_eq(s, name),
+                None => false,
+            } {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
+            },
+            None => AstCheck::Mismatch,
+        },
+        None => AstCheck::Unsupported,
+    }
+}
+
 /// 呼び出しが、IRの式 `e` を表すかを確かめる（[`call_rel`]）。
 fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
@@ -1220,6 +1314,7 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         reveal_strlit("receiver");
         reveal_strlit("var");
         reveal_strlit("const");
+        reveal_strlit("next");
     }
     if present(b, "block").is_some() {
         return if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
@@ -1271,6 +1366,18 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
                 },
                 None => AstCheck::Unsupported,
             },
+        }
+    } else if is_on_next(b, cx) {
+        if args.len() != 0 {
+            return AstCheck::Unsupported;
+        }
+        match index_of_exec(cx.states, name) {
+            Some(i) => if is_index_ref(e, "next", i) {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
+            },
+            None => check_const_ref(name, e, cx),
         }
     } else if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
         let (key, n) = match function_key_exec(name) {
@@ -1828,7 +1935,18 @@ fn check_block(
         None => return AstCheck::Unsupported,
     };
     let none: Vec<Vec<char>> = Vec::new();
-    let cx = Cx { p, states, consts, procs, counts, binds: Vec::new(), params: &none, locals: &none, choices: &none };
+    let cx = Cx {
+        p,
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Vec::new(),
+        params: &none,
+        locals: &none,
+        choices: &none,
+        post: &none,
+    };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
         assert(strs(none@) =~= Seq::<Seq<char>>::empty());
@@ -1956,6 +2074,7 @@ fn scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<Vec<char>
                     params: strs(params@),
                     locals: strs(ls@),
                     choices: strs(choices@),
+                    post: Seq::empty(),
                 },
             ),
 {
@@ -2094,6 +2213,7 @@ fn check_update(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
         states,
@@ -2104,9 +2224,11 @@ fn check_update(
         params: &params,
         locals: &ls,
         choices: &choices,
+        post: &none,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
         assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
     }
     let t = match get_exec(d, "target") {
@@ -2196,6 +2318,7 @@ fn check_output(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
         states,
@@ -2206,9 +2329,11 @@ fn check_output(
         params: &params,
         locals: &ls,
         choices: &choices,
+        post: &none,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
         assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
     }
     check_value(v, e, &cx, None)
@@ -2249,6 +2374,7 @@ fn check_guard(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
         states,
@@ -2259,9 +2385,11 @@ fn check_guard(
         params: &params,
         locals: &ls,
         choices: &choices,
+        post: &none,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
         assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
     }
     if bs.len() == 1 {
@@ -2291,6 +2419,170 @@ fn check_guard(
     AstCheck::Verified
 }
 
+/// 遷移契約のブロックが、IRの式 `e` を表すかを確かめる（[`cblock_rel`]）。
+fn check_cblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    requires
+        cx.binds@.len() == 0,
+    ensures
+        r is Verified ==> cblock_rel(*a, *e, actx(*cx)),
+{
+    proof {
+        reveal_strlit("block");
+        reveal_strlit("parameters");
+        reveal_strlit("body");
+    }
+    let (k, b) = match one_exec(a) {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    if !eqk(k, "block") {
+        return AstCheck::Unsupported;
+    }
+    let ps = match get_exec(b, "parameters") {
+        Some(x) => match str_list_exec(x) {
+            Some(ps) => ps,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if ps.len() < 1 || ps.len() > 2 {
+        return AstCheck::Unsupported;
+    }
+    if !fresh_exec(cx, &ps[0]) {
+        return AstCheck::Unsupported;
+    }
+    if ps.len() == 2 && (!fresh_exec(cx, &ps[1]) || chars_eq(&ps[1], &ps[0])) {
+        return AstCheck::Unsupported;
+    }
+    let body = match get_exec(b, "body") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if body.len() != 1 {
+        return AstCheck::Unsupported;
+    }
+    let cp = Cx {
+        p: cx.p,
+        states: cx.states,
+        consts: cx.consts,
+        procs: cx.procs,
+        counts: cx.counts,
+        binds: Vec::new(),
+        params: cx.params,
+        locals: cx.locals,
+        choices: cx.choices,
+        post: &ps,
+    };
+    proof {
+        assert(bounds(cp.binds@) =~= bounds(cx.binds@));
+        assert(strs(ps@)[0] == ps@[0]@);
+        if ps@.len() == 2 {
+            assert(strs(ps@)[1] == ps@[1]@);
+        }
+        assert(actx(cp) == with_post(actx(*cx), strs(ps@)));
+    }
+    check_ast(&body[0], e, &cp)
+}
+
+/// 遷移契約の記録が、IRの同じ名前の遷移契約に対応するかを確かめる（[`contract_rel`]）。
+fn check_contract(
+    d: &Json,
+    Ghost(ir): Ghost<Json>,
+    cons: &Vec<Json>,
+    con_names: &Vec<Vec<char>>,
+    acts: &Vec<Json>,
+    act_names: &Vec<Vec<char>>,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
+) -> (r: AstCheck)
+    requires
+        opt_arr(ir, "contracts"@) == Some(cons@),
+        strs(con_names@) == names_in(ir, "contracts"@),
+        opt_arr(ir, "actions"@) == Some(acts@),
+        strs(act_names@) == names_in(ir, "actions"@),
+        strs(states@) == names_in(ir, "states"@),
+        strs(consts@) == names_in(ir, "constants"@),
+    ensures
+        r is Verified ==> contract_rel(*d, ir, strs(procs@), nats(counts@)),
+{
+    proof {
+        reveal_strlit("block");
+        reveal_strlit("action");
+        reveal_strlit("expr");
+        reveal_strlit("actions");
+        reveal_strlit("contracts");
+    }
+    let block = match get_exec(d, "block") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let an = match get_exec(d, "action") {
+        Some(x) => match str_exec(x) {
+            Some(s) => s,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let k = match index_of_exec(act_names, an) {
+        Some(k) => k,
+        None => return AstCheck::Mismatch,
+    };
+    let name = name_of_exec(d);
+    let i = match index_of_exec(con_names, &name) {
+        Some(i) => i,
+        None => return AstCheck::Mismatch,
+    };
+    proof {
+        assert(names_in(ir, "actions"@).len() == acts@.len());
+        lemma_index_of_bound(strs(act_names@), an@);
+        assert(names_in(ir, "contracts"@).len() == cons@.len());
+        lemma_index_of_bound(strs(con_names@), name@);
+    }
+    let act = &acts[k];
+    let c = &cons[i];
+    match get_exec(c, "action") {
+        Some(x) => match str_exec(x) {
+            Some(s) => if !chars_eq(s, an) {
+                return AstCheck::Mismatch;
+            },
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    }
+    let e = match get_exec(c, "expr") {
+        Some(e) => e,
+        None => return AstCheck::Mismatch,
+    };
+    let (ps, params, ls, choices) = match scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let none: Vec<Vec<char>> = Vec::new();
+    let cx = Cx {
+        p: &ps[0],
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Vec::new(),
+        params: &params,
+        locals: &ls,
+        choices: &choices,
+        post: &none,
+    };
+    proof {
+        assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
+        assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
+    }
+    check_cblock(block, e, &cx)
+}
+
 /// 宣言の記録の列 `{"declarations": [...]}` の要素。
 pub open spec fn declarations(records: Json) -> Seq<Json> {
     match opt_arr(records, "declarations"@) {
@@ -2312,8 +2604,12 @@ fn check_declaration(
     terminal: Option<&Json>,
     acts: &Vec<Json>,
     act_names: &Vec<Vec<char>>,
+    cons: &Vec<Json>,
+    con_names: &Vec<Vec<char>>,
 ) -> (r: AstCheck)
     requires
+        opt_arr(ir, "contracts"@) == Some(cons@),
+        strs(con_names@) == names_in(ir, "contracts"@),
         opt_arr(ir, "invariants"@) == Some(invs@),
         opt_arr(ir, "actions"@) == Some(acts@),
         strs(act_names@) == names_in(ir, "actions"@),
@@ -2336,6 +2632,7 @@ fn check_declaration(
         reveal_strlit("guard");
         reveal_strlit("update");
         reveal_strlit("output");
+        reveal_strlit("contract");
         reveal_strlit("actions");
     }
     let kind = match get_exec(d, "kind") {
@@ -2363,6 +2660,9 @@ fn check_declaration(
         } else {
             check_output(d, &acts[k], states, consts, procs, counts)
         };
+    }
+    if eqk(kind, "contract") {
+        return check_contract(d, Ghost(ir), cons, con_names, acts, act_names, states, consts, procs, counts);
     }
     let block = match get_exec(d, "block") {
         Some(x) => x,
@@ -2551,6 +2851,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         reveal_strlit("constants");
         reveal_strlit("terminal");
         reveal_strlit("actions");
+        reveal_strlit("contracts");
     }
     let ds = match present(records, "declarations") {
         Some(x) => match arr_exec(x) {
@@ -2579,6 +2880,14 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         },
     };
     let act_names = names_in_exec(ir, "actions");
+    let cons = match present(ir, "contracts") {
+        None => &none,
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+    };
+    let con_names = names_in_exec(ir, "contracts");
     let (procs, counts) = match read_instances(records) {
         Some(x) => x,
         None => return None,
@@ -2605,6 +2914,8 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             },
             opt_arr(*ir, "actions"@) == Some(acts@),
             strs(act_names@) == names_in(*ir, "actions"@),
+            opt_arr(*ir, "contracts"@) == Some(cons@),
+            strs(con_names@) == names_in(*ir, "contracts"@),
             forall|q: int|
                 0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_rel(
                     ds@[q],
@@ -2614,7 +2925,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                 )),
         decreases ds.len() - i,
     {
-        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names);
+        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
         out.push(r);
         i += 1;
     }
