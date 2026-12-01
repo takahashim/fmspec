@@ -48,7 +48,7 @@ module Fmspec
       end
 
       # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは状態を受け取り、
-      # `update_ast`、`unchanged`、`choose`、`guard_ast`、`ensures_ast`、`preserves` で、クラッシュで環境に起きることを書く。
+      # `update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
       def on_crash(&block)
         raise BuildError, "プロセス #{@name} の on_crash にはブロックが必要です" unless block
         raise BuildError, "プロセス #{@name}: on_crash は1つだけ書けます" if @crash
@@ -57,8 +57,8 @@ module Fmspec
         nil
       end
 
-      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じ語彙（guard_ast、update_ast、choose、
-      # returns_ast、accept_if_ast、ensures_ast など）に加えて、`goto` と `goto_ast` を使える。公開引数は持たない。
+      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じ語彙（guard、update、choose、
+      # returns、accept_if、ensures など）に加えて、`goto` と `goto` を使える。公開引数は持たない。
       def step(name, &block)
         raise BuildError, "プロセス #{@name} のステップ #{name} にはブロックが必要です" unless block
 
@@ -102,7 +102,7 @@ module Fmspec
 
       def claim_contract(name) = @model.claim_contract(qualify(name))
 
-      # 構文木から作る式（guard_ast など）の、状態の参照。ローカル変数はインスタンスの状態変数にする。
+      # 構文木から作る式（guard など）の、状態の参照。ローカル変数はインスタンスの状態変数にする。
       # プログラムカウンタは goto で変えるので、式からは参照しない。
       def ast_reference(name, ref = "var")
         raise BuildError, "ステップの式ブロックからプログラムカウンタ pc は参照できません" if name.to_sym == :pc
@@ -142,39 +142,33 @@ module Fmspec
         @following = following
         # [行き先, 条件（なければ nil）] の列。書いた順に並べる。
         @gotos = []
-        # goto_ast の {"target" => 行き先, "block" => ブロックの射影} の列。書いた順に並べる。
+        # goto の {"target" => 行き先, "block" => ブロックの射影} の列。書いた順に並べる。
         @ast_gotos = []
       end
 
-      # 次に実行するステップを変える。`goto :done` で、プロセスを終える。条件付きの goto は goto_ast で書く。
-      # goto と goto_ast を複数書くと、書いた順に条件を調べ、最初に真になった goto の行き先に進む。どれも偽なら
-      # 次のステップに進む。goto は「それ以外」で、そのあとには goto も goto_ast も書けない。条件は遷移前の状態で評価する。
-      def goto(step)
+      # 次に実行するステップを変える。`goto :done` で、プロセスを終える。ブロックを渡すと、条件が真のときだけ変える
+      # （`goto(:e2) { !empty }`。ブロックの書き方は guard と同じ）。複数書くと、書いた順に条件を調べ、最初に真になった
+      # goto の行き先に進む。どれも偽なら次のステップに進む。ブロックのない goto は「それ以外」で、そのあとには goto を
+      # 書けない。条件は遷移前の状態で評価する。
+      def goto(step = nil, *rest, **options, &block)
+        location = caller_locations(1, 1)&.first
+        head = "操作 #{@name} の goto: #{location && "#{location.path}:#{location.lineno}"}"
+        unless (block.nil? || step.is_a?(Symbol)) && rest.empty? && options.empty?
+          raise BuildError, "#{head}: goto の引数は、行き先のステップの名前1つです"
+        end
+
         top_level!("goto")
         if @gotos.any? { |_, c| c.nil? }
           raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
         end
 
-        @gotos << [label(step), nil]
-        nil
-      end
-
-      # 条件付きの goto。`goto_ast(:e2) { !empty }`。ブロックの書き方は guard_ast と同じ。
-      def goto_ast(step = nil, *rest, **options, &block)
-        location = caller_locations(1, 1)&.first
-        head = "操作 #{@name} の goto: #{location && "#{location.path}:#{location.lineno}"}"
-        raise BuildError, "#{head}: ブロックが必要です" unless block
-        unless step.is_a?(Symbol) && rest.empty? && options.empty?
-          raise BuildError, "#{head}: goto_ast の引数は、行き先のステップの名前1つです"
-        end
-
-        top_level!("goto_ast")
-        if @gotos.any? { |_, c| c.nil? }
-          raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
-        end
-
         target = label(step)
-        expr, projection = convert_ast(block, location, :goto_ast, "操作 #{@name} の goto の条件", name: step)
+        unless block
+          @gotos << [target, nil]
+          return
+        end
+
+        expr, projection = convert_ast(block, location, :goto, "操作 #{@name} の goto の条件", name: step)
         @gotos << [target, expr]
         @ast_gotos << { "target" => step.to_s, "block" => projection }
         nil
@@ -198,7 +192,7 @@ module Fmspec
 
       private
 
-      # goto_ast の記録。IRのプログラムカウンタの更新の、条件の連なりに対応する。
+      # goto の記録。IRのプログラムカウンタの更新の、条件の連なりに対応する。
       def step_records(record)
         record.("goto", "gotos" => @ast_gotos) unless @ast_gotos.empty?
       end
@@ -219,8 +213,8 @@ module Fmspec
       end
     end
 
-    # クラッシュの遷移の語彙。`on_crash` のブロックを、`action` の語彙のうち update_ast、unchanged、choose、guard_ast、
-    # ensures_ast、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
+    # クラッシュの遷移の語彙。`on_crash` のブロックを、`action` の語彙のうち update、unchanged、choose、guard、
+    # ensures、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
     #
     # - `:abort` なら、プログラムカウンタを `:crashed` にする。
     # - `:restart` なら、プログラムカウンタを最初のステップに、`durable: true` でないローカル変数を初期値に戻し、
@@ -237,7 +231,7 @@ module Fmspec
         @plan = plan
       end
 
-      %i[on_accept on_reject goto returns_ast accept_if_ast goto_ast].each do |word|
+      %i[on_accept on_reject goto returns accept_if].each do |word|
         define_method(word) { |*| raise BuildError, "操作 #{@name}: on_crash では #{word} を使えません" }
       end
 

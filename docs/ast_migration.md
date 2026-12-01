@@ -21,22 +21,22 @@ AST版の式ブロックは、操作の中では引数を取らず、操作の�
 
 | トレーシング版 | AST版 |
 |---|---|
-| `invariant(:名前) { \|s\| 式 }` | `invariant_ast(:名前) { \|s\| 式 }` |
-| `terminal { \|s\| 式 }` | `terminal_ast { \|s\| 式 }` |
-| `initially { \|s\| 式 }` | `initially_ast { \|s\| 式 }` |
-| `guard 式` | `guard_ast { 式 }` |
-| `update a: 式, b: 式` | `update_ast(:a) { 式 }` と `update_ast(:b) { 式 }` |
-| `returns 式, 型` | `returns_ast(型) { 式 }` |
-| `accept_if 式` | `accept_if_ast { 式 }`（`on_accept` と `on_reject` の中は `update_ast` と `returns_ast` で書く） |
-| `ensures(:名前) { \|t, out\| 式 }` | `ensures_ast(:名前) { \|t, out\| 式 }` |
-| `goto :行き先, 条件` | `goto_ast(:行き先) { 条件 }`（条件のない `goto :行き先` はそのまま） |
-| 公開引数の `a: ->(s) { 式 }` | `a: domain_ast { \|s\| 式 }` |
-| `x = choose(:x, 式)` | `x = choose(:x, domain_ast { 式 })`（型を渡す `choose` はそのまま） |
-| `on_crash` と `advance` のブロックの `guard` と `update` | `guard_ast` と `update_ast` |
-| `trigger { \|s\| 式 }`、`response { \|s\| 式 }` | `trigger_ast { \|s\| 式 }`、`response_ast { \|s\| 式 }`（操作の名前の引数はそのまま） |
-| `holds(:名前, during: [...]) { \|s\| 式 }` | `holds_ast(:名前, during: [...]) { \|s\| 式 }` |
+| `invariant(:名前) { \|s\| 式 }` | `invariant(:名前) { \|s\| 式 }` |
+| `terminal { \|s\| 式 }` | `terminal { \|s\| 式 }` |
+| `initially { \|s\| 式 }` | `initially { \|s\| 式 }` |
+| `guard 式` | `guard { 式 }` |
+| `update a: 式, b: 式` | `update(:a) { 式 }` と `update(:b) { 式 }` |
+| `returns 式, 型` | `returns(型) { 式 }` |
+| `accept_if 式` | `accept_if { 式 }`（`on_accept` と `on_reject` の中は `update` と `returns` で書く） |
+| `ensures(:名前) { \|t, out\| 式 }` | `ensures(:名前) { \|t, out\| 式 }` |
+| `goto :行き先, 条件` | `goto(:行き先) { 条件 }`（条件のない `goto :行き先` はそのまま） |
+| 公開引数の `a: ->(s) { 式 }` | `a: domain { \|s\| 式 }` |
+| `x = choose(:x, 式)` | `x = choose(:x, domain { 式 })`（型を渡す `choose` はそのまま） |
+| `on_crash` と `advance` のブロックの `guard` と `update` | `guard` と `update` |
+| `trigger { \|s\| 式 }`、`response { \|s\| 式 }` | `trigger { \|s\| 式 }`、`response { \|s\| 式 }`（操作の名前の引数はそのまま） |
+| `holds(:名前, during: [...]) { \|s\| 式 }` | `holds(:名前, during: [...]) { \|s\| 式 }` |
 
-同じ操作の中で、`guard` と `guard_ast` は一緒に書けない。
+同じ操作の中で、`guard` と `guard` は一緒に書けない。
 受理と拒否の枝も、どちらかの書き方にそろえる。
 `choose`、`unchanged`、条件のない `goto`、`on_accept`、`on_reject` は、組み立ての語彙としてそのまま使う。
 
@@ -65,10 +65,10 @@ AST版の式ブロックは、Ruby のヘルパーや lambda を呼べない。
 トレーシング版で Ruby の値や名前を使っていた書き方は、次のように書き換える。
 
 - 整数、真偽値、シンボル、`nil`、リテラルを要素とする Set、キーがシンボルで値がリテラルか `nil` の Hash を入れたローカル変数は、**構築時の値**としてそのまま参照できる。値は、式ブロックを含む最も外側のブロックの中で1回だけ代入する。
-- 操作の中の中間の局所変数（`poured = min(s.big + s.small, 5)`）は、`poured = let_ast { min(s.big + s.small, 5) }` にする。後に書く式ブロックの中の `poured` は、その式を表す。
-- 式に名前を付けた lambda（`ready = ->(c) { c[:rdy].eq(c[:ack]) }`）は、モデルのブロックに `define_ast(:ready) { |c| c[:rdy] == c[:ack] }` と書き、`ready(s.in)` と呼ぶ。定義の本体は閉じているので、状態を読む lambda は、読む値を引数で渡す形にする。
+- 操作の中の中間の局所変数（`poured = min(s.big + s.small, 5)`）は、`poured = let { min(s.big + s.small, 5) }` にする。後に書く式ブロックの中の `poured` は、その式を表す。
+- 式に名前を付けた lambda（`ready = ->(c) { c[:rdy].eq(c[:ack]) }`）は、モデルのブロックに `define(:ready) { |c| c[:rdy] == c[:ack] }` と書き、`ready(s.in)` と呼ぶ。定義の本体は閉じているので、状態を読む lambda は、読む値を引数で渡す形にする。
 - 整数を計算する lambda（`right = ->(i) { (i + 1) % n }`）は、プロセスのブロックの中で構築時の値にする（`right = (id + 1) % n`）。
-- 項の配列を Ruby で組み立てて `any` や `all` に渡す書き方は、項を書き下す。項が多ければ、`define_ast` の定義に分ける。
+- 項の配列を Ruby で組み立てて `any` や `all` に渡す書き方は、項を書き下す。項が多ければ、`define` の定義に分ける。
 
 ## 仕様をプログラムで組み立てるとき
 
@@ -88,5 +88,5 @@ IRが変わると、モデルの digest も変わる。
 
 ## まだAST版で書けないもの
 
-- `invariant_ast` などの宣言の名前を、変数やループの中で作ること。名前はシンボルリテラルで書く。
+- `invariant` などの宣言の名前を、変数やループの中で作ること。名前はシンボルリテラルで書く。
 - `eval` した文字列の中の宣言。ブロックは、`Fmspec.define` のブロックと同じファイルに書く。

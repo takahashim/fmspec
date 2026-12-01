@@ -20,7 +20,7 @@ module Fmspec
     # 合成に加えるモデル。`offset` は、合成したモデルでの最初の状態変数の添字。
     Part = Struct.new(:prefix, :ir, :offset, :ghosts, :processes)
 
-    # `ast_snapshot` は、合成のブロックのあるファイルの写し（`Fmspec.compose` が渡す）。invariant_ast などが使う。
+    # `ast_snapshot` は、合成のブロックのあるファイルの写し（`Fmspec.compose` が渡す）。invariant などが使う。
     def initialize(name, components, ast_snapshot: nil)
       raise BuildError, "Fmspec.compose には1つ以上のモデルが必要です" if components.empty?
 
@@ -78,15 +78,15 @@ module Fmspec
       nil
     end
 
-    # モデルをまたぐ状態不変条件の、構文木から作る版（Builder#invariant_ast と同じ書き方）。
+    # モデルをまたぐ状態不変条件（Builder#invariant と同じ書き方）。
     # `s.cart.items` のように、接頭辞で各モデルの状態を参照する。
     #
-    #   invariant_ast(:paid_items_shipped) { |s| s.cart.paid <= s.stock.shipped }
-    def invariant_ast(name, *rest, **options, &block)
+    #   invariant(:paid_items_shipped) { |s| s.cart.paid <= s.stock.shipped }
+    def invariant(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
-      raise BuildError, "不変条件 #{name}: #{where}: invariant_ast の引数は名前だけです" unless rest.empty? && options.empty?
+      raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです" unless rest.empty? && options.empty?
 
       qualified = unqualified!(name, "不変条件")
       raise BuildError, "不変条件 #{qualified} は定義済みです" if @invariants.any? { |i| i["name"] == qualified }
@@ -98,31 +98,31 @@ module Fmspec
       nil
     end
 
-    # 合成したモデルの終端条件の、構文木から作る版。
-    def terminal_ast(*rest, **options, &block)
+    # 合成したモデルの終端条件。各モデルの終端条件の連言の代わりに使う。
+    def terminal(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "終端条件: #{where}: terminal_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "終端条件: #{where}: terminal は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "terminal は1つだけ書けます" if @terminal
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
-                                                      snapshot: @ast_snapshot, method: :terminal_ast)
+                                                      snapshot: @ast_snapshot, method: :terminal)
       @terminal = expr
       @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection, values]
       nil
     end
 
-    # モデルをまたぐ初期条件の、構文木から作る版。
-    def initially_ast(*rest, **options, &block)
+    # モデルをまたぐ初期条件。各モデルの初期条件に加えて、真になる組み合わせだけを初期状態にする。
+    def initially(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "初期条件: #{where}: initially_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "初期条件: #{where}: initially は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "initially は1つだけ書けます" if @initially
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
-                                                      snapshot: @ast_snapshot, method: :initially_ast)
+                                                      snapshot: @ast_snapshot, method: :initially)
       @initially = expr
       @ast_records << [{ "kind" => "initial", "name" => "initial" }, projection, values]
       nil
@@ -241,7 +241,7 @@ module Fmspec
       terminal = @terminal || composed_terminal
       ir["terminal"] = terminal if terminal
       # 初期条件は、initially の式と、各モデルの初期条件の連言 {"all": [initially, 各モデル]}。各モデルの初期条件が
-      # 2つ以上なら、それらを1つの all にまとめる（initially_ast の記録の "wrapped" が指す形）。
+      # 2つ以上なら、それらを1つの all にまとめる（initially の記録の "wrapped" が指す形）。
       parts = parts_initial
       rest = parts.length == 1 ? parts[0] : { "all" => parts } unless parts.empty?
       initial = @initially && rest ? { "all" => [@initially, rest] } : @initially || rest

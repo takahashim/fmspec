@@ -15,16 +15,16 @@ class SymmetryTest < Minitest::Test
       process :w, count: n, symmetric: symmetric do
         local :seen, int(0..n), initial: 0
         step(:acquire) do |s|
-          guard_ast { !s.lock || s.racy }
-          update_ast(:lock) { !s.racy }
+          guard { !s.lock || s.racy }
+          update(:lock) { !s.racy }
         end
-        step(:load) { |s| update_ast(:seen) { s.count } }
-        step(:store) { |s| update_ast(:count) { s.seen + 1 } }
-        step(:release) { |_s| update_ast(:lock) { false } }
+        step(:load) { |s| update(:seen) { s.count } }
+        step(:store) { |s| update(:count) { s.seen + 1 } }
+        step(:release) { |_s| update(:lock) { false } }
       end
 
       # インスタンスをまたぐ不変条件。入れ替えると別の式になるので、像を加えて検査する。
-      invariant_ast(:no_lost_update) { |s| s.count >= s.w.count { |w| w.done } }
+      invariant(:no_lost_update) { |s| s.count >= s.w.count { |w| w.done } }
     end
   end
 
@@ -62,7 +62,7 @@ class SymmetryTest < Minitest::Test
     model = Fmspec.define(:lopsided) do
       state :count, int(0..4), initial: 0
       process :w, count: 2, symmetric: true do |id|
-        step(:add) { |s| update_ast(:count) { s.count + (id + 1) } }
+        step(:add) { |s| update(:count) { s.count + (id + 1) } }
       end
     end
     error = assert_raises(ArgumentError) { model.check }
@@ -77,10 +77,10 @@ class SymmetryTest < Minitest::Test
         state :charges, int(0..6), initial: 0
         process :job, count: 3, crash: :restart, symmetric: symmetric do
           local :paid, bool, initial: false
-          step(:charge) { |s| update_ast(:charges) { min(s.charges + 1, 6) } }
-          step(:save) { |_s| update_ast(:paid) { true } }
+          step(:charge) { |s| update(:charges) { min(s.charges + 1, 6) } }
+          step(:save) { |_s| update(:paid) { true } }
         end
-        invariant_ast(:at_most_two_charges_each) { |s| s.charges <= 6 }
+        invariant(:at_most_two_charges_each) { |s| s.charges <= 6 }
       end
     end
     full = model.(false).check
@@ -103,12 +103,12 @@ class SymmetryTest < Minitest::Test
       state :a, int(0..2), initial: 0
       state :b, int(0..2), initial: 0
       action(:inc_a) do |s|
-        guard_ast { s.a < 2 }
-        update_ast(:a) { s.a + 1 }
+        guard { s.a < 2 }
+        update(:a) { s.a + 1 }
       end
       action(:inc_b) do |s|
-        guard_ast { s.b < 2 }
-        update_ast(:b) { s.b + 1 }
+        guard { s.b < 2 }
+        update(:b) { s.b + 1 }
       end
       symmetric [:a], [:b]
     end

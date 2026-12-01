@@ -3,7 +3,7 @@
 require "prism"
 
 module Fmspec
-  # `invariant_ast` のブロックを、Prism の構文木から IR の式へ変換する（docs/plans/invariant_ast.md）。
+  # 式ブロック（`invariant`、`guard` などのブロック）を、Prism の構文木から IR の式へ変換する（docs/plans/invariant_ast.md）。
   #
   # ブロックは実行しない。式の意味は対応する IR 演算で決まり、表にない構文はモデルを作る時点で
   # BuildError になる。Ruby のヘルパーを呼び出す副作用も起きない。
@@ -16,7 +16,7 @@ module Fmspec
     class Snapshot
       attr_reader :path
 
-      # 定義ブロックのあるファイルを読む。読めなければ nil（invariant_ast を使ったときにエラーにする）。
+      # 定義ブロックのあるファイルを読む。読めなければ nil（invariant を使ったときにエラーにする）。
       def self.take(file)
         return unless file && File.file?(file) && File.readable?(file)
 
@@ -46,16 +46,16 @@ module Fmspec
 
     # 宣言の記録を、中核の検査でIRと照らす。宣言の記録から、その結果（"verified"）への Hash を返す。
     # 対応しない記録や、中核が対応を定めていない構文として扱った記録があれば、内部エラーにする。
-    # `instances` はプロセスごとのインスタンスの数の記録、`definitions` は展開した define_ast の定義の射影。
+    # `instances` はプロセスごとのインスタンスの数の記録、`definitions` は展開した define の定義の射影。
     def verify!(records, ir, instances: [], definitions: [])
       # 詳細化の写像は、写像の式を不変条件として並べた具体モデルのIR（Refinement#check_ast）と照らすので、
       # 不変条件の記録として渡す。
       declarations = records.map { |record| record["kind"] == "map" ? record.merge("kind" => "invariant") : record }
       document = { "declarations" => declarations, "instances" => instances, "definitions" => definitions }
-      # AST版の宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
-      Fmspec.require_native("AST版の宣言（invariant_ast など）の対応の検査")
+      # 式ブロックを持つ宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
+      Fmspec.require_native("式ブロックの構文木とIRの対応の検査")
       body = JSON.parse(Fmspec::Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
-      raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
+      raise InternalError, "invariant の対応を検査できません: #{body['error']}" if body.key?("error")
 
       records.zip(body.fetch("results")).to_h do |record, status|
         key, what = case record["kind"]
@@ -78,7 +78,7 @@ module Fmspec
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
         if status == "mismatch"
-          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
+          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant の変換器の誤り）"
         end
         # 変換器が受け付けた構文は、すべて中核が対応を定めている。対応を定めていない構文として扱われたなら、変換器と
         # 中核の受理文法がずれているので、確かめていない式をモデルに入れずに止める。
@@ -90,14 +90,14 @@ module Fmspec
       end
     end
 
-    # `Builder#invariant_ast`、`Builder#terminal_ast`、`Builder#initially_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、
+    # `Builder#invariant`、`Builder#terminal`、`Builder#initially` から呼ぶ。ブロックの本体を Bool の式に変換し、
     # [式, ブロックの射影] を返す。射影は、変換した BlockNode そのものを写したもので、変換と対応の検査
     # （中核の ast_check）に渡す。`location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
-    # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant_ast、:terminal_ast、:initially_ast、:trigger_ast、
-    # :response_ast、:map_ast）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
+    # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant、:terminal、:initially、:trigger、
+    # :response、:map）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
     # `kind` は式の型で、詳細化の写像では抽象モデルの状態変数の型にする。
-    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast, what: nil, kind: :bool)
-      what ||= { terminal_ast: "終端条件", initially_ast: "初期条件" }.fetch(method, "不変条件 #{name}")
+    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant, what: nil, kind: :bool)
+      what ||= { terminal: "終端条件", initially: "初期条件" }.fetch(method, "不変条件 #{name}")
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       chain = Locator.enclosing_block(snapshot.program, node)
@@ -106,22 +106,22 @@ module Fmspec
       [expr, Projection.node(node), compiler.values]
     end
 
-    # `ActionBuilder` の guard_ast、update_ast、returns_ast、accept_if_ast から呼ぶ。操作のブロックの中の式ブロックを
+    # `ActionBuilder` の guard、update、returns、accept_if から呼ぶ。操作のブロックの中の式ブロックを
     # `kind` の式（nil なら式から型を決める）に変換し、[式, ブロックの射影, 外側の名前の記録, 構築時の値] を返す。
     # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択を代入した局所変数を、外側の名前のまま参照する。
     #
-    # `method` はブロックを直接持つ呼び出しのメソッド名、`what` はエラーの表示に使う式の説明、`name` は update_ast の
+    # `method` はブロックを直接持つ呼び出しのメソッド名、`what` はエラーの表示に使う式の説明、`name` は update の
     # 更新先の状態変数の名前。`args` は公開引数の式（位置の順）、`choices` は内部選択の名前から式への Hash で、
     # 呼んだ時点のもの。外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
     # 中核の対応の検査に渡す。
-    # `contract` は ensures_ast のときに渡し、{output: 出力の型（なければ nil）} とする。
+    # `contract` は ensures のときに渡し、{output: 出力の型（なければ nil）} とする。
     #
     # `process` はプロセスのステップの中の式ブロックのときに渡し、{"name", "instance", "locals"} とする。
     # 式ブロックは step のブロックに書き、process のブロックの引数（インスタンスの番号）を整数として参照できる。
     # 外側の名前の記録の "process" に、プロセスの情報とブロックの引数の名前（なければ空）を添える。
     #
-    # `lets` は let_ast で定義した名前から、本体の式の構文木への Hash で、呼んだ時点のもの。式ブロックが let の
-    # 名前を参照すると、その位置で本体の式を変換する。let_ast のときは、式の代わりに本体の式の構文木を返し、
+    # `lets` は let で定義した名前から、本体の式の構文木への Hash で、呼んだ時点のもの。式ブロックが let の
+    # 名前を参照すると、その位置で本体の式を変換する。let のときは、式の代わりに本体の式の構文木を返し、
     # 返す値の最後に定義する名前を添える（ほかは nil）。
     def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
                           contract: nil, process: nil, lets: {}, owner: :action)
@@ -131,7 +131,7 @@ module Fmspec
       scope = Locator.action_scope(chain, head, method, owner: owner, step: !process.nil?)
       parameter = scope.delete("process_parameter")
       let_names = scope.delete("lets")
-      defined = method == :let_ast ? Locator.let_name!(chain.last.last, node, head) : nil
+      defined = method == :let ? Locator.let_name!(chain.last.last, node, head) : nil
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
         raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
@@ -152,17 +152,17 @@ module Fmspec
       [value, Projection.node(node), scope.merge("choices" => locals), compiler.values, defined]
     end
 
-    # `Builder#domain_ast` が返す、動的ドメインのブロックと呼び出し位置。ブロックは、操作を組み立てるときに変換する。
+    # `Builder#domain` が返す、動的ドメインのブロックと呼び出し位置。ブロックは、操作を組み立てるときに変換する。
     Domain = Struct.new(:block, :location)
 
-    # 操作のブロックの中の `ActionBuilder#domain_ast` が返す、内部選択のドメインの式とブロックの射影。choose が受け取る。
+    # 操作のブロックの中の `ActionBuilder#domain` が返す、内部選択のドメインの式とブロックの射影。choose が受け取る。
     ChoiceDomain = Struct.new(:expr, :projection)
 
-    # `ActionBuilder` が domain_ast のブロックを変換する。ブロックは |状態, 前の公開引数...| を受け取る。
+    # `ActionBuilder` が domain のブロックを変換する。ブロックは |状態, 前の公開引数...| を受け取る。
     # `args` は前の公開引数の式（位置の順）。[式, ブロックの射影, 構築時の値] を返す。
     def convert_domain(builder:, block:, location:, snapshot:, args:, what:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
-      node = Locator.block_node(block, nil, snapshot, "#{what}: #{where}", method: :domain_ast)
+      node = Locator.block_node(block, nil, snapshot, "#{what}: #{where}", method: :domain)
       chain = Locator.enclosing_block(snapshot.program, node)
       compiler = Compiler.new(builder, block.source_location.first, what, domain: args,
                                                                           build_time: BuildTime.new(block, chain))
@@ -210,7 +210,7 @@ module Fmspec
       values.map { |name, value| { "name" => name, "value" => value } }
     end
 
-    # `define_ast` の定義（crates/fmspec-core/src/ir/ast_expand.rs）。`index` は宣言した順の番号で、本体からは
+    # `define` の定義（crates/fmspec-core/src/ir/ast_expand.rs）。`index` は宣言した順の番号で、本体からは
     # それより前の定義だけを呼べる。`body` は本体の式の構文木。`used` は、式ブロックの中で展開したか。
     Definition = Struct.new(:name, :index, :parameters, :body, :used) do
       # 中核に渡す定義の記録 {"name", "parameters", "body"}。本体は、展開したときに変換できたので写せる。
@@ -220,14 +220,14 @@ module Fmspec
       end
     end
 
-    # `Builder#define_ast` から呼ぶ。ブロックを特定し、引数と本体を確かめて、定義を返す。本体の式は、使う位置で変換する。
+    # `Builder#define` から呼ぶ。ブロックを特定し、引数と本体を確かめて、定義を返す。本体の式は、使う位置で変換する。
     #
     # 本体は閉じている。参照できるのは、定義の引数と、本体の中のブロックの引数だけで、Ruby の定数は Set[...] の
     # 受け手の Set だけを書ける。本体の中のブロックの引数は、定義の引数と重ならない。
     def define(builder:, name:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       what = "定義 #{name}"
-      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define_ast)
+      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define)
       fail_at = lambda do |at, message|
         position = at.location
         raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
@@ -432,7 +432,7 @@ module Fmspec
       end
 
       def unexpected(node)
-        raise InternalError, "invariant_ast: 構文木を写せません（#{node.class.name.split('::').last}）"
+        raise InternalError, "invariant: 構文木を写せません（#{node.class.name.split('::').last}）"
       end
     end
 
@@ -440,7 +440,7 @@ module Fmspec
     #
     # 行番号だけで探すと、同じ行にある別のブロックを読みうる。そこで、ブロックの範囲（開始と終了の行と列）を
     # 命令列から得て、写しの構文木の BlockNode と完全に一致するものを探す。さらに、その BlockNode を直接持つ
-    # 呼び出しが invariant_ast（終端条件なら terminal_ast、初期条件なら initially_ast）であることを確かめる。別に作った Proc を & で渡した
+    # 呼び出しが invariant（終端条件なら terminal、初期条件なら initially）であることを確かめる。別に作った Proc を & で渡した
     # 呼び出しや、send、別名、ラッパーのメソッドを経由した呼び出しは、ブロックを直接持つ呼び出しがそのメソッドでは
     # ないので拒否される。
     module Locator
@@ -452,7 +452,7 @@ module Fmspec
       # 宣言に渡されたブロックの BlockNode を返す。`head` はエラーの先頭に付ける「不変条件名: 位置」。
       # `outer` なら、[BlockNode, 外側のブロックの列] を返す。外側のブロックの列は、BlockNode を含む BlockNode と
       # それを直接持つ呼び出しの組を、外側から順に並べたもの。
-      def block_node(block, name, snapshot, head, method: :invariant_ast, outer: false)
+      def block_node(block, name, snapshot, head, method: :invariant, outer: false)
         if NAMED.key?(method) && !name.is_a?(Symbol)
           raise BuildError, "#{head}: #{NAMED.fetch(method)}はシンボルリテラルで書きます: #{name.inspect}"
         end
@@ -460,7 +460,7 @@ module Fmspec
         file, line = block.source_location
         unless snapshot && file && File.expand_path(file) == snapshot.path
           raise BuildError, "#{head}: ブロックのソースを読めないので、構文木に変換できません（#{file.inspect}）。" \
-                            "invariant_ast のブロックは、Fmspec.define のブロックと同じファイルに書きます"
+                            "invariant のブロックは、Fmspec.define のブロックと同じファイルに書きます"
         end
 
         range = code_range(block)
@@ -502,12 +502,12 @@ module Fmspec
                 Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
-      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前",
-                define_ast: "定義の名前", goto_ast: "行き先のステップの名前", map_ast: "抽象モデルの状態変数の名前" }.freeze
+      NAMED = { invariant: "不変条件の名前", update: "更新する状態変数の名前", ensures: "遷移契約の名前",
+                define: "定義の名前", goto: "行き先のステップの名前", map: "抽象モデルの状態変数の名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
-      BRANCHED = %i[update_ast returns_ast].freeze
+      BRANCHED = %i[update returns].freeze
 
-      # 操作の式ブロック（guard_ast など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
+      # 操作の式ブロック（guard など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
       # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
       # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
       # `owner` は式ブロックを直接書くブロックのメソッド名（:action、:step、:on_crash）。
@@ -536,7 +536,7 @@ module Fmspec
         choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
         lets = writes.select { |_name, nodes| nodes.any? { |node| let_write?(node) } }
         lets.each do |name, nodes|
-          raise BuildError, "#{head}: let_ast で定義した #{name} に、2回以上代入しています" if nodes.length > 1
+          raise BuildError, "#{head}: let で定義した #{name} に、2回以上代入しています" if nodes.length > 1
         end
         scope = { "parameters" => parameters, "choices" => choices, "lets" => lets.keys }
         scope["process_parameter"] = process_parameter(chain.first(index), head) if step
@@ -567,20 +567,20 @@ module Fmspec
 
       def let_write?(node)
         value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
-        value.is_a?(Prism::CallNode) && value.name == :let_ast && value.receiver.nil?
+        value.is_a?(Prism::CallNode) && value.name == :let && value.receiver.nil?
       end
 
-      # let_ast のブロック `block` を値とする、操作のブロック `owner` の文 `名前 = let_ast { 式 }` の名前。
+      # let のブロック `block` を値とする、操作のブロック `owner` の文 `名前 = let { 式 }` の名前。
       # 式は、ブロック（量化や繰り返し）を含まず、自分の名前を参照しない。
       def let_name!(owner, block, head)
         statements = owner.body.is_a?(Prism::StatementsNode) ? owner.body.body : []
         write = statements.find { |statement| let_write?(statement) && statement.value.block.equal?(block) }
-        raise BuildError, "#{head}: let_ast は、操作のブロックに `名前 = let_ast { 式 }` の文として書きます" unless write
+        raise BuildError, "#{head}: let は、操作のブロックに `名前 = let { 式 }` の文として書きます" unless write
 
         walk(block.body) do |node|
-          raise BuildError, "#{head}: let_ast の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
+          raise BuildError, "#{head}: let の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
           if node.is_a?(Prism::LocalVariableReadNode) && node.name == write.name
-            raise BuildError, "#{head}: let_ast の式は、定義する名前 #{write.name} を参照できません"
+            raise BuildError, "#{head}: let の式は、定義する名前 #{write.name} を参照できません"
           end
         end
         write.name
@@ -626,8 +626,8 @@ module Fmspec
         found
       end
 
-      # BlockNode を直接持つ呼び出しが、受け手のない `method` の呼び出しであること。invariant_ast と update_ast は
-      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を、trigger_ast と response_ast は操作の名前を、holds_ast は
+      # BlockNode を直接持つ呼び出しが、受け手のない `method` の呼び出しであること。invariant と update は
+      # 名前のシンボルリテラル1つを引数に取り、returns は型を、trigger と response は操作の名前を、holds は
       # 名前と段階を引数に取れる。
       # ほかは引数を取らない。
       def direct!(call, name, head, method)
@@ -638,10 +638,10 @@ module Fmspec
         if call.receiver || call.safe_navigation?
           raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
         end
-        # returns_ast の引数は出力の型で、trigger_ast と response_ast の引数は操作の名前で、holds_ast の引数は名前と段階で、
+        # returns の引数は出力の型で、trigger と response の引数は操作の名前で、holds の引数は名前と段階で、
         # Ruby の式として評価する
         # （構文木の変換の対象ではない）。
-        return if %i[returns_ast trigger_ast response_ast holds_ast].include?(method)
+        return if %i[returns trigger response holds].include?(method)
 
         unless NAMED.key?(method)
           raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments
@@ -689,7 +689,7 @@ module Fmspec
     # | { a: x, ... } | record | フィールドの名前と数が型と同じ。IR のフィールドは型の順に並ぶ |
     # | Set[a, ...] | set | 受け手は定数 Set だけ。要素は書いた順に並ぶ |
     # | nil | none | 値のない Option |
-    # | 名前(a, ...) | define_ast の定義の本体の式 | 本体の引数の参照を、呼び出しの引数の式として変換する |
+    # | 名前(a, ...) | define の定義の本体の式 | 本体の引数の参照を、呼び出しの引数の式として変換する |
     #
     # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）、
     # nil（値のない Option）は、それだけでは型が決まらない。
@@ -729,7 +729,7 @@ module Fmspec
       # 式を受け手にする、引数を取る複合型のメソッドと、引数の数。
       COLLECTION_METHODS = { add: 1, push: 1, delete: 1, key?: 1, union: 1, intersection: 1, difference: 1, subset?: 1,
                              put: 2 }.freeze
-      # 1つの演算には書き方を1つだけ与える。トレーシング版の書き方は、代わりの書き方を案内して拒否する。
+      # 1つの演算には書き方を1つだけ与える。ほかの書き方は、代わりの書き方を案内して拒否する。
       TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: "forall(範囲) { |x| 式 }",
                   any?: "exists(範囲) { |x| 式 }" }.freeze
       SYNTAX = {
@@ -753,15 +753,15 @@ module Fmspec
                    "union、intersection、difference、subset? です"
 
       # `file` はエラーの表示にだけ使う。
-      # `state` と `outer` は、操作の中の式ブロック（guard_ast）のときに渡す。ブロックは引数を取らず、
+      # `state` と `outer` は、操作の中の式ブロック（guard）のときに渡す。ブロックは引数を取らず、
       # 状態は外側の名前 `state` で、公開引数と内部選択は `outer`（名前から式へ）で参照する。
-      # `contract` は遷移契約（ensures_ast）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
+      # `contract` は遷移契約（ensures）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
       # 出力があれば出力を引数に取る。
       # `build_time` は構築時の値（[`BuildTime`]）。読んだ値は `values` に残す。
-      # `lets` は、let_ast で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
+      # `lets` は、let で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
       def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil, lets: {}, domain: nil)
         @builder = builder
-        # domain_ast のときの、前の公開引数の式（位置の順）。ブロックの2つ目以降の引数が指す。
+        # domain のときの、前の公開引数の式（位置の順）。ブロックの2つ目以降の引数が指す。
         @domain = domain
         @lets = lets
         @build_time = build_time
@@ -804,7 +804,7 @@ module Fmspec
         checked(block) { value.expect(:bool, "#{@what} の本体") }
       end
 
-      # let_ast の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
+      # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
       def let_body(block)
         body = prepare(block)
         convert_node(body)
@@ -971,7 +971,7 @@ module Fmspec
         when Prism::OrNode then logical(node, "||")
         when Prism::CallNode then call(node)
         when Prism::LocalVariableReadNode then local(node)
-        else fail_at(node, SYNTAX[node.class] || "invariant_ast の式に使えない構文です（#{node.class.name.split('::').last}）")
+        else fail_at(node, SYNTAX[node.class] || "invariant の式に使えない構文です（#{node.class.name.split('::').last}）")
         end
       end
 
@@ -1042,7 +1042,7 @@ module Fmspec
         end
 
         if node.name == @parameter
-          fail_at(node, "#{node.name} は記号的な状態です。#{node.name}.名前 で状態変数と定数を参照します")
+          fail_at(node, "#{node.name} は状態です。#{node.name}.名前 で状態変数と定数を参照します")
         end
         return build_time(node) if @build_time&.defined?(node.name)
 
@@ -1064,7 +1064,7 @@ module Fmspec
                         "式ブロックからは、ブロックの引数と、choose の名前と同じ局所変数の名前で参照します")
         end
         if value.is_a?(Types::Enum)
-          # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は、トレーシング版の書き方）。
+          # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は使えない）。
           fail_at(node, "#{what} には列挙型 #{value.name} が入っています。量化の範囲は " \
                         "forall(:#{value.name}) のように型の名前のシンボルで、ラベルは :#{value.labels.first} " \
                         "のようにシンボルだけで書きます（型は相手から決まります）")
@@ -1161,7 +1161,7 @@ module Fmspec
                         "状態変数の値を引数で渡します（例: 定義の名前(s.#{name})）")
         end
         if name == :call && node.receiver.is_a?(Prism::LocalVariableReadNode)
-          fail_at(node, "lambda は呼べません。式に名前を付けるには、define_ast(:名前) { |引数| 式 } で定義し、名前(引数) で呼びます")
+          fail_at(node, "lambda は呼べません。式に名前を付けるには、define(:名前) { |引数| 式 } で定義し、名前(引数) で呼びます")
         end
         if name == :value && node.arguments&.arguments&.length == 1
           fail_at(node, "型.value(値) は使えません。値をリテラル（シンボル、配列、Hash、Set[...]、nil）で書きます（型は相手から決まります）")
@@ -1294,7 +1294,7 @@ module Fmspec
         checked(node) { @builder.ast_instance_reference(process, instance_number(number, process), node.name) }
       end
 
-      # インスタンスの番号。ローカル変数は、ブロックの引数と let_ast の名前を除き、値が整数に決まるものに限る。
+      # インスタンスの番号。ローカル変数は、ブロックの引数と let の名前を除き、値が整数に決まるものに限る。
       def instance_number(number, process)
         return number.value if number.is_a?(Prism::IntegerNode)
 
@@ -1602,7 +1602,7 @@ module Fmspec
         end
       end
 
-      # `min(a, b)` と `max(a, b)`。トレーシング版と同じく、ite と比較の式になる。
+      # `min(a, b)` と `max(a, b)`。ite と比較の式になる。
       def extremum(node)
         left, right = arguments(node, 2)
         a = operand(left, :int, node.name)

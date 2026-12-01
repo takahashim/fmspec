@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
 module Fmspec
-  # 記号式。演算子は値を計算せず、IRの式ノードを組み立てる（仕様書 §4.1）。
+  # IRの式ノードと、その型（仕様書 §4.1）。構文木から作る式の変換器と、組み立てが加える式（条件式など）が使う
+  # 内部のクラスで、演算子とメソッドは値を計算せず、IRの式ノードを組み立てる。
   #
-  # 等価性は `eq` / `ne`、論理積と論理和は `&` / `|`、否定は `not_`、条件式は `ite` で書く。
-  # Ruby の `==`、`!=`、`!`、`&&`、`||`、`if` は記号式に使えない。
+  # 等価性は `eq` / `ne`、論理積と論理和は `&` / `|`、否定は `not_` で組み立てる。`==`、`!=`、`!` は誤用を防ぐために拒否する。
   #
   # 複合型の値の式は、Ruby の Array、Hash、Set に似たメソッドを持つ。どれも新しい値の式を返し、
-  # 元の値は変えない（`s.queue.push(x)` は、x を末尾に加えた列の式である）。
+  # 元の値は変えない（`push(x)` は、x を末尾に加えた列の式である）。
   class Expr
     # IRの式ノード。
     attr_reader :node
@@ -49,7 +49,7 @@ module Fmspec
       when Symbol then lift_label(value, kind, enums)
       when nil, Array, Hash, ::Set
         raise BuildError, "#{value.inspect} の型が決まりません。型の決まる位置に書くか、型.value(値)、some(値)、none(型) で書いてください"
-      else raise BuildError, "記号式にできない値です: #{value.inspect}"
+      else raise BuildError, "式にできない値です: #{value.inspect}"
       end
     end
 
@@ -167,9 +167,9 @@ module Fmspec
     # `1 + s.sold` のように、整数を左に書けるようにする。
     def coerce(other) = [Expr.lift(other), self]
 
-    def ==(_other) = raise(BuildError, "記号式に == は使えません。eq を使ってください")
-    def !=(_other) = raise(BuildError, "記号式に != は使えません。ne を使ってください")
-    def ! = raise(BuildError, "記号式に ! は使えません。not_ を使ってください")
+    def ==(_other) = raise(BuildError, "式に == は使えません。eq を使ってください")
+    def !=(_other) = raise(BuildError, "式に != は使えません。ne を使ってください")
+    def ! = raise(BuildError, "式に ! は使えません。not_ を使ってください")
 
     def inspect = "#<Fmspec::Expr #{Types.kind_name(kind)} #{node}>"
     alias to_s inspect

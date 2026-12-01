@@ -372,7 +372,7 @@ VERUS_MUTANTS = [
   ["ir/ir_json.rs", "            return Some(i);\n        }\n        i += 1;\n    }\n    proof {\n        lemma_index_of(s, x@, i as int);", "            return Some(0);\n        }\n        i += 1;\n    }\n    proof {\n        lemma_index_of(s, x@, i as int);", "名前の位置を常に0にする"],
   ["ir/ir_check.rs", "(Some(x), None) => inits.len() == 1 && check_top(x, &inits[0], ns, 0, 0),", "(Some(x), None) => inits.len() >= 1 && check_top(x, &inits[0], ns, 0, 0),", "initial の候補を1つに限らない"],
   ["ir/ir_json.rs", "Json::Int(n) => *n >= 0 && (*n as u128) == (x as u128),", "Json::Int(n) => (*n as u128) == (x as u128),", "負の数を添字として受け入れる"],
-  # invariant_ast の構文木とIRの対応の検査
+  # 式ブロックの構文木とIRの対応の検査
   ["ir/ast_check.rs", "    } else if eqk(name, \"<=\") {\n        Some(\"le\")", "    } else if eqk(name, \"<=\") {\n        Some(\"lt\")", "<= を lt にする"],
   ["ir/ast_check.rs", "Some((k, x)) => eqk(k, \"var\") && is_nat(x, i),", "Some((k, _)) => eqk(k, \"var\"),", "状態変数の添字を確かめない"],
   ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],

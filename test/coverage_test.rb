@@ -68,14 +68,14 @@ class CoverageTest < Minitest::Test
       state :x, int(0..1), initial: 0
       state :flips, int(0..1), initial: 0
       action :flip do |s|
-        guard_ast { s.flips == 0 }
+        guard { s.flips == 0 }
         heads = choose(:heads, bool)
-        update_ast(:x) { ite(heads, 1, 0) }
-        update_ast(:flips) { 1 }
+        update(:x) { ite(heads, 1, 0) }
+        update(:flips) { 1 }
       end
       action :spend do |s|
-        guard_ast { s.x == 1 }
-        update_ast(:x) { 0 }
+        guard { s.x == 1 }
+        update(:x) { 0 }
       end
     end
   end

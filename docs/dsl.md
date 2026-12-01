@@ -37,7 +37,7 @@ Tickets.check(max_states: 10_000).verified? # => true
 記号式どうしの演算は、計算をせずに式を組み立てる。
 
 `require "fmspec/dsl"` だけなら、native extensionを読み込まずに、仕様の定義とIRの生成（`Model#to_ir`）までを行える。
-ただし、AST版の宣言（`invariant_ast`、`guard_ast` など）を含む仕様は、組み立てのときに中核の検査で構文木との対応を確かめるので、そのときに native extension を読み込む。
+ただし、AST版の宣言（`invariant`、`guard` など）を含む仕様は、組み立てのときに中核の検査で構文木との対応を確かめるので、そのときに native extension を読み込む。
 拡張がなければ、組み立ては `LoadError` になる。
 
 ## 型
@@ -92,7 +92,7 @@ constant :menu, set_of(item), Set[:apple, :bread]
 定数は、記号的な状態から状態変数と同じように参照できる。
 複合型の定数は、型を添えて `constant(名前, 型, 値)` と書く。
 トレーシング版の `invariant` や `action` では、IR の参照した位置にリテラルとして埋め込まれる。
-`invariant_ast` では、名前付き定数の参照として出力する。
+`invariant` では、名前付き定数の参照として出力する。
 
 ### 定数を変えた検査
 
@@ -231,9 +231,9 @@ terminal { |s| s.sold.eq(s.capacity) }
 
 ### AST から作る不変条件（試行）
 
-`invariant_ast` は、ブロックを実行せず、Prismが解析した構文木から不変条件の式を作る。
+`invariant` は、ブロックを実行せず、Prismが解析した構文木から不変条件の式を作る。
 `invariant` のブロックは構築時に実行するので、ブロックから呼んだヘルパーの中で `if` や `&&` を記号式に使うと、Rubyが構築時の値で分岐して、書いたつもりの条件が式に残らないおそれがある。
-`invariant_ast` はブロックを実行しないので、このおそれがない。
+`invariant` はブロックを実行しないので、このおそれがない。
 外側の `Fmspec.define` のブロックは、これまでどおりRubyとして実行する。
 トレーシング版で書いた仕様をAST版に書き直す手順は、[ast_migration.md](ast_migration.md) にまとめた。
 
@@ -242,7 +242,7 @@ Tickets = Fmspec.define(:tickets) do
   state :sold, int(0..4), initial: 0
   constant :capacity, 3
 
-  invariant_ast(:within_capacity) do |s|
+  invariant(:within_capacity) do |s|
     s.sold >= 0 && s.sold <= s.capacity
   end
 end
@@ -273,7 +273,7 @@ end
 | `forall(範囲) { \|x\| 式 }`、`exists(範囲) { \|x\| 式 }` | 量化。範囲は型（`:color`、`bool`、`int(0..3)`、`option(型)`）か、Set、Map（キー）、Listの式 |
 | `s.プロセス[番号].name` | プロセスのインスタンスの状態。番号は、整数リテラル、プロセスのブロックの引数（自分の番号）、整数の構築時の値で書く |
 | `s.プロセス.all? { \|w, i\| 式 }`、`any?`、`count` | インスタンスのすべてで真、どれかで真、真になるインスタンスの数 |
-| `名前(x, ...)` | `define_ast` で定義した式（下の「式の定義」） |
+| `名前(x, ...)` | `define` で定義した式（下の「式の定義」） |
 
 書き方は `invariant` のブロックと違う。
 等価性は `==` と `!=` で、論理演算は `&&`、`||`、`!` で書く。
@@ -294,7 +294,7 @@ state :status, status, initial: :open
 state :pending, int(0..3), initial: 0
 constant :empty, 0
 
-invariant_ast(:closed_is_empty) { |s| s.status != :closed || s.pending == s.empty }
+invariant(:closed_is_empty) { |s| s.status != :closed || s.pending == s.empty }
 ```
 
 量化の範囲には、型か、Set、Map、Listの式を書く。
@@ -309,7 +309,7 @@ invariant_ast(:closed_is_empty) { |s| s.status != :closed || s.pending == s.empt
 node = enum(:node, :n1, :n2)
 state :cache, map_of(node, enum(:line, :invalid, :shared, :exclusive)), initial: { n1: :invalid, n2: :invalid }
 
-invariant_ast(:coherence) do |s|
+invariant(:coherence) do |s|
   forall(:node) do |i|
     forall(:node) { |j| implies(i != j && s.cache[i] == :exclusive, s.cache[j] == :invalid) }
   end
@@ -322,8 +322,8 @@ end
 インスタンスの数だけ本体を並べた式になり、番号順に評価して、結果が決まれば残りを評価しない。
 
 ```ruby
-invariant_ast(:all_done_or_waiting) { |s| s.worker.all? { |w| w.done || w.pc == :wait } }
-invariant_ast(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding } + s.acked == s.messages }
+invariant(:all_done_or_waiting) { |s| s.worker.all? { |w| w.done || w.pc == :wait } }
+invariant(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding } + s.acked == s.messages }
 ```
 
 外側のRubyの値は、`constant` で宣言して `s.名前` で参照する。
@@ -340,30 +340,30 @@ invariant_ast(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding }
 limit = 3
 [[:inc, 1], [:add2, 2]].each do |name, by|
   action name do |s|
-    guard_ast { s.n + by <= limit }
-    update_ast(:n) { s.n + by }
+    guard { s.n + by <= limit }
+    update(:n) { s.n + by }
   end
 end
 ```
 
 - `Fmspec.define` のブロックの中で2回以上代入するローカル変数は参照できない。読んだ値が、名前を定義した1回の代入の値であるようにするためである。
-- 値が式（`poured = s.n + 1` のような、操作の中の中間の値）や文字列のローカル変数は参照できない。操作の中の中間の値には、`let_ast` で名前を付ける（下の `ensures_ast` の後の段落）。
+- 値が式（`poured = s.n + 1` のような、操作の中の中間の値）や文字列のローカル変数は参照できない。操作の中の中間の値には、`let` で名前を付ける（下の `ensures` の後の段落）。
 - 型を入れたローカル変数（`rm = enum(...)`）は参照できない。型は名前のシンボルで書き、値はリテラルで書く（`型.value(値)` は使えない）。
 - `Fmspec::LIMIT` のような `A::B` の形の定数は参照できない。
 
-式の一部に名前を付けて使い回すには、`define_ast` で**式の定義**を書く。
-`define_ast(:名前) { |引数, ...| 式 }` は `Fmspec.define` のブロックに書き、式ブロックの中で `名前(式, ...)` と呼ぶ。
+式の一部に名前を付けて使い回すには、`define` で**式の定義**を書く。
+`define(:名前) { |引数, ...| 式 }` は `Fmspec.define` のブロックに書き、式ブロックの中で `名前(式, ...)` と呼ぶ。
 呼び出しは、本体の引数の参照を、呼び出しの引数の式に置き換えた式を表す。
 ブロックは実行せず、本体の構文木を呼び出しの位置で変換する。
 トレーシング版で式に名前を付ける lambda（`ready = ->(c) { ... }` と `ready.(s.in)`）は、AST版では使えない。
 
 ```ruby
-define_ast(:ready) { |c| c[:rdy] == c[:ack] }
-define_ast(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
+define(:ready) { |c| c[:rdy] == c[:ack] }
+define(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
 
 action :send, msg: int(0..2) do |s, msg|
-  guard_ast { ready(s.in) }
-  update_ast(:in) { sent(s.in, msg) }
+  guard { ready(s.in) }
+  update(:in) { sent(s.in, msg) }
 end
 ```
 
@@ -382,7 +382,7 @@ Rubyのヘルパーや lambda の呼び出し、`if`、条件演算子、代入�
 宣言の書き方には、次の制限がある。
 
 - 名前はシンボルリテラルで書く。変数に入れた名前や、ループの中で作った名前は使えない。
-- ブロックは `invariant_ast` に直接付ける。別に作った Proc を `&` で渡すことや、`send`、別名、ラッパーのメソッドを経由することはできない。
+- ブロックは `invariant` に直接付ける。別に作った Proc を `&` で渡すことや、`send`、別名、ラッパーのメソッドを経由することはできない。
 - ブロックは、`Fmspec.define` のブロックと同じファイルに書く。`eval` した文字列の中には書けない。
 
 `Fmspec.define` は、呼ばれた時点でソースファイルを読み、その内容から式を作る。
@@ -404,113 +404,113 @@ load path
 
 モデルを組み立てるたびに、構文木と作った式が対応することを、中核の検証済みの検査で確かめる。
 対応しなければ、変換器の誤りとして `Fmspec::InternalError` になる。
-`invariant_ast` が受け付ける構文には、すべて対応を定めている。
+`invariant` が受け付ける構文には、すべて対応を定めている。
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（値はどれも `"verified"`）。
 変換器が受け付けた構文は、すべて中核が対応を定めている。
 対応しない宣言や、中核が対応を定めていない構文として扱った宣言があれば、変換器の誤りか、変換器と中核の受理文法のずれなので、モデルを組み立てずに内部エラーにする。
-キーは不変条件の名前で、終端条件はシンボル `:terminal`、初期条件は `:initial`、有界応答性のトリガーと応答は `[:trigger, "名前"]` と `[:response, "名前"]`、公開引数の動的ドメインは `[:domain, "操作の名前", 引数の番号]`、内部選択の動的ドメインは `[:choice, "操作の名前", 内部選択の番号]`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、プロセスのステップの `goto_ast` は `[:goto, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
+キーは不変条件の名前で、終端条件はシンボル `:terminal`、初期条件は `:initial`、有界応答性のトリガーと応答は `[:trigger, "名前"]` と `[:response, "名前"]`、公開引数の動的ドメインは `[:domain, "操作の名前", 引数の番号]`、内部選択の動的ドメインは `[:choice, "操作の名前", 内部選択の番号]`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、プロセスのステップの `goto` は `[:goto, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
 
-終端条件も、同じ書き方の `terminal_ast` で書ける。
-ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
+終端条件も、同じ書き方の `terminal` で書ける。
+ブロックの書き方と受け付ける構文は `invariant` と同じで、`terminal` と合わせて1つだけ書ける。
 
 ```ruby
-terminal_ast { |s| s.sold == s.capacity }
+terminal { |s| s.sold == s.capacity }
 ```
 
-初期条件も、同じ書き方の `initially_ast` で書ける。
+初期条件も、同じ書き方の `initially` で書ける。
 `initially` と合わせて1つだけ書ける。
 
 ```ruby
-initially_ast { |s| s.ack == s.rdy }
+initially { |s| s.ack == s.rdy }
 ```
 
-内部選択の動的ドメインは、`choose(:i, domain_ast { s.unchecked })` と書ける。
-ブロックは `guard_ast` と同じく引数を取らず、それより前の内部選択を代入した局所変数も参照できる。
+内部選択の動的ドメインは、`choose(:i, domain { s.unchecked })` と書ける。
+ブロックは `guard` と同じく引数を取らず、それより前の内部選択を代入した局所変数も参照できる。
 
-公開引数の動的ドメインは、lambda の代わりに `domain_ast` のブロックで書ける。
+公開引数の動的ドメインは、lambda の代わりに `domain` のブロックで書ける。
 ブロックは状態と、それより前の公開引数を受け取り、Set か List の式を返す。
 
 ```ruby
-action :swap, out: domain_ast { |s| s.seated }, inn: domain_ast { |s, out| s.waiting.delete(out) } do |s, out, inn|
+action :swap, out: domain { |s| s.seated }, inn: domain { |s, out| s.waiting.delete(out) } do |s, out, inn|
   # ...
 end
 ```
 
-操作の guard は、`guard_ast` で書ける。
+操作の guard は、`guard` で書ける。
 ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）を、その名前のまま参照する。
 内部選択は、選択と同じ名前の局所変数に代入して参照する。
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
   allowed = choose(:allowed, bool)
-  guard_ast { s.sold + quantity <= s.capacity && allowed }
+  guard { s.sold + quantity <= s.capacity && allowed }
   update sold: s.sold + quantity
 end
 ```
 
-`guard_ast` には、次の制限がある。
+`guard` には、次の制限がある。
 
 - 操作のブロックに直接書く。ほかのブロックの中や、別のメソッドからは呼べない。
 - 同じ操作の中で `guard` と一緒には書けない。複数書くと、書いた順の論理積になる。
 - 参照できる外側の名前は、操作のブロックの引数と、`名前 = choose(:名前, 型)` の形で一度だけ代入した局所変数と、構築時の値に限る。操作のブロックの中で引数に代入していると拒否する。
 
-更新式、出力、受理条件も、同じ書き方の `update_ast`、`returns_ast`、`accept_if_ast` で書ける。
-`update_ast(:sold) { 式 }` は `update sold: 式` と、`returns_ast(型) { 式 }` は `returns 式, 型` と同じである（型は省略できる）。
+更新式、出力、受理条件も、同じ書き方の `update`、`returns`、`accept_if` で書ける。
+`update(:sold) { 式 }` は `update sold: 式` と、`returns(型) { 式 }` は `returns 式, 型` と同じである（型は省略できる）。
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
   allowed = choose(:allowed, bool)
-  accept_if_ast { s.sold + quantity <= s.capacity && allowed }
+  accept_if { s.sold + quantity <= s.capacity && allowed }
   on_accept do
-    update_ast(:sold) { s.sold + quantity }
-    returns_ast { true }
+    update(:sold) { s.sold + quantity }
+    returns { true }
   end
   on_reject do
-    returns_ast { false }
+    returns { false }
   end
 end
 ```
 
-- `update_ast` の引数は、更新する状態変数の名前のシンボルリテラル1つである。
-- `update_ast` と `returns_ast` は、操作のブロックか、その中の `on_accept` と `on_reject` のブロックに直接書く。
-- `on_accept` と `on_reject` の中に書くには、受理条件を `accept_if_ast` で書く。`accept_if_ast` を書いた操作の `on_accept` と `on_reject` では、`update` と `returns` は使えない。受理と拒否の枝は、受理条件と合わせて1つの条件式として確かめるからである。
+- `update` の引数は、更新する状態変数の名前のシンボルリテラル1つである。
+- `update` と `returns` は、操作のブロックか、その中の `on_accept` と `on_reject` のブロックに直接書く。
+- `on_accept` と `on_reject` の中に書くには、受理条件を `accept_if` で書く。`accept_if` を書いた操作の `on_accept` と `on_reject` では、`update` と `returns` は使えない。受理と拒否の枝は、受理条件と合わせて1つの条件式として確かめるからである。
 
-遷移契約は、`ensures_ast` で書ける。
+遷移契約は、`ensures` で書ける。
 ブロックは、遷移後の状態と、出力を宣言した操作なら出力を引数に取る。
-遷移前の状態、公開引数、内部選択は、`guard_ast` と同じく操作のブロックの名前で参照する。
+遷移前の状態、公開引数、内部選択は、`guard` と同じく操作のブロックの名前で参照する。
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
   update sold: s.sold + quantity
   returns true
-  ensures_ast(:sold_grows) { |t, ok| ok && t.sold == s.sold + quantity }
+  ensures(:sold_grows) { |t, ok| ok && t.sold == s.sold + quantity }
 end
 ```
 
 - 遷移後の状態は `t.名前` で状態変数と定数を参照する。遷移後の状態から、プロセスの状態は参照できない。
 - ブロックの引数の名前は、操作のブロックの引数や内部選択の局所変数と重ねられない。
 
-操作の中の式に名前を付けるには、`let_ast` を使う。
-`名前 = let_ast { 式 }` を操作のブロックの文として書くと、後に書く式ブロックの中で、その名前を式として参照できる。
+操作の中の式に名前を付けるには、`let` を使う。
+`名前 = let { 式 }` を操作のブロックの文として書くと、後に書く式ブロックの中で、その名前を式として参照できる。
 参照は、名前を let の式に置き換えた式を表す。
 let の式は、参照した位置で変換するので、型は参照した位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
   extra = choose(:extra, int(0..1))
-  total = let_ast { s.sold + quantity }
-  more = let_ast { total + extra }
-  guard_ast { more <= s.capacity }
-  update_ast(:sold) { more }
+  total = let { s.sold + quantity }
+  more = let { total + extra }
+  guard { more <= s.capacity }
+  update(:sold) { more }
 end
 ```
 
-- ブロックの書き方は `guard_ast` と同じで、操作のブロック（プロセスでは `step` のブロック）に直接書く。`on_accept` と `on_reject` の中には書けない。
+- ブロックの書き方は `guard` と同じで、操作のブロック（プロセスでは `step` のブロック）に直接書く。`on_accept` と `on_reject` の中には書けない。
 - let の式は、操作のブロックの引数、内部選択の局所変数、構築時の値と、それより前の let を参照できる。自分の名前は参照できない。
 - let の式には、ブロック（量化や繰り返し）を書けない。
 - let の名前には一度だけ代入する。式ブロックの中のブロックの引数は、let の名前と重ねられない。
-- `let_ast` は `nil` を返す。let の名前は、式ブロック（`guard_ast` など）の中だけで参照でき、トレーシング版の式（`guard` など）には使えない。
+- `let` は `nil` を返す。let の名前は、式ブロック（`guard` など）の中だけで参照でき、トレーシング版の式（`guard` など）には使えない。
 
 中核は、記録に添えた let の式を、宣言の構文木の参照に代入してから（定義の展開より前に）IRと照らす。
 
@@ -584,7 +584,7 @@ invariant(:no_milk_alone) { |s| s.items.include?(:milk).implies(s.items.any? { |
 ## 記号ブロックで使えない構文
 
 この節の制限は、ブロックを実行して式を作るトレーシング版の語彙に適用します。
-`invariant_ast` はブロックを実行しないため、`==`、`!=`、`&&`、`||`、`!` を前節の表どおりに変換できます。
+`invariant` はブロックを実行しないため、`==`、`!=`、`&&`、`||`、`!` を前節の表どおりに変換できます。
 
 記号ブロック（`action`、`step`、`advance`、`invariant`、`holds`、`terminal`、`trigger`、`response`、`ensures`、`on_accept`、`on_reject` のブロック）の中で、次の構文は使えない。
 
@@ -655,7 +655,7 @@ Rubyの真偽値の演算になり、記号式は式に残らない。
 Shop = Fmspec.compose(:shop, stock: Stock, payment: Payment) do
   sync :checkout, stock: :reserve, payment: :charge
   sync :cancel, stock: :release, payment: :refund
-  invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+  invariant(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
 end
 
 Shop.check(deadlock: true).verified?
@@ -681,12 +681,12 @@ Shop.check(deadlock: true).verified?
 | `invariant(名前) { \|s\| ... }` | 仕様をまたぐ状態不変条件 |
 | `initially { \|s\| ... }` | 仕様をまたぐ初期条件 |
 | `terminal { \|s\| ... }` | 終端条件の既定を置き換える |
-| `invariant_ast(名前) { \|s\| ... }`、`initially_ast { \|s\| ... }`、`terminal_ast { \|s\| ... }` | 上の3つのAST版 |
+| `invariant(名前) { \|s\| ... }`、`initially { \|s\| ... }`、`terminal { \|s\| ... }` | 上の3つのAST版 |
 
 記号的な状態 `s` からは、`s.stock.reserved` のように接頭辞で各仕様の状態変数を参照する。
 AST版では、`s.stock.reserved` は合成したIRの状態変数 `stock.reserved` の参照になり、中核は構文木とIRの対応を確かめる。
 接頭辞だけ（`s.stock`）や、引数を付けた参照（`s.stock.reserved(1)`）は `Fmspec::BuildError` になる。
-AST版のブロックでは、各仕様の `define_ast` の定義は使えない。
+AST版のブロックでは、各仕様の `define` の定義は使えない。
 ブロックで定義する名前に `.` は使えない。
 
 `sync` で同期した操作は、すべての仕様で同時に有効なときだけ有効になり、すべての仕様の状態を一度に更新する。
@@ -748,7 +748,7 @@ Counter.check.trace.steps.map(&:action)
 条件は、ほかの式と同じく遷移前の状態で評価する。
 PlusCal と違い、同じステップの `update` の結果は条件に現れない。
 
-ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast`、`let_ast` と、条件のある `goto` を書く `goto_ast` を使える（「AST から作る不変条件」の節）。
+ステップの中でも、`guard`、`update`、`returns`、`accept_if`、`ensures`、`let` と、条件のある `goto` を書く `goto` を使える（「AST から作る不変条件」の節）。
 式ブロックは `step` のブロックに直接書く。
 式ブロックからは、`process` のブロックの引数（インスタンスの番号）を整数として、ローカル変数を `s.名前` で参照できる。
 `process` のブロックの中で計算した値（`this = id + 1`）は、構築時の値として参照できる。
@@ -757,27 +757,27 @@ PlusCal と違い、同じステップの `update` の結果は条件に現れ�
 ```ruby
 process :worker, count: 2 do |id|
   this = id + 1
-  step(:a1) { |s| update_ast(:c) { s.c.put(this, true) } }
-  step(:a3) { |s| guard_ast { !s.c[3 - this] || s.turn == this } }
+  step(:a1) { |s| update(:c) { s.c.put(this, true) } }
+  step(:a3) { |s| guard { !s.c[3 - this] || s.turn == this } }
 end
 ```
 
 - インスタンスの番号は、中核が、IRの操作の名前（`worker[1].a1`）の番号と照らして確かめる。
 - `process` のブロックの中で、そのブロックの引数に代入すると拒否する。
-- `on_crash` のブロックにも、`guard_ast` と `update_ast` を書ける。ブロックの書き方は `step` と同じである。
+- `on_crash` のブロックにも、`guard` と `update` を書ける。ブロックの書き方は `step` と同じである。
 
-条件のある `goto` は、`goto_ast(:行き先) { 条件 }` で書ける。
-`goto_ast(:eat) { s.hungry && can_eat }` は `goto :eat, s.hungry & can_eat` と同じで、ブロックの書き方は `guard_ast` と同じである。
-条件のない `goto` は、これまでどおり `goto :行き先` と書き、`goto_ast` のあとに書ける。
-同じステップの中で、条件のある `goto` と `goto_ast` は一緒に書けない。
-中核は、`goto_ast` の条件と行き先が、プログラムカウンタの更新の、書いた順の条件の連なりに対応することを確かめる。
+条件のある `goto` は、`goto(:行き先) { 条件 }` で書ける。
+`goto(:eat) { s.hungry && can_eat }` は `goto :eat, s.hungry & can_eat` と同じで、ブロックの書き方は `guard` と同じである。
+条件のない `goto` は、これまでどおり `goto :行き先` と書き、`goto` のあとに書ける。
+同じステップの中で、条件のある `goto` と `goto` は一緒に書けない。
+中核は、`goto` の条件と行き先が、プログラムカウンタの更新の、書いた順の条件の連なりに対応することを確かめる。
 連なりの最後の行き先（次のステップか、条件のない `goto` の行き先）は、展開が作る部分として確かめない。
 
 ```ruby
 step(:loop) do |s|
   can_eat = choose(:can_eat, bool)
-  goto_ast(:eat) { s.hungry && can_eat }
-  goto_ast(:think) { !s.hungry }
+  goto(:eat) { s.hungry && can_eat }
+  goto(:think) { !s.hungry }
   goto :loop
 end
 ```
@@ -880,7 +880,7 @@ Jobs.check.verified?
 |---|---|
 | トリガー | `trigger` に、操作の名前を並べるか、状態述語のブロックを渡す。両方を書くと、どちらか |
 | 応答 | `response`。書き方は `trigger` と同じ |
-| 構文木から作る版 | `trigger_ast` と `response_ast`。書き方は `trigger` と同じで、ブロックは `invariant_ast` と同じ構文で書く |
+| 構文木から作る版 | `trigger` と `response`。書き方は `trigger` と同じで、ブロックは `invariant` と同じ構文で書く |
 | 数えるステップ | `counting:` に操作の名前の配列。省略時はすべての操作 |
 | 期限 | `within:`。0以上の整数 |
 | 終端での扱い | `on_terminal:`。`:violation`（既定）なら、果たされていない義務を残して終端状態に至ることも違反。`:allowed` なら違反にしない |
@@ -928,9 +928,9 @@ end
 | `migration(名前, phases: [段階, ...])` | 段階の列。最初の段階から始まる |
 | `advance(段階) { \|s\| ... }` | その段階へ進む操作の中身。`action` のブロックと同じ語彙で、guardと更新を書く。公開引数は持たない |
 | `holds(名前, during: [段階, ...]) { \|s\| ... }` | 指定した段階で成り立つべき不変条件 |
-| `holds_ast(名前, during: [段階, ...]) { \|s\| ... }` | `holds` の、構文木から作る版。ブロックは `invariant_ast` と同じ構文で書く |
+| `holds(名前, during: [段階, ...]) { \|s\| ... }` | `holds` の、構文木から作る版。ブロックは `invariant` と同じ構文で書く |
 
-`advance` のブロックには、`guard_ast` と `update_ast` も書ける。
+`advance` のブロックには、`guard` と `update` も書ける。
 AST版の式ブロックでも、`s.rename.phase`、`s.rename.during(:a, :b)`、`s.rename.reached(:dual_write)` で段階を参照できる（遷移前の状態だけ）。
 中核は、宣言の記録に添えた段階の列を、IRの状態変数 `rename.phase` の列挙型の値の列と照らしてから、`reached` の対応を確かめる。
 
@@ -962,8 +962,8 @@ Atomic = Fmspec.define(:atomic) do
 end
 
 R = Fmspec.refinement(:counter_refines_atomic, concrete: Counter, abstract: Atomic) do
-  map_ast(:count) { |s| s.count }
-  map_ast(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
+  map(:count) { |s| s.count }
+  map(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
 end
 
 R.check.refines?
@@ -973,8 +973,8 @@ R.check.refines?
 |---|---|
 | `Fmspec.refinement(名前, concrete:, abstract:) { ... }` | 詳細化の検査を定義する。抽象モデルのすべての状態変数に写像が要る |
 | `map(状態変数) { \|s\| 式 }` | 抽象モデルの状態変数の写像。`s` は具体モデルの記号的な状態で、式の型はその状態変数の型である |
-| `map_ast(状態変数) { \|s\| 式 }` | `map` のAST版。状態変数の名前はシンボルリテラルで書く |
-| `#ast_checks` | `map_ast` の写像の、構文木とIRの対応の検査の結果。抽象モデルの状態変数の名前から `"verified"` へ |
+| `map(状態変数) { \|s\| 式 }` | `map` のAST版。状態変数の名前はシンボルリテラルで書く |
+| `#ast_checks` | `map` の写像の、構文木とIRの対応の検査の結果。抽象モデルの状態変数の名前から `"verified"` へ |
 | `#check(max_states:, max_depth:, max_time_ms:, actions:)` | 検査する。上限は `Model#check` と同じ。`actions` は具体モデルの対象の操作 |
 | `#to_ir` | 詳細化の文書（[ir.md](ir.md) の「詳細化」） |
 
@@ -989,8 +989,8 @@ R.check.refines?
 活性と公平性の保存は扱わない。具体モデルが抽象モデルの操作をいつまでも先延ばしにしても、検出しない。
 出力と操作名の対応も照合しない（状態だけを照合する）。
 
-`map_ast` の式では、`s.名前` は具体モデルの状態変数を指す。
-具体モデルの定数、プロセスの状態、`define_ast` の定義は参照できない（`map` と同じ）。
+`map` の式では、`s.名前` は具体モデルの状態変数を指す。
+具体モデルの定数、プロセスの状態、`define` の定義は参照できない（`map` と同じ）。
 中核は、具体モデルのIRの不変条件を写像の式に置き換えたIRと、写像の構文木とを照らす。
 写像の式は具体モデルの状態の上の式なので、状態変数の添字は具体モデルのIRで決まる。
 

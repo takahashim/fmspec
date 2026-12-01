@@ -8,12 +8,12 @@ Fmspec.define(:channel) do
   state :chan, record(val: data, rdy: int(0..1), ack: int(0..1)), initial_in: initial
 
   action :send, d: data do |s, d|
-    guard_ast { s.chan[:rdy] == s.chan[:ack] }
-    update_ast(:chan) { { val: d, rdy: 1 - s.chan[:rdy], ack: s.chan[:ack] } }
+    guard { s.chan[:rdy] == s.chan[:ack] }
+    update(:chan) { { val: d, rdy: 1 - s.chan[:rdy], ack: s.chan[:ack] } }
   end
 
   action :rcv do |s|
-    guard_ast { s.chan[:rdy] != s.chan[:ack] }
-    update_ast(:chan) { { val: s.chan[:val], rdy: s.chan[:rdy], ack: 1 - s.chan[:ack] } }
+    guard { s.chan[:rdy] != s.chan[:ack] }
+    update(:chan) { { val: s.chan[:val], rdy: s.chan[:rdy], ack: 1 - s.chan[:ack] } }
   end
 end

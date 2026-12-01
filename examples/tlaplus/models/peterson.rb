@@ -12,22 +12,22 @@ Fmspec.define(:peterson) do
     this = id + 1
     other = this == 1 ? 2 : 1
     step(:a0) { |_s| unchanged }
-    step(:a1) { |s| update_ast(:c) { s.c.put(this, true) } }
-    step(:a2) { |_s| update_ast(:turn) { other } }
-    step(:a3) { |s| guard_ast { !s.c[other] || s.turn == this } }
+    step(:a1) { |s| update(:c) { s.c.put(this, true) } }
+    step(:a2) { |_s| update(:turn) { other } }
+    step(:a3) { |s| guard { !s.c[other] || s.turn == this } }
     step(:cs) { |_s| unchanged }
     step(:a4) do |s|
-      update_ast(:c) { s.c.put(this, false) }
+      update(:c) { s.c.put(this, false) }
       goto :a0
     end
   end
 
   # pc がラベルのどれかであること。
-  define_ast(:trying) { |pc| any(pc == :a2, pc == :a3, pc == :cs, pc == :a4) }
-  define_ast(:critical) { |pc| pc == :cs || pc == :a4 }
-  define_ast(:idle) { |pc| any(pc == :a0, pc == :a1, pc == :a2) }
+  define(:trying) { |pc| any(pc == :a2, pc == :a3, pc == :cs, pc == :a4) }
+  define(:critical) { |pc| pc == :cs || pc == :a4 }
+  define(:idle) { |pc| any(pc == :a0, pc == :a1, pc == :a2) }
 
-  invariant_ast(:inv) do |s|
+  invariant(:inv) do |s|
     (s.c[1] == trying(s.worker[0].pc) && s.c[2] == trying(s.worker[1].pc)) &&
       (implies(critical(s.worker[0].pc), s.turn == 1 || idle(s.worker[1].pc)) &&
        implies(critical(s.worker[1].pc), s.turn == 2 || idle(s.worker[0].pc))) &&

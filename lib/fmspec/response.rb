@@ -25,7 +25,7 @@ module Fmspec
     # `responds` のブロックの中の語彙。
     class Body
       # 定義した trigger と response。`{actions:, expr:, defined:}`。
-      # `ast_records` は、trigger_ast と response_ast の [宣言の記録, ブロックの射影, 構築時の値] の列。
+      # `ast_records` は、trigger と response の [宣言の記録, ブロックの射影, 構築時の値] の列。
       attr_reader :triggers, :responses, :ast_records
 
       def initialize(model, name)
@@ -36,20 +36,20 @@ module Fmspec
         @ast_records = []
       end
 
-      # トリガー。操作の名前を並べるか、状態の Bool の式のブロック（invariant_ast と同じ書き方）を渡す。
+      # トリガー。操作の名前を並べるか、状態の Bool の式のブロック（invariant と同じ書き方）を渡す。
       # 両方を書くと、どちらか。
-      def trigger_ast(*actions, &block) = define(@triggers, "trigger", actions, block, caller_locations(1, 1)&.first)
+      def trigger(*actions, &block) = define(@triggers, "trigger", actions, block, caller_locations(1, 1)&.first)
 
-      # 応答。書き方は trigger_ast と同じ。
+      # 応答。書き方は trigger と同じ。
 
-      def response_ast(*actions, &block) = define(@responses, "response", actions, block, caller_locations(1, 1)&.first)
+      def response(*actions, &block) = define(@responses, "response", actions, block, caller_locations(1, 1)&.first)
 
       private
 
       # `location` は、ブロックを書いた呼び出し位置（ブロックは構文木から変換する）。
       def define(part, what, actions, block, location)
         raise BuildError, "有界応答性 #{@name}: #{what} は1つだけ書けます" if part[:defined]
-        raise BuildError, "有界応答性 #{@name}: #{what}_ast には、操作の名前かブロックを渡します" if actions.empty? && !block
+        raise BuildError, "有界応答性 #{@name}: #{what} には、操作の名前かブロックを渡します" if actions.empty? && !block
 
         part[:defined] = true
         part[:actions] = actions.map(&:to_s)
@@ -57,7 +57,7 @@ module Fmspec
 
         part[:expr], projection, values = InvariantAST.convert(
           builder: @model, name: nil, block: block, location: location, snapshot: @model.ast_snapshot,
-          method: :"#{what}_ast", what: "有界応答性 #{@name} の #{what}"
+          method: what.to_sym, what: "有界応答性 #{@name} の #{what}"
         )
         @ast_records << [{ "kind" => what, "name" => @name.to_s }, projection, values]
       end

@@ -14,15 +14,15 @@ Fmspec.define(:simple) do
   state :y, map_of(index, bit), initial: zeros
 
   process :worker, count: n do |id|
-    step(:a) { |s| update_ast(:x) { s.x.put(id, 1) } }
-    step(:b) { |s| update_ast(:y) { s.y.put(id, s.x[(id - 1) % n]) } }
+    step(:a) { |s| update(:x) { s.x.put(id, 1) } }
+    step(:b) { |s| update(:y) { s.y.put(id, s.x[(id - 1) % n]) } }
   end
 
-  invariant_ast(:p_correct) do |s|
+  invariant(:p_correct) do |s|
     implies(s.worker.all? { |w| w.done }, s.worker.any? { |_w, i| s.y[i] == 1 })
   end
 
-  invariant_ast(:inv) do |s|
+  invariant(:inv) do |s|
     s.worker.all? { |w, i| implies(w.pc == :b || w.done, s.x[i] == 1) } &&
       (s.worker.any? { |w| !w.done } || s.worker.any? { |_w, i| s.y[i] == 1 })
   end

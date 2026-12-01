@@ -168,16 +168,16 @@ class DslConcreteTest < Minitest::Test
       constant :capacity, 3
 
       action :purchase, quantity: 1..2 do |s, quantity|
-        guard_ast { s.sold + quantity <= s.capacity }
-        update_ast(:sold) { s.sold + quantity }
+        guard { s.sold + quantity <= s.capacity }
+        update(:sold) { s.sold + quantity }
       end
 
       action :cancel do |s|
-        guard_ast { s.sold > 0 }
-        update_ast(:sold) { s.sold - 1 }
+        guard { s.sold > 0 }
+        update(:sold) { s.sold - 1 }
       end
 
-      invariant_ast(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
     end,
 
     responder: proc do
@@ -186,8 +186,8 @@ class DslConcreteTest < Minitest::Test
 
       action :request, id: 7..7 do |_s, _id|
         allowed = choose(:allowed, bool)
-        returns_ast(result) { ite(allowed, :success, :forbidden) }
-        ensures_ast(:succeeds) { |_after, out| out == :success }
+        returns(result) { ite(allowed, :success, :forbidden) }
+        ensures(:succeeds) { |_after, out| out == :success }
       end
     end,
 
@@ -198,16 +198,16 @@ class DslConcreteTest < Minitest::Test
       state :order, order, initial: :open
 
       action :cancel, user: 0..1 do |s, user|
-        accept_if_ast { s.owner == user && s.order == :open }
+        accept_if { s.owner == user && s.order == :open }
         on_accept do
-          update_ast(:order) { :cancelled }
-          returns_ast(outcome) { :success }
+          update(:order) { :cancelled }
+          returns(outcome) { :success }
         end
         on_reject do
           unchanged
-          returns_ast(outcome) { :forbidden }
+          returns(outcome) { :forbidden }
         end
-        ensures_ast(:only_owner) { |after, out| implies(out == :success, after.order == :cancelled) }
+        ensures(:only_owner) { |after, out| implies(out == :success, after.order == :cancelled) }
       end
     end,
 
@@ -217,31 +217,31 @@ class DslConcreteTest < Minitest::Test
       state :other, set_of(item), initial_in: [Set[], Set[:milk]]
 
       action :add, x: item do |s, x|
-        guard_ast { !s.items.include?(x) }
-        update_ast(:items) { s.items.add(x) }
+        guard { !s.items.include?(x) }
+        update(:items) { s.items.add(x) }
       end
 
-      action :drop, x: domain_ast { |s| s.items } do |s, x|
-        update_ast(:items) { s.items.delete(x) }
+      action :drop, x: domain { |s| s.items } do |s, x|
+        update(:items) { s.items.delete(x) }
       end
 
       action :merge do |s|
-        guard_ast { s.items.size < 3 }
-        guard_ast { s.items.intersection(s.other).empty? }
-        update_ast(:items) { s.items.union(s.other) }
-        update_ast(:other) { s.items.difference(s.other) }
+        guard { s.items.size < 3 }
+        guard { s.items.intersection(s.other).empty? }
+        update(:items) { s.items.union(s.other) }
+        update(:other) { s.items.difference(s.other) }
       end
 
       action :refill do |s|
-        update_ast(:other) { ite(s.other.empty?, Set[:bread, :milk], s.other.delete(:milk)) }
+        update(:other) { ite(s.other.empty?, Set[:bread, :milk], s.other.delete(:milk)) }
       end
 
-      invariant_ast(:small) { |s| s.items.size <= 2 }
-      invariant_ast(:no_milk_alone) { |s| implies(s.items.include?(:milk), exists(s.items) { |y| y != :milk }) }
-      invariant_ast(:other_within) { |s| s.other.subset?(s.items) }
-      invariant_ast(:items_within) { |s| s.items.subset?(s.other) }
-      invariant_ast(:sum) { |s| s.items.difference(s.other).size + s.other.size == s.items.union(s.other).size }
-      invariant_ast(:literal) { |s| Set[:milk] != s.other }
+      invariant(:small) { |s| s.items.size <= 2 }
+      invariant(:no_milk_alone) { |s| implies(s.items.include?(:milk), exists(s.items) { |y| y != :milk }) }
+      invariant(:other_within) { |s| s.other.subset?(s.items) }
+      invariant(:items_within) { |s| s.items.subset?(s.other) }
+      invariant(:sum) { |s| s.items.difference(s.other).size + s.other.size == s.items.union(s.other).size }
+      invariant(:literal) { |s| Set[:milk] != s.other }
     end,
 
     seats: proc do
@@ -249,36 +249,36 @@ class DslConcreteTest < Minitest::Test
       state :waiting, set_of(user), initial: Set[:ann, :bob, :cat]
       state :seated, list_of(user, max: 2), initial: []
 
-      action :seat, u: domain_ast { |s| s.waiting } do |s, u|
-        update_ast(:waiting) { s.waiting.delete(u) }
-        update_ast(:seated) { s.seated.push(u) }
+      action :seat, u: domain { |s| s.waiting } do |s, u|
+        update(:waiting) { s.waiting.delete(u) }
+        update(:seated) { s.seated.push(u) }
       end
 
-      action :swap, out: domain_ast { |s| s.seated }, inn: domain_ast { |s, out| s.waiting.delete(out) } do |s, out, inn|
-        guard_ast { s.seated.size == 2 }
-        update_ast(:seated) { ite(s.seated[0] == out, s.seated.pop.pop.push(inn).push(s.seated[1]), s.seated.pop.push(inn)) }
-        update_ast(:waiting) { s.waiting.delete(inn).add(out) }
+      action :swap, out: domain { |s| s.seated }, inn: domain { |s, out| s.waiting.delete(out) } do |s, out, inn|
+        guard { s.seated.size == 2 }
+        update(:seated) { ite(s.seated[0] == out, s.seated.pop.pop.push(inn).push(s.seated[1]), s.seated.pop.push(inn)) }
+        update(:waiting) { s.waiting.delete(inn).add(out) }
       end
 
       action :leave do |s|
-        update_ast(:seated) { s.seated.shift }
-        update_ast(:waiting) { s.waiting.add(s.seated.first) }
+        update(:seated) { s.seated.shift }
+        update(:waiting) { s.waiting.add(s.seated.first) }
       end
 
       action :pop do |s|
-        guard_ast { !s.seated.empty? }
-        update_ast(:seated) { s.seated.pop }
-        update_ast(:waiting) { s.waiting.add(s.seated.last) }
+        guard { !s.seated.empty? }
+        update(:seated) { s.seated.pop }
+        update(:waiting) { s.waiting.add(s.seated.last) }
       end
 
       action :pick do |s|
-        u = choose(:u, domain_ast { s.waiting })
-        update_ast(:waiting) { s.waiting.delete(u) }
-        update_ast(:seated) { s.seated.push(u) }
+        u = choose(:u, domain { s.waiting })
+        update(:waiting) { s.waiting.delete(u) }
+        update(:seated) { s.seated.push(u) }
       end
 
-      invariant_ast(:disjoint) { |s| forall(s.seated) { |u| !s.waiting.include?(u) } }
-      invariant_ast(:second) { |s| s.seated[1] != :cat }
+      invariant(:disjoint) { |s| forall(s.seated) { |u| !s.waiting.include?(u) } }
+      invariant(:second) { |s| s.seated[1] != :cat }
     end,
 
     shapes: proc do
@@ -289,36 +289,36 @@ class DslConcreteTest < Minitest::Test
       state :credit, map_of(user, int(0..3)), initial: { ann: 1 }
 
       action :right do |s|
-        update_ast(:pos) { { x: s.pos[:x] + 1, y: s.pos[:y] } }
+        update(:pos) { { x: s.pos[:x] + 1, y: s.pos[:y] } }
       end
 
       action :take, u: user do |s, u|
-        guard_ast { s.holder == nil }
-        update_ast(:holder) { some(u) }
-        update_ast(:credit) { s.credit.put(u, s.credit[u] + 1) }
+        guard { s.holder == nil }
+        update(:holder) { some(u) }
+        update(:credit) { s.credit.put(u, s.credit[u] + 1) }
       end
 
       action :give do |s|
-        guard_ast { s.holder.some? }
-        update_ast(:holder) { nil }
-        update_ast(:credit) { s.credit.delete(s.holder.unwrap) }
+        guard { s.holder.some? }
+        update(:holder) { nil }
+        update(:credit) { s.credit.delete(s.holder.unwrap) }
       end
 
       action :flip do |s|
-        update_ast(:pair) { [1 - s.pair[0], !s.pair[1]] }
-        returns_ast(int(0..1)) { s.pair[0] * 2 }
+        update(:pair) { [1 - s.pair[0], !s.pair[1]] }
+        returns(int(0..1)) { s.pair[0] * 2 }
       end
 
       action :grab, u: user do |s, u|
-        update_ast(:holder) { some(u) }
-        returns_ast { s.credit.key?(u) }
-        ensures_ast(:held) { |after, had| after.holder == some(u) && had == s.credit.keys.include?(u) }
+        update(:holder) { some(u) }
+        returns { s.credit.key?(u) }
+        ensures(:held) { |after, had| after.holder == some(u) && had == s.credit.keys.include?(u) }
       end
 
-      invariant_ast(:diag) { |s| s.pos[:x] >= s.pos[:y] }
-      invariant_ast(:holder_has_credit) { |s| s.holder.none? || s.credit.key?(s.holder.unwrap) }
-      invariant_ast(:credit_small) { |s| forall(s.credit) { |u| s.credit[u] < 3 } }
-      invariant_ast(:origin) { |s| s.pos != { y: 0, x: 0 } || s.pair == [0, false] }
+      invariant(:diag) { |s| s.pos[:x] >= s.pos[:y] }
+      invariant(:holder_has_credit) { |s| s.holder.none? || s.credit.key?(s.holder.unwrap) }
+      invariant(:credit_small) { |s| forall(s.credit) { |u| s.credit[u] < 3 } }
+      invariant(:origin) { |s| s.pos != { y: 0, x: 0 } || s.pair == [0, false] }
     end,
 
     arithmetic: proc do
@@ -329,47 +329,47 @@ class DslConcreteTest < Minitest::Test
       ghost :count, int(0..2), initial: 0
       constant :menu, set_of(color), Set[:red]
       limit = 2
-      initially_ast { |s| s.a != s.b }
-      define_ast(:inverse) { |x| 10 / x }
-      define_ast(:positive) { |x| inverse(x) > 0 }
-      define_ast(:either) { |x, y| ite(x > 0, x, y) }
+      initially { |s| s.a != s.b }
+      define(:inverse) { |x| 10 / x }
+      define(:positive) { |x| inverse(x) > 0 }
+      define(:either) { |x, y| ite(x > 0, x, y) }
 
       action :step, d: -2..2 do |s, d|
-        guard_ast { s.n != 0 && inverse(s.n) > d }
-        update_ast(:n) { (s.n * d) % 4 - 1 }
-        update_ast(:count) { min(s.count + 1, limit) }
+        guard { s.n != 0 && inverse(s.n) > d }
+        update(:n) { (s.n * d) % 4 - 1 }
+        update(:count) { min(s.count + 1, limit) }
       end
 
       action :neg do |s|
-        update_ast(:n) { 0 - s.n }
+        update(:n) { 0 - s.n }
         preserves :a, :b
       end
 
       action :div, d: -2..2 do |s, d|
-        q = let_ast { s.n / d }
-        update_ast(:n) { max(q, -3) }
+        q = let { s.n / d }
+        update(:n) { max(q, -3) }
       end
 
       action :lazy, d: -1..1 do |s, d|
-        ratio = let_ast { 1 / d }
-        twice = let_ast { ite(d == 0, 0, ratio + d) }
-        guard_ast { s.n == 0 || twice >= 0 }
-        update_ast(:count) { ite(d == 0, s.count, 0) }
+        ratio = let { 1 / d }
+        twice = let { ite(d == 0, 0, ratio + d) }
+        guard { s.n == 0 || twice >= 0 }
+        update(:count) { ite(d == 0, s.count, 0) }
       end
 
       action :paint, c: color do |s, c|
-        guard_ast { exists(:color) { |k| k == c && s.menu.include?(k) } }
-        update_ast(:a) { c }
+        guard { exists(:color) { |k| k == c && s.menu.include?(k) } }
+        update(:a) { c }
       end
 
-      invariant_ast(:bounded) { |s| s.n >= -3 && s.n <= 3 }
-      invariant_ast(:definition_lazy) { |s| implies(s.n != 0, positive(s.n) || s.n < 0) }
-      invariant_ast(:forall_colors) { |s| forall(:color) { |k| implies(k == s.a, s.n + 1 != 4) } }
-      invariant_ast(:any_all) { |s| any(s.a == :red, 1 / s.n > 0, false) && all(s.count >= 0, implies(s.n > 0, s.n < 4), true) }
-      invariant_ast(:pending) { |s| exists(s.menu) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
-      invariant_ast(:arguments_lazy) { |s| either(s.n + 1, 1 / s.n) != 9 }
-      invariant_ast(:deferred) { |s| forall(:color) { |k| ite(k == s.a, 1 / s.n > 0, s.n < 0) } }
-      terminal_ast { |s| s.count == limit && s.n % 2 == 1 }
+      invariant(:bounded) { |s| s.n >= -3 && s.n <= 3 }
+      invariant(:definition_lazy) { |s| implies(s.n != 0, positive(s.n) || s.n < 0) }
+      invariant(:forall_colors) { |s| forall(:color) { |k| implies(k == s.a, s.n + 1 != 4) } }
+      invariant(:any_all) { |s| any(s.a == :red, 1 / s.n > 0, false) && all(s.count >= 0, implies(s.n > 0, s.n < 4), true) }
+      invariant(:pending) { |s| exists(s.menu) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
+      invariant(:arguments_lazy) { |s| either(s.n + 1, 1 / s.n) != 9 }
+      invariant(:deferred) { |s| forall(:color) { |k| ite(k == s.a, 1 / s.n > 0, s.n < 0) } }
+      terminal { |s| s.count == limit && s.n % 2 == 1 }
     end,
 
     failures: proc do
@@ -380,36 +380,36 @@ class DslConcreteTest < Minitest::Test
       state :t, tuple(bit, bit), initial: [0, 0]
 
       action :at, i: -1..2 do |s, i|
-        update_ast(:t) { [s.l[i], s.m[i]] }
+        update(:t) { [s.l[i], s.m[i]] }
       end
 
       action :push, x: -1..2 do |s, x|
-        update_ast(:l) { s.l.push(x) }
-        update_ast(:m) { s.m.put(x, x + 1) }
+        update(:l) { s.l.push(x) }
+        update(:m) { s.m.put(x, x + 1) }
       end
 
       action :unwrap do |s|
-        update_ast(:t) { [s.o.unwrap, 0] }
-        update_ast(:o) { some(2) }
+        update(:t) { [s.o.unwrap, 0] }
+        update(:o) { some(2) }
       end
 
       action :empty do |s|
-        update_ast(:l) { s.l.pop.pop }
-        returns_ast { s.l.first }
+        update(:l) { s.l.pop.pop }
+        returns { s.l.first }
       end
 
       action :set_out, x: -1..2 do |s, x|
-        update_ast(:m) { s.m.put(0, x) }
-        update_ast(:t) { [x, s.t[1] + 2] }
+        update(:m) { s.m.put(0, x) }
+        update(:t) { [x, s.t[1] + 2] }
       end
 
       action :overflow, x: -1..1 do |s, x|
-        update_ast(:o) { ite(x == 0, nil, some(x * 4_611_686_018_427_387_904 * 2)) }
+        update(:o) { ite(x == 0, nil, some(x * 4_611_686_018_427_387_904 * 2)) }
       end
 
-      invariant_ast(:first) { |s| s.l.first == 1 }
-      invariant_ast(:missing) { |s| s.m[1] == 0 }
-      invariant_ast(:literal_left) { |s| Set[s.l.size + 1] != s.m.keys }
+      invariant(:first) { |s| s.l.first == 1 }
+      invariant(:missing) { |s| s.m[1] == 0 }
+      invariant(:literal_left) { |s| Set[s.l.size + 1] != s.m.keys }
     end
   }.freeze
 

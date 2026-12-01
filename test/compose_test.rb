@@ -10,16 +10,16 @@ class ComposeTest < Minitest::Test
     Fmspec.define(:stock) do
       state :reserved, int(0..3), initial: 0
       action :reserve, quantity: 1..2 do |s, quantity|
-        guard_ast { s.reserved + quantity <= 3 }
-        update_ast(:reserved) { s.reserved + quantity }
-        ensures_ast(:grows) { |after| after.reserved > s.reserved }
+        guard { s.reserved + quantity <= 3 }
+        update(:reserved) { s.reserved + quantity }
+        ensures(:grows) { |after| after.reserved > s.reserved }
       end
       action :release do |s|
-        guard_ast { s.reserved > 0 }
-        update_ast(:reserved) { s.reserved - 1 }
+        guard { s.reserved > 0 }
+        update(:reserved) { s.reserved - 1 }
       end
-      invariant_ast(:within_capacity) { |s| s.reserved <= 3 }
-      terminal_ast { |s| s.reserved == 3 }
+      invariant(:within_capacity) { |s| s.reserved <= 3 }
+      terminal { |s| s.reserved == 3 }
     end
   end
 
@@ -28,15 +28,15 @@ class ComposeTest < Minitest::Test
     Fmspec.define(:payment) do
       state :charged, int(0..3), initial: 0
       action :charge, quantity: 1..2 do |s, quantity|
-        guard_ast { s.charged + quantity <= 3 }
-        update_ast(:charged) { s.charged + quantity }
-        returns_ast(int(0..3)) { s.charged + quantity }
+        guard { s.charged + quantity <= 3 }
+        update(:charged) { s.charged + quantity }
+        returns(int(0..3)) { s.charged + quantity }
       end
       action :refund do |s|
-        guard_ast { s.charged > 0 }
-        update_ast(:charged) { s.charged - 1 }
+        guard { s.charged > 0 }
+        update(:charged) { s.charged - 1 }
       end
-      terminal_ast { |s| s.charged == 3 }
+      terminal { |s| s.charged == 3 }
     end
   end
 
@@ -45,7 +45,7 @@ class ComposeTest < Minitest::Test
     Fmspec.compose(:shop, stock: stock, payment: payment) do
       sync :checkout, stock: :reserve, payment: :charge
       sync :cancel, stock: :release, payment: :refund if cancel
-      invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+      invariant(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
     end
   end
 
@@ -121,21 +121,21 @@ class ComposeTest < Minitest::Test
       ghost :flips, int(0..1), initial: 0
       action :flip do |s|
         side = choose(:side, bool)
-        guard_ast { s.flips == 0 }
-        update_ast(:heads) { side }
-        update_ast(:flips) { 1 }
+        guard { s.flips == 0 }
+        update(:heads) { side }
+        update(:flips) { 1 }
       end
     end
     light = Fmspec.define(:light) do
       state :on, bool, initial_in: bool
-      initially_ast { |s| !s.on }
+      initially { |s| !s.on }
       action :toggle do |s|
-        update_ast(:on) { !s.on }
+        update(:on) { !s.on }
       end
     end
     model = Fmspec.compose(:both, coin: coin, light: light) do
       sync :play, coin: :flip, light: :toggle
-      initially_ast { |s| s.coin.heads }
+      initially { |s| s.coin.heads }
     end
     ir = model.to_ir
     assert_equal ["side"], ir["actions"][0]["choices"].map { |c| c["name"] }
@@ -159,7 +159,7 @@ class ComposeTest < Minitest::Test
       state :c, color, initial: :green
     end
     model = Fmspec.compose(:ab, a: a, b: b) do
-      invariant_ast(:differ) { |s| s.a.c != s.b.c }
+      invariant(:differ) { |s| s.a.c != s.b.c }
     end
     assert_equal [{ "name" => "color", "variants" => %w[red green] }], model.to_ir["enums"]
     assert model.check.verified?
@@ -182,7 +182,7 @@ class ComposeTest < Minitest::Test
         sync :x, stock: :reserve
         sync :y, stock: :reserve
       },
-      /未定義の状態変数です: stock.missing/ => proc { invariant_ast(:x) { |s| s.stock.missing == 0 } },
+      /未定義の状態変数です: stock.missing/ => proc { invariant(:x) { |s| s.stock.missing == 0 } },
       /\. は使えません/ => proc { sync :"stock.release", stock: :reserve }
     }
     errors.each do |message, block|
@@ -193,7 +193,7 @@ class ComposeTest < Minitest::Test
     two_outputs = Fmspec.define(:two) do
       state :n, int(0..3), initial: 0
       action :charge, quantity: 1..2 do |_s, quantity|
-        returns_ast(int(0..3)) { quantity }
+        returns(int(0..3)) { quantity }
       end
     end
     error = assert_raises(Fmspec::BuildError) do

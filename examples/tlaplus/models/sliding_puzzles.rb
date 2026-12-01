@@ -19,29 +19,29 @@ Fmspec.define(:sliding_puzzles) do
   state :unit, set_of(pos), initial: Set[[1, 3], [2, 3], [0, 4], [3, 4]]
 
   # 基準のマスが b の、形ごとの駒が、マス (x, y) を覆う。
-  define_ast(:covers_tall) { |b, x, y| (b[0] + 0 == x && b[1] + 0 == y) || (b[0] + 0 == x && b[1] + 1 == y) }
-  define_ast(:covers_unit) { |b, x, y| b[0] + 0 == x && b[1] + 0 == y }
-  define_ast(:covers_square) do |b, x, y|
+  define(:covers_tall) { |b, x, y| (b[0] + 0 == x && b[1] + 0 == y) || (b[0] + 0 == x && b[1] + 1 == y) }
+  define(:covers_unit) { |b, x, y| b[0] + 0 == x && b[1] + 0 == y }
+  define(:covers_square) do |b, x, y|
     any(b[0] + 0 == x && b[1] + 0 == y, b[0] + 1 == x && b[1] + 0 == y,
         b[0] + 0 == x && b[1] + 1 == y, b[0] + 1 == x && b[1] + 1 == y)
   end
-  define_ast(:covers_wide) { |b, x, y| (b[0] + 0 == x && b[1] + 0 == y) || (b[0] + 1 == x && b[1] + 0 == y) }
+  define(:covers_wide) { |b, x, y| (b[0] + 0 == x && b[1] + 0 == y) || (b[0] + 1 == x && b[1] + 0 == y) }
   # マス (x, y) が w x h の盤面の中にあり、動かす駒（形ごと。tall と unit は基準のマス a）以外の駒が覆わない。
-  define_ast(:open_tall) do |tall, unit, square, wide, a, x, y, w, h|
+  define(:open_tall) do |tall, unit, square, wide, a, x, y, w, h|
     x >= 0 && x < w && y >= 0 && y < h &&
       !any(exists(tall) { |b| b != a && covers_tall(b, x, y) }, exists(unit) { |b| covers_unit(b, x, y) },
            covers_square(square, x, y), covers_wide(wide, x, y))
   end
-  define_ast(:open_unit) do |tall, unit, square, wide, a, x, y, w, h|
+  define(:open_unit) do |tall, unit, square, wide, a, x, y, w, h|
     x >= 0 && x < w && y >= 0 && y < h &&
       !any(exists(tall) { |b| covers_tall(b, x, y) }, exists(unit) { |b| b != a && covers_unit(b, x, y) },
            covers_square(square, x, y), covers_wide(wide, x, y))
   end
-  define_ast(:open_square) do |tall, unit, wide, x, y, w, h|
+  define(:open_square) do |tall, unit, wide, x, y, w, h|
     x >= 0 && x < w && y >= 0 && y < h &&
       !any(exists(tall) { |b| covers_tall(b, x, y) }, exists(unit) { |b| covers_unit(b, x, y) }, covers_wide(wide, x, y))
   end
-  define_ast(:open_wide) do |tall, unit, square, x, y, w, h|
+  define(:open_wide) do |tall, unit, square, x, y, w, h|
     x >= 0 && x < w && y >= 0 && y < h &&
       !any(exists(tall) { |b| covers_tall(b, x, y) }, exists(unit) { |b| covers_unit(b, x, y) }, covers_square(square, x, y))
   end
@@ -50,37 +50,37 @@ Fmspec.define(:sliding_puzzles) do
   directions.each do |dx, dy|
     tag = { [1, 0] => :right, [0, 1] => :down, [-1, 0] => :left, [0, -1] => :up }.fetch([dx, dy])
 
-    action :"move_tall_#{tag}", a: domain_ast { |s| s.tall } do |s, a|
-      guard_ast do
+    action :"move_tall_#{tag}", a: domain { |s| s.tall } do |s, a|
+      guard do
         open_tall(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 0 + dy, w, h) &&
           open_tall(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 1 + dy, w, h)
       end
-      update_ast(:tall) { s.tall.delete(a).add([a[0] + dx, a[1] + dy]) }
+      update(:tall) { s.tall.delete(a).add([a[0] + dx, a[1] + dy]) }
     end
 
-    action :"move_unit_#{tag}", a: domain_ast { |s| s.unit } do |s, a|
-      guard_ast { open_unit(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 0 + dy, w, h) }
-      update_ast(:unit) { s.unit.delete(a).add([a[0] + dx, a[1] + dy]) }
+    action :"move_unit_#{tag}", a: domain { |s| s.unit } do |s, a|
+      guard { open_unit(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 0 + dy, w, h) }
+      update(:unit) { s.unit.delete(a).add([a[0] + dx, a[1] + dy]) }
     end
 
     action :"move_square_#{tag}" do |s|
-      guard_ast do
+      guard do
         all(open_square(s.tall, s.unit, s.wide, s.square[0] + 0 + dx, s.square[1] + 0 + dy, w, h),
             open_square(s.tall, s.unit, s.wide, s.square[0] + 1 + dx, s.square[1] + 0 + dy, w, h),
             open_square(s.tall, s.unit, s.wide, s.square[0] + 0 + dx, s.square[1] + 1 + dy, w, h),
             open_square(s.tall, s.unit, s.wide, s.square[0] + 1 + dx, s.square[1] + 1 + dy, w, h))
       end
-      update_ast(:square) { [s.square[0] + dx, s.square[1] + dy] }
+      update(:square) { [s.square[0] + dx, s.square[1] + dy] }
     end
 
     action :"move_wide_#{tag}" do |s|
-      guard_ast do
+      guard do
         open_wide(s.tall, s.unit, s.square, s.wide[0] + 0 + dx, s.wide[1] + 0 + dy, w, h) &&
           open_wide(s.tall, s.unit, s.square, s.wide[0] + 1 + dx, s.wide[1] + 0 + dy, w, h)
       end
-      update_ast(:wide) { [s.wide[0] + dx, s.wide[1] + dy] }
+      update(:wide) { [s.wide[0] + dx, s.wide[1] + dy] }
     end
   end
 
-  invariant_ast(:klotski_goal) { |s| s.square != [1, 3] }
+  invariant(:klotski_goal) { |s| s.square != [1, 3] }
 end

@@ -1,4 +1,4 @@
-//! `invariant_ast` の構文木とIRのJSONの対応の検査。
+//! 式ブロックの構文木とIRのJSONの対応の検査。
 //!
 //! [`check_declarations`] は、宣言の記録ごとに、対応を確かめた（[`AstCheck::Verified`]）、
 //! 対応を定めていない構文を含む（[`AstCheck::Unsupported`]）、対応しない（[`AstCheck::Mismatch`]）のどれかを返す。
@@ -3999,7 +3999,7 @@ fn is_variant(e: &Json, t: &Vec<char>) -> (r: bool)
     }
 }
 
-/// goto_ast の列の `j` 番目からが、式 `e` の条件の連なりを表すかを確かめる（[`goto_chain`]）。
+/// goto の列の `j` 番目からが、式 `e` の条件の連なりを表すかを確かめる（[`goto_chain`]）。
 fn check_chain<'a>(gs: &'a Vec<Json>, j: usize, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     requires
         j <= gs@.len(),
@@ -4052,7 +4052,7 @@ fn check_chain<'a>(gs: &'a Vec<Json>, j: usize, e: &'a Json, cx: &Cx<'a>) -> (r:
     r
 }
 
-/// goto_ast の記録が、IRの操作 `act` のプログラムカウンタの更新に対応するかを確かめる（[`goto_rel`]）。
+/// goto の記録が、IRの操作 `act` のプログラムカウンタの更新に対応するかを確かめる（[`goto_rel`]）。
 #[verifier::loop_isolation(false)]
 fn check_goto(
     d: &Json,
@@ -4752,7 +4752,7 @@ fn check_contract(
     check_cblock(block, e, &cx)
 }
 
-/// 記録の `define_ast` の定義の列。なければ空。
+/// 記録の `define` の定義の列。なければ空。
 pub open spec fn definitions(records: Json) -> Seq<Json> {
     match opt_arr(records, "definitions"@) {
         Some(ds) => ds,

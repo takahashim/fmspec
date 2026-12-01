@@ -2,8 +2,8 @@
 //!
 //! - [`ir`]、[`ir_check`]：IRのJSONと名前を解決したモデルの対応（仕様）と、その検査
 //! - [`ir_json`]：IRのJSONの木（`Json`）の読み方と、名前の表
-//! - [`ast`]、[`ast_check`]：`invariant_ast` の構文木とIRのJSONの対応（仕様）と、その検査
-//! - [`ast_expand`]：`define_ast` の定義の展開（仕様と検査）
+//! - [`ast`]、[`ast_check`]：式ブロックの構文木とIRのJSONの対応（仕様）と、その検査
+//! - [`ast_expand`]：`define` の定義の展開（仕様と検査）
 
 pub mod ast;
 pub mod ast_check;

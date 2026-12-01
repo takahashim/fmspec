@@ -28,10 +28,10 @@ class JobLockTest < Minitest::Test
   MODEL = Fmspec.define(:lock_job) do
     state :held, bool, initial: false
     process :job, crash: :abort do
-      step(:lock) { |_s| update_ast(:held) { true } }
+      step(:lock) { |_s| update(:held) { true } }
       step(:work) { |_s| unchanged }
-      step(:unlock) { |_s| update_ast(:held) { false } }
-      on_crash { |_s| update_ast(:held) { false } }
+      step(:unlock) { |_s| update(:held) { false } }
+      on_crash { |_s| update(:held) { false } }
     end
   end
 

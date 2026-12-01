@@ -5,7 +5,7 @@ require "fmspec"
 require "json"
 require "tmpdir"
 
-# invariant_ast の構文木とIRの対応を、中核の検証済みの検査（crates/fmspec-core/src/ir/ast_check.rs）で
+# invariant の構文木とIRの対応を、中核の検証済みの検査（crates/fmspec-core/src/ir/ast_check.rs）で
 # 確かめる経路（docs/plans/ast_unification.md の段階2）。
 class InvariantAstCheckTest < Minitest::Test
   Compiler = Fmspec::InvariantAST::Compiler
@@ -39,7 +39,7 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:projection) do
       state :n, int(0..3), initial: 0
       state :on, bool, initial: false
-      invariant_ast(:p) { |s| ((s.n + -1 <= 2) && !s.on || true) && false }
+      invariant(:p) { |s| ((s.n + -1 <= 2) && !s.on || true) && false }
       block = @ast_records.first[1]
     end
     state = ->(name) { call({ "local" => "s" }, name, []) }
@@ -57,10 +57,10 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_declarations_are_verified
     checked = model do
-      invariant_ast(:arithmetic) { |s| (s.n + 1) * 2 - s.limit / 2 % 3 >= -1 }
-      invariant_ast(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
-      invariant_ast(:label) { |s| s.c == :red && :green != s.c }
-      invariant_ast(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
+      invariant(:arithmetic) { |s| (s.n + 1) * 2 - s.limit / 2 % 3 >= -1 }
+      invariant(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
+      invariant(:label) { |s| s.c == :red && :green != s.c }
+      invariant(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
     end
     assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "verified",
                    "conditional" => "verified" }, checked.ast_checks)
@@ -77,9 +77,9 @@ class InvariantAstCheckTest < Minitest::Test
       state :t, tuple(int(0..2), color), initial: [1, :red]
       state :o, option(color), initial: nil
       state :set, set_of(color), initial: Set[:red]
-      invariant_ast(:index) { |s| s.m[:red] + s.l[0] >= s.r[:x] && s.t[1] == s.r[:tag] }
-      invariant_ast(:predicates) { |s| implies(s.o.some?, s.o == some(s.t[1])) || s.o.none? && !s.set.empty? }
-      invariant_ast(:membership) { |s| s.set.include?(:green) || s.l.include?(1) || s.t != [2, :green] }
+      invariant(:index) { |s| s.m[:red] + s.l[0] >= s.r[:x] && s.t[1] == s.r[:tag] }
+      invariant(:predicates) { |s| implies(s.o.some?, s.o == some(s.t[1])) || s.o.none? && !s.set.empty? }
+      invariant(:membership) { |s| s.set.include?(:green) || s.l.include?(1) || s.t != [2, :green] }
     end
     assert_equal({ "index" => "verified", "predicates" => "verified", "membership" => "verified" }, checked.ast_checks)
   end
@@ -91,9 +91,9 @@ class InvariantAstCheckTest < Minitest::Test
       state :r, record(x: int(0..2), y: int(0..2)), initial: { x: 0, y: 1 }
       state :set, set_of(color), initial: Set[:red]
       state :o, option(color), initial: nil
-      invariant_ast(:record) { |s| s.r != { y: 1, x: 2 } }
-      invariant_ast(:set) { |s| s.set != Set[:red, :green] || s.set == Set[] }
-      invariant_ast(:none) { |s| s.o == nil || s.o.some? } # rubocop:disable Style/NilComparison
+      invariant(:record) { |s| s.r != { y: 1, x: 2 } }
+      invariant(:set) { |s| s.set != Set[:red, :green] || s.set == Set[] }
+      invariant(:none) { |s| s.o == nil || s.o.some? } # rubocop:disable Style/NilComparison
     end
   end
 
@@ -138,7 +138,7 @@ class InvariantAstCheckTest < Minitest::Test
     tampers.each do |what, tamper|
       error = assert_raises(Fmspec::InternalError, what) do
         with_converter(tamper) do
-          model { invariant_ast(:i) { |s| s.n + 1 <= s.limit && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
+          model { invariant(:i) { |s| s.n + 1 <= s.limit && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
         end
       end
       assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
@@ -153,8 +153,8 @@ class InvariantAstCheckTest < Minitest::Test
       state :set, set_of(color), initial: Set[:red]
       state :m, map_of(color, int(0..2)), initial: { red: 0, green: 1 }
       state :l, list_of(int(0..2), max: 2), initial: [1]
-      invariant_ast(:type) { |s| forall(:color) { |x| x == s.c || exists(s.set) { |y| y != x } } }
-      invariant_ast(:collections) { |s| forall(s.m) { |k| s.m[k] >= 0 } && exists(s.l) { |v| v <= 2 } }
+      invariant(:type) { |s| forall(:color) { |x| x == s.c || exists(s.set) { |y| y != x } } }
+      invariant(:collections) { |s| forall(s.m) { |k| s.m[k] >= 0 } && exists(s.l) { |v| v <= 2 } }
     end
   end
 
@@ -181,18 +181,18 @@ class InvariantAstCheckTest < Minitest::Test
       state :x, int(0..3), initial: 0
       process :worker, count: count do |_id|
         local :holding, bool, initial: false
-        step(:take) { |_s| update_ast(:holding) { true } }
-        step(:drop) { |_s| update_ast(:holding) { false } }
+        step(:take) { |_s| update(:holding) { true } }
+        step(:drop) { |_s| update(:holding) { false } }
       end
       process :aborter, count: 1, crash: :abort do |_id|
-        step(:run) { |_s| update_ast(:x) { 1 } }
-        step(:finish) { |_s| update_ast(:x) { 2 } }
+        step(:run) { |_s| update(:x) { 1 } }
+        step(:finish) { |_s| update(:x) { 2 } }
       end
-      invariant_ast(:reference) { |s| s.worker[1].done || s.worker[0].pc == :take || !s.aborter[0].crashed }
-      invariant_ast(:all) { |s| s.worker.all? { |w, i| implies(w.pc == :take, s.x != i) } }
-      invariant_ast(:any) { |s| s.worker.any? { |w| w.holding && !w.done } }
-      invariant_ast(:count) { |s| s.worker.count { |w| w.holding } <= 1 }
-      invariant_ast(:nested) { |s| s.worker.all? { |w| s.worker.count { |v| v.holding == w.holding } >= 1 } }
+      invariant(:reference) { |s| s.worker[1].done || s.worker[0].pc == :take || !s.aborter[0].crashed }
+      invariant(:all) { |s| s.worker.all? { |w, i| implies(w.pc == :take, s.x != i) } }
+      invariant(:any) { |s| s.worker.any? { |w| w.holding && !w.done } }
+      invariant(:count) { |s| s.worker.count { |w| w.holding } <= 1 }
+      invariant(:nested) { |s| s.worker.all? { |w| s.worker.count { |v| v.holding == w.holding } >= 1 } }
     end
   end
 
@@ -225,7 +225,7 @@ class InvariantAstCheckTest < Minitest::Test
     built = with_converter(list_as_map) do
       Fmspec.define(:typed) do
         state :l, list_of(int(0..2), max: 2), initial: [1]
-        invariant_ast(:i) { |s| s.l[0] <= 2 }
+        invariant(:i) { |s| s.l[0] <= 2 }
       end
     end
     assert_equal({ "i" => "verified" }, built.ast_checks)
@@ -250,7 +250,7 @@ class InvariantAstCheckTest < Minitest::Test
 
   # 終端条件。定数は値を埋め込まず、名前で参照する。
   def test_terminal_ast_is_verified
-    ast = model { terminal_ast { |s| s.n == s.limit || s.c == :green } }
+    ast = model { terminal { |s| s.n == s.limit || s.c == :green } }
     assert_equal({ terminal: "verified" }, ast.ast_checks)
     green = { "enum" => { "type" => "color", "variant" => "green" } }
     assert_equal({ "any" => [{ "eq" => [{ "var" => 0 }, { "const" => "limit" }] }, { "eq" => [{ "var" => 2 }, green] }] },
@@ -260,7 +260,7 @@ class InvariantAstCheckTest < Minitest::Test
   def test_a_wrong_terminal_is_detected
     error = assert_raises(Fmspec::InternalError) do
       with_converter(->(node) { node.key?("any") ? { "all" => node["any"] } : node }) do
-        model { terminal_ast { |s| s.n == 3 || s.on } }
+        model { terminal { |s| s.n == 3 || s.on } }
       end
     end
     assert_match(/終端条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
@@ -271,12 +271,12 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:initials) do
       state :n, int(0..3), initial_in: 0..3
       state :on, bool, initial_in: [false, true]
-      initially_ast { |s| s.n < 2 && (s.on || s.n == 0) }
-      action(:step) { |s| update_ast(:n) { ite(s.n < 3, s.n + 1, 0) } }
+      initially { |s| s.n < 2 && (s.on || s.n == 0) }
+      action(:step) { |s| update(:n) { ite(s.n < 3, s.n + 1, 0) } }
       monitors.times do |i|
         responds(:"done#{i}", within: 3) do
-          trigger_ast { |s| s.on }
-          response_ast { |s| s.n == 3 }
+          trigger { |s| s.on }
+          response { |s| s.n == 3 }
         end
       end
     end
@@ -313,11 +313,11 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_initially_ast_is_declared_once_with_a_direct_block
-    assert_raises(Fmspec::BuildError) { model { initially_ast(:x) { |s| s.on } } }
+    assert_raises(Fmspec::BuildError) { model { initially(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do
       model do
-        initially_ast { |s| s.on }
-        initially_ast { |s| s.on }
+        initially { |s| s.on }
+        initially { |s| s.on }
       end
     end
     assert_match(/initially は1つだけ書けます/, error.message)
@@ -330,9 +330,9 @@ class InvariantAstCheckTest < Minitest::Test
       state :items, set_of(item), initial: Set[:a, :b]
       state :seen, set_of(item), initial: Set[]
       extra = :c
-      action :swap, out: domain_ast { |s| s.items }, inn: domain_ast { |s, out| s.seen.add(out).add(extra) } do |s, out, inn|
-        update_ast(:items) { s.items.delete(out) }
-        update_ast(:seen) { s.seen.add(inn) }
+      action :swap, out: domain { |s| s.items }, inn: domain { |s, out| s.seen.add(out).add(extra) } do |s, out, inn|
+        update(:items) { s.items.delete(out) }
+        update(:seen) { s.seen.add(inn) }
       end
     end
   end
@@ -380,26 +380,26 @@ class InvariantAstCheckTest < Minitest::Test
       /ドメインのブロックは、状態と前の公開引数を受け取ります/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
-          action(:drop, x: domain_ast { |s, y| s.items }) { |s, x| update_ast(:items) { s.items.delete(x) } }
+          action(:drop, x: domain { |s, y| s.items }) { |s, x| update(:items) { s.items.delete(x) } }
         end
       end,
       /ドメインは set_of か list_of の式です/ => lambda do
         Fmspec.define(:domains) do
           state :n, int(0..2), initial: 0
-          action(:drop, x: domain_ast { |s| s.n }) { |_s, x| update_ast(:n) { x } }
+          action(:drop, x: domain { |s| s.n }) { |_s, x| update(:n) { x } }
         end
       end,
-      /domain_ast は引数を取りません/ => lambda do
+      /domain は引数を取りません/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
-          action(:drop, x: domain_ast(:x) { |s| s.items }) { |s, x| update_ast(:items) { s.items.delete(x) } }
+          action(:drop, x: domain(:x) { |s| s.items }) { |s, x| update(:items) { s.items.delete(x) } }
         end
       end,
       /ブロックは宣言のメソッドに直接付けます/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
           body = proc { |s| s.items }
-          action(:drop, x: domain_ast(&body)) { |s, x| update_ast(:items) { s.items.delete(x) } }
+          action(:drop, x: domain(&body)) { |s, x| update(:items) { s.items.delete(x) } }
         end
       end
     }
@@ -418,19 +418,19 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 2, **options do |id|
         local :holding, bool, initial: false
         step(:fetch) do |s|
-          guard_ast { s.queue > 0 }
-          update_ast(:queue) { s.queue - 1 }
-          update_ast(:holding) { true }
+          guard { s.queue > 0 }
+          update(:queue) { s.queue - 1 }
+          update(:holding) { true }
         end
         step(:ack) do |_s|
-          update_ast(:holding) { false }
+          update(:holding) { false }
           goto :fetch
         end
         on_crash do |s|
-          guard_ast { s.faults < 2 }
-          guard_ast { s.queue < 3 || id == 0 }
-          update_ast(:queue) { ite(s.holding, s.queue + 1, s.queue) }
-          update_ast(:faults) { s.faults + 1 }
+          guard { s.faults < 2 }
+          guard { s.queue < 3 || id == 0 }
+          update(:queue) { ite(s.holding, s.queue + 1, s.queue) }
+          update(:faults) { s.faults + 1 }
         end
       end
     end
@@ -466,18 +466,18 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:monitors) do
       state :n, int(0..3), initial_in: 0..3
       state :on, bool, initial_in: [false, true]
-      initially_ast { |s| s.n < 3 } if initially
+      initially { |s| s.n < 3 } if initially
       action :step do |s|
-        update_ast(:n) { ite(s.n < 3, s.n + 1, 0) }
-        update_ast(:on) { !s.on }
+        update(:n) { ite(s.n < 3, s.n + 1, 0) }
+        update(:on) { !s.on }
       end
       responds(:first, within: 3) do
-        trigger_ast { |s| s.on && s.n > 0 }
-        response_ast { |s| s.n == 3 }
+        trigger { |s| s.on && s.n > 0 }
+        response { |s| s.n == 3 }
       end
       responds(:second, within: 3) do
-        trigger_ast(:step) { |s| s.n > 1 }
-        response_ast(:step)
+        trigger(:step) { |s| s.n > 1 }
+        response(:step)
       end
     end
   end
@@ -520,14 +520,14 @@ class InvariantAstCheckTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.define(:monitors) do
         state :on, bool, initial: false
-        action(:step) { |s| update_ast(:on) { !s.on } }
+        action(:step) { |s| update(:on) { !s.on } }
         responds(:first, within: 3) do
-          trigger_ast
-          response_ast(:step)
+          trigger
+          response(:step)
         end
       end
     end
-    assert_match(/有界応答性 first: trigger_ast には、操作の名前かブロックを渡します/, error.message)
+    assert_match(/有界応答性 first: trigger には、操作の名前かブロックを渡します/, error.message)
   end
 
   # 移行。advance の guard は段階の条件との連言で、holds は段階の条件を前提にした含意になる。
@@ -537,16 +537,16 @@ class InvariantAstCheckTest < Minitest::Test
       state :new_name, int(0..2), initial: 0
       state :unmigrated, int(0..1), initial: 1
       action :backfill do |s|
-        guard_ast { s.unmigrated > 0 }
-        update_ast(:new_name) { s.old_name }
-        update_ast(:unmigrated) { 0 }
+        guard { s.unmigrated > 0 }
+        update(:new_name) { s.old_name }
+        update(:unmigrated) { 0 }
       end
       migration :rename, phases: %i[initial dual_write backfilled contracted] do
         advance(:backfilled) do |s|
-          guard_ast { s.unmigrated == 0 }
-          update_ast(:new_name) { s.old_name }
+          guard { s.unmigrated == 0 }
+          update(:new_name) { s.old_name }
         end
-        holds_ast(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
+        holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
       end
     end
   end
@@ -584,13 +584,13 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:phases) do
       state :x, int(0..1), initial: 0
       migration :flag, phases: %i[off half on] do
-        holds_ast(:only_when_on, during: %i[on]) { |s| implies(s.x == 1, s.flag.phase == :on) }
+        holds(:only_when_on, during: %i[on]) { |s| implies(s.x == 1, s.flag.phase == :on) }
       end
       action(:set) do |s|
-        guard_ast { s.flag.reached(:half) && s.x == 0 }
-        update_ast(:x) { ite(s.flag.during(:on, :half), 1, 0) }
+        guard { s.flag.reached(:half) && s.x == 0 }
+        update(:x) { ite(s.flag.during(:on, :half), 1, 0) }
       end
-      invariant_ast(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
+      invariant(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
     end
   end
 
@@ -642,7 +642,7 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:phase_errors) do
           state :x, int(0..1), initial: 0
           migration :flag, phases: %i[off half on]
-          invariant_ast(:i) { |s| #{body} }
+          invariant(:i) { |s| #{body} }
         end
       RUBY
       Dir.mktmpdir do |directory|
@@ -660,23 +660,23 @@ class InvariantAstCheckTest < Minitest::Test
     stock = Fmspec.define(:stock) do
       state :reserved, int(0..3), initial: 0
       action(:reserve) do |s|
-        guard_ast { s.reserved < 3 }
-        update_ast(:reserved) { s.reserved + 1 }
+        guard { s.reserved < 3 }
+        update(:reserved) { s.reserved + 1 }
       end
-      initially_ast { |s| s.reserved == 0 }
+      initially { |s| s.reserved == 0 }
     end
     payment = Fmspec.define(:payment) do
       state :charged, int(0..3), initial: 0
       action(:charge) do |s|
-        guard_ast { s.charged < 3 }
-        update_ast(:charged) { s.charged + 1 }
+        guard { s.charged < 3 }
+        update(:charged) { s.charged + 1 }
       end
     end
     Fmspec.compose(:shop, stock: stock, payment: payment) do
       sync :buy, stock: :reserve, payment: :charge
-      invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
-      terminal_ast { |s| s.stock.reserved == 3 }
-      initially_ast { |s| s.payment.charged <= s.stock.reserved }
+      invariant(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+      terminal { |s| s.stock.reserved == 3 }
+      initially { |s| s.payment.charged <= s.stock.reserved }
     end
   end
 
@@ -715,7 +715,7 @@ class InvariantAstCheckTest < Minitest::Test
     cases.each do |what, (message, body)|
       source = <<~RUBY
         part = Fmspec.define(:part) { state :reserved, int(0..3), initial: 0 }
-        Fmspec.compose(:errors, stock: part) { invariant_ast(:i) { |s| #{body} } }
+        Fmspec.compose(:errors, stock: part) { invariant(:i) { |s| #{body} } }
       RUBY
       Dir.mktmpdir do |directory|
         path = File.join(directory, "compose_errors.rb")
@@ -732,10 +732,10 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:typed_quantifiers) do
       enum(:color, :red, :green)
       state :x, int(-1..1), initial: 0
-      action(:flip) { |s| update_ast(:x) { -s.x } }
-      invariant_ast(:ints) { |s| exists(int(-1..top)) { |i| i == s.x && -i >= -1 } }
-      invariant_ast(:bools) { |s| forall(bool) { |b| b || !b } }
-      invariant_ast(:options) { |_s| forall(option(:color)) { |o| o.none? || o.some? } && exists(option(int(0..1))) { |o| o.none? } }
+      action(:flip) { |s| update(:x) { -s.x } }
+      invariant(:ints) { |s| exists(int(-1..top)) { |i| i == s.x && -i >= -1 } }
+      invariant(:bools) { |s| forall(bool) { |b| b || !b } }
+      invariant(:options) { |_s| forall(option(:color)) { |o| o.none? || o.some? } && exists(option(int(0..1))) { |o| o.none? } }
     end
   end
 
@@ -774,7 +774,7 @@ class InvariantAstCheckTest < Minitest::Test
       source = <<~SOURCE
         Fmspec.define(:typed_errors) do
           state :x, int(0..1), initial: 0
-          invariant_ast(:i) { |s| #{body} }
+          invariant(:i) { |s| #{body} }
         end
       SOURCE
       Dir.mktmpdir do |directory|
@@ -784,7 +784,7 @@ class InvariantAstCheckTest < Minitest::Test
         assert_match message, error.message, what
       end
     end
-    source = "Fmspec.define(:typed_errors) { define_ast(:int) { |x| x } }\n"
+    source = "Fmspec.define(:typed_errors) { define(:int) { |x| x } }\n"
     Dir.mktmpdir do |directory|
       path = File.join(directory, "typed_errors.rb")
       File.write(path, source)
@@ -799,15 +799,15 @@ class InvariantAstCheckTest < Minitest::Test
       state :items, set_of(item), initial: Set[:a, :b]
       state :seen, set_of(item), initial: Set[]
       action :swap do |s|
-        x = choose(:x, domain_ast { s.items })
-        y = choose(:y, domain_ast { s.seen.add(x) })
-        update_ast(:items) { s.items.delete(x) }
-        update_ast(:seen) { s.seen.add(y) }
+        x = choose(:x, domain { s.items })
+        y = choose(:y, domain { s.seen.add(x) })
+        update(:items) { s.items.delete(x) }
+        update(:seen) { s.seen.add(y) }
       end
       process :worker, count: 2 do |id|
         step(:pick) do |s|
-          z = choose(:z, domain_ast { ite(id == 0, s.items, s.seen) })
-          update_ast(:seen) { s.seen.add(z) }
+          z = choose(:z, domain { ite(id == 0, s.items, s.seen) })
+          update(:seen) { s.seen.add(z) }
         end
       end
     end
@@ -835,12 +835,12 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_choice_domain_ast_errors_are_reported
     cases = {
-      /domain_ast は引数を取りません/ => lambda do
+      /domain は引数を取りません/ => lambda do
         Fmspec.define(:choices) do
           state :items, set_of(int(0..2)), initial: Set[0]
           action :drop do |s|
-            x = choose(:x, domain_ast(:x) { s.items })
-            update_ast(:items) { s.items.delete(x) }
+            x = choose(:x, domain(:x) { s.items })
+            update(:items) { s.items.delete(x) }
           end
         end
       end,
@@ -848,8 +848,8 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:choices) do
           state :n, int(0..2), initial: 0
           action :drop do |s|
-            x = choose(:x, domain_ast { s.n })
-            update_ast(:n) { x }
+            x = choose(:x, domain { s.n })
+            update(:n) { x }
           end
         end
       end
@@ -861,16 +861,16 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_terminal_ast_is_declared_once_with_a_direct_block
-    assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
+    assert_raises(Fmspec::BuildError) { model { terminal(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do
       model do
-        terminal_ast { |s| s.on }
-        terminal_ast { |s| s.on }
+        terminal { |s| s.on }
+        terminal { |s| s.on }
       end
     end
     assert_match(/terminal は1つだけ/, error.message)
     body = proc { |s| s.on }
-    assert_raises(Fmspec::BuildError) { model { terminal_ast(&body) } }
+    assert_raises(Fmspec::BuildError) { model { terminal(&body) } }
   end
 
   # 操作の guard。操作のブロックの引数と、内部選択を同じ名前で代入した局所変数を参照する。
@@ -880,9 +880,9 @@ class InvariantAstCheckTest < Minitest::Test
       state :open, bool, initial: true
       action :purchase, quantity: 1..2, gift: bool do |s, quantity, gift|
         allowed = choose(:allowed, bool)
-        guard_ast { s.sold + quantity <= 4 && (gift || allowed) }
-        guard_ast { s.open }
-        update_ast(:sold) { s.sold + quantity }
+        guard { s.sold + quantity <= 4 && (gift || allowed) }
+        guard { s.open }
+        update(:sold) { s.sold + quantity }
       end
     end
   end
@@ -910,8 +910,8 @@ class InvariantAstCheckTest < Minitest::Test
       Fmspec.define(:nested) do
         state :open, bool, initial: true
         action :close do |s|
-          [1].each { guard_ast { s.open } }
-          update_ast(:open) { false }
+          [1].each { guard { s.open } }
+          update(:open) { false }
         end
       end
     end
@@ -920,8 +920,8 @@ class InvariantAstCheckTest < Minitest::Test
         state :sold, int(0..4), initial: 0
         action :purchase, quantity: 1..2 do |s, quantity|
           quantity += 0
-          guard_ast { s.sold + quantity <= 4 }
-          update_ast(:sold) { s.sold + quantity }
+          guard { s.sold + quantity <= 4 }
+          update(:sold) { s.sold + quantity }
         end
       end
     end
@@ -931,8 +931,8 @@ class InvariantAstCheckTest < Minitest::Test
         state :sold, int(0..4), initial: 0
         action :purchase do |s|
           limit = s.sold + 1
-          guard_ast { limit <= 4 }
-          update_ast(:sold) { s.sold + 1 }
+          guard { limit <= 4 }
+          update(:sold) { s.sold + 1 }
         end
       end
     end
@@ -940,7 +940,7 @@ class InvariantAstCheckTest < Minitest::Test
     assert_match(/操作 purchase の状態 は値を持ちません（sold を呼びました）/, error.message)
   end
 
-  # 更新式、出力、受理条件。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と合わせて ite に対応する。
+  # 更新式、出力、受理条件。受理と拒否の枝の update と returns は、accept_if の条件式と合わせて ite に対応する。
   def store(&body)
     Fmspec.define(:store) do
       state :sold, int(0..4), initial: 0
@@ -954,19 +954,19 @@ class InvariantAstCheckTest < Minitest::Test
     store do
       action :purchase, quantity: 1..2 do |s, quantity|
         allowed = choose(:allowed, bool)
-        accept_if_ast { s.sold + quantity <= 4 && allowed }
+        accept_if { s.sold + quantity <= 4 && allowed }
         on_accept do
-          update_ast(:sold) { s.sold + quantity }
-          returns_ast { true }
+          update(:sold) { s.sold + quantity }
+          returns { true }
         end
         on_reject do
-          update_ast(:rejected) { ite(s.rejected < 9, s.rejected + 1, s.rejected) }
-          returns_ast { false }
+          update(:rejected) { ite(s.rejected < 9, s.rejected + 1, s.rejected) }
+          returns { false }
         end
       end
       action :close do |s|
-        update_ast(:phase) { :closed }
-        returns_ast(int(0..4)) { s.sold }
+        update(:phase) { :closed }
+        returns(int(0..4)) { s.sold }
       end
     end
   end
@@ -1012,14 +1012,14 @@ class InvariantAstCheckTest < Minitest::Test
         store do
           action :x do |s|
             target = :sold
-            update_ast(target) { s.sold + 1 }
+            update(target) { s.sold + 1 }
           end
         end
       end,
-      /update_ast は、action のブロックか、その中の on_accept と on_reject のブロックに直接書きます/ => lambda do
+      /update は、action のブロックか、その中の on_accept と on_reject のブロックに直接書きます/ => lambda do
         store do
           action :x do |s|
-            [1].each { update_ast(:sold) { s.sold + 1 } }
+            [1].each { update(:sold) { s.sold + 1 } }
           end
         end
       end
@@ -1036,11 +1036,11 @@ class InvariantAstCheckTest < Minitest::Test
       state :sold, int(0..4), initial: 0
       action :purchase, quantity: 1..2 do |s, quantity|
         allowed = choose(:allowed, bool)
-        guard_ast { s.sold + quantity <= 4 }
-        update_ast(:sold) { ite(allowed, s.sold + quantity, s.sold) }
-        returns_ast(bool) { allowed }
-        ensures_ast(:grows) { |t, ok| t.sold >= s.sold && implies(ok, t.sold == s.sold + quantity) }
-        ensures_ast(:bounded) { |t| t.sold <= 4 || !allowed }
+        guard { s.sold + quantity <= 4 }
+        update(:sold) { ite(allowed, s.sold + quantity, s.sold) }
+        returns(bool) { allowed }
+        ensures(:grows) { |t, ok| t.sold >= s.sold && implies(ok, t.sold == s.sold + quantity) }
+        ensures(:bounded) { |t| t.sold <= 4 || !allowed }
       end
     end
   end
@@ -1070,25 +1070,25 @@ class InvariantAstCheckTest < Minitest::Test
       /束縛変数 s は、外側の名前と重なっています/ => lambda do
         Fmspec.define(:shadow) do
           state :sold, int(0..4), initial: 0
-          action(:purchase) { |s| ensures_ast(:x) { |s| s.sold >= 0 } } # rubocop:disable Lint/ShadowingOuterLocalVariable
+          action(:purchase) { |s| ensures(:x) { |s| s.sold >= 0 } } # rubocop:disable Lint/ShadowingOuterLocalVariable
         end
       end,
       /遷移後の状態を受け取ります/ => lambda do
         Fmspec.define(:no_output) do
           state :sold, int(0..4), initial: 0
-          action(:purchase) { |_s| ensures_ast(:x) { |t, _out| t.sold >= 0 } }
+          action(:purchase) { |_s| ensures(:x) { |t, _out| t.sold >= 0 } }
         end
       end,
       /t は遷移後の状態です/ => lambda do
         Fmspec.define(:bare) do
           state :sold, int(0..4), initial: 0
-          action(:purchase) { |_s| ensures_ast(:x) { |t| t == t } }
+          action(:purchase) { |_s| ensures(:x) { |t| t == t } }
         end
       end,
       /遷移契約の名前のシンボル/ => lambda do
         Fmspec.define(:named) do
           state :sold, int(0..4), initial: 0
-          action(:purchase) { |_s| ensures_ast("x") { |t| t.sold >= 0 } }
+          action(:purchase) { |_s| ensures("x") { |t| t.sold >= 0 } }
         end
       end
     }
@@ -1098,7 +1098,7 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  # 変換器が作った式（guard_ast の Expr）の IR の各節点に `tamper` を当てる。
+  # 変換器が作った式（guard の Expr）の IR の各節点に `tamper` を当てる。
   def with_converter_value(tamper)
     original = Compiler.instance_method(:convert_value)
     rewrite = lambda do |node|
@@ -1128,15 +1128,15 @@ class InvariantAstCheckTest < Minitest::Test
       enabled = true
       [[:inc, 1], [:add2, 2]].each do |label, step_by|
         action label do |s|
-          guard_ast { s.n + step_by <= ceiling }
-          update_ast(:n) { s.n + step_by }
+          guard { s.n + step_by <= ceiling }
+          update(:n) { s.n + step_by }
         end
       end
       action :paint do |s|
-        guard_ast { enabled && s.c != paint_to }
-        update_ast(:c) { paint_to }
+        guard { enabled && s.c != paint_to }
+        update(:c) { paint_to }
       end
-      invariant_ast(:bounded) { |s| s.n <= ceiling }
+      invariant(:bounded) { |s| s.n <= ceiling }
     end
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
     assert_equal 7, ast.ast_checks.size
@@ -1158,11 +1158,11 @@ class InvariantAstCheckTest < Minitest::Test
       state :n, int(0..5), initial: 0
       warm = Set[:red, :green]
       action :fill do |s|
-        guard_ast { s.n < BUILT_LIMIT }
-        update_ast(:set) { warm }
-        update_ast(:n) { s.n + 1 }
+        guard { s.n < BUILT_LIMIT }
+        update(:set) { warm }
+        update(:n) { s.n + 1 }
       end
-      invariant_ast(:warm) { |s| s.set == Set[] || s.set == warm }
+      invariant(:warm) { |s| s.set == Set[] || s.set == warm }
     end
   end
 
@@ -1191,24 +1191,24 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
   end
 
-  # 式の定義（define_ast）。本体からは前の定義を呼べ、本体の中に量化を書ける。
+  # 式の定義（define）。本体からは前の定義を呼べ、本体の中に量化を書ける。
   def definitions
     Fmspec.define(:definitions) do
       node = enum(:node, :a, :b)
       state :inp, record(val: int(0..2), rdy: int(0..1), ack: int(0..1)), initial: { val: 0, rdy: 0, ack: 0 }
       state :owner, map_of(node, node), initial: { a: :a, b: :b }
-      define_ast(:ready) { |c| c[:rdy] == c[:ack] }
-      define_ast(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
-      define_ast(:owned) { |m, i| ready(m) && exists(:node) { |k| k == i } }
+      define(:ready) { |c| c[:rdy] == c[:ack] }
+      define(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
+      define(:owned) { |m, i| ready(m) && exists(:node) { |k| k == i } }
       action :send, msg: int(0..2) do |s, msg|
-        guard_ast { ready(s.inp) }
-        update_ast(:inp) { sent(s.inp, msg) }
+        guard { ready(s.inp) }
+        update(:inp) { sent(s.inp, msg) }
       end
       action :take, i: node do |s, i|
-        guard_ast { owned(s.inp, s.owner[i]) }
-        update_ast(:owner) { s.owner.put(i, ite(ready(s.inp), :a, :b)) }
+        guard { owned(s.inp, s.owner[i]) }
+        update(:owner) { s.owner.put(i, ite(ready(s.inp), :a, :b)) }
       end
-      invariant_ast(:sane) { |s| forall(:node) { |j| owned(s.inp, j) || !ready(s.inp) } }
+      invariant(:sane) { |s| forall(:node) { |j| owned(s.inp, j) || !ready(s.inp) } }
     end
   end
 
@@ -1262,10 +1262,10 @@ class InvariantAstCheckTest < Minitest::Test
         state :n, int(0..5), initial: 0
         ceiling = 3
         action :inc do |s|
-          guard_ast { s.n < ceiling }
-          update_ast(:n) { s.n + 1 }
+          guard { s.n < ceiling }
+          update(:n) { s.n + 1 }
         end
-        invariant_ast(:bounded) { |s| s.n <= ceiling }
+        invariant(:bounded) { |s| s.n <= ceiling }
       end
     end
     assert_equal({ [:guard, "inc"] => "verified", [:update, "inc", "n"] => "verified", "bounded" => "verified" },
@@ -1289,9 +1289,9 @@ class InvariantAstCheckTest < Minitest::Test
       idle = { op: :idle, adr: nil, n: 0 }
       nothing = nil
       action :reset do |s|
-        guard_ast { s.item != idle }
-        update_ast(:item) { idle }
-        update_ast(:last) { nothing }
+        guard { s.item != idle }
+        update(:item) { idle }
+        update(:last) { nothing }
       end
     end
   end
@@ -1334,37 +1334,37 @@ class InvariantAstCheckTest < Minitest::Test
           state :n, int(0..5), initial: 0
           twice = 1
           twice = 2
-          invariant_ast(:bounded) { |s| s.n <= twice }
+          invariant(:bounded) { |s| s.n <= twice }
         end
       end,
       /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           word = "3"
-          invariant_ast(:bounded) { |s| s.n <= word }
+          invariant(:bounded) { |s| s.n <= word }
         end
       end,
       /ローカル変数 nested の値（Hash）は埋め込めません/ => lambda do
         Fmspec.define(:built) do
           state :r, record(a: record(b: int(0..2))), initial: { a: { b: 0 } }
           nested = { a: { b: 1 } }
-          invariant_ast(:bounded) { |s| s.r != nested }
+          invariant(:bounded) { |s| s.r != nested }
         end
       end,
       /ローカル変数 keyed の値（Hash）は埋め込めません/ => lambda do
         Fmspec.define(:built) do
           state :r, record(a: int(0..2)), initial: { a: 0 }
           keyed = { "a" => 1 }
-          invariant_ast(:bounded) { |s| s.r != keyed }
+          invariant(:bounded) { |s| s.r != keyed }
         end
       end,
-      /操作 inc の状態 は値を持ちません（n を呼びました）。式ブロック（guard_ast \{ ... \} など）の中で参照します/ => lambda do
+      /操作 inc の状態 は値を持ちません（n を呼びました）。式ブロック（guard \{ ... \} など）の中で参照します/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           action :inc do |s|
             poured = s.n + 1
-            guard_ast { poured <= 5 }
-            update_ast(:n) { s.n + 1 }
+            guard { poured <= 5 }
+            update(:n) { s.n + 1 }
           end
         end
       end,
@@ -1372,34 +1372,34 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:built) do
           rm = enum(:rm, :r1, :r2)
           state :m, map_of(rm, bool), initial: { r1: false, r2: false }
-          invariant_ast(:some) { |s| exists(rm) { |r| s.m[r] } }
+          invariant(:some) { |s| exists(rm) { |r| s.m[r] } }
         end
       end,
       /ローカル変数 nested の値（Set）は埋め込めません/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           nested = Set[Set[1]]
-          invariant_ast(:nested) { |s| s.n <= nested }
+          invariant(:nested) { |s| s.n <= nested }
         end
       end,
       /ローカル変数 counter には型が入っています。値は、型.value\(値\) ではなく、値のリテラルで書きます/ => lambda do
         Fmspec.define(:built) do
           counter = int(0..5)
           state :n, counter, initial: 0
-          invariant_ast(:typed) { |s| s.n <= counter }
+          invariant(:typed) { |s| s.n <= counter }
         end
       end,
       /定数 BUILT_LIMIT_MISSING は定義されていません/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
-          invariant_ast(:missing) { |s| s.n <= BUILT_LIMIT_MISSING }
+          invariant(:missing) { |s| s.n <= BUILT_LIMIT_MISSING }
         end
       end,
       /ローカル変数 rm には列挙型 rm が入っています/ => lambda do
         Fmspec.define(:built) do
           rm = enum(:rm, :r1, :r2)
           state :r, rm, initial: :r1
-          invariant_ast(:first) { |s| s.r == rm[:r1] }
+          invariant(:first) { |s| s.r == rm[:r1] }
         end
       end
     }
@@ -1420,16 +1420,16 @@ class InvariantAstCheckTest < Minitest::Test
         local :seen, int(0..3), initial: 0
         this = id + 1
         other = this == 1 ? 2 : 1
-        step(:a1) { |s| update_ast(:c) { s.c.put(this, true) } }
-        step(:a2) { |_s| update_ast(:turn) { other } }
+        step(:a1) { |s| update(:c) { s.c.put(this, true) } }
+        step(:a2) { |_s| update(:turn) { other } }
         step(:a3) do |s|
-          guard_ast { !s.c[other] || s.turn == this }
-          update_ast(:seen) { ite(s.seen < 3, s.seen + 1, s.seen) }
+          guard { !s.c[other] || s.turn == this }
+          update(:seen) { ite(s.seen < 3, s.seen + 1, s.seen) }
         end
         step(:a4) do |s|
-          guard_ast { s.seen >= 0 }
-          update_ast(:c) { s.c.put(id + 1, false) }
-          ensures_ast(:reset) { |t| t.seen == s.seen }
+          guard { s.seen >= 0 }
+          update(:c) { s.c.put(id + 1, false) }
+          ensures(:reset) { |t| t.seen == s.seen }
           goto :a1
         end
       end
@@ -1474,12 +1474,12 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 2 do |id|
         local :counted, bool, initial: false
         step(:work) do |s|
-          update_ast(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
-          update_ast(:counted) { true }
+          update(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
+          update(:counted) { true }
         end
       end
       first = 0
-      invariant_ast(:first_counts) { |s| implies(s.worker[first].done, s.total >= 1) }
+      invariant(:first_counts) { |s| implies(s.worker[first].done, s.total >= 1) }
     end
   end
 
@@ -1508,16 +1508,16 @@ class InvariantAstCheckTest < Minitest::Test
       "公開引数" => lambda do
         Fmspec.define(:numbers) do
           process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
-          action(:look, i: 0..1) { |s, i| guard_ast { s.worker[i].done } }
+          action(:look, i: 0..1) { |s, i| guard { s.worker[i].done } }
         end
       end,
-      "let_ast の名前" => lambda do
+      "let の名前" => lambda do
         Fmspec.define(:numbers) do
           state :k, int(0..1), initial: 0
           process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
           action(:look) do |s|
-            k = let_ast { s.k }
-            guard_ast { s.worker[k].done }
+            k = let { s.k }
+            guard { s.worker[k].done }
           end
         end
       end,
@@ -1525,14 +1525,14 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:numbers) do
           process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
           which = :first
-          invariant_ast(:x) { |s| s.worker[which].done }
+          invariant(:x) { |s| s.worker[which].done }
         end
       end,
       "量化の束縛変数" => lambda do
         Fmspec.define(:numbers) do
           state :m, map_of(int(0..1), bool), initial: { 0 => false, 1 => false }
           process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
-          invariant_ast(:x) { |s| forall(s.m) { |i| s.worker[i].done } }
+          invariant(:x) { |s| forall(s.m) { |i| s.worker[i].done } }
         end
       end
     }
@@ -1542,7 +1542,7 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  # 条件のある goto。goto_ast の条件と行き先は、IRのプログラムカウンタの更新の、書いた順の ite の連なりに対応する。
+  # 条件のある goto。goto の条件と行き先は、IRのプログラムカウンタの更新の、書いた順の ite の連なりに対応する。
   def gotos
     Fmspec.define(:gotos) do
       state :n, int(0..3), initial: 0
@@ -1550,13 +1550,13 @@ class InvariantAstCheckTest < Minitest::Test
         local :seen, bool, initial: false
         step(:a) do |s|
           again = choose(:again, bool)
-          goto_ast(:a) { again && s.n < 2 }
-          goto_ast(:c) { s.seen }
-          update_ast(:n) { ite(s.n < 3, s.n + 1, s.n) }
+          goto(:a) { again && s.n < 2 }
+          goto(:c) { s.seen }
+          update(:n) { ite(s.n < 3, s.n + 1, s.n) }
         end
-        step(:b) { |_s| update_ast(:seen) { true } }
+        step(:b) { |_s| update(:seen) { true } }
         step(:c) do |s|
-          goto_ast(:b) { !s.seen }
+          goto(:b) { !s.seen }
           goto :done
         end
       end
@@ -1608,15 +1608,15 @@ class InvariantAstCheckTest < Minitest::Test
       /条件のない goto のあとに goto は書けません/ => lambda do
         build.() do |s|
           goto :b
-          goto_ast(:a) { s.seen }
+          goto(:a) { s.seen }
         end
       end,
-      /goto の行き先 :x は、ステップの名前か :done です/ => -> { build.() { |s| goto_ast(:x) { s.seen } } },
-      /goto_ast の引数は、行き先のステップの名前1つです/ => -> { build.() { |s| goto_ast("b") { s.seen } } },
+      /goto の行き先 :x は、ステップの名前か :done です/ => -> { build.() { |s| goto(:x) { s.seen } } },
+      /goto の引数は、行き先のステップの名前1つです/ => -> { build.() { |s| goto("b") { s.seen } } },
       /goto の条件 の本体: bool の式が必要ですが、int の式です/ => lambda do
         Fmspec.define(:gotos) do
           process :worker, count: 1 do |_id|
-            step(:a) { |_s| goto_ast(:a) { 1 } }
+            step(:a) { |_s| goto(:a) { 1 } }
           end
         end
       end
@@ -1627,22 +1627,22 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  # 名前付きの式（let_ast）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
+  # 名前付きの式（let）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
   def lets
     Fmspec.define(:lets) do
       state :n, int(0..5), initial: 0
       action :add, k: 1..2 do |s, k|
         extra = choose(:extra, int(0..1))
-        total = let_ast { s.n + k }
-        more = let_ast { total + extra }
-        guard_ast { more <= 5 }
-        update_ast(:n) { more }
-        ensures_ast(:grows) { |t| t.n == more }
+        total = let { s.n + k }
+        more = let { total + extra }
+        guard { more <= 5 }
+        update(:n) { more }
+        ensures(:grows) { |t| t.n == more }
       end
       process :worker, count: 1 do |_id|
         step(:a) do |s|
-          half = let_ast { s.n / 2 }
-          update_ast(:n) { ite(half > 0, half, s.n) }
+          half = let { s.n / 2 }
+          update(:n) { ite(half > 0, half, s.n) }
         end
       end
     end
@@ -1684,50 +1684,50 @@ class InvariantAstCheckTest < Minitest::Test
   # rubocop:disable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
   def test_let_ast_errors_are_reported
     cases = {
-      /let_ast は、操作のブロックに `名前 = let_ast \{ 式 \}` の文として書きます/ => lambda do
+      /let は、操作のブロックに `名前 = let \{ 式 \}` の文として書きます/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
-            let_ast { s.n }
-            update_ast(:n) { s.n }
+            let { s.n }
+            update(:n) { s.n }
           end
         end
       end,
-      /let_ast の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
+      /let の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
         Fmspec.define(:lets) do
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
-          action(:add) { |s| all = let_ast { forall(:node) { |j| j == :a } && s.n > 0 } }
+          action(:add) { |s| all = let { forall(:node) { |j| j == :a } && s.n > 0 } }
         end
       end,
-      /let_ast の式は、定義する名前 total を参照できません/ => lambda do
+      /let の式は、定義する名前 total を参照できません/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
-          action(:add) { |_s| total = let_ast { total } }
+          action(:add) { |_s| total = let { total } }
         end
       end,
-      /let_ast で定義した total に、2回以上代入しています/ => lambda do
+      /let で定義した total に、2回以上代入しています/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
-            total = let_ast { s.n }
-            total = let_ast { s.n + 1 }
-            update_ast(:n) { total }
+            total = let { s.n }
+            total = let { s.n + 1 }
+            update(:n) { total }
           end
         end
       end,
-      /let_ast は引数を取りません/ => lambda do
+      /let は引数を取りません/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
-          action(:add) { |s| total = let_ast(:x) { s.n } }
+          action(:add) { |s| total = let(:x) { s.n } }
         end
       end,
-      /let_ast は on_accept と on_reject の外に書きます/ => lambda do
+      /let は on_accept と on_reject の外に書きます/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
-            accept_if_ast { s.n > 0 }
-            on_accept { total = let_ast { s.n } }
+            accept_if { s.n > 0 }
+            on_accept { total = let { s.n } }
           end
         end
       end,
@@ -1736,9 +1736,9 @@ class InvariantAstCheckTest < Minitest::Test
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
           action :add do |s|
-            total = let_ast { s.n }
-            guard_ast { forall(:node) { |total| total == :a } }
-            update_ast(:n) { total }
+            total = let { s.n }
+            guard { forall(:node) { |total| total == :a } }
+            update(:n) { total }
           end
         end
       end
@@ -1756,8 +1756,8 @@ class InvariantAstCheckTest < Minitest::Test
       state :n, int(0..5), initial: 0
       state :on, bool, initial: false
       action :step do |s|
-        guard_ast { all(s.n > 0, s.n < 5, s.n != 2) }
-        update_ast(:on) { any(s.on, s.n == 1, s.n == 4, all(s.on, s.n > 1, !s.on)) }
+        guard { all(s.n > 0, s.n < 5, s.n != 2) }
+        update(:on) { any(s.on, s.n == 1, s.n == 4, all(s.on, s.n > 1, !s.on)) }
       end
     end
   end
@@ -1801,20 +1801,20 @@ class InvariantAstCheckTest < Minitest::Test
       /all の引数は3個以上です（2個あります）。2個なら && で、1個なら式そのものを書きます/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
-          action(:step) { |s| guard_ast { all(s.n > 0, s.n < 5) } }
+          action(:step) { |s| guard { all(s.n > 0, s.n < 5) } }
         end
       end,
       /any の引数は3個以上です（1個あります）。2個なら \|\| で、1個なら式そのものを書きます/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
-          action(:step) { |s| guard_ast { any(s.n > 0) } }
+          action(:step) { |s| guard { any(s.n > 0) } }
         end
       end,
       /any にはブロックを付けられません/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action :step do |s|
-            guard_ast { any(s.n > 0, s.n < 5, s.n != 2) { true } }
+            guard { any(s.n > 0, s.n < 5, s.n != 2) { true } }
           end
         end
       end,
@@ -1822,7 +1822,7 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action :step do |s|
-            guard_ast { all(*[s.n > 0, s.n < 5, s.n != 2]) }
+            guard { all(*[s.n > 0, s.n < 5, s.n != 2]) }
           end
         end
       end
@@ -1839,7 +1839,7 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:steps) do
           state :n, int(0..3), initial: 0
           process :worker, count: 2 do |_id|
-            step(:a) { |s| guard_ast { s.pc == :a } }
+            step(:a) { |s| guard { s.pc == :a } }
           end
         end
       end,
@@ -1848,7 +1848,7 @@ class InvariantAstCheckTest < Minitest::Test
           state :n, int(0..3), initial: 0
           process :worker, count: 2 do |slot|
             slot += 0
-            step(:a) { |s| guard_ast { s.n < slot } }
+            step(:a) { |s| guard { s.n < slot } }
           end
         end
       end

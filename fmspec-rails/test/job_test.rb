@@ -15,8 +15,8 @@ class JobTest < Minitest::Test
       state :charges, int(0..3), initial: 0
       state :paid, bool, initial: false
       process :job, crash: :restart, retries: retries do
-        step(:charge) { |s| update_ast(:charges) { min(s.charges + 1, 3) } }
-        step(:save) { |_s| update_ast(:paid) { true } }
+        step(:charge) { |s| update(:charges) { min(s.charges + 1, 3) } }
+        step(:save) { |_s| update(:paid) { true } }
       end
     end
   end
@@ -108,8 +108,8 @@ class JobTest < Minitest::Test
       state :charges, int(0..2), initial: 0
       state :paid, bool, initial: false
       process :job, crash: :abort do
-        step(:charge) { |s| update_ast(:charges) { min(s.charges + 1, 2) } }
-        step(:save) { |_s| update_ast(:paid) { true } }
+        step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
+        step(:save) { |_s| update(:paid) { true } }
       end
     end
     killed = lost.test(binding_for(lost, JobApp.job_class, crash: :kill), paths: true, steps: 4)

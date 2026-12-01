@@ -5,7 +5,7 @@ require "fmspec"
 require "prism"
 require "tmpdir"
 
-# invariant_ast の変換の網羅の試験（docs/plans/ast_unification.md の段階1）。
+# invariant の変換の網羅の試験（docs/plans/ast_unification.md の段階1）。
 #
 # 構文表の行（演算子×オペランドの型と形）を生成し、どの行も変換でき、中核の対応の検査（verified）を通ることを確かめる。
 # 演算子は変換器の表（Compiler::ARITHMETIC など）から取るので、表に行を足すと試験の行も増える。
@@ -41,8 +41,8 @@ class InvariantAstMatrixTest < Minitest::Test
       constant :origin, tuple(int(0..2), color), [0, :red]
       process :worker, count: 2 do |_id|
         local :holding, bool, initial: false
-        step(:take) { |_s| update_ast(:holding) { true } }
-        step(:drop) { |_s| update_ast(:holding) { false } }
+        step(:take) { |_s| update(:holding) { true } }
+        step(:drop) { |_s| update(:holding) { false } }
       end
     %<declarations>s
     end
@@ -160,7 +160,7 @@ class InvariantAstMatrixTest < Minitest::Test
   # 行を宣言にして読み込み、対応の検査の結果を行の順に返す。検査は構築時に行われ、対応しなければ
   # InternalError で構築が失敗する。
   def build(rows)
-    declarations = rows.each_with_index.map { |(_, ast), i| "  invariant_ast(:a#{i}) { |s| #{ast} }" }
+    declarations = rows.each_with_index.map { |(_, ast), i| "  invariant(:a#{i}) { |s| #{ast} }" }
     source = format(MODEL, declarations: declarations.join("\n"))
     Dir.mktmpdir("fmspec-invariant-ast-matrix") do |directory|
       path = File.join(directory, "matrix.rb")

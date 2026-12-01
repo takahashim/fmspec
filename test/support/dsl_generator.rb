@@ -2,7 +2,7 @@
 
 # DSL の仕様の Ruby のソースをランダムに生成する。test/dsl_concrete_test.rb が使う。
 #
-# 式は AST版の書き方（guard_ast、update_ast、invariant_ast など）で書く。式ブロックは Prism がソースを読むので、
+# 式は AST版の書き方（guard、update、invariant など）で書く。式ブロックは Prism がソースを読むので、
 # 比較テストは生成したソースをファイルに書いてから読み込む。
 #
 # 型に従って式を組み立てる。型の決まらないリテラル（ラベル、配列で書いた Tuple、Hash で書いた Record、Set[...]、nil）は、
@@ -11,7 +11,7 @@
 #
 # トレーシング版の生成器が書いていた次の書き方は、AST版に対応するものがないので生成しない。
 #
-# - 式の中の let（操作の let_ast と、モデルの define_ast で代える）
+# - 式の中の let（操作の let と、モデルの define で代える）
 # - Set の演算子（|、&、-、+、<=）。メソッド（union、intersection、difference、subset?）で書く
 # - 型.value(値)、型[:ラベル]、none(型)。List と Map の値のリテラル
 # - 入れ子の option の型の量化（option(option(bool)) など）
@@ -22,13 +22,13 @@ class DslGenerator
   def initialize(seed)
     @rng = Random.new(seed)
     @locals = 0
-    # define_ast の定義。[名前, 引数の型の列, 本体の型, 本体を展開すると量化を含むか] の列。
+    # define の定義。[名前, 引数の型の列, 本体の型, 本体を展開すると量化を含むか] の列。
     @definitions = []
-    # 定義の呼び出しを含む let_ast の名前。
+    # 定義の呼び出しを含む let の名前。
     @calling_lets = []
     # 定義を呼べるか。
     @call = true
-    # 量化を書けるか（let_ast の式には書けない）。
+    # 量化を書けるか（let の式には書けない）。
     @quantify = true
   end
 
@@ -232,11 +232,11 @@ class DslGenerator
     ["option(#{src})", [:option, t]]
   end
 
-  # define_ast の定義の呼び出し。本体の型が t の定義がなければ nil。
+  # define の定義の呼び出し。本体の型が t の定義がなければ nil。
   #
-  # 量化を含む定義の引数には、定義の呼び出し（それを含む let_ast の参照も）を書かない。展開すると量化の中に
+  # 量化を含む定義の引数には、定義の呼び出し（それを含む let の参照も）を書かない。展開すると量化の中に
   # 同じ名前の束縛変数の量化が入れ子になり、変換器が BuildError にするからである
-  # （例: define_ast(:f) { |a| exists(:color) { |c| a } } と f(f(true))）。
+  # （例: define(:f) { |a| exists(:color) { |c| a } } と f(f(true))）。
   def call_definition(t, scope, depth)
     found = @definitions.select { |_, _, result| result == t }
     return if found.empty? || !@call
@@ -379,20 +379,20 @@ class DslGenerator
     @rng.rand(0..2).times { |i| lines << definition("f#{i}") }
     Array.new(1 + @rng.rand(3)) { |i| lines.concat(action("a#{i}", state_scope)) }
     Array.new(@rng.rand(3)) do |i|
-      lines << "invariant_ast(:inv#{i}) { |s| #{bool_expr(state_scope, 2)} }"
+      lines << "invariant(:inv#{i}) { |s| #{bool_expr(state_scope, 2)} }"
     end
-    lines << "terminal_ast { |s| #{bool_expr(state_scope, 2)} }" if chance(0.3)
+    lines << "terminal { |s| #{bool_expr(state_scope, 2)} }" if chance(0.3)
     lines
   end
 
-  # define_ast の定義。本体は閉じているので、参照できるのは定義の引数だけである。
+  # define の定義。本体は閉じているので、参照できるのは定義の引数だけである。
   def definition(name)
     params = Array.new(1 + @rng.rand(2)) { [local, pick([[:int, 0, 0], [:bool]])] }
     result = pick([[:int], [:bool]])
     body = result == [:int] ? int_expr(params, 2) : bool_expr(params, 2)
     quantified = body.include?("{ |") || @definitions.any? { |n, _, _, q| q && body.include?("#{n}(") }
     @definitions << [name, params.map(&:last), result, quantified]
-    "define_ast(:#{name}) { |#{params.map(&:first).join(', ')}| #{body} }"
+    "define(:#{name}) { |#{params.map(&:first).join(', ')}| #{body} }"
   end
 
   def param_type = pick([[:int, 0, 2], [:bool], [:enum], [:int, -1, 1]])
@@ -405,7 +405,7 @@ class DslGenerator
       if i.zero? && !collections.empty? && chance(0.3)
         src, ct = pick(collections)
         params[i][1] = ct[1]
-        "domain_ast { |s| #{src} }"
+        "domain { |s| #{src} }"
       else
         t[0] == :int && chance(0.5) ? "#{t[1]}..#{t[2]}" : type_src(t)
       end
@@ -417,7 +417,7 @@ class DslGenerator
     if chance(0.3)
       if !collections.empty? && chance(0.3)
         src, ct = pick(collections)
-        body << "c0 = choose(:c0, domain_ast { #{src} })"
+        body << "c0 = choose(:c0, domain { #{src} })"
         scope += [["c0", ct[1]]]
       else
         t = param_type
@@ -432,21 +432,21 @@ class DslGenerator
       t = pick([[:int, 0, 0], [:bool]])
       value = t[0] == :int ? int_expr(scope, 2) : bool_expr(scope, 2)
       @calling_lets << "l#{i}" if value.match?(/\bf\d+\(/) || @calling_lets.any? { |l| value.match?(/\b#{l}\b/) }
-      body << "l#{i} = let_ast { #{value} }"
+      body << "l#{i} = let { #{value} }"
       scope += [["l#{i}", t]]
     ensure
       @quantify = true
     end
-    @rng.rand(0..2).times { body << "guard_ast { #{bool_expr(scope, 2)} }" }
+    @rng.rand(0..2).times { body << "guard { #{bool_expr(scope, 2)} }" }
     targets = @states.select { chance(0.6) }
     out = chance(0.3) ? pick([[:int, 0, 2], [:bool], [:enum]]) : nil
     if chance(0.25) && !targets.empty?
-      body << "accept_if_ast { #{bool_expr(scope, 2)} }"
+      body << "accept_if { #{bool_expr(scope, 2)} }"
       # 受理と拒否の枝の出力は、同じ型の書き方にする。
       declared = out && output_type(out, branched: true)
       %w[on_accept on_reject].each do |branch|
         chosen = targets.select { chance(0.7) }
-        inner = chosen.map { |n, t| "update_ast(:#{n}) { #{typed(t, scope, 2)} }" }
+        inner = chosen.map { |n, t| "update(:#{n}) { #{typed(t, scope, 2)} }" }
         inner << "unchanged" if inner.empty?
         inner << returns(out, declared, scope) if out
         body << "#{branch} do"
@@ -454,7 +454,7 @@ class DslGenerator
         body << "end"
       end
     else
-      targets.each { |n, t| body << "update_ast(:#{n}) { #{typed(t, scope, 2)} }" }
+      targets.each { |n, t| body << "update(:#{n}) { #{typed(t, scope, 2)} }" }
       body << returns(out, output_type(out), scope) if out
     end
     if chance(0.3)
@@ -462,7 +462,7 @@ class DslGenerator
       after << ["after.k1", [:int, 0, 0]] if state_scope.any? { |src, _| src == "s.k1" }
       outs = out && chance(0.8) ? [["out", out]] : []
       binders = (["after"] + outs.map(&:first)).join(", ")
-      body << "ensures_ast(:#{name}_e) { |#{binders}| #{bool_expr(scope + after + outs, 2)} }"
+      body << "ensures(:#{name}_e) { |#{binders}| #{bool_expr(scope + after + outs, 2)} }"
     end
     body << "preserves :#{@states.first[0]}" if chance(0.1) && targets.none? { |n, _| n == @states.first[0] }
     ["action :#{name}#{head} do |#{args}|", *body.map { |l| "  #{l}" }, "end"]
@@ -486,6 +486,6 @@ class DslGenerator
       declared = "_color"
       value = typed(out, scope, 2)
     end
-    "returns_ast#{declared ? "(#{declared})" : ''} { #{value} }"
+    "returns#{declared ? "(#{declared})" : ''} { #{value} }"
   end
 end

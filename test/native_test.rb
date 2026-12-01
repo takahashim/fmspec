@@ -27,10 +27,10 @@ class NativeTest < Minitest::Test
     model = Fmspec.define(:heavy) do
       state :n, int(0..99), initial: 0
       action :inc do |s|
-        guard_ast { s.n < 99 }
-        update_ast(:n) { s.n + 1 }
+        guard { s.n < 99 }
+        update(:n) { s.n + 1 }
       end
-      invariant_ast(:slow) { |s| forall(int(0..1023)) { |x| forall(int(0..1023)) { |y| (x + y + s.n) >= 0 } } }
+      invariant(:slow) { |s| forall(int(0..1023)) { |x| forall(int(0..1023)) { |y| (x + y + s.n) >= 0 } } }
     end
     conditions = { "actions" => ["inc"], "invariants" => ["slow"], "contracts" => [], "deadlock" => false }
     certificate = { "certificate_version" => 1, "model_digest" => model.digest,
@@ -55,10 +55,10 @@ class NativeTest < Minitest::Test
     model = Fmspec.define(:adder) do
       state :x, int(0..3003), initial: 0
       action :add, d: 0..3 do |s, d|
-        guard_ast { s.x < 3000 }
-        update_ast(:x) { s.x + d }
+        guard { s.x < 3000 }
+        update(:x) { s.x + d }
       end
-      invariant_ast(:bound) { |s| s.x < 3000 }
+      invariant(:bound) { |s| s.x < 3000 }
     end
     trace = model.check.trace.to_h.merge(
       "steps" => (1..3000).map do |x|

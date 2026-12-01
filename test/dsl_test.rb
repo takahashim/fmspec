@@ -43,95 +43,95 @@ class DslTest < Minitest::Test
       action(:a) { |_s| unchanged }
     end
     rejected(/不変条件 i は、不変条件として定義済み/) do
-      invariant_ast(:i) { |_s| true }
-      invariant_ast(:i) { |_s| true }
+      invariant(:i) { |_s| true }
+      invariant(:i) { |_s| true }
     end
     rejected(/遷移契約 e は、遷移契約として定義済み/) do
       action :a do |_s|
-        ensures_ast(:e) { |_after| true }
-        ensures_ast(:e) { |_after| true }
+        ensures(:e) { |_after| true }
+        ensures(:e) { |_after| true }
       end
     end
-    rejected(/未定義の状態変数または定数です: missing/) { invariant_ast(:i) { |s| s.missing > 0 } }
-    rejected(/未定義の状態変数です: missing/) { action(:a) { |_s| update_ast(:missing) { 1 } } }
+    rejected(/未定義の状態変数または定数です: missing/) { invariant(:i) { |s| s.missing > 0 } }
+    rejected(/未定義の状態変数です: missing/) { action(:a) { |_s| update(:missing) { 1 } } }
     rejected(/terminal は1つだけ/) do
-      terminal_ast { |_s| true }
-      terminal_ast { |_s| true }
+      terminal { |_s| true }
+      terminal { |_s| true }
     end
   end
 
   def test_expression_types
-    rejected(/\+: int の式が必要ですが、bool の式です/) { invariant_ast(:i) { |s| (s.on + 1) > 0 } }
-    rejected(/&&: bool の式が必要ですが、int の式です/) { invariant_ast(:i) { |s| s.n && s.on } }
-    rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) { invariant_ast(:i) { |s| s.n + 1 } }
-    rejected(/eq: 同じ型の式どうしを比べます（int と bool）/) { invariant_ast(:i) { |s| s.n == s.on } }
-    rejected(/列挙型 color に :blue はありません/) { invariant_ast(:i) { |s| s.c == :blue } }
-    rejected(/ite: 2つの枝は同じ型にします/) { invariant_ast(:i) { |s| ite(s.on, 1, true) == 1 } }
-    rejected(/ite の条件: bool の式が必要/) { invariant_ast(:i) { |s| ite(s.n, 1, 2) == 1 } }
-    rejected(/invariant_ast の式に使えない構文です（StringNode）/) { invariant_ast(:i) { |s| s.n == "x" } }
-    rejected(/整数リテラルが符号付き64ビット整数に収まりません/) { invariant_ast(:i) { |s| s.n < 9_223_372_036_854_775_808 } }
-    rejected(/状態の参照 s.n には、引数もブロックも付けられません/) { invariant_ast(:i) { |s| s.n(1) > 0 } }
+    rejected(/\+: int の式が必要ですが、bool の式です/) { invariant(:i) { |s| (s.on + 1) > 0 } }
+    rejected(/&&: bool の式が必要ですが、int の式です/) { invariant(:i) { |s| s.n && s.on } }
+    rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) { invariant(:i) { |s| s.n + 1 } }
+    rejected(/eq: 同じ型の式どうしを比べます（int と bool）/) { invariant(:i) { |s| s.n == s.on } }
+    rejected(/列挙型 color に :blue はありません/) { invariant(:i) { |s| s.c == :blue } }
+    rejected(/ite: 2つの枝は同じ型にします/) { invariant(:i) { |s| ite(s.on, 1, true) == 1 } }
+    rejected(/ite の条件: bool の式が必要/) { invariant(:i) { |s| ite(s.n, 1, 2) == 1 } }
+    rejected(/invariant の式に使えない構文です（StringNode）/) { invariant(:i) { |s| s.n == "x" } }
+    rejected(/整数リテラルが符号付き64ビット整数に収まりません/) { invariant(:i) { |s| s.n < 9_223_372_036_854_775_808 } }
+    rejected(/状態の参照 s.n には、引数もブロックも付けられません/) { invariant(:i) { |s| s.n(1) > 0 } }
   end
 
   def test_actions
-    rejected(/操作 a の guard の本体: bool の式が必要/) { action(:a) { |s| guard_ast { s.n } } }
-    rejected(/操作 a の n の更新 の本体: int の式が必要ですが、bool の式です/) { action(:a) { |s| update_ast(:n) { s.on } } }
+    rejected(/操作 a の guard の本体: bool の式が必要/) { action(:a) { |s| guard { s.n } } }
+    rejected(/操作 a の n の更新 の本体: int の式が必要ですが、bool の式です/) { action(:a) { |s| update(:n) { s.on } } }
     rejected(/n への代入が重複/) do
       action :a do |s|
-        update_ast(:n) { 1 }
-        update_ast(:n) { s.n }
+        update(:n) { 1 }
+        update(:n) { s.n }
       end
     end
-    rejected(/操作 a のブロックは \|s, x, y\| を受け取ります/) { action(:a, x: 0..1, y: bool) { |s, x| guard_ast { s.on } } }
+    rejected(/操作 a のブロックは \|s, x, y\| を受け取ります/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
     rejected(/操作 a の引数 x: 型が必要です/) { action(:a, x: [1, 2]) { |_s, _x| unchanged } }
     rejected(/引数 x は定義済み/) { action(:a, x: 0..1) { |_s, _x| choose(:x, bool) } }
     rejected(/returns が重複/) do
       action :a do |s|
-        returns_ast { s.n }
-        returns_ast { s.n }
+        returns { s.n }
+        returns { s.n }
       end
     end
-    rejected(/操作 a の出力 の本体: bool の式が必要ですが、int の式です/) { action(:a) { |s| returns_ast(bool) { s.n } } }
+    rejected(/操作 a の出力 の本体: bool の式が必要ですが、int の式です/) { action(:a) { |s| returns(bool) { s.n } } }
     # AST版の Enum のラベルは、相手から型が決まる場所にだけ書ける。出力の式のラベルだけでは、型を決めない。
     rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
       enum(:shade, :red, :dark)
-      action(:a) { |_s| returns_ast { :red } }
+      action(:a) { |_s| returns { :red } }
     end
-    rejected(/遷移契約 e の本体: bool の式が必要/) { action(:a) { |_s| ensures_ast(:e) { |after| after.n } } }
+    rejected(/遷移契約 e の本体: bool の式が必要/) { action(:a) { |_s| ensures(:e) { |after| after.n } } }
   end
 
   def test_accept_and_reject
     rejected(/on_accept の前に accept_if を書きます/) { action(:a) { |_s| on_accept { unchanged } } }
     rejected(/accept_if は1つだけ/) do
       action :a do |s|
-        accept_if_ast { s.on }
-        accept_if_ast { s.on }
+        accept_if { s.on }
+        accept_if { s.on }
       end
     end
     rejected(/returns は on_accept と on_reject の両方に書きます/) do
       action :a do |s|
-        accept_if_ast { s.on }
-        on_accept { returns_ast { 1 } }
+        accept_if { s.on }
+        on_accept { returns { 1 } }
       end
     end
     rejected(/n への代入が重複/) do
       action :a do |s|
-        accept_if_ast { s.on }
-        update_ast(:n) { 0 }
-        on_accept { update_ast(:n) { 1 } }
+        accept_if { s.on }
+        update(:n) { 0 }
+        on_accept { update(:n) { 1 } }
       end
     end
-    rejected(/guard_ast は on_accept と on_reject の外に書きます/) do
+    rejected(/guard は on_accept と on_reject の外に書きます/) do
       action :a do |s|
-        accept_if_ast { s.on }
-        on_accept { guard_ast { s.on } }
+        accept_if { s.on }
+        on_accept { guard { s.on } }
       end
     end
     rejected(/出力の型が合いません/) do
       action :a do |s|
-        accept_if_ast { s.on }
-        on_accept { returns_ast { 1 } }
-        on_reject { returns_ast { false } }
+        accept_if { s.on }
+        on_accept { returns { 1 } }
+        on_reject { returns { false } }
       end
     end
   end
@@ -139,11 +139,11 @@ class DslTest < Minitest::Test
   # ラベルだけの出力は型が決まらないので（test_actions）、label はラベルと Enum の式の ite を返す。
   def test_output_types_are_inferred_from_the_expression
     model = base do
-      action(:count) { |s| returns_ast { s.n + 1 } }
-      action(:flag) { |s| returns_ast { s.on } }
-      action(:shade) { |s| returns_ast { s.c } }
-      action(:label) { |s| returns_ast { ite(s.on, s.c, :green) } }
-      action(:ranged) { |s| returns_ast(int(0..3)) { s.n } }
+      action(:count) { |s| returns { s.n + 1 } }
+      action(:flag) { |s| returns { s.on } }
+      action(:shade) { |s| returns { s.c } }
+      action(:label) { |s| returns { ite(s.on, s.c, :green) } }
+      action(:ranged) { |s| returns(int(0..3)) { s.n } }
     end
     types = model.to_ir["actions"].map { |a| a["output"]["type"] }
     assert_equal [

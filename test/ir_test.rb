@@ -68,19 +68,19 @@ class IrTest < Minitest::Test
       state :attempts, int(0..2), initial: 0
 
       action :cancel, user: 0..1 do |s, user|
-        guard_ast { s.attempts < 2 }
-        update_ast(:attempts) { s.attempts + 1 }
-        accept_if_ast { s.owner == user && s.order == :open }
+        guard { s.attempts < 2 }
+        update(:attempts) { s.attempts + 1 }
+        accept_if { s.owner == user && s.order == :open }
         on_accept do
-          update_ast(:order) { :cancelled }
-          returns_ast(result) { :success }
+          update(:order) { :cancelled }
+          returns(result) { :success }
         end
         on_reject do
           unchanged
-          returns_ast(result) { :forbidden }
+          returns(result) { :forbidden }
         end
         preserves :owner
-        ensures_ast(:forbidden_changes_nothing) { |after, out| implies(out == :forbidden, after.order == s.order) }
+        ensures(:forbidden_changes_nothing) { |after, out| implies(out == :forbidden, after.order == s.order) }
       end
     end
   end

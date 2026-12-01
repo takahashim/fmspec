@@ -49,33 +49,33 @@ class SchemaTest < Minitest::Test
       state :tally, map_of(user, int(0..2)), initial: {}
       state :pos, record(x: int(0..1), y: int(0..1)), initial: { x: 0, y: 0 }
       ghost :calls, int(0..3), initial: 0
-      initially_ast { |s| s.n < 1 || !s.seen.empty? }
+      initially { |s| s.n < 1 || !s.seen.empty? }
 
       action :visit, u: user, d: tuple(0..1, bool) do |s, u, d|
-        guard_ast { s.n < s.limit && s.log.size < 2 }
-        update_ast(:n) { s.n + d[0] }
-        update_ast(:who) { some(u) }
-        update_ast(:seen) { s.seen.add(u) }
-        update_ast(:log) { s.log.push(u) }
-        update_ast(:tally) { s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)) }
-        update_ast(:calls) { ite(d[1], s.calls, s.calls) }
-        returns_ast(int(0..3)) { s.n }
-        ensures_ast(:grows) { |after, out| after.n >= out }
+        guard { s.n < s.limit && s.log.size < 2 }
+        update(:n) { s.n + d[0] }
+        update(:who) { some(u) }
+        update(:seen) { s.seen.add(u) }
+        update(:log) { s.log.push(u) }
+        update(:tally) { s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)) }
+        update(:calls) { ite(d[1], s.calls, s.calls) }
+        returns(int(0..3)) { s.n }
+        ensures(:grows) { |after, out| after.n >= out }
       end
 
-      action :leave, u: domain_ast { |s| s.seen } do |s, u|
-        victim = choose(:victim, domain_ast { s.seen })
-        guard_ast { !s.staff.include?(u) && s.who.some? }
-        update_ast(:seen) { s.seen.delete(victim) }
-        update_ast(:who) { nil }
-        update_ast(:log) { ite(s.log.empty?, s.log, s.log.shift) }
-        update_ast(:tally) { s.tally.delete(u) }
-        update_ast(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
+      action :leave, u: domain { |s| s.seen } do |s, u|
+        victim = choose(:victim, domain { s.seen })
+        guard { !s.staff.include?(u) && s.who.some? }
+        update(:seen) { s.seen.delete(victim) }
+        update(:who) { nil }
+        update(:log) { ite(s.log.empty?, s.log, s.log.shift) }
+        update(:tally) { s.tally.delete(u) }
+        update(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
       end
 
-      invariant_ast(:bounded) { |s| forall(:user) { |x| exists(int(0..1)) { |k| k + s.n >= 0 } || x == :ann } }
-      invariant_ast(:arith) { |s| s.n / 2 + s.n % 2 <= 3 && s.seen.size <= 2 }
-      terminal_ast { |s| s.n == 3 }
+      invariant(:bounded) { |s| forall(:user) { |x| exists(int(0..1)) { |k| k + s.n >= 0 } || x == :ann } }
+      invariant(:arith) { |s| s.n / 2 + s.n % 2 <= 3 && s.seen.size <= 2 }
+      terminal { |s| s.n == 3 }
     end
   end
 
@@ -104,8 +104,8 @@ class SchemaTest < Minitest::Test
       constant :enabled, false
       constant :default, color, :red
       state :c, color, initial: :red
-      invariant_ast(:constants) { |s| s.enabled || s.c != s.default }
-      invariant_ast(:labelled) { |s| !s.enabled && s.c == :red }
+      invariant(:constants) { |s| s.enabled || s.c != s.default }
+      invariant(:labelled) { |s| !s.enabled && s.c == :red }
     end
     composed = Fmspec.compose(:pair, left: model, right: model)
 

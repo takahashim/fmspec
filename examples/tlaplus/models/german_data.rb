@@ -25,75 +25,75 @@ Fmspec.define(:german_data) do
   state :cur_ptr, option(node), initial: nil
   state :mem_data, data, initial_in: data
   state :aux_data, data, initial_in: data
-  initially_ast { |s| s.mem_data == s.aux_data }
+  initially { |s| s.mem_data == s.aux_data }
 
   # [chan EXCEPT ![i].cmd = c] のように、メッセージの種類だけを変える。
-  define_ast(:with_cmd) { |msg, cmd| { cmd: cmd, data: msg[:data] } }
+  define(:with_cmd) { |msg, cmd| { cmd: cmd, data: msg[:data] } }
 
   action :store, i: node, d: data do |s, i, d|
-    guard_ast { s.cache[i][:state] == :e }
-    update_ast(:cache) { s.cache.put(i, { state: s.cache[i][:state], data: some(d) }) }
-    update_ast(:aux_data) { d }
+    guard { s.cache[i][:state] == :e }
+    update(:cache) { s.cache.put(i, { state: s.cache[i][:state], data: some(d) }) }
+    update(:aux_data) { d }
   end
 
   action :send_req, i: node, exclusive: bool do |s, i, exclusive|
-    guard_ast { s.chan1[i][:cmd] == :empty }
-    guard_ast { ite(exclusive, s.cache[i][:state] != :e, s.cache[i][:state] == :i) }
-    update_ast(:chan1) { s.chan1.put(i, with_cmd(s.chan1[i], ite(exclusive, :req_e, :req_s))) }
+    guard { s.chan1[i][:cmd] == :empty }
+    guard { ite(exclusive, s.cache[i][:state] != :e, s.cache[i][:state] == :i) }
+    update(:chan1) { s.chan1.put(i, with_cmd(s.chan1[i], ite(exclusive, :req_e, :req_s))) }
   end
 
   action :recv_gnt, i: node do |s, i|
-    guard_ast { s.chan2[i][:cmd] == :gnt_s || s.chan2[i][:cmd] == :gnt_e }
-    granted = let_ast { ite(s.chan2[i][:cmd] == :gnt_s, :s, :e) }
-    update_ast(:cache) { s.cache.put(i, { state: granted, data: s.chan2[i][:data] }) }
-    update_ast(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
+    guard { s.chan2[i][:cmd] == :gnt_s || s.chan2[i][:cmd] == :gnt_e }
+    granted = let { ite(s.chan2[i][:cmd] == :gnt_s, :s, :e) }
+    update(:cache) { s.cache.put(i, { state: granted, data: s.chan2[i][:data] }) }
+    update(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
   end
 
   action :send_inv_ack, i: node do |s, i|
-    guard_ast { s.chan2[i][:cmd] == :inv && s.chan3[i][:cmd] == :empty }
-    written = let_ast { ite(s.cache[i][:state] == :e, s.cache[i][:data], nil) }
-    update_ast(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
-    update_ast(:chan3) { s.chan3.put(i, { cmd: :inv_ack, data: written }) }
-    update_ast(:cache) { s.cache.put(i, { state: :i, data: nil }) }
+    guard { s.chan2[i][:cmd] == :inv && s.chan3[i][:cmd] == :empty }
+    written = let { ite(s.cache[i][:state] == :e, s.cache[i][:data], nil) }
+    update(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
+    update(:chan3) { s.chan3.put(i, { cmd: :inv_ack, data: written }) }
+    update(:cache) { s.cache.put(i, { state: :i, data: nil }) }
   end
 
   action :recv_req, i: node do |s, i|
-    guard_ast { s.cur_cmd == :empty && s.chan1[i][:cmd] != :empty }
-    update_ast(:cur_cmd) { s.chan1[i][:cmd] }
-    update_ast(:cur_ptr) { some(i) }
-    update_ast(:chan1) { s.chan1.put(i, with_cmd(s.chan1[i], :empty)) }
-    update_ast(:inv_set) { s.shr_set }
+    guard { s.cur_cmd == :empty && s.chan1[i][:cmd] != :empty }
+    update(:cur_cmd) { s.chan1[i][:cmd] }
+    update(:cur_ptr) { some(i) }
+    update(:chan1) { s.chan1.put(i, with_cmd(s.chan1[i], :empty)) }
+    update(:inv_set) { s.shr_set }
   end
 
   action :send_inv, i: node do |s, i|
-    guard_ast { s.chan2[i][:cmd] == :empty && s.inv_set.include?(i) }
-    guard_ast { s.cur_cmd == :req_e || (s.cur_cmd == :req_s && s.ex_gntd) }
-    update_ast(:chan2) { s.chan2.put(i, with_cmd(s.chan2[i], :inv)) }
-    update_ast(:inv_set) { s.inv_set.delete(i) }
+    guard { s.chan2[i][:cmd] == :empty && s.inv_set.include?(i) }
+    guard { s.cur_cmd == :req_e || (s.cur_cmd == :req_s && s.ex_gntd) }
+    update(:chan2) { s.chan2.put(i, with_cmd(s.chan2[i], :inv)) }
+    update(:inv_set) { s.inv_set.delete(i) }
   end
 
   # 排他的に与えていたなら、書き戻されたデータをメモリに入れ、チャネルのデータも消す。
   # そうでなければ、メッセージの種類だけを Empty にし、データは残す（元の仕様のとおり）。
   action :recv_inv_ack, i: node do |s, i|
-    guard_ast { s.chan3[i][:cmd] == :inv_ack && s.cur_cmd != :empty }
-    update_ast(:shr_set) { s.shr_set.delete(i) }
-    update_ast(:ex_gntd) { false }
-    update_ast(:mem_data) { ite(s.ex_gntd, s.chan3[i][:data].unwrap, s.mem_data) }
-    update_ast(:chan3) { s.chan3.put(i, ite(s.ex_gntd, { cmd: :empty, data: nil }, with_cmd(s.chan3[i], :empty))) }
+    guard { s.chan3[i][:cmd] == :inv_ack && s.cur_cmd != :empty }
+    update(:shr_set) { s.shr_set.delete(i) }
+    update(:ex_gntd) { false }
+    update(:mem_data) { ite(s.ex_gntd, s.chan3[i][:data].unwrap, s.mem_data) }
+    update(:chan3) { s.chan3.put(i, ite(s.ex_gntd, { cmd: :empty, data: nil }, with_cmd(s.chan3[i], :empty))) }
   end
 
   action :send_gnt, i: node do |s, i|
-    guard_ast { s.cur_cmd != :empty && s.cur_ptr == some(i) && s.chan2[i][:cmd] == :empty && !s.ex_gntd }
-    guard_ast { implies(s.cur_cmd == :req_e, s.shr_set.empty?) }
-    granted = let_ast { ite(s.cur_cmd == :req_s, :gnt_s, :gnt_e) }
-    update_ast(:chan2) { s.chan2.put(i, { cmd: granted, data: some(s.mem_data) }) }
-    update_ast(:shr_set) { s.shr_set.add(i) }
-    update_ast(:ex_gntd) { s.cur_cmd == :req_e }
-    update_ast(:cur_cmd) { :empty }
-    update_ast(:cur_ptr) { nil }
+    guard { s.cur_cmd != :empty && s.cur_ptr == some(i) && s.chan2[i][:cmd] == :empty && !s.ex_gntd }
+    guard { implies(s.cur_cmd == :req_e, s.shr_set.empty?) }
+    granted = let { ite(s.cur_cmd == :req_s, :gnt_s, :gnt_e) }
+    update(:chan2) { s.chan2.put(i, { cmd: granted, data: some(s.mem_data) }) }
+    update(:shr_set) { s.shr_set.add(i) }
+    update(:ex_gntd) { s.cur_cmd == :req_e }
+    update(:cur_cmd) { :empty }
+    update(:cur_ptr) { nil }
   end
 
-  invariant_ast(:coherence) do |s|
+  invariant(:coherence) do |s|
     forall(:node) do |i|
       forall(:node) do |j|
         implies(i != j,
@@ -103,18 +103,18 @@ Fmspec.define(:german_data) do
     end
   end
 
-  invariant_ast(:data_prop) do |s|
+  invariant(:data_prop) do |s|
     implies(!s.ex_gntd, s.mem_data == s.aux_data) &&
       forall(:node) { |i| implies(s.cache[i][:state] != :i, s.cache[i][:data] == some(s.aux_data)) }
   end
 
-  invariant_ast(:transaction_consistency) { |s| (s.cur_cmd == :empty) == s.cur_ptr.none? }
+  invariant(:transaction_consistency) { |s| (s.cur_cmd == :empty) == s.cur_ptr.none? }
 
-  invariant_ast(:directory_accurate) do |s|
+  invariant(:directory_accurate) do |s|
     forall(:node) { |i| implies(s.cache[i][:state] == :s || s.cache[i][:state] == :e, s.shr_set.include?(i)) }
   end
 
-  invariant_ast(:exclusive_isolation) do |s|
+  invariant(:exclusive_isolation) do |s|
     forall(:node) do |i|
       implies(s.cache[i][:state] == :e,
               s.ex_gntd && forall(:node) { |j|
@@ -124,7 +124,7 @@ Fmspec.define(:german_data) do
     end
   end
 
-  invariant_ast(:writeback_carries_latest) do |s|
+  invariant(:writeback_carries_latest) do |s|
     forall(:node) do |i|
       implies(s.chan3[i][:cmd] == :inv_ack && s.cur_cmd != :empty && s.ex_gntd,
               s.chan3[i][:data] == some(s.aux_data) && forall(:node) { |j|

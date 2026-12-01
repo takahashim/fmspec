@@ -1,4 +1,4 @@
-//! `invariant_ast` の構文木とIRのJSONの対応（仕様）。
+//! 式ブロックの構文木とIRのJSONの対応（仕様）。
 //!
 //! Ruby側の変換器（`lib/fmspec/invariant_ast.rb`）は、Prismの構文木から不変条件のIRを作る。
 //! ここでは、Prismの構文木を機械的に写したJSON（射影）と、変換器が出したIRの式のJSONの対応 [`ast_rel`] を、
@@ -69,7 +69,7 @@ pub struct Bound {
 /// 式を読む文脈。ブロックの引数の名前（状態を指す）、IRの状態変数と定数の名前の列、
 /// プロセスの名前とインスタンスの数（同じ位置が対応する）、ブロックの引数（束縛変数）。
 ///
-/// 操作の中の式ブロック（guard_ast）では、さらに外側の名前を持つ。`params` は操作のブロックの公開引数の名前
+/// 操作の中の式ブロック（guard）では、さらに外側の名前を持つ。`params` は操作のブロックの公開引数の名前
 /// （位置の順）、`locals` は内部選択を代入した局所変数の名前、`choices` はIRの操作の内部選択の名前である。
 /// 不変条件と終端条件では、どれも空である。
 pub struct AstCtx {
@@ -1611,7 +1611,7 @@ pub open spec fn monitor_target(d: Json, ir: Json, trigger: bool) -> Option<Json
 /// - `{"kind": "terminal"}`：IRの終端条件の式
 /// - `{"kind": "initial", "wrapped": n}`：IRの初期条件から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`]）
 /// - `{"kind": "holds", "name"}`：IRの同じ名前の不変条件の式 `{"implies": [段階の条件, 式]}` の、2つ目の式
-///   （移行の `holds_ast`。段階の条件は、展開が作る）
+///   （移行の `holds`。段階の条件は、展開が作る）
 /// - `{"kind": "trigger"}` と `{"kind": "response"}`：有界応答性のモニタの初期条件の、トリガーと応答の式（[`monitor_target`]）
 pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     match get(d, "kind"@) {
@@ -1861,7 +1861,7 @@ pub open spec fn output_rel(
     ) matches Some(o) && get(o, "expr"@) matches Some(e) && value_rel(at(d, "value"@), e, cx, None))
 }
 
-/// goto_ast の列 `gs`（各要素は `{"target": 行き先, "block": 条件}`）は、プログラムカウンタの更新の式 `e` の、
+/// goto の列 `gs`（各要素は `{"target": 行き先, "block": 条件}`）は、プログラムカウンタの更新の式 `e` の、
 /// 書いた順の条件の連なりを表す。`e` は `{"ite": [c, l, r]}` で、先頭の条件のブロックが `c` を表し、`l` は行き先の
 /// ラベルで、`r` は残りの列を表す。列の後の式（次のステップか、条件のない goto の行き先）は、展開が作る部分で、
 /// 確かめない。
@@ -1879,7 +1879,7 @@ pub open spec fn goto_chain(gs: Seq<Json>, e: Json, cx: AstCtx) -> bool
     }
 }
 
-/// goto_ast の記録 `{"kind": "goto", "name", "scope", "process", "gotos"}` は、IRの操作 `act` の、プロセスの
+/// goto の記録 `{"kind": "goto", "name", "scope", "process", "gotos"}` は、IRの操作 `act` の、プロセスの
 /// インスタンスのプログラムカウンタ（状態変数 `プロセス[番号].pc`）の更新に対応する（[`goto_chain`]）。
 pub open spec fn goto_rel(
     d: Json,

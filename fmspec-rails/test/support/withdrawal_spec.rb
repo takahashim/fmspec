@@ -31,46 +31,46 @@ module WithdrawalSpec
         local :wrote, bool, initial: false
 
         step(:read) do |s|
-          update_ast(:seen) { s.balance }
-          update_ast(:seen_version) { s.version }
+          update(:seen) { s.balance }
+          update(:seen_version) { s.version }
         end
 
         # 他のトランザクションがロックを持つ行への書き込みは、ロックが外れるまで待つ。
         if isolation == :snapshot
           step(:write) do |s|
-            guard_ast { implies(row_locks, s.locker == -1 || s.locker == id) }
-            conflict = let_ast { s.version != s.seen_version }
-            accept_if_ast { !conflict }
+            guard { implies(row_locks, s.locker == -1 || s.locker == id) }
+            conflict = let { s.version != s.seen_version }
+            accept_if { !conflict }
             on_accept do
-              update_ast(:locker) { id }
-              update_ast(:pending) { s.seen - 1 }
-              update_ast(:wrote) { true }
-              returns_ast(result) { :ok }
+              update(:locker) { id }
+              update(:pending) { s.seen - 1 }
+              update(:wrote) { true }
+              returns(result) { :ok }
             end
-            on_reject { returns_ast(result) { :conflict } }
+            on_reject { returns(result) { :conflict } }
             # 直列化の失敗で、トランザクションはロールバックして終わる。
-            goto_ast(:done) { conflict }
+            goto(:done) { conflict }
           end
         else
           step(:write) do |s|
-            guard_ast { implies(row_locks, s.locker == -1 || s.locker == id) }
-            update_ast(:locker) { id }
-            update_ast(:pending) { s.seen - 1 }
-            update_ast(:wrote) { true }
-            returns_ast(result) { :ok }
+            guard { implies(row_locks, s.locker == -1 || s.locker == id) }
+            update(:locker) { id }
+            update(:pending) { s.seen - 1 }
+            update(:wrote) { true }
+            returns(result) { :ok }
           end
         end
 
         step(:commit) do |s|
-          update_ast(:balance) { ite(s.wrote, s.pending, s.balance) }
-          update_ast(:version) { ite(s.wrote, s.version + 1, s.version) }
-          update_ast(:withdrawn) { ite(s.wrote, s.withdrawn + 1, s.withdrawn) }
-          update_ast(:locker) { -1 }
+          update(:balance) { ite(s.wrote, s.pending, s.balance) }
+          update(:version) { ite(s.wrote, s.version + 1, s.version) }
+          update(:withdrawn) { ite(s.wrote, s.withdrawn + 1, s.withdrawn) }
+          update(:locker) { -1 }
         end
       end
 
       # 確定した引き出しは、すべて残高に反映される（更新が失われない）。
-      invariant_ast(:no_lost_update) { |s| s.balance + s.withdrawn == 2 }
+      invariant(:no_lost_update) { |s| s.balance + s.withdrawn == 2 }
     end
   end
 end

@@ -13,25 +13,25 @@ module TestModels
 
       if constant_update
         action :purchase, quantity: 1..2 do |_s, _quantity|
-          update_ast(:sold) { constant_update }
+          update(:sold) { constant_update }
         end
       elsif guarded
         action :purchase, quantity: 1..2 do |s, quantity|
-          guard_ast { s.sold + quantity <= s.capacity }
-          update_ast(:sold) { s.sold + quantity }
+          guard { s.sold + quantity <= s.capacity }
+          update(:sold) { s.sold + quantity }
         end
       else
         action :purchase, quantity: 1..2 do |s, quantity|
-          update_ast(:sold) { s.sold + quantity }
+          update(:sold) { s.sold + quantity }
         end
       end
 
       action :cancel do |s|
-        guard_ast { s.sold > 0 }
-        update_ast(:sold) { s.sold - 1 }
+        guard { s.sold > 0 }
+        update(:sold) { s.sold - 1 }
       end
 
-      invariant_ast(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
     end
   end
 
@@ -46,8 +46,8 @@ module TestModels
 
       action :request, id: 7..7 do |_s, _id|
         allowed = choose(:allowed, bool)
-        returns_ast(result) { ite(allowed, :success, :forbidden) }
-        ensures_ast(:succeeds) { |_after, out| out == :success }
+        returns(result) { ite(allowed, :success, :forbidden) }
+        ensures(:succeeds) { |_after, out| out == :success }
       end
     end
   end
@@ -60,21 +60,21 @@ module TestModels
     Fmspec.define(:counters) do
       state :c0, int(0..max), initial: 0
       action :inc0 do |s|
-        guard_ast { s.c0 < max }
-        update_ast(:c0) { s.c0 + 1 }
+        guard { s.c0 < max }
+        update(:c0) { s.c0 + 1 }
       end
       if width >= 2
         state :c1, int(0..max), initial: 0
         action :inc1 do |s|
-          guard_ast { s.c1 < max }
-          update_ast(:c1) { s.c1 + 1 }
+          guard { s.c1 < max }
+          update(:c1) { s.c1 + 1 }
         end
       end
       if width >= 3
         state :c2, int(0..max), initial: 0
         action :inc2 do |s|
-          guard_ast { s.c2 < max }
-          update_ast(:c2) { s.c2 + 1 }
+          guard { s.c2 < max }
+          update(:c2) { s.c2 + 1 }
         end
       end
     end
@@ -85,14 +85,14 @@ module TestModels
   def big
     Fmspec.define(:big) do
       state :big, int(0..Fmspec::I64_MAX), initial: Fmspec::I64_MAX
-      invariant_ast(:ite_false_verified) { |s| ite(false, s.big + 1 > 0, true) }
-      invariant_ast(:ite_true_error) { |s| ite(true, s.big + 1 > 0, true) }
-      invariant_ast(:and_false_violated) { |s| false && s.big + 1 > 0 }
-      invariant_ast(:or_true_verified) { |s| true || s.big + 1 > 0 }
-      invariant_ast(:implies_false_verified) { |s| implies(false, s.big + 1 > 0) }
-      invariant_ast(:and_true_error) { |s| true && s.big + 1 > 0 }
-      invariant_ast(:or_false_error) { |s| false || s.big + 1 > 0 }
-      invariant_ast(:implies_true_error) { |s| implies(true, s.big + 1 > 0) }
+      invariant(:ite_false_verified) { |s| ite(false, s.big + 1 > 0, true) }
+      invariant(:ite_true_error) { |s| ite(true, s.big + 1 > 0, true) }
+      invariant(:and_false_violated) { |s| false && s.big + 1 > 0 }
+      invariant(:or_true_verified) { |s| true || s.big + 1 > 0 }
+      invariant(:implies_false_verified) { |s| implies(false, s.big + 1 > 0) }
+      invariant(:and_true_error) { |s| true && s.big + 1 > 0 }
+      invariant(:or_false_error) { |s| false || s.big + 1 > 0 }
+      invariant(:implies_true_error) { |s| implies(true, s.big + 1 > 0) }
     end
   end
 end

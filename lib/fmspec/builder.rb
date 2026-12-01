@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Fmspec
-  # 操作やステップのブロックが受け取る、状態、公開引数、内部選択。値は持たず、式ブロック（guard_ast など）の中で
+  # 操作やステップのブロックが受け取る、状態、公開引数、内部選択。値は持たず、式ブロック（guard など）の中で
   # 名前として参照する。式ブロックの外で式に使うと（`s.sold + 1`、`quantity == 1` など）、BuildError にする。
   class Placeholder < BasicObject
     def initialize(what)
@@ -10,7 +10,7 @@ module Fmspec
 
     def method_missing(name, *)
       ::Kernel.raise ::Fmspec::BuildError,
-                     "#{@what} は値を持ちません（#{name} を呼びました）。式ブロック（guard_ast { ... } など）の中で参照します"
+                     "#{@what} は値を持ちません（#{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します"
     end
 
     def respond_to_missing?(*) = false
@@ -27,7 +27,7 @@ module Fmspec
     attr_reader :enums, :states, :ast_snapshot
 
     # `overrides` は、定数の名前から上書きする値への Hash（`Model#with` が渡す）。
-    # `ast_snapshot` は、定義ブロックのあるファイルの写し（`Fmspec.define` が渡す）。invariant_ast が使う。
+    # `ast_snapshot` は、定義ブロックのあるファイルの写し（`Fmspec.define` が渡す）。invariant が使う。
     def initialize(name, overrides = {}, ast_snapshot: nil)
       @name = name
       @overrides = overrides.transform_keys(&:to_sym)
@@ -40,9 +40,9 @@ module Fmspec
       @ast_constants = {}
       @actions = []
       @invariants = []
-      # invariant_ast の宣言の記録。[登録した宣言, ブロックの射影] の列。
+      # invariant の宣言の記録。[登録した宣言, ブロックの射影] の列。
       @ast_records = []
-      # define_ast の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
+      # define の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
       @ast_definitions = []
       @contracts = []
       @terminal = nil
@@ -99,37 +99,37 @@ module Fmspec
       nil
     end
 
-    # 操作の公開引数の動的ドメインの、構文木から作る版。action の引数に、Proc の代わりに渡す。
-    # ブロックは、状態と前の公開引数を受け取り、Set か List の式を返す（invariant_ast と同じ構文）。
+    # 操作の公開引数の動的ドメイン。action の引数に、型の代わりに渡す。
+    # ブロックは、状態と前の公開引数を受け取り、Set か List の式を返す（invariant と同じ構文）。
     #
-    #   action :drop, x: domain_ast { |s| s.items } do |s, x| ... end
-    def domain_ast(*rest, **options, &block)
+    #   action :drop, x: domain { |s| s.items } do |s, x| ... end
+    def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "ドメイン: #{where}: ブロックが必要です" unless block
-      raise BuildError, "ドメイン: #{where}: domain_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "ドメイン: #{where}: domain は引数を取りません" unless rest.empty? && options.empty?
 
       InvariantAST::Domain.new(block, location)
     end
 
     # 初期条件。初期値の候補の組み合わせのうち、真になるものだけが初期状態になる。
     #
-    #   initially_ast { |s| s.ack == s.rdy }
-    def initially_ast(*rest, **options, &block)
+    #   initially { |s| s.ack == s.rdy }
+    def initially(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "初期条件: #{where}: initially_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "初期条件: #{where}: initially は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "initially は1つだけ書けます" if @initially
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
-                                                      snapshot: @ast_snapshot, method: :initially_ast)
+                                                      snapshot: @ast_snapshot, method: :initially)
       @initially = expr
       @ast_records << [{ "kind" => "initial", "name" => "initial" }, projection, values]
       nil
     end
 
-    # 定数。記号的な状態から、状態変数と同じように名前で参照できる。
+    # 定数。式ブロックから、状態変数と同じように `s.名前` で参照できる。
     # 複合型の値は、型を添えて書く（`constant :menu, set_of(item), Set[:apple, :bread]`）。
     #
     # 定数の値（`Model#with` で上書きしたなら、上書きした値）を Ruby の値で返す。
@@ -156,7 +156,7 @@ module Fmspec
     end
 
     # 操作。キーワードは公開引数で、値はそのドメイン（型、または整数の範囲）。
-    # ブロックは、記号的な状態と各引数を受け取る。
+    # ブロックは、状態と各引数を受け取る。それらは値を持たず、ブロックの中の式ブロック（guard など）で名前として参照する。
     def action(name, **params, &block)
       raise BuildError, "操作 #{name} にはブロックが必要です" unless block
 
@@ -175,11 +175,11 @@ module Fmspec
     #
     #   process :incr, count: 2 do
     #     local :seen, int(0..2), initial: 0
-    #     step(:load) { |s| update seen: s.count }
-    #     step(:store) { |s| update count: s.seen + 1 }
+    #     step(:load) { |s| update(:seen) { s.count } }
+    #     step(:store) { |s| update(:count) { s.seen + 1 } }
     #   end
     #
-    # 記号的な状態からは、`s.incr[0].seen`、`s.incr[0].pc`、`s.incr[0].done` で各インスタンスの状態を参照する。
+    # 式ブロックからは、`s.incr[0].seen`、`s.incr[0].pc`、`s.incr[0].done` で各インスタンスの状態を参照する。
     #
     # `crash:` を書くと、ステップの境界でインスタンスがクラッシュする操作 `incr[0].crash` を加える。
     #
@@ -241,18 +241,18 @@ module Fmspec
       nil
     end
 
-    # Prism の構文木から作る、試行版の状態不変条件（docs/plans/invariant_ast.md）。
-    # ブロックは実行せず、本体の式1つを IR に変換する。名前はシンボルリテラルで書き、ブロックは直接付ける。
+    # 状態不変条件。ブロックは実行せず、Prism の構文木から、本体の式1つを IR に変換する（docs/plans/invariant_ast.md）。
+    # 名前はシンボルリテラルで書き、ブロックは直接付ける。
     #
-    #   invariant_ast(:within_capacity) { |s| s.sold >= 0 && s.sold <= s.capacity }
+    #   invariant(:within_capacity) { |s| s.sold >= 0 && s.sold <= s.capacity }
     #
     # 定数は IR で名前参照（{"const": 名前}）にするので、`Model#with` で作り直したモデルでは、その宣言の値で評価される。
-    def invariant_ast(name, *rest, **options, &block)
+    def invariant(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
       unless rest.empty? && options.empty?
-        raise BuildError, "不変条件 #{name}: #{where}: invariant_ast の引数は名前だけです。" \
+        raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです。" \
                           "外側の値は constant で宣言して、名前で参照します"
       end
 
@@ -267,19 +267,19 @@ module Fmspec
       nil
     end
 
-    # 構文木から作る式（invariant_ast、guard_ast など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
+    # 構文木から作る式（invariant、guard など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
     # 「式の定義」）。ブロックは実行しない。式ブロックの中の `名前(引数, ...)` は、本体の引数の参照を呼び出しの引数に
     # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数と、本体の中のブロックの引数だけである。
     # 本体からは、それより前の定義を呼べる。
     #
-    #   define_ast(:ready) { |c| c[:rdy] == c[:ack] }
-    #   action(:send) { |s| guard_ast { ready(s.in) } }
-    def define_ast(name, *rest, **options, &block)
+    #   define(:ready) { |c| c[:rdy] == c[:ack] }
+    #   action(:send) { |s| guard { ready(s.in) } }
+    def define(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "定義 #{name}: #{where}: ブロックが必要です" unless block
       unless name.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "定義 #{name}: #{where}: define_ast の引数は、定義の名前のシンボル1つです"
+        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです"
       end
 
       @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
@@ -287,23 +287,23 @@ module Fmspec
       nil
     end
 
-    # 名前 `name` の define_ast の定義。なければ nil。
+    # 名前 `name` の define の定義。なければ nil。
     def ast_definition(name) = @ast_definitions.find { |definition| definition.name == name }
 
     attr_reader :ast_definitions
 
     # 終端条件。真になる状態は、有効な遷移がなくてもデッドロックとみなさない。ブロックは実行せず、本体の式1つを IR に変換する。
     #
-    #   terminal_ast { |s| s.sold == s.capacity }
-    def terminal_ast(*rest, **options, &block)
+    #   terminal { |s| s.sold == s.capacity }
+    def terminal(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "終端条件: #{where}: terminal_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "終端条件: #{where}: terminal は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "terminal は1つだけ書けます" if @terminal
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
-                                                      snapshot: @ast_snapshot, method: :terminal_ast)
+                                                      snapshot: @ast_snapshot, method: :terminal)
       @terminal = expr
       @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection, values]
       nil
@@ -313,11 +313,11 @@ module Fmspec
     # Fmspec::Migration::Body にある。意味は Fmspec::Migration を参照。
     #
     #   migration :rename, phases: %i[initial dual_write backfilled contracted] do
-    #     advance(:backfilled) { |s| guard s.unmigrated.eq(0) }
-    #     holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name.eq(s.old_name) }
+    #     advance(:backfilled) { |s| guard { s.unmigrated == 0 } }
+    #     holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
     #   end
     #
-    # 記号的な状態からは、`s.rename.phase`、`s.rename.reached(:backfilled)`、`s.rename.during(:a, :b)` で段階を参照する。
+    # 式ブロックからは、`s.rename.phase`、`s.rename.reached(:backfilled)`、`s.rename.during(:a, :b)` で段階を参照する。
     def migration(name, phases:, &block)
       claim(name, "移行")
       name = name.to_sym
@@ -326,7 +326,7 @@ module Fmspec
       raise BuildError, "移行 #{name} の段階の名前が重複しています" unless phases.uniq.length == phases.length
 
       body = Migration::Body.new(name, phases)
-      # ブロックは普通の Ruby で、中の advance と holds のブロックが記号ブロックである。
+      # ブロックは普通の Ruby で、中の advance と holds のブロックが式ブロックである。
       body.instance_eval(&block) if block
       state(:"#{name}.phase", enum(:"#{name}.phase", *phases), initial: phases.first)
       @migrations[name] = phases
@@ -346,7 +346,7 @@ module Fmspec
         claim(qualified, "不変条件", :invariant)
         node, projection, values = InvariantAST.convert(
           builder: self, name: nil, block: condition, location: location, snapshot: @ast_snapshot,
-          method: :holds_ast, what: "不変条件 #{qualified}"
+          method: :holds, what: "不変条件 #{qualified}"
         )
         @ast_records << [{ "kind" => "holds", "name" => qualified.to_s }, projection, values]
         expr = Expr.new(node, :bool)
@@ -364,7 +364,7 @@ module Fmspec
     #
     #   responds(:settled, within: 3, counting: [:run_job]) do
     #     trigger { |s| s.queued }
-    #     response { |s| s.status.ne(:pending) }
+    #     response { |s| s.status != :pending }
     #   end
     #
     # 経過を状態変数 `名前.elapsed` に持ち、不変条件 `名前` として検査する。
@@ -377,7 +377,7 @@ module Fmspec
 
       claim(name, "不変条件", :invariant)
       claim(:"#{name}.elapsed", "状態変数")
-      # ブロックは普通の Ruby で、中の trigger と response のブロックが記号ブロックである。
+      # ブロックは普通の Ruby で、中の trigger と response のブロックが式ブロックである。
       body = Response::Body.new(self, name)
       body.instance_eval(&block)
       raise BuildError, "有界応答性 #{name} には trigger が必要です" unless body.triggers[:defined]
@@ -400,7 +400,7 @@ module Fmspec
       raise BuildError, "未定義の状態変数または定数です: #{name}"
     end
 
-    # invariant_ast の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
+    # invariant の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
     # `ref` は、遷移前の状態なら "var"、遷移契約の遷移後の状態なら "next"。
     def ast_reference(name, ref = "var")
       index = @states.index { |s| s[:name] == name }
@@ -429,7 +429,7 @@ module Fmspec
     def ast_migration(name) = Migration::Ref.new(self, name, @migrations.fetch(name), "var")
     def ast_process_count(name) = @processes.fetch(name)[:count]
 
-    # invariant_ast の、プロセスのインスタンスの状態への参照。`name` は pc、done、crashed、crashes か、ローカル変数。
+    # invariant の、プロセスのインスタンスの状態への参照。`name` は pc、done、crashed、crashes か、ローカル変数。
     def ast_instance_reference(process, id, name)
       Process::Ref.new(self, process, @processes.fetch(process), "var").instance(id).reference(name, "var")
     end
@@ -456,7 +456,7 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast、terminal_ast、initially_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の宣言ごとに、構文木とIRの
+    # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの
     # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
     # シンボル :terminal、初期条件は :initial、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
     # 出力は [:output, 操作の名前]、遷移契約は [:contract, 遷移契約の名前]）から、
@@ -475,7 +475,7 @@ module Fmspec
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
         # 有界応答性の展開は、初期条件をモニタの初期条件との all で1つずつ包む（Response.constrain）。
         record["wrapped"] = @responses.length if record["kind"] == "initial"
-        # trigger_ast と response_ast は、その有界応答性のモニタの初期条件を指す。モニタの初期条件は、宣言した順に
+        # trigger と response は、その有界応答性のモニタの初期条件を指す。モニタの初期条件は、宣言した順に
         # それまでの初期条件と all でまとめるので、外側から数えた深さは後に宣言した数で、最初のモニタは initially が
         # なければ all で包まれない（Response.constrain）。
         if %w[trigger response].include?(record["kind"])
@@ -491,7 +491,7 @@ module Fmspec
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
       instances = @processes.map { |process, entry| { "name" => process.to_s, "count" => entry.fetch(:count) } }
-      # 式ブロックの中で展開した define_ast の定義。展開した定義の本体から呼ぶ定義も展開しているので、
+      # 式ブロックの中で展開した define の定義。展開した定義の本体から呼ぶ定義も展開しているので、
       # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。
       definitions = @ast_definitions.select(&:used).map(&:projection)
       InvariantAST.verify!(records, ir, instances: instances, definitions: definitions)
@@ -671,8 +671,8 @@ module Fmspec
   class ActionBuilder
     include TypeFunctions
 
-    # 受理と拒否の枝（と、枝の外）の更新と出力。`ast_updates` は update_ast で書いた更新の、更新先から
-    # ブロックの射影へ、`ast_output` は returns_ast で書いた出力のブロックの射影。
+    # 受理と拒否の枝（と、枝の外）の更新と出力。`ast_updates` は update で書いた更新の、更新先から
+    # ブロックの射影へ、`ast_output` は returns で書いた出力のブロックの射影。
     Branch = Struct.new(:updates, :output, :ast_updates, :ast_output) do
       def self.empty = new({}, nil, {}, nil)
     end
@@ -681,7 +681,7 @@ module Fmspec
       @model = model
       @name = name
       @source = source
-      # 型、または動的ドメイン（domain_ast）。
+      # 型、または動的ドメイン（domain）。
       @params = params.map do |param, domain|
         [param.to_sym, domain.is_a?(InvariantAST::Domain) ? domain : Types.coerce(domain, "操作 #{name} の引数 #{param}")]
       end
@@ -695,26 +695,26 @@ module Fmspec
       @condition = nil
       @branch = @always
       @ensures = []
-      # guard_ast のブロックの射影と、accept_if_ast のブロックの射影と、外側の名前の記録（最後に変換したときのもの）。
+      # guard のブロックの射影と、accept_if のブロックの射影と、外側の名前の記録（最後に変換したときのもの）。
       @ast_guards = []
       @ast_condition = nil
       @ast_scope = nil
-      # ensures_ast の、遷移契約の名前とブロックの射影。
+      # ensures の、遷移契約の名前とブロックの射影。
       @ast_contracts = []
       # 操作の式ブロックが読んだ構築時の値。名前からリテラルの射影へ。
       @ast_values = {}
-      # let_ast の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
+      # let の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
       @ast_lets = []
       @let_bodies = {}
-      # domain_ast の記録の列（公開引数のドメインと、内部選択のドメインの {"index", "block"}）。
+      # domain の記録の列（公開引数のドメインと、内部選択のドメインの {"index", "block"}）。
       @ast_domains = []
       @ast_choices = []
     end
 
-    # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
+    # 操作の式ブロック（guard、update、returns、ensures）の、構文木とIRの対応の記録の列。
     #
     # 外側の名前の記録は、最後に変換したときのものを使う。内部選択は増えるだけなので、それより前に変換した
-    # ブロックが参照する名前も含む。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と
+    # ブロックが参照する名前も含む。受理と拒否の枝の update と returns は、accept_if の条件式と
     # 合わせて、IRの ite に対応させる。
     def ast_records
       records = []
@@ -740,10 +740,10 @@ module Fmspec
       records
     end
 
-    # プロセスのステップだけが持つ記録（StepBuilder の goto_ast）。
+    # プロセスのステップだけが持つ記録（StepBuilder の goto）。
     def step_records(_record); end
 
-    # 受理と拒否の枝の update_ast と returns_ast の記録。
+    # 受理と拒否の枝の update と returns の記録。
     def branch_records(record)
       accept = @accept || Branch.empty
       reject = @reject || Branch.empty
@@ -773,7 +773,7 @@ module Fmspec
       instance_exec(Placeholder.new("操作 #{@name} の状態"),
                     *@params.map { |param, _| Placeholder.new("操作 #{@name} の引数 #{param}") }, &block)
       unless @ast_guards.empty? || @ast_guards.length == @guards.length
-        raise BuildError, "操作 #{@name}: guard_ast と、組み立てが加える guard（on_crash のローカル変数の初期値の選択）は一緒に書けません"
+        raise BuildError, "操作 #{@name}: guard と、組み立てが加える guard（on_crash のローカル変数の初期値の選択）は一緒に書けません"
       end
 
       updates, output = merge
@@ -797,74 +797,74 @@ module Fmspec
     # 代入した内部選択を、そのままの名前で参照する。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|
-    #     guard_ast { s.sold + quantity <= s.capacity }
+    #     guard { s.sold + quantity <= s.capacity }
     #   end
-    def guard_ast(*rest, **options, &block)
+    def guard(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "操作 #{@name} の guard: #{where}: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の guard: #{where}: guard_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "操作 #{@name} の guard: #{where}: guard は引数を取りません" unless rest.empty? && options.empty?
 
-      top_level!("guard_ast")
-      expr, projection = convert_ast(block, location, :guard_ast, "操作 #{@name} の guard")
+      top_level!("guard")
+      expr, projection = convert_ast(block, location, :guard, "操作 #{@name} の guard")
       @guards << expr
       @ast_guards << projection
       nil
     end
 
-    # 名前付きの式。`total = let_ast { s.sold + quantity }` と書くと、後に書く
-    # 操作の式ブロックで、total をこの式として参照できる。ブロックの書き方は guard_ast と同じで、式の型は参照した
+    # 名前付きの式。`total = let { s.sold + quantity }` と書くと、後に書く
+    # 操作の式ブロックで、total をこの式として参照できる。ブロックの書き方は guard と同じで、式の型は参照した
     # 位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。式には、ブロック（量化や繰り返し）を
     # 書けない。式ブロックの中だけで参照でき、nil を返す。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|
-    #     total = let_ast { s.sold + quantity }
-    #     guard_ast { total <= s.capacity }
-    #     update_ast(:sold) { total }
+    #     total = let { s.sold + quantity }
+    #     guard { total <= s.capacity }
+    #     update(:sold) { total }
     #   end
-    def let_ast(*rest, **options, &block)
+    def let(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "操作 #{@name} の let: #{where}: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の let: #{where}: let_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "操作 #{@name} の let: #{where}: let は引数を取りません" unless rest.empty? && options.empty?
 
-      top_level!("let_ast")
-      body, projection, name = convert_ast(block, location, :let_ast, "操作 #{@name} の let", kind: nil)
+      top_level!("let")
+      body, projection, name = convert_ast(block, location, :let, "操作 #{@name} の let", kind: nil)
       @let_bodies[name] = body
       @ast_lets << { "name" => name.to_s, "block" => projection }
       nil
     end
 
-    # 状態更新。`update_ast(:sold) { s.sold + quantity }`。同時代入で、書かれていない変数は維持する。
-    # 式は遷移前の状態で評価する。ブロックの書き方は guard_ast と同じ。
-    def update_ast(target = nil, *rest, **options, &block)
+    # 状態更新。`update(:sold) { s.sold + quantity }`。同時代入で、書かれていない変数は維持する。
+    # 式は遷移前の状態で評価する。ブロックの書き方は guard と同じ。
+    def update(target = nil, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       head = "操作 #{@name} の #{target} の更新: #{location && "#{location.path}:#{location.lineno}"}"
       raise BuildError, "#{head}: ブロックが必要です" unless block
       unless target.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "#{head}: update_ast の引数は、更新する状態変数の名前1つです"
+        raise BuildError, "#{head}: update の引数は、更新する状態変数の名前1つです"
       end
 
       index = @model.state_index(target)
       type = @model.states[index][:type]
       raise BuildError, "操作 #{@name}: #{target} への代入が重複しています" if @branch.updates.key?(index)
 
-      expr, projection = convert_ast(block, location, :update_ast, "操作 #{@name} の #{target} の更新",
+      expr, projection = convert_ast(block, location, :update, "操作 #{@name} の #{target} の更新",
                                      name: target, kind: type.kind)
       @branch.updates[index] = expr
       @branch.ast_updates[index] = projection
       nil
     end
 
-    # 出力。`returns_ast(int(0..9)) { s.sold }`。型を省略すると、式から決める（整数は範囲なし）。
-    def returns_ast(type = nil, &block)
+    # 出力。`returns(int(0..9)) { s.sold }`。型を省略すると、式から決める（整数は範囲なし）。
+    def returns(type = nil, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, "操作 #{@name} の出力: ブロックが必要です" unless block
 
       raise BuildError, "操作 #{@name}: returns が重複しています" if @branch.output
 
       type &&= Types.coerce(type, "操作 #{@name} の出力")
-      expr, projection = convert_ast(block, location, :returns_ast, "操作 #{@name} の出力", kind: type&.kind)
+      expr, projection = convert_ast(block, location, :returns, "操作 #{@name} の出力", kind: type&.kind)
       output!(expr, type)
       @branch.ast_output = projection
       nil
@@ -872,15 +872,15 @@ module Fmspec
 
     # 業務上の受理条件。on_accept と on_reject で、受理と拒否それぞれの更新と出力を書く。
     # 拒否も有効な遷移であり、guard のように遷移を無効にはしない（仕様書 §5.2、§12.1）。
-    def accept_if_ast(*rest, **options, &block)
+    def accept_if(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, "操作 #{@name} の accept_if: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の accept_if: accept_if_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "操作 #{@name} の accept_if: accept_if は引数を取りません" unless rest.empty? && options.empty?
 
-      top_level!("accept_if_ast")
+      top_level!("accept_if")
       raise BuildError, "操作 #{@name}: accept_if は1つだけ書けます" if @condition
 
-      @condition, @ast_condition = convert_ast(block, location, :accept_if_ast, "操作 #{@name} の accept_if")
+      @condition, @ast_condition = convert_ast(block, location, :accept_if, "操作 #{@name} の accept_if")
       nil
     end
 
@@ -890,27 +890,27 @@ module Fmspec
     end
 
     # 内部選択を宣言する。`allowed = choose(:allowed, bool)` と同じ名前の局所変数に代入し、式ブロックの中で
-    # その名前で参照する。ドメインに domain_ast を渡すと、その Set か List の要素から選ぶ
-    # （`victim = choose(:victim, domain_ast { s.users })`）。
+    # その名前で参照する。ドメインに domain を渡すと、その Set か List の要素から選ぶ
+    # （`victim = choose(:victim, domain { s.users })`）。
     def choose(name, domain)
       top_level!("choose")
       choose!(name, domain)
       Placeholder.new("操作 #{@name} の内部選択 #{name}")
     end
 
-    # 内部選択の動的ドメインの、構文木から作る版。choose の2つ目の引数に渡す。ブロックは guard_ast と同じく
+    # 内部選択の動的ドメイン。choose の2つ目の引数に渡す。ブロックは guard と同じく
     # 引数を取らず、操作のブロックの引数と、それより前の内部選択を代入した局所変数を参照する。
     #
-    #   i = choose(:i, domain_ast { s.unchecked })
-    def domain_ast(*rest, **options, &block)
+    #   i = choose(:i, domain { s.unchecked })
+    def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, "操作 #{@name} の内部選択のドメイン: ブロックが必要です" unless block
       unless rest.empty? && options.empty?
-        raise BuildError, "操作 #{@name} の内部選択のドメイン: domain_ast は引数を取りません"
+        raise BuildError, "操作 #{@name} の内部選択のドメイン: domain は引数を取りません"
       end
 
-      top_level!("domain_ast")
-      expr, projection = convert_ast(block, location, :domain_ast, "操作 #{@name} の内部選択のドメイン", kind: nil)
+      top_level!("domain")
+      expr, projection = convert_ast(block, location, :domain, "操作 #{@name} の内部選択のドメイン", kind: nil)
       InvariantAST::ChoiceDomain.new(expr, projection)
     end
 
@@ -926,17 +926,17 @@ module Fmspec
 
     # 遷移契約。この操作のすべての有効な遷移で成り立つべき事後条件。
     # ブロックは遷移後の状態（と、出力を宣言していれば出力）を受け取り、
-    # 遷移前の状態と引数と内部選択は、guard_ast と同じく操作のブロックの名前のまま参照する。
+    # 遷移前の状態と引数と内部選択は、guard と同じく操作のブロックの名前のまま参照する。
     #
-    #   ensures_ast(:sold_grows) { |t| t.sold >= s.sold }
-    def ensures_ast(name = nil, *rest, **options, &block)
+    #   ensures(:sold_grows) { |t| t.sold >= s.sold }
+    def ensures(name = nil, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, "操作 #{@name} の遷移契約 #{name}: ブロックが必要です" unless block
       unless name.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "操作 #{@name}: ensures_ast の引数は、遷移契約の名前のシンボル1つです"
+        raise BuildError, "操作 #{@name}: ensures の引数は、遷移契約の名前のシンボル1つです"
       end
 
-      top_level!("ensures_ast")
+      top_level!("ensures")
       @model.claim_contract(name)
       source = location && { "file" => location.path, "line" => location.lineno }
       @ensures << [name, source, nil, [block, location]]
@@ -971,7 +971,7 @@ module Fmspec
     # 操作の式ブロックを直接書くブロックのメソッド名。
     def ast_owner = :action
 
-    # 操作の式ブロックを変換し、[式, ブロックの射影, let_ast なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
+    # 操作の式ブロックを変換し、[式, ブロックの射影, let なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
       expr, projection, @ast_scope, values, defined = InvariantAST.convert_in_action(
@@ -988,7 +988,7 @@ module Fmspec
       [expr, projection, defined]
     end
 
-    # 内部選択を宣言し、その値の式を返す。domain は、型か domain_ast。
+    # 内部選択を宣言し、その値の式を返す。domain は、型か domain。
     def choose!(name, domain)
       taken = (@params + @choices).any? { |n, _| n == name.to_sym }
       raise BuildError, "操作 #{@name}: 引数 #{name} は定義済みです" if taken
@@ -1055,7 +1055,7 @@ module Fmspec
       end
     end
 
-    # domain_ast のブロックを、状態と前の引数の名前のもとで変換し、ドメインの式から引数の型を決める。
+    # domain のブロックを、状態と前の引数の名前のもとで変換し、ドメインの式から引数の型を決める。
     def ast_domain(index, param, spec, args)
       domain, projection, values = InvariantAST.convert_domain(
         builder: @model, block: spec.block, location: spec.location, snapshot: @model.ast_snapshot, args: args,
@@ -1116,7 +1116,7 @@ module Fmspec
       @ensures.map do |name, source, fixed, ast|
         expr = if ast
                  # 出力の型は、操作のブロックを最後まで実行してから決まるので、ここで変換する。
-                 converted, projection = convert_ast(*ast, :ensures_ast, "遷移契約 #{name}", name: name,
+                 converted, projection = convert_ast(*ast, :ensures, "遷移契約 #{name}", name: name,
                                                                                            contract: { output: result&.kind })
                  @ast_contracts << [name, projection]
                  converted

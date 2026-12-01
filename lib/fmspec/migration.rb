@@ -6,14 +6,14 @@ module Fmspec
   # - 段階 `移行.phase` は、段階の名前をラベルに持つ列挙型 `移行.phase` の状態変数で、最初の段階から始まる。
   # - 2番目以降の段階ごとに、その段階へ進む操作 `移行.段階` を作る。直前の段階にいるときだけ有効で、実行すると段階が進む。
   #   `advance` で、進む条件（guard）と、進むときの更新（列の追加など）を書ける。
-  # - `holds_ast` は、指定した段階で成り立つべき不変条件である（不変条件 `移行.名前`）。
+  # - `holds` は、指定した段階で成り立つべき不変条件である（不変条件 `移行.名前`）。
   #
   # 混在するバージョン、バックフィル、再試行は、普通の状態変数と操作で書き、段階を guard で参照する。
   # これは移行の手順のモデルであり、実DBの移行全体の正しさを証明するものではない。
   module Migration
     # `migration` のブロックの中の語彙。
     class Body
-      # 定義した advance（段階から [ブロック, 位置]）と holds_ast（[名前, 段階, ブロック, 位置] の配列）。
+      # 定義した advance（段階から [ブロック, 位置]）と holds（[名前, 段階, ブロック, 位置] の配列）。
       attr_reader :advances, :invariants
 
       def initialize(name, phases)
@@ -35,14 +35,14 @@ module Fmspec
         nil
       end
 
-      # 段階 `during` で成り立つべき不変条件。ブロックの書き方と受け付ける構文は invariant_ast と同じ。
-      def holds_ast(name, during:, &block)
-        raise BuildError, "移行 #{@name}: holds_ast #{name} にはブロックが必要です" unless block
+      # 段階 `during` で成り立つべき不変条件。ブロックの書き方と受け付ける構文は invariant と同じ。
+      def holds(name, during:, &block)
+        raise BuildError, "移行 #{@name}: holds #{name} にはブロックが必要です" unless block
 
         during = Array(during).map(&:to_sym)
         unknown = during - @phases
-        raise BuildError, "移行 #{@name}: holds_ast #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
-        raise BuildError, "移行 #{@name}: holds_ast #{name} の during: が空です" if during.empty?
+        raise BuildError, "移行 #{@name}: holds #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
+        raise BuildError, "移行 #{@name}: holds #{name} の during: が空です" if during.empty?
 
         @invariants << [name, during, block, caller_locations(1, 1)&.first]
         nil

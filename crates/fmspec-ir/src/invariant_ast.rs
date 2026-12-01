@@ -1,4 +1,4 @@
-//! `invariant_ast` の宣言の記録と、IRの対応の検査（中核の検証済みの `ast_check::check_declarations`）を呼ぶ。
+//! 式ブロックを持つ宣言の記録と、IRの対応の検査（中核の検証済みの `ast_check::check_declarations`）を呼ぶ。
 //!
 //! 記録とIRのJSONは、`ir_json::to_json` で中核の木に機械的に写す。対応の判断は中核が行う。
 

@@ -128,21 +128,21 @@ class MbtTest < Minitest::Test
       state :cancellations, int(0..3), initial: 0
 
       action :cancel, user: 0..1 do |s, user|
-        accept_if_ast { user == 0 && s.order == :open }
+        accept_if { user == 0 && s.order == :open }
         on_accept do
-          update_ast(:order) { :cancelled }
-          update_ast(:cancellations) { s.cancellations + 1 }
-          returns_ast(result) { :success }
+          update(:order) { :cancelled }
+          update(:cancellations) { s.cancellations + 1 }
+          returns(result) { :success }
         end
         on_reject do
           unchanged
-          returns_ast(result) { :forbidden }
+          returns(result) { :forbidden }
         end
       end
 
       action :reopen do |s|
-        guard_ast { s.order == :cancelled && s.cancellations < 3 }
-        update_ast(:order) { :open }
+        guard { s.order == :cancelled && s.cancellations < 3 }
+        update(:order) { :open }
       end
     end
   end
@@ -207,15 +207,15 @@ class MbtTest < Minitest::Test
       ghost :charges, int(0..2), initial: 0
 
       action :pay do |s|
-        guard_ast { !s.paid }
+        guard { !s.paid }
         response = choose(:response, enum(:response, :ok, :declined, :timeout_charged))
-        charged = let_ast { response != :declined }
+        charged = let { response != :declined }
         # 同じ注文への2回目の請求は、冪等キーによって新しい決済にならない。
-        update_ast(:paid) { response == :ok }
-        update_ast(:charges) { ite(charged, max(s.charges, 1), s.charges) }
+        update(:paid) { response == :ok }
+        update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
       end
 
-      invariant_ast(:no_double_charge) { |s| s.charges <= 1 }
+      invariant(:no_double_charge) { |s| s.charges <= 1 }
     end
   end
 

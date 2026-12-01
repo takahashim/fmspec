@@ -8,13 +8,13 @@ require "prism"
 #
 # Fmspec の Builder、Expr、Types、InvariantAST は使わない。型と値の意味は docs/dsl.md と docs/ir.md から独立に書いた。
 # 仕様の定義のブロックと操作のブロックは Ruby で実行して、宣言（状態、操作、式ブロック）を集める。
-# 式ブロック（invariant_ast、guard_ast、update_ast など）は実行せず、Prism で読んだ構文木を、状態と引数の
+# 式ブロック（invariant、guard、update など）は実行せず、Prism で読んだ構文木を、状態と引数の
 # 具体的な値ごとに評価し直す。
 #
 # 評価の失敗は例外（EvalError）にする。構文木を左から評価するので、演算はオペランドの失敗を記述順に伝え、
 # 打ち切る演算（&&、||、implies、ite、all、any）は、評価したオペランドの失敗だけを伝える。
 # 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
-# let_ast の名前と define_ast の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
+# let の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
 module ConcreteDsl
   # この解釈器が扱わない語彙（process、migration、responds、トレーシング版の式など）。
   class Unsupported < StandardError; end
@@ -272,13 +272,13 @@ module ConcreteDsl
   # ---- 式ブロックのソース ----
 
   # 式ブロックの構文木と、ブロックの引数の名前と、構築時の値を読む束縛。
-  # `path` は、BlockNode を含むノードの列（外側から順に）。let_ast の名前を読むのに使う。
+  # `path` は、BlockNode を含むノードの列（外側から順に）。let の名前を読むのに使う。
   Block = Struct.new(:node, :params, :binding, :path) do
     # ブロックの本体の、ただ1つの式。
     def body = ConcreteDsl.single(node.body)
   end
 
-  # 内部選択と公開引数の、domain_ast で書いた動的ドメイン。
+  # 内部選択と公開引数の、domain で書いた動的ドメイン。
   DomainAst = Struct.new(:block)
 
   def single(body)
@@ -319,7 +319,7 @@ module ConcreteDsl
 
   # ---- 式の評価 ----
 
-  # 名前を参照した位置で評価する式（let_ast の名前と、define_ast の定義の引数）。
+  # 名前を参照した位置で評価する式（let の名前と、define の定義の引数）。
   Thunk = Struct.new(:node, :env)
 
   # 状態（遷移前か遷移後）。`s.名前` で、状態変数と定数の値を読む。
@@ -485,7 +485,7 @@ module ConcreteDsl
       end
     end
 
-    # define_ast の定義の呼び出し。本体を、定義の引数を呼び出しの引数の式に結んだ環境で評価する。
+    # define の定義の呼び出し。本体を、定義の引数を呼び出しの引数の式に結んだ環境で評価する。
     # 本体は閉じているので、本体の環境には定義の引数のほかの名前はない。
     def definition(node, args, env, expect)
       block = @model.definitions.fetch(node.name) { raise Unsupported, "呼び出し #{node.name}" }
@@ -694,7 +694,7 @@ module ConcreteDsl
     def set_of(type) = T::SetOf.new(T.coerce(type))
     def map_of(key, value) = T::MapOf.new(T.coerce(key), T.coerce(value))
     def list_of(type, max:) = T::ListOf.new(T.coerce(type), max)
-    def domain_ast(&block) = DomainAst.new(ConcreteDsl.block(block))
+    def domain(&block) = DomainAst.new(ConcreteDsl.block(block))
   end
 
   NONE = Object.new
@@ -753,13 +753,13 @@ module ConcreteDsl
       @constants[name.to_sym] = Val.new(type, value)
     end
 
-    def define_ast(name, &block) = @definitions[name.to_sym] = ConcreteDsl.block(block)
-    def initially_ast(&block) = @initially_block = ConcreteDsl.block(block)
-    def invariant_ast(name, &block) = @invariants << [name.to_s, ConcreteDsl.block(block)]
-    def terminal_ast(&block) = @terminal_block = ConcreteDsl.block(block)
+    def define(name, &block) = @definitions[name.to_sym] = ConcreteDsl.block(block)
+    def initially(&block) = @initially_block = ConcreteDsl.block(block)
+    def invariant(name, &block) = @invariants << [name.to_s, ConcreteDsl.block(block)]
+    def terminal(&block) = @terminal_block = ConcreteDsl.block(block)
     def action(name, **params, &block) = @actions << Action.new(self, name.to_s, params, block)
 
-    %i[process migration responds reference invariant terminal initially].each do |m|
+    %i[process migration responds].each do |m|
       define_method(m) { |*| raise Unsupported, m.to_s }
     end
 
@@ -843,7 +843,7 @@ module ConcreteDsl
     # 出力の式ブロックと、書いた型（なければ nil）。
     Output = Struct.new(:block, :type)
 
-    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :ensures
+    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts
 
     def initialize(model, name)
       @model = model
@@ -856,7 +856,7 @@ module ConcreteDsl
       @condition = nil
       @accept = nil
       @reject = nil
-      @ensures = []
+      @contracts = []
     end
 
     def enum(name, *labels) = @model.enum(name, *labels)
@@ -867,30 +867,30 @@ module ConcreteDsl
       nil
     end
 
-    # `名前 = let_ast { 式 }` の名前は、構文木の代入から読む。
-    def let_ast(&block)
+    # `名前 = let { 式 }` の名前は、構文木の代入から読む。
+    def let(&block)
       found = ConcreteDsl.block(block)
       write = found.path[-2]
-      raise BuildError, "let_ast は代入の文に書く" unless write.is_a?(Prism::LocalVariableWriteNode)
+      raise BuildError, "let は代入の文に書く" unless write.is_a?(Prism::LocalVariableWriteNode)
 
       @lets << [write.name, found]
       nil
     end
 
-    def guard_ast(&block) = (@guards << ConcreteDsl.block(block)) && nil
+    def guard(&block) = (@guards << ConcreteDsl.block(block)) && nil
 
-    def update_ast(target, &block)
+    def update(target, &block)
       index = @model.states.index { |s| s[:name] == target } or raise BuildError, "状態変数 #{target}"
       @branch.updates[index] = ConcreteDsl.block(block)
       nil
     end
 
-    def returns_ast(type = nil, &block)
+    def returns(type = nil, &block)
       @branch.output = Output.new(ConcreteDsl.block(block), type && T.coerce(type))
       nil
     end
 
-    def accept_if_ast(&block) = (@condition = ConcreteDsl.block(block)) && nil
+    def accept_if(&block) = (@condition = ConcreteDsl.block(block)) && nil
     def on_accept(&block) = (@accept = in_branch(&block)) && nil
     def on_reject(&block) = (@reject = in_branch(&block)) && nil
 
@@ -902,12 +902,12 @@ module ConcreteDsl
       @branch = @always
     end
 
-    def ensures_ast(name, &block) = (@ensures << [name.to_s, ConcreteDsl.block(block)]) && nil
+    def ensures(name, &block) = (@contracts << [name.to_s, ConcreteDsl.block(block)]) && nil
 
     def preserves(*names)
       names.each do |n|
         index = @model.states.index { |s| s[:name] == n.to_sym } or raise BuildError, "状態変数 #{n}"
-        @ensures << ["#{@name}_preserves_#{n}", index]
+        @contracts << ["#{@name}_preserves_#{n}", index]
       end
       nil
     end
@@ -1035,7 +1035,7 @@ module ConcreteDsl
       return [:error, errors] unless errors.empty?
 
       post = @model.view(after)
-      contracts = @decl.ensures.to_h do |name, block|
+      contracts = @decl.contracts.to_h do |name, block|
         next [name, @state[block] == after[block] ? "true" : "false"] if block.is_a?(Integer)
 
         cenv = env.merge(block.params[0] => post)

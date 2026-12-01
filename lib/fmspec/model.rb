@@ -24,7 +24,7 @@ module Fmspec
       @native = nil
     end
 
-    # invariant_ast の宣言ごとの、構文木とIRの対応の検査の結果。不変条件の名前から "verified"（中核の検証済みの検査で
+    # invariant の宣言ごとの、構文木とIRの対応の検査の結果。不変条件の名前から "verified"（中核の検証済みの検査で
     # 対応を確かめた）への Hash。対応を確かめられない宣言があれば、モデルを組み立てずに InternalError にする。
     attr_reader :ast_checks
 
@@ -105,7 +105,7 @@ module Fmspec
 
     # 定数を上書きして、仕様を作り直す。`Fmspec.define` のブロックをもう一度実行する。
     # これまでの上書きに `overrides` を重ねる。値の型は、宣言した定数の型に合わなければならない。
-    # `invariant_ast` は初回に読んだソースを使う。ソースの変更を反映するには、仕様を再定義する。
+    # `invariant` は初回に読んだソースを使う。ソースの変更を反映するには、仕様を再定義する。
     #
     #   Tickets.with(capacity: 4).check.verified?
     #

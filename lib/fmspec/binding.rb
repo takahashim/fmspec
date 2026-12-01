@@ -10,7 +10,7 @@ module Fmspec
   #     observe(:sold) { |office| office.sold }
   #   end
   #
-  # command と observe のブロックは実装を操作する普通の Ruby で、仕様の記号式とは別のものである。
+  # command と observe のブロックは実装を操作する普通の Ruby で、仕様の式ブロックとは別のものである。
   class Binding
     # `worker` は、プロセスのステップなら [プロセス名, インスタンスの番号]。`crash` は、プロセスのクラッシュのハンドラか。
     Handler = Struct.new(:name, :callable, :source, :inject, :worker, :crash)

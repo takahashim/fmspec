@@ -55,7 +55,7 @@ pub fn load_error(e: &LoadError) -> Value {
     json!({"status": "invalid_model", "message": e.to_string()})
 }
 
-/// `invariant_ast` の宣言の記録（`{"declarations": [...]}`）の各記録が、IRの同じ名前の宣言に対応するかを、
+/// 式ブロックを持つ宣言の記録（`{"declarations": [...]}`）の各記録が、IRの同じ名前の宣言に対応するかを、
 /// 中核の検証済みの検査で確かめる。結果は `{"results": ["verified" | "unsupported" | "mismatch", ...]}`。
 /// 記録かIRが読めなければ `{"error": 理由}`。
 pub fn check_invariant_ast(records: &str, ir: &str) -> Value {

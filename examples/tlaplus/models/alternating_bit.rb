@@ -17,47 +17,47 @@ Fmspec.define(:alternating_bit) do
   state :r_bit, bit, initial_in: 0..1
   state :sent, data, initial_in: data
   state :rcvd, data, initial_in: data
-  initially_ast { |s| s.s_ack == s.s_bit && s.r_bit == s.s_bit }
+  initially { |s| s.s_ack == s.s_bit && s.r_bit == s.s_bit }
 
   action :snd_new_value, d: data do |s, d|
-    guard_ast { s.s_ack == s.s_bit && s.msg_q.size < q_len }
-    update_ast(:sent) { d }
-    update_ast(:s_bit) { 1 - s.s_bit }
-    update_ast(:msg_q) { s.msg_q.push([1 - s.s_bit, d]) }
+    guard { s.s_ack == s.s_bit && s.msg_q.size < q_len }
+    update(:sent) { d }
+    update(:s_bit) { 1 - s.s_bit }
+    update(:msg_q) { s.msg_q.push([1 - s.s_bit, d]) }
   end
 
   action :re_snd_msg do |s|
-    guard_ast { s.s_ack != s.s_bit && s.msg_q.size < q_len }
-    update_ast(:msg_q) { s.msg_q.push([s.s_bit, s.sent]) }
+    guard { s.s_ack != s.s_bit && s.msg_q.size < q_len }
+    update(:msg_q) { s.msg_q.push([s.s_bit, s.sent]) }
   end
 
   action :rcv_msg do |s|
-    guard_ast { !s.msg_q.empty? }
-    update_ast(:msg_q) { s.msg_q.shift }
-    update_ast(:r_bit) { s.msg_q.first[0] }
-    update_ast(:rcvd) { s.msg_q.first[1] }
+    guard { !s.msg_q.empty? }
+    update(:msg_q) { s.msg_q.shift }
+    update(:r_bit) { s.msg_q.first[0] }
+    update(:rcvd) { s.msg_q.first[1] }
   end
 
   action :snd_ack do |s|
-    guard_ast { s.ack_q.size < q_len }
-    update_ast(:ack_q) { s.ack_q.push(s.r_bit) }
+    guard { s.ack_q.size < q_len }
+    update(:ack_q) { s.ack_q.push(s.r_bit) }
   end
 
   action :rcv_ack do |s|
-    guard_ast { !s.ack_q.empty? }
-    update_ast(:ack_q) { s.ack_q.shift }
-    update_ast(:s_ack) { s.ack_q.first }
+    guard { !s.ack_q.empty? }
+    update(:ack_q) { s.ack_q.shift }
+    update(:s_ack) { s.ack_q.first }
   end
 
   action :lose_msg do |s|
     first = choose(:first, bool)
-    guard_ast { !s.msg_q.empty? }
-    update_ast(:msg_q) { ite(first, s.msg_q.shift, s.msg_q.pop) }
+    guard { !s.msg_q.empty? }
+    update(:msg_q) { ite(first, s.msg_q.shift, s.msg_q.pop) }
   end
 
   action :lose_ack do |s|
     first = choose(:first, bool)
-    guard_ast { !s.ack_q.empty? }
-    update_ast(:ack_q) { ite(first, s.ack_q.shift, s.ack_q.pop) }
+    guard { !s.ack_q.empty? }
+    update(:ack_q) { ite(first, s.ack_q.shift, s.ack_q.pop) }
   end
 end

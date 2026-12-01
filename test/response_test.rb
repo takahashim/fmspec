@@ -14,25 +14,25 @@ class ResponseTest < Minitest::Test
       state :tries, int(0..2), initial: 0
       state :done, bool, initial: false
       action :enqueue do |s|
-        guard_ast { !s.queued && !s.done }
-        update_ast(:queued) { true }
+        guard { !s.queued && !s.done }
+        update(:queued) { true }
       end
       action :work do |s|
         ok = choose(:ok, bool)
-        guard_ast { s.queued && (ok || s.tries < 2) }
-        update_ast(:queued) { !ok }
-        update_ast(:done) { ok }
-        update_ast(:tries) { ite(ok, s.tries, s.tries + 1) }
+        guard { s.queued && (ok || s.tries < 2) }
+        update(:queued) { !ok }
+        update(:done) { ok }
+        update(:tries) { ite(ok, s.tries, s.tries + 1) }
       end
       # 時間だけが進む。
       action :tick do |s|
-        guard_ast { !s.done }
+        guard { !s.done }
         unchanged
       end
-      terminal_ast { |s| s.done } if terminal
+      terminal { |s| s.done } if terminal
       responds(:processed, within: within, counting: counting, on_terminal: on_terminal) do
-        trigger_ast :enqueue
-        response_ast { |s| s.done }
+        trigger :enqueue
+        response { |s| s.done }
       end
     end
   end
@@ -70,21 +70,21 @@ class ResponseTest < Minitest::Test
       state :requested, bool, initial: false
       state :stopped, bool, initial: false
       action :request do |s|
-        guard_ast { !s.requested && !s.stopped }
-        update_ast(:requested) { true }
+        guard { !s.requested && !s.stopped }
+        update(:requested) { true }
       end
       action :answer do |s|
-        guard_ast { s.requested && !s.stopped }
-        update_ast(:requested) { false }
+        guard { s.requested && !s.stopped }
+        update(:requested) { false }
       end
       action :halt do |s|
-        guard_ast { !s.stopped }
-        update_ast(:stopped) { true }
+        guard { !s.stopped }
+        update(:stopped) { true }
       end
-      terminal_ast { |s| s.stopped }
+      terminal { |s| s.stopped }
       responds(:answered, within: 5, on_terminal: on_terminal) do
-        trigger_ast { |s| s.requested }
-        response_ast { |s| !s.requested }
+        trigger { |s| s.requested }
+        response { |s| !s.requested }
       end
     end
   end
@@ -101,16 +101,16 @@ class ResponseTest < Minitest::Test
     model = Fmspec.define(:zero) do
       state :x, int(0..2), initial: 0
       action(:inc) do |s|
-        guard_ast { s.x < 2 }
-        update_ast(:x) { s.x + 1 }
+        guard { s.x < 2 }
+        update(:x) { s.x + 1 }
       end
       responds(:immediate, within: 0) do
-        trigger_ast { |s| s.x == 1 }
-        response_ast { |s| s.x >= 1 }
+        trigger { |s| s.x == 1 }
+        response { |s| s.x >= 1 }
       end
       responds(:next_step, within: 0) do
-        trigger_ast { |s| s.x == 1 }
-        response_ast { |s| s.x == 2 }
+        trigger { |s| s.x == 1 }
+        response { |s| s.x == 2 }
       end
     end
     assert model.check(invariants: [:immediate]).verified?
@@ -121,24 +121,24 @@ class ResponseTest < Minitest::Test
 
   def test_invalid_definitions_are_rejected
     errors = {
-      /trigger が必要/ => proc { responds(:r, within: 1) { response_ast { |s| s.x == 0 } } },
-      /response が必要/ => proc { responds(:r, within: 1) { trigger_ast { |s| s.x == 0 } } },
+      /trigger が必要/ => proc { responds(:r, within: 1) { response { |s| s.x == 0 } } },
+      /response が必要/ => proc { responds(:r, within: 1) { trigger { |s| s.x == 0 } } },
       /within: は0以上の整数/ => proc { responds(:r, within: -1) { nil } },
       /on_terminal:/ => proc { responds(:r, within: 1, on_terminal: :ignore) { nil } },
       /未定義の操作です: missing/ => proc {
         responds(:r, within: 1) do
-          trigger_ast :missing
-          response_ast { |s| s.x == 0 }
+          trigger :missing
+          response { |s| s.x == 0 }
         end
       },
       /trigger は1つだけ/ => proc {
         responds(:r, within: 1) do
-          trigger_ast { |s| s.x == 0 }
-          trigger_ast { |s| s.x == 1 }
+          trigger { |s| s.x == 0 }
+          trigger { |s| s.x == 1 }
         end
       },
       /不変条件 r は/ => proc {
-        invariant_ast(:r) { |s| s.x == 0 }
+        invariant(:r) { |s| s.x == 0 }
         responds(:r, within: 1) { nil }
       }
     }

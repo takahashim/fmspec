@@ -148,12 +148,12 @@ class CrashMbtTest < Minitest::Test
       state :count, int(0..2), initial: 0
       process :worker, count: 2, crash: :abort do |id|
         step(:lock) do |s|
-          guard_ast { s.holder == -1 }
-          update_ast(:holder) { id }
+          guard { s.holder == -1 }
+          update(:holder) { id }
         end
-        step(:work) { |s| update_ast(:count) { s.count + 1 } }
-        step(:unlock) { |_s| update_ast(:holder) { -1 } }
-        on_crash { |s| update_ast(:holder) { ite(s.holder == id, -1, s.holder) } }
+        step(:work) { |s| update(:count) { s.count + 1 } }
+        step(:unlock) { |_s| update(:holder) { -1 } }
+        on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } }
       end
     end
     db = Struct.new(:holder, :count, :setups)

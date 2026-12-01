@@ -13,13 +13,13 @@ class CrashTest < Minitest::Test
       process :job, crash: :restart do
         # 冪等キーがあれば、決済サービスはすでに決済した注文を決済しない。
         if idempotent
-          step(:charge) { |s| update_ast(:charges) { max(s.charges, 1) } }
+          step(:charge) { |s| update(:charges) { max(s.charges, 1) } }
         else
-          step(:charge) { |s| update_ast(:charges) { min(s.charges + 1, 2) } }
+          step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
         end
-        step(:save) { |_s| update_ast(:paid) { true } }
+        step(:save) { |_s| update(:paid) { true } }
       end
-      invariant_ast(:charged_at_most_once) { |s| s.charges <= 1 }
+      invariant(:charged_at_most_once) { |s| s.charges <= 1 }
     end
   end
 
@@ -65,12 +65,12 @@ class CrashTest < Minitest::Test
       state :count, int(0..2), initial: 0
       process :worker, count: 2, crash: :abort do |id|
         step(:lock) do |s|
-          guard_ast { s.holder == -1 }
-          update_ast(:holder) { id }
+          guard { s.holder == -1 }
+          update(:holder) { id }
         end
-        step(:work) { |s| update_ast(:count) { s.count + 1 } }
-        step(:unlock) { |_s| update_ast(:holder) { -1 } }
-        on_crash { |s| update_ast(:holder) { ite(s.holder == id, -1, s.holder) } } if release_on_crash
+        step(:work) { |s| update(:count) { s.count + 1 } }
+        step(:unlock) { |_s| update(:holder) { -1 } }
+        on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } } if release_on_crash
       end
     end
   end
@@ -122,20 +122,20 @@ class CrashTest < Minitest::Test
       state :saved, bool, initial: false
       state :mailed, bool, initial: false
       process :request, crash: :abort do
-        step(:save) { |_s| update_ast(:saved) { true } }
-        step(:enqueue) { |_s| update_ast(:mailed) { true } }
+        step(:save) { |_s| update(:saved) { true } }
+        step(:enqueue) { |_s| update(:mailed) { true } }
       end
-      invariant_ast(:mailed_when_saved) { |s| !s.request[0].crashed || !s.saved || s.mailed }
+      invariant(:mailed_when_saved) { |s| !s.request[0].crashed || !s.saved || s.mailed }
     end
     assert_equal %i[request[0].save request[0].crash], lost.check.trace.steps.map(&:action)
 
     retried = Fmspec.define(:retried) do
       state :runs, int(0..3), initial: 0
       process :job, crash: :restart, max_crashes: 2, crash_at: %i[run] do
-        step(:run) { |s| update_ast(:runs) { s.runs + 1 } }
+        step(:run) { |s| update(:runs) { s.runs + 1 } }
         step(:finish) { |_s| unchanged }
       end
-      invariant_ast(:runs_bounded) { |s| s.runs <= s.job[0].crashes + 1 }
+      invariant(:runs_bounded) { |s| s.runs <= s.job[0].crashes + 1 }
     end
     assert retried.check(deadlock: true).verified?
     states = retried.to_ir["states"]
@@ -148,10 +148,10 @@ class CrashTest < Minitest::Test
       state :n, int(0..1), initial: 0
       process :job, crash: :restart, retries: 2 do
         local :tmp, int(0..1), initial: 0
-        step(:a) { |_s| update_ast(:tmp) { 1 } }
+        step(:a) { |_s| update(:tmp) { 1 } }
         step(:b) { |_s| unchanged }
       end
-      invariant_ast(:tries) { |s| implies(s.job[0].crashed, s.job[0].crashes == 2) }
+      invariant(:tries) { |s| implies(s.job[0].crashed, s.job[0].crashes == 2) }
     end
     ir = model.to_ir
     assert_equal %w[a b done crashed], ir["enums"].find { |e| e["name"] == "job.pc" }["variants"]
@@ -165,7 +165,7 @@ class CrashTest < Minitest::Test
     stuck = Fmspec.define(:never_done) do
       state :n, int(0..1), initial: 0
       process(:job, crash: :restart, retries: 1, crash_at: %i[a]) { step(:a) { |_s| unchanged } }
-      invariant_ast(:not_discarded) { |s| !s.job[0].crashed }
+      invariant(:not_discarded) { |s| !s.job[0].crashed }
     end
     assert_equal %i[job[0].crash job[0].crash], stuck.check.trace.steps.map(&:action)
   end
@@ -177,8 +177,8 @@ class CrashTest < Minitest::Test
         local :tmp, int(0..3), initial: 0
         local :arg, int(0..3), initial: 2, durable: true
         local :pick, int(0..3), initial_in: [1, 3]
-        step(:load) { |s| update_ast(:tmp) { s.arg } }
-        step(:store) { |s| update_ast(:out) { s.tmp } }
+        step(:load) { |s| update(:tmp) { s.arg } }
+        step(:store) { |s| update(:out) { s.tmp } }
       end
     end
     crash = model.to_ir["actions"].find { |a| a["name"] == "job[0].crash" }
@@ -210,8 +210,8 @@ class CrashTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { define.call(retries: 1) }
     assert_raises(Fmspec::BuildError) { define.call(crash_at: %i[b]) }
     assert_raises(Fmspec::BuildError) { define.call { on_crash { |_s| unchanged } } }
-    { "returns_ast" => -> { returns_ast { true } }, "accept_if_ast" => -> { accept_if_ast { true } },
-      "goto_ast" => -> { goto_ast(:a) { true } } }.each do |word, body|
+    { "returns" => -> { returns { true } }, "accept_if" => -> { accept_if { true } },
+      "goto" => -> { goto(:a) { true } } }.each do |word, body|
       error = assert_raises(Fmspec::BuildError) { define.call(crash: :abort, crash_at: %i[b]) { on_crash { |_s| instance_exec(&body) } } }
       assert_match(/on_crash では #{word} を使えません/, error.message)
     end
@@ -224,7 +224,7 @@ class CrashTest < Minitest::Test
           local :x, bool, initial: false
           step(:a) { |_s| unchanged }
           step(:b) { |_s| unchanged }
-          on_crash { |_s| update_ast(:x) { true } }
+          on_crash { |_s| update(:x) { true } }
         end
       end
     end
@@ -249,7 +249,7 @@ class CrashTest < Minitest::Test
           step(:a) { |_s| unchanged }
           step(:b) { |_s| unchanged }
         end
-        invariant_ast(:x) { |s| s.p[0].crashed }
+        invariant(:x) { |s| s.p[0].crashed }
       end
     end
     assert_match(/crash: :abort/, error.message)
@@ -271,12 +271,12 @@ class CrashTest < Minitest::Test
       state :saved, bool, initial: false
       state :mailed, bool, initial: false
       process :request, crash: :abort do
-        step(:save) { |_s| update_ast(:saved) { true } }
-        step(:enqueue) { |_s| update_ast(:mailed) { true } }
+        step(:save) { |_s| update(:saved) { true } }
+        step(:enqueue) { |_s| update(:mailed) { true } }
       end
       responds(:mail_sent, within: 2) do
-        trigger_ast { |s| s.saved }
-        response_ast { |s| s.mailed }
+        trigger { |s| s.saved }
+        response { |s| s.mailed }
       end
     end
     result = model.check

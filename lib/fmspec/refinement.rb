@@ -21,8 +21,8 @@ module Fmspec
       # 抽象モデルの状態変数 `name` の写像。ブロックは実行せず、本体の式1つを IR に変換する。
       # `s.名前` は具体モデルの状態変数を指す。
       #
-      #   map_ast(:count) { |s| s.low + s.high }
-      def map_ast(name, *rest, **options, &block)
+      #   map(:count) { |s| s.low + s.high }
+      def map(name, *rest, **options, &block)
         @refinement.add_map_ast(name, rest, options, caller_locations(1, 1)&.first, &block)
       end
     end
@@ -54,7 +54,7 @@ module Fmspec
     def add_map_ast(name, rest, options, location, &block)
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "写像 #{name}: #{where}: ブロックが必要です" unless block
-      raise BuildError, "写像 #{name}: #{where}: map_ast の引数は状態変数の名前だけです" unless rest.empty? && options.empty?
+      raise BuildError, "写像 #{name}: #{where}: map の引数は状態変数の名前だけです" unless rest.empty? && options.empty?
 
       state = name.to_s
       type = @abstract_types[state]
@@ -62,7 +62,7 @@ module Fmspec
       raise BuildError, "状態変数 #{state} の写像は定義済みです" if @maps.key?(state)
 
       expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
-                                                      snapshot: @ast_snapshot, method: :map_ast,
+                                                      snapshot: @ast_snapshot, method: :map,
                                                       what: "写像 #{state}", kind: type.kind)
       @maps[state] = { "state" => state, "expr" => expr, "source" => source_of([location]) }
       @ast_records << [{ "kind" => "map", "name" => state }, projection, values]

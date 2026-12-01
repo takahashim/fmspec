@@ -8,23 +8,23 @@ Fmspec.define(:t_commit) do
   state :rm_state, map_of(rm, rm_state), initial: { r1: :working, r2: :working, r3: :working }
 
   action :prepare, r: rm do |s, r|
-    guard_ast { s.rm_state[r] == :working }
-    update_ast(:rm_state) { s.rm_state.put(r, :prepared) }
+    guard { s.rm_state[r] == :working }
+    update(:rm_state) { s.rm_state.put(r, :prepared) }
   end
 
   action :decide_commit, r: rm do |s, r|
-    guard_ast { s.rm_state[r] == :prepared }
-    guard_ast { forall(:rm) { |x| s.rm_state[x] == :prepared || s.rm_state[x] == :committed } }
-    update_ast(:rm_state) { s.rm_state.put(r, :committed) }
+    guard { s.rm_state[r] == :prepared }
+    guard { forall(:rm) { |x| s.rm_state[x] == :prepared || s.rm_state[x] == :committed } }
+    update(:rm_state) { s.rm_state.put(r, :committed) }
   end
 
   action :decide_abort, r: rm do |s, r|
-    guard_ast { s.rm_state[r] == :working || s.rm_state[r] == :prepared }
-    guard_ast { forall(:rm) { |x| s.rm_state[x] != :committed } }
-    update_ast(:rm_state) { s.rm_state.put(r, :aborted) }
+    guard { s.rm_state[r] == :working || s.rm_state[r] == :prepared }
+    guard { forall(:rm) { |x| s.rm_state[x] != :committed } }
+    update(:rm_state) { s.rm_state.put(r, :aborted) }
   end
 
-  invariant_ast(:consistent) do |s|
+  invariant(:consistent) do |s|
     forall(:rm) { |a| forall(:rm) { |b| !(s.rm_state[a] == :aborted && s.rm_state[b] == :committed) } }
   end
 end

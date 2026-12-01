@@ -71,7 +71,7 @@ class CheckTest < Minitest::Test
     assert_equal :violated, stuck.check(deadlock: true).status
     done = Fmspec.define(:done) do
       state :x, int(0..0), initial: 0
-      terminal_ast { |s| s.x == 0 }
+      terminal { |s| s.x == 0 }
     end
     assert_equal :verified, done.check(deadlock: true).status
   end
@@ -189,13 +189,13 @@ class CheckTest < Minitest::Test
     # 不変条件を1つ加えた、別のモデル。トレースの検査条件は加えた不変条件を含まない。
     new = Fmspec.define(:tickets) do
       state :sold, int(0..4), initial: 0
-      action(:purchase, quantity: 1..2) { |s, quantity| update_ast(:sold) { s.sold + quantity } }
+      action(:purchase, quantity: 1..2) { |s, quantity| update(:sold) { s.sold + quantity } }
       action :cancel do |s|
-        guard_ast { s.sold > 0 }
-        update_ast(:sold) { s.sold - 1 }
+        guard { s.sold > 0 }
+        update(:sold) { s.sold - 1 }
       end
-      invariant_ast(:capacity_respected) { |s| s.sold <= 3 }
-      invariant_ast(:nonnegative) { |s| s.sold >= 0 }
+      invariant(:capacity_respected) { |s| s.sold <= 3 }
+      invariant(:nonnegative) { |s| s.sold >= 0 }
     end
     refute_equal old.digest, new.digest
 

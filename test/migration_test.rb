@@ -22,33 +22,33 @@ class MigrationTest < Minitest::Test
 
       migration :rename, phases: %i[initial expand dual_write backfilled contracted] do
         # 列を追加する。
-        advance(:expand) { |_s| update_ast(:new_name) { -1 } }
-        advance(:dual_write) { |s| guard_ast { s.new_instances == 2 } } unless premature
-        advance(:backfilled) { |s| guard_ast { s.backfilled } }
+        advance(:expand) { |_s| update(:new_name) { -1 } }
+        advance(:dual_write) { |s| guard { s.new_instances == 2 } } unless premature
+        advance(:backfilled) { |s| guard { s.backfilled } }
         # 新列を読むように切り替えたあとは、新列が旧列と同じ値を持つ。
-        holds_ast(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
+        holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
       end
 
       # 1台を新版にする。新版は新列を前提にするので、列の追加のあとに限る。
       action :deploy do |s|
-        guard_ast { s.rename.reached(:expand) && s.new_instances < 2 }
-        update_ast(:new_instances) { s.new_instances + 1 }
+        guard { s.rename.reached(:expand) && s.new_instances < 2 }
+        update(:new_instances) { s.new_instances + 1 }
       end
 
       action :write do |s|
         by_new = choose(:by_new, bool)
-        guard_ast { s.writes < 2 && ite(by_new, s.new_instances > 0, s.new_instances < 2) }
-        version = let_ast { s.writes + 1 }
-        update_ast(:writes) { version }
-        update_ast(:old_name) { version }
-        update_ast(:new_name) { ite(by_new && s.rename.reached(:dual_write), version, s.new_name) }
+        guard { s.writes < 2 && ite(by_new, s.new_instances > 0, s.new_instances < 2) }
+        version = let { s.writes + 1 }
+        update(:writes) { version }
+        update(:old_name) { version }
+        update(:new_name) { ite(by_new && s.rename.reached(:dual_write), version, s.new_name) }
       end
 
       action :backfill do |s|
         ok = choose(:ok, bool)
-        guard_ast { s.rename.during(:dual_write) && !s.backfilled }
-        update_ast(:new_name) { ite(ok, s.old_name, s.new_name) }
-        update_ast(:backfilled) { ok }
+        guard { s.rename.during(:dual_write) && !s.backfilled }
+        update(:new_name) { ite(ok, s.old_name, s.new_name) }
+        update(:backfilled) { ok }
       end
     end
   end
@@ -89,10 +89,10 @@ class MigrationTest < Minitest::Test
       state :x, int(0..1), initial: 0
       migration(:flag, phases: %i[off on])
       action :set do |s|
-        guard_ast { s.flag.reached(:on) && s.x == 0 }
-        update_ast(:x) { 1 }
+        guard { s.flag.reached(:on) && s.x == 0 }
+        update(:x) { 1 }
       end
-      invariant_ast(:only_when_on) { |s| implies(s.x == 1, s.flag.phase == :on) }
+      invariant(:only_when_on) { |s| implies(s.x == 1, s.flag.phase == :on) }
     end
     result = model.check(deadlock: true)
     assert_equal :violated, result.status
@@ -106,10 +106,10 @@ class MigrationTest < Minitest::Test
       /重複/ => proc { migration(:m, phases: %i[a a]) },
       /段階 c はありません/ => proc { migration(:m, phases: %i[a b]) { advance(:c) { |_s| nil } } },
       /最初の段階 a へは進めません/ => proc { migration(:m, phases: %i[a b]) { advance(:a) { |_s| nil } } },
-      /holds_ast h の段階 c はありません/ => proc { migration(:m, phases: %i[a b]) { holds_ast(:h, during: [:c]) { |_s| true } } },
+      /holds h の段階 c はありません/ => proc { migration(:m, phases: %i[a b]) { holds(:h, during: [:c]) { |_s| true } } },
       /移行 m に段階 c はありません/ => proc {
         migration(:m, phases: %i[a b])
-        invariant_ast(:i) { |s| s.m.reached(:c) }
+        invariant(:i) { |s| s.m.reached(:c) }
       }
     }
     errors.each do |message, block|
