@@ -593,6 +593,89 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
 
+  # 内部選択の動的ドメイン。ブロックは、操作のブロックの引数と、それより前の内部選択を参照する。
+  def choices(ast: true)
+    Fmspec.define(:choices) do
+      item = enum(:item, :a, :b, :c)
+      state :items, set_of(item), initial: Set[:a, :b]
+      state :seen, set_of(item), initial: Set[]
+      if ast
+        action :swap do |s|
+          x = choose(:x, domain_ast { s.items })
+          y = choose(:y, domain_ast { s.seen.add(x) })
+          update_ast(:items) { s.items.delete(x) }
+          update_ast(:seen) { s.seen.add(y) }
+        end
+        process :worker, count: 2 do |id|
+          step(:pick) do |s|
+            z = choose(:z, domain_ast { ite(id == 0, s.items, s.seen) })
+            update_ast(:seen) { s.seen.add(z) }
+          end
+        end
+      else
+        action :swap do |s|
+          x = choose(:x, s.items)
+          y = choose(:y, s.seen.add(x))
+          update items: s.items.delete(x), seen: s.seen.add(y)
+        end
+        process :worker, count: 2 do |id|
+          step(:pick) do |s|
+            z = choose(:z, ite(Fmspec::Expr.lift(id).eq(0), s.items, s.seen))
+            update seen: s.seen.add(z)
+          end
+        end
+      end
+    end
+  end
+
+  def test_choice_domains_are_verified_and_match_the_tracing_form
+    ast = choices
+    assert_equal 8, ast.ast_checks.length
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
+    assert_equal without_source.(choices(ast: false)), without_source.(ast)
+  end
+
+  def test_a_wrong_choice_domain_is_detected
+    original = Fmspec::Native.method(:check_invariant_ast)
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      records = JSON.parse(document)
+      records["declarations"].each { |d| d["index"] = 1 - d["index"] if d["kind"] == "choice" && d["name"] == "swap" }
+      original.(JSON.generate(records), ir)
+    end
+    error = assert_raises(Fmspec::InternalError) { choices }
+    assert_match(/内部選択のドメイン: 構文木から作ったIRが、構文木と対応しません/, error.message)
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_choice_domain_ast_errors_are_reported
+    cases = {
+      /domain_ast は引数を取りません/ => lambda do
+        Fmspec.define(:choices) do
+          state :items, set_of(int(0..2)), initial: Set[0]
+          action :drop do |s|
+            x = choose(:x, domain_ast(:x) { s.items })
+            update_ast(:items) { s.items.delete(x) }
+          end
+        end
+      end,
+      /ドメインは set_of か list_of の式です/ => lambda do
+        Fmspec.define(:choices) do
+          state :n, int(0..2), initial: 0
+          action :drop do |s|
+            x = choose(:x, domain_ast { s.n })
+            update_ast(:n) { x }
+          end
+        end
+      end
+    }
+    cases.each do |pattern, run|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { run.call }
+      assert_match pattern, error.message
+    end
+  end
+
   def test_terminal_ast_is_declared_once_with_a_direct_block
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do

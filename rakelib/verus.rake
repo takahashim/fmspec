@@ -554,6 +554,9 @@ VERUS_MUTANTS = [
    "ドメインの記録を guard として確かめる"],
   ["ir/ast_check.rs", "    let k: usize = match get_exec(d, \"prefix\") {\n        None => 1,", "    let k: usize = match get_exec(d, \"prefix\") {\n        None => 2,",
    "ステップの guard の前の要素を2つとする"],
+  ["ir/ast_check.rs", "    let e = match get_exec(&cs[j], \"in\") {", "    let e = match get_exec(&cs[0], \"in\") {", "最初の内部選択のドメインと照らす"],
+  ["ir/ast_check.rs", "        } else if eqk(kind, \"choice\") {\n            check_choice(", "        } else if eqk(kind, \"choice\") {\n            check_guard(",
+   "内部選択のドメインの記録を guard として確かめる"],
   ["ir/ast_check.rs", "                check_block(block, &ys[1], states, consts, procs, counts, &vn, vals)", "                check_block(block, &ys[0], states, consts, procs, counts, &vn, vals)",
    "holds を段階の条件と照らす"],
   ["ir/ast_check.rs", "    if present(d, \"process\").is_none() && present(d, \"prefix\").is_none() {", "    if present(d, \"process\").is_none() {",
@@ -757,6 +760,7 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    check_ast(&body[0], e, &cx)\n}\n\n/// 遷移契約のブロックが", "check_domain"],
   ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "monitor_parts_exec"],
   ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {", "check_declaration の有界応答性"],
+  ["ir/ast_check.rs", "    check_gblock(blk, e, &cx)\n}", "check_choice"],
   ["ir/ast_check.rs", "    if eqk(kind, \"holds\") {\n        return match ir_op_exec(expr, \"implies\") {", "check_declaration の移行の holds"]
 ].freeze
 

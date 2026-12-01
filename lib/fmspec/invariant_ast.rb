@@ -108,6 +108,9 @@ module Fmspec
     # `Builder#domain_ast` が返す、動的ドメインのブロックと呼び出し位置。ブロックは、操作を組み立てるときに変換する。
     Domain = Struct.new(:block, :location)
 
+    # 操作のブロックの中の `ActionBuilder#domain_ast` が返す、内部選択のドメインの式とブロックの射影。choose が受け取る。
+    ChoiceDomain = Struct.new(:expr, :projection)
+
     # `ActionBuilder` が domain_ast のブロックを変換する。ブロックは |状態, 前の公開引数...| を受け取る。
     # `args` は前の公開引数の式（位置の順）。[式, ブロックの射影, 構築時の値] を返す。
     def convert_domain(builder:, block:, location:, snapshot:, args:, what:)

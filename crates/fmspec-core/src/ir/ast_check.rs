@@ -21,7 +21,7 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{conj_left, domain_cx, domain_rel, guard_prefix, monitor_init, monitor_parts, wrapped_of};
+use crate::ir::ast::{choice_rel, conj_left, domain_cx, domain_rel, guard_prefix};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
@@ -34,6 +34,8 @@ use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, p
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{method_key, minmax_key, nary_key, nary_rel};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{monitor_init, monitor_parts, wrapped_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
@@ -3743,6 +3745,92 @@ fn check_guard(
     AstCheck::Verified
 }
 
+/// 内部選択のドメインの記録が、IRの操作の内部選択のドメインの式に対応するかを確かめる（[`choice_rel`]）。
+fn check_choice(
+    d: &Json,
+    act: &Json,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
+) -> (r: AstCheck)
+    ensures
+        r is Verified ==> choice_rel(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)),
+{
+    proof {
+        reveal_strlit("index");
+        reveal_strlit("block");
+        reveal_strlit("choices");
+        reveal_strlit("in");
+        reveal_strlit("values");
+    }
+    let j: usize = match get_exec(d, "index") {
+        Some(Json::Int(n)) => if 0 <= *n && *n <= 1000000 {
+            *n as usize
+        } else {
+            return AstCheck::Mismatch;
+        },
+        _ => return AstCheck::Mismatch,
+    };
+    let cs = match get_exec(act, "choices") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    if j >= cs.len() {
+        return AstCheck::Mismatch;
+    }
+    let e = match get_exec(&cs[j], "in") {
+        Some(e) => e,
+        None => return AstCheck::Mismatch,
+    };
+    let blk = match get_exec(d, "block") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let (ps, params, ls, choices) = match scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let none: Vec<Vec<char>> = Vec::new();
+    let cx = Cx {
+        p: &ps[0],
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Vec::new(),
+        params: &params,
+        locals: &ls,
+        choices: &choices,
+        post: &none,
+        vnames: &vn,
+        vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
+    };
+    proof {
+        assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
+        assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
+    }
+    check_gblock(blk, e, &cx)
+}
+
 /// 動的ドメインの記録が、IRの操作の公開引数のドメインの式に対応するかを確かめる（[`domain_rel`]）。
 fn check_domain(
     d: &Json,
@@ -4120,6 +4208,7 @@ fn check_declaration(
         reveal_strlit("output");
         reveal_strlit("goto");
         reveal_strlit("domain");
+        reveal_strlit("choice");
         reveal_strlit("contract");
         reveal_strlit("actions");
     }
@@ -4130,7 +4219,8 @@ fn check_declaration(
         },
         None => return AstCheck::Mismatch,
     };
-    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") || eqk(kind, "goto") || eqk(kind, "domain") {
+    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") || eqk(kind, "goto") || eqk(kind, "domain")
+        || eqk(kind, "choice") {
         let name = name_of_exec(d);
         let k = match index_of_exec(act_names, &name) {
             Some(k) => k,
@@ -4149,6 +4239,8 @@ fn check_declaration(
             check_goto(d, &acts[k], states, consts, procs, counts)
         } else if eqk(kind, "domain") {
             check_domain(d, &acts[k], states, consts, procs, counts)
+        } else if eqk(kind, "choice") {
+            check_choice(d, &acts[k], states, consts, procs, counts)
         } else {
             check_output(d, &acts[k], states, consts, procs, counts)
         };

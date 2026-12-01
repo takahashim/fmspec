@@ -1680,6 +1680,29 @@ pub open spec fn domain_rel(
     }
 }
 
+/// 内部選択のドメインの記録 `{"kind": "choice", "name", "scope", "index": j, "block"}` は、IRの操作の `j` 番目の
+/// 内部選択のドメインの式 `"in"` に対応する。ブロックは引数を取らず、guard と同じ外側の名前を参照する（[`action_cx`]）。
+pub open spec fn choice_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    match (get(d, "index"@), get(d, "block"@), get(act, "choices"@)) {
+        (Some(ij), Some(blk), Some(cj)) => match (nat_of(ij), arr(cj), action_cx(d, act, states, consts, procs, counts)) {
+            (Some(j), Some(choices), Some(cx)) => {
+                &&& j < choices.len()
+                &&& get(choices[j as int], "in"@) is Some
+                &&& gblock_rel(blk, at(choices[j as int], "in"@), cx)
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn act_rel(
     k: Seq<char>,
     d: Json,
@@ -1697,6 +1720,8 @@ pub open spec fn act_rel(
         goto_rel(d, act, states, consts, procs, counts)
     } else if k == "domain"@ {
         domain_rel(d, act, states, consts, procs, counts)
+    } else if k == "choice"@ {
+        choice_rel(d, act, states, consts, procs, counts)
     } else {
         k == "output"@ && output_rel(d, act, states, consts, procs, counts)
     }
@@ -1704,7 +1729,7 @@ pub open spec fn act_rel(
 
 /// 操作の式の記録の種類か。
 pub open spec fn action_kind(k: Seq<char>) -> bool {
-    k == "guard"@ || k == "update"@ || k == "output"@ || k == "goto"@ || k == "domain"@
+    k == "guard"@ || k == "update"@ || k == "output"@ || k == "goto"@ || k == "domain"@ || k == "choice"@
 }
 
 /// 文脈に、遷移契約のブロックの引数の名前を置く。

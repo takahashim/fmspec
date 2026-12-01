@@ -542,6 +542,8 @@ module Fmspec
                     when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
                     when "domain" then [[:domain, record["name"], record["index"]],
                                         "操作 #{record['name']} の #{record['index']} 番目の引数のドメイン"]
+                    when "choice" then [[:choice, record["name"], record["index"]],
+                                        "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
                     when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
@@ -768,8 +770,9 @@ module Fmspec
       # let_ast の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
       @ast_lets = []
       @let_bodies = {}
-      # domain_ast の記録の列。
+      # domain_ast の記録の列（公開引数のドメインと、内部選択のドメインの {"index", "block"}）。
       @ast_domains = []
+      @ast_choices = []
     end
 
     # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
@@ -793,6 +796,7 @@ module Fmspec
       branch_records(record) if @ast_condition
       step_records(record)
       records.concat(@ast_domains)
+      @ast_choices.each { |choice| record.("choice", choice) }
       @ast_contracts.each do |name, block|
         records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => scope,
                      "block" => block }.merge(values)
@@ -982,13 +986,32 @@ module Fmspec
       taken = (@params + @choices).any? { |n, _| n == name.to_sym }
       raise BuildError, "操作 #{@name}: 引数 #{name} は定義済みです" if taken
 
-      type = if domain.is_a?(Expr)
+      type = if domain.is_a?(InvariantAST::ChoiceDomain)
+               @ast_choices << { "index" => @choices.length, "block" => domain.projection }
+               domain_type(domain.expr, "内部選択 #{name}").tap { @domains[[:choice, @choices.length]] = domain.expr.node }
+             elsif domain.is_a?(Expr)
                domain_type(domain, "内部選択 #{name}").tap { @domains[[:choice, @choices.length]] = domain.node }
              else
                Types.coerce(domain, "操作 #{@name} の内部選択 #{name}")
              end
       @choices << [name.to_sym, type]
       Expr.new({ "choice" => @choices.length - 1 }, type.kind)
+    end
+
+    # 内部選択の動的ドメインの、構文木から作る版。choose の2つ目の引数に渡す。ブロックは guard_ast と同じく
+    # 引数を取らず、操作のブロックの引数と、それより前の内部選択を代入した局所変数を参照する。
+    #
+    #   i = choose(:i, domain_ast { s.unchecked })
+    def domain_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, "操作 #{@name} の内部選択のドメイン: ブロックが必要です" unless block
+      unless rest.empty? && options.empty?
+        raise BuildError, "操作 #{@name} の内部選択のドメイン: domain_ast は引数を取りません"
+      end
+
+      top_level!("domain_ast")
+      expr, projection = convert_ast(block, location, :domain_ast, "操作 #{@name} の内部選択のドメイン", kind: nil)
+      InvariantAST::ChoiceDomain.new(expr, projection)
     end
 
     # 出力。型を省略すると、式から決める（整数は範囲なし）。
