@@ -480,7 +480,11 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "                Some(n) => eqk(n, \"Set\"),", "                Some(_) => true,", "Set[...] の受け手の定数の名前を確かめない"],
   ["ir/ast_check.rs", "    if !eqk(k, \"set\") || get_exec(o, \"of\").is_none() {", "    if get_exec(o, \"of\").is_none() {", "Set[...] を Set 以外の式と照らす"],
   ["ir/ast_check.rs", "        if !eqk(name, \"[]\") {\n            return AstCheck::Unsupported;\n        }\n        check_set", "        check_set", "Set の [] 以外の呼び出しを Set の値と照らす"],
-  ["ir/ast_check.rs", "            Some((key, _)) => if eqk(key, \"none\") {", "            Some((_, _)) => if true {", "nil を none 以外の式と照らす"]
+  ["ir/ast_check.rs", "            Some((key, _)) => if eqk(key, \"none\") {", "            Some((_, _)) => if true {", "nil を none 以外の式と照らす"],
+  ["ir/ast_check.rs", "            Some(w) => check_built(w, e, cx),", "            Some(_) => AstCheck::Verified,", "定数を構築時の値と照らさない"],
+  ["ir/ast_check.rs", "    if !eqk(key, \"set\") || get_exec(o, \"of\").is_none() {", "    if get_exec(o, \"of\").is_none() {", "構築時の Set を Set 以外の式と照らす"],
+  ["ir/ast_check.rs", "    if ys.len() != vs.len() {", "    if ys.len() < vs.len() {", "構築時の Set の要素の数を確かめない"],
+  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "        match check_lit(k2, b2, &ys[0]) {", "構築時の Set の要素を先頭の要素とだけ照らす"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -641,7 +645,8 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "        let j = match key_index_exec(ps, name) {", "check_record のループ"],
   ["ir/ast_check.rs", "            return Some(j);", "key_index_exec のループ"],
   ["ir/ast_check.rs", "    match get_exec(f, \"expr\") {", "check_assoc"],
-  ["ir/ast_check.rs", "    r\n}\n\n/// `&&` と `||`", "check_set"]
+  ["ir/ast_check.rs", "    r\n}\n\n/// `&&` と `||`", "check_set"],
+  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "check_built_value のループ"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

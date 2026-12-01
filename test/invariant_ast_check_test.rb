@@ -655,6 +655,49 @@ class InvariantAstCheckTest < Minitest::Test
     assert_equal without_source.(tracing), ast_ir
   end
 
+  # 構築時の値には、Ruby の定数と、要素がリテラルの Set も使える。
+  BUILT_LIMIT = 3
+
+  def built_sets
+    Fmspec.define(:built_sets) do
+      color = enum(:color, :red, :green, :blue)
+      state :set, set_of(color), initial: Set[]
+      state :n, int(0..5), initial: 0
+      warm = Set[:red, :green]
+      action :fill do |s|
+        guard_ast { s.n < BUILT_LIMIT }
+        update_ast(:set) { warm }
+        update_ast(:n) { s.n + 1 }
+      end
+      invariant_ast(:warm) { |s| s.set == Set[] || s.set == warm }
+    end
+  end
+
+  def test_constants_and_sets_are_build_time_values
+    built = built_sets
+    assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
+    fill = built.to_ir["actions"].first
+    assert_equal({ "lt" => [{ "var" => 1 }, { "int" => 3 }] }, fill["guard"])
+    assert_equal(%w[red green], fill["updates"].find { |u| u["target"].zero? }["expr"]["set"]["items"].map { |i| i["enum"]["variant"] })
+  end
+
+  def test_a_wrong_set_or_constant_value_is_detected
+    original = Fmspec::InvariantAST.method(:value_records)
+    tampers = {
+      "Set の要素" => ->(v) { v.key?("set") ? { "set" => v["set"].reverse } : v },
+      "Set の要素の数" => ->(v) { v.key?("set") ? { "set" => v["set"].take(1) } : v },
+      "定数の値" => ->(v) { v.key?("integer") ? { "integer" => 4 } : v }
+    }
+    tampers.each do |what, tamper|
+      Fmspec::InvariantAST.define_singleton_method(:value_records) do |values|
+        original.(values).map { |record| record.merge("value" => tamper.(record["value"])) }
+      end
+      assert_raises(Fmspec::InternalError, what) { built_sets }
+    end
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
+  end
+
   def test_a_wrong_build_time_value_is_detected
     built = lambda do
       Fmspec.define(:built) do
@@ -689,7 +732,7 @@ class InvariantAstCheckTest < Minitest::Test
           invariant_ast(:bounded) { |s| s.n <= twice }
         end
       end,
-      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false です/ => lambda do
+      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           word = "3"
@@ -711,6 +754,26 @@ class InvariantAstCheckTest < Minitest::Test
           rm = enum(:rm, :r1, :r2)
           state :m, map_of(rm, bool), initial: { r1: false, r2: false }
           invariant_ast(:some) { |s| exists(rm) { |r| s.m[r] } }
+        end
+      end,
+      /ローカル変数 nested の値（Set）は埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          nested = Set[Set[1]]
+          invariant_ast(:nested) { |s| s.n <= nested }
+        end
+      end,
+      /ローカル変数 counter には型が入っています。値は、型.value\(値\) ではなく、値のリテラルで書きます/ => lambda do
+        Fmspec.define(:built) do
+          counter = int(0..5)
+          state :n, counter, initial: 0
+          invariant_ast(:typed) { |s| s.n <= counter }
+        end
+      end,
+      /定数 BUILT_LIMIT_MISSING は定義されていません/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          invariant_ast(:missing) { |s| s.n <= BUILT_LIMIT_MISSING }
         end
       end,
       /ローカル変数 rm には列挙型 rm が入っています/ => lambda do

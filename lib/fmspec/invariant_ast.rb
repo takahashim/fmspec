@@ -113,6 +113,11 @@ module Fmspec
 
       def value(name) = @binding.local_variable_get(name)
 
+      # Ruby の定数 `name` が、式ブロックの位置から参照できるか。名前は Prism の定数の節点の名前である。
+      def constant?(name) = @binding.eval("defined?(#{name})") == "constant"
+
+      def constant_value(name) = @binding.eval(name.to_s)
+
       # 最も外側のブロックの中で、名前 `name` に代入する箇所の数。ブロックの引数は数えない。
       def writes(name)
         @writes ||= begin
@@ -477,7 +482,7 @@ module Fmspec
         Prism::ClassVariableWriteNode => "代入は使えません",
         Prism::ConstantWriteNode => "代入は使えません",
         Prism::ConstantReadNode => "Ruby の定数は参照できません。constant で宣言して、名前で参照します",
-        Prism::ConstantPathNode => "Ruby の定数は参照できません。constant で宣言して、名前で参照します",
+        Prism::ConstantPathNode => "Ruby の定数は、A::B の形では参照できません。constant で宣言するか、名前だけで参照します",
         Prism::LambdaNode => "lambda は使えません",
         Prism::SelfNode => "self は使えません"
       }.freeze
@@ -658,6 +663,11 @@ module Fmspec
         when Prism::SymbolNode then label(node)
         when Prism::ArrayNode then tuple(node)
         when Prism::HashNode then record(node)
+        when Prism::ConstantReadNode
+          return fail_at(node, SYNTAX.fetch(node.class)) unless @build_time
+          return build_time(node) if @build_time.constant?(node.name)
+
+          fail_at(node, "定数 #{node.name} は定義されていません")
         when Prism::ParenthesesNode then parentheses(node)
         when Prism::AndNode then logical(node, "&&")
         when Prism::OrNode then logical(node, "||")
@@ -736,31 +746,48 @@ module Fmspec
         fail_at(node, "ローカル変数 #{node.name} は参照できません。constant で宣言して、#{@parameter}.名前 で参照します")
       end
 
-      # 構築時の値を、リテラルとして読む。
+      # 構築時の値（ローカル変数か Ruby の定数の値）を、リテラルとして読む。
       def build_time(node)
         name = node.name
-        if @build_time.writes(name) > 1
-          fail_at(node, "ローカル変数 #{name} は2回以上代入されているので、値を埋め込めません。代入を1回にします")
+        constant = node.is_a?(Prism::ConstantReadNode)
+        what = constant ? "定数 #{name}" : "ローカル変数 #{name}"
+        if !constant && @build_time.writes(name) > 1
+          fail_at(node, "#{what} は2回以上代入されているので、値を埋め込めません。代入を1回にします")
         end
 
-        value = @build_time.value(name)
-        literal, projection =
-          case value
-          when Integer then [checked(node) { Expr.lift(value) }, { "integer" => value }]
-          when true then [Expr.lift(true), { "true" => {} }]
-          when false then [Expr.lift(false), { "false" => {} }]
-          when Symbol then [Label.new(value, node), { "symbol" => value.to_s }]
-          when Types::Enum
-            # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は、トレーシング版の書き方）。
-            fail_at(node, "ローカル変数 #{name} には列挙型 #{value.name} が入っています。量化の範囲は " \
-                          "forall(:#{value.name}) のように型の名前のシンボルで、ラベルは :#{value.labels.first} " \
-                          "のようにシンボルだけで書きます（型は相手から決まります）")
-          else
-            fail_at(node, "ローカル変数 #{name} の値（#{value.class}）は埋め込めません。" \
-                          "埋め込めるのは、整数、シンボル、true、false です")
-          end
+        value = constant ? @build_time.constant_value(name) : @build_time.value(name)
+        if value.is_a?(Types::Enum)
+          # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は、トレーシング版の書き方）。
+          fail_at(node, "#{what} には列挙型 #{value.name} が入っています。量化の範囲は " \
+                        "forall(:#{value.name}) のように型の名前のシンボルで、ラベルは :#{value.labels.first} " \
+                        "のようにシンボルだけで書きます（型は相手から決まります）")
+        end
+        if value.is_a?(Types::Common)
+          fail_at(node, "#{what} には型が入っています。値は、型.value(値) ではなく、値のリテラルで書きます（型は相手から決まります）")
+        end
+
+        literal, projection = built_literal(value, node)
+        if literal.nil?
+          fail_at(node, "#{what} の値（#{value.class}）は埋め込めません。" \
+                        "埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です")
+        end
         @values[name.to_s] = projection
         literal
+      end
+
+      # 構築時の値のリテラルと、その射影。埋め込めない値なら nil。Set の要素は、Set の順に並べる。
+      def built_literal(value, node)
+        case value
+        when Integer then [checked(node) { Expr.lift(value) }, { "integer" => value }]
+        when true then [Expr.lift(true), { "true" => {} }]
+        when false then [Expr.lift(false), { "false" => {} }]
+        when Symbol then [Label.new(value, node), { "symbol" => value.to_s }]
+        when ::Set
+          items = value.to_a.map { |item| item.is_a?(::Set) ? nil : built_literal(item, node) }
+          return if items.any?(&:nil?)
+
+          [SetLiteral.new(items.map(&:first), node), { "set" => items.map(&:last) }]
+        end
       end
 
       def parentheses(node)
@@ -802,6 +829,9 @@ module Fmspec
 
         fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います") if TRACING.key?(name)
         fail_at(node, "状態の参照 #{@parameter}.#{name} には、引数もブロックも付けられません") if state?(node.receiver)
+        if name == :value && node.arguments&.arguments&.length == 1
+          fail_at(node, "型.value(値) は使えません。値をリテラル（シンボル、配列、Hash、Set[...]、nil）で書きます（型は相手から決まります）")
+        end
 
         fail_at(node, "メソッド呼び出し #{name} は使えません。#{VOCABULARY}")
       end

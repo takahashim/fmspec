@@ -26,8 +26,9 @@
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
 //! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
-//! ブロックの引数でも操作の外側の名前でもないローカル変数は、宣言の記録に添えた構築時の値
-//! （`"values": [{"name", "value"}]`、値はリテラルの節点）のリテラルに対応する（[`built_rel`]）。
+//! ブロックの引数でも操作の外側の名前でもないローカル変数と、Ruby の定数は、宣言の記録に添えた構築時の値
+//! （`"values": [{"name", "value"}]`、値はリテラルの節点か、要素がリテラルの Set `{"set": [...]}`）に対応する
+//! （[`built_rel`]）。
 //! プロセスのステップの式ブロックでは、記録の `"process"` のインスタンスの番号を、IRの操作の名前と照らして確かめ
 //! （[`proc_scope`]）、`process` のブロックの引数をその番号に、`s.ローカル変数` をそのインスタンスの状態変数に対応させる。
 //! それ以外の構文には対応を定めない（[`ast_rel`] は偽）。
@@ -556,6 +557,9 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "array"@ {
         // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}
         ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)
+    } else if k == "constant"@ {
+        // Ruby の定数は、構築時の値（[`built_rel`]）
+        str_of(b) matches Some(w) && built_rel(w, e, cx)
     } else if k == "nil"@ {
         // nil は値のない Option {"none": 型}。型は制約しない（相手の型と合わなければ、中核の型付けが拒否する）
         one(e) matches Some((key, _)) && key == "none"@
@@ -723,14 +727,33 @@ pub open spec fn outer_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
     }
 }
 
-/// 構築時の値の名前 `w` は、IRの式 `e` を表す。記録の値（リテラルの節点）が `e` に対応する（[`lit_rel`]）。
-/// 状態を指す引数の名前は、構築時の値にしない。
+/// 構築時の値の名前 `w` は、IRの式 `e` を表す。記録の値が `e` に対応する（[`built_value_rel`]）。
+/// 状態を指す引数の名前は、構築時の値にしない。名前は、Ruby のローカル変数か定数の名前である。
 pub open spec fn built_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
     w != cx.param && match index_of(cx.vnames, w) {
         Some(i) => i < cx.vals.len() && get(cx.vals[i], "value"@) is Some && (one(at(cx.vals[i], "value"@)) matches Some(
             (k, b),
-        ) && lit_kind(k) && lit_rel(k, b, e)),
+        ) && built_value_rel(k, b, e)),
         None => false,
+    }
+}
+
+/// 構築時の値（種類 `k`、中身 `b`）は、IRの式 `e` を表す。
+///
+/// - リテラル（整数、true、false、シンボル）は、構文木のリテラルと同じ規則（[`lit_rel`]）
+/// - `{"set": [リテラル, ...]}`（要素がリテラルの Set）は、IRの `{"set": {"of": 型, "items": [...]}}` で、
+///   要素は記録の順にリテラルの規則で対応する。要素の型は制約しない（中核の型付けに任せる）
+pub open spec fn built_value_rel(k: Seq<char>, b: Json, e: Json) -> bool {
+    if lit_kind(k) {
+        lit_rel(k, b, e)
+    } else if k == "set"@ {
+        arr(b) matches Some(vs) && (one(e) matches Some((key, o)) && key == "set"@ && get(o, "of"@) is Some && (get(
+            o,
+            "items"@,
+        ) matches Some(it) && (arr(it) matches Some(ys) && ys.len() == vs.len() && forall|i: int|
+            0 <= i < vs.len() ==> (one(#[trigger] vs[i]) matches Some((k2, b2)) && lit_kind(k2) && lit_rel(k2, b2, ys[i])))))
+    } else {
+        false
     }
 }
 

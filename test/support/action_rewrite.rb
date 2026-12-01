@@ -10,7 +10,8 @@ require "prism"
 # `a.implies(b)` と `implies(a, b)`）を置き換え、演算子の結合の違いが出ないように、置き換えた演算のオペランドを
 # 括弧で囲む。
 # 型を入れたローカル変数（`型 = enum(:名前, ...)`）を使う書き方は、AST版の書き方にする。`型[:ラベル]` は `:ラベル` に、
-# `forall(型)` と `exists(型)` は `forall(:名前)` と `exists(:名前)` にする。値のない Option の `none(型)` は `nil` にする。
+# `forall(型)` と `exists(型)` は `forall(:名前)` と `exists(:名前)` にする。値のない Option の `none(型)` は `nil` に、
+# `型.value(値)` は `値` にする。
 # ほかの部分はソースのまま残す。
 module ActionRewrite
   RENAMES = { :& => "&&", :| => "||", :eq => "==", :ne => "!=" }.freeze
@@ -113,6 +114,9 @@ module ActionRewrite
     elsif node.is_a?(Prism::CallNode) && node.receiver.nil? && %i[forall exists].include?(node.name) &&
           arguments.length == 1 && type_local?(arguments.first, types) && node.block
       "#{node.name}(:#{types.fetch(arguments.first.name)}) #{splice(node.block, types)}"
+    elsif node.is_a?(Prism::CallNode) && node.name == :value && arguments.length == 1 &&
+          node.receiver.is_a?(Prism::LocalVariableReadNode)
+      expr(arguments.first, types)
     elsif node.is_a?(Prism::CallNode) && node.receiver.nil? && node.name == :none && arguments.length == 1 && node.block.nil?
       "nil"
     elsif node.is_a?(Prism::CallNode) && node.name == :[] && type_local?(node.receiver, types) &&

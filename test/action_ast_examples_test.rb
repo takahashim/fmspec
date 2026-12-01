@@ -40,13 +40,8 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/german_data.rb", "send_req"] => LAMBDA,
     ["tlaplus/models/german_data.rb", "recv_req"] => LAMBDA,
     ["tlaplus/models/german_data.rb", "send_inv"] => LAMBDA,
-    # Ruby の定数。
-    ["crash/queue_worker.rb", "handle"] => /Ruby の定数は参照できません/,
-    # Set を入れたローカル変数。
-    ["tlaplus/models/bakery.rb", "e1"] => /ローカル変数 others の値（Set）は埋め込めません/,
-    ["tlaplus/models/bakery.rb", "e4"] => /ローカル変数 others の値（Set）は埋め込めません/,
-    # 型.value(値)。
-    ["tlaplus/models/german_data.rb", "recv_inv_ack"] => /メソッド呼び出し value は使えません/
+    # 型.value(値) を値のリテラルに直すと、残るのは lambda。
+    ["tlaplus/models/german_data.rb", "recv_inv_ack"] => LAMBDA
   }.freeze
 
   @namespaces = 0

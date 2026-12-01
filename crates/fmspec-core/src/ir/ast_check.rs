@@ -17,7 +17,7 @@ use crate::ir::ast::{
     bound_names, count_of, count_terms, dec, digit, fresh, inst_name, instance_of, instances, iter_block,
 };
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{built_rel, lit_kind, lit_rel, values_of};
+use crate::ir::ast::{built_rel, built_value_rel, lit_kind, lit_rel, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
@@ -424,13 +424,71 @@ fn check_built<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
         None => return AstCheck::Mismatch,
     };
     match one_exec(v) {
-        Some((k, b)) => if is_lit_kind(k) {
-            check_lit(k, b, e)
-        } else {
-            AstCheck::Mismatch
-        },
+        Some((k, b)) => check_built_value(k, b, e),
         None => AstCheck::Mismatch,
     }
+}
+
+/// 構築時の値が、IRの式 `e` を表すかを確かめる（[`built_value_rel`]）。
+fn check_built_value(k: &Vec<char>, b: &Json, e: &Json) -> (r: AstCheck)
+    ensures
+        r is Verified ==> built_value_rel(k@, *b, *e),
+{
+    proof {
+        reveal_strlit("set");
+        reveal_strlit("of");
+        reveal_strlit("items");
+    }
+    if is_lit_kind(k) {
+        return check_lit(k, b, e);
+    }
+    if !eqk(k, "set") {
+        return AstCheck::Mismatch;
+    }
+    let vs = match arr_exec(b) {
+        Some(vs) => vs,
+        None => return AstCheck::Mismatch,
+    };
+    let (key, o) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if !eqk(key, "set") || get_exec(o, "of").is_none() {
+        return AstCheck::Mismatch;
+    }
+    let ys = match get_exec(o, "items") {
+        Some(it) => match arr_exec(it) {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() != vs.len() {
+        return AstCheck::Mismatch;
+    }
+    let mut i = 0;
+    while i < vs.len()
+        invariant
+            i <= vs@.len(),
+            ys@.len() == vs@.len(),
+            forall|q: int|
+                0 <= q < i ==> (one(#[trigger] vs@[q]) matches Some((k2, b2)) && lit_kind(k2) && lit_rel(k2, b2, ys@[q])),
+        decreases vs.len() - i,
+    {
+        let (k2, b2) = match one_exec(&vs[i]) {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        if !is_lit_kind(k2) {
+            return AstCheck::Mismatch;
+        }
+        match check_lit(k2, b2, &ys[i]) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
+        i += 1;
+    }
+    AstCheck::Verified
 }
 
 /// 宣言の記録の、構築時の値の列（[`values_of`]）。なければ `empty`。列でなければ `None`。
@@ -1413,6 +1471,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("hash");
         reveal_strlit("nil");
         reveal_strlit("none");
+        reveal_strlit("constant");
         reveal_strlit("parentheses");
         reveal_strlit("and");
         reveal_strlit("or");
@@ -1433,6 +1492,11 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
                 r
             },
             None => AstCheck::Mismatch,
+        }
+    } else if eqk(k, "constant") {
+        match str_exec(b) {
+            Some(w) => check_built(w, e, cx),
+            None => AstCheck::Unsupported,
         }
     } else if eqk(k, "nil") {
         match one_exec(e) {

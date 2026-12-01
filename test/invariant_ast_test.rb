@@ -200,7 +200,7 @@ class InvariantAstTest < Minitest::Test
   # それ以外の値は取り込めない。引数で値を渡す書き方もない。
   def test_outer_values_are_not_captured
     empty = "0"
-    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false です/) do
+    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です/) do
       invariant_ast(:i) { |s| s.n == empty }
     end
     refused(/invariant_ast の引数は名前だけです/) do
@@ -263,7 +263,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/代入は使えません/) do
       invariant_ast(:i) { |_s| value = true }
     end
-    rejected(/Ruby の定数は参照できません/) do
+    rejected(/Ruby の定数は、A::B の形では参照できません/) do
       invariant_ast(:i) { |_s| Fmspec::I64_MAX > 0 }
     end
     rejected(/if と条件演算子は使えません/) do
@@ -983,7 +983,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
       invariant_ast(:i) { |_s| Set[] == Set[] }
     end
-    rejected(/Ruby の定数は参照できません/, :composite) do
+    rejected(/Ruby の定数は、A::B の形では参照できません/, :composite) do
       invariant_ast(:i) { |s| s.set == ::Set[:red] }
     end
     rejected(/nil は、int の式とは比べられません/, :composite) do
