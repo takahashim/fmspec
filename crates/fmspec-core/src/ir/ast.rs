@@ -19,8 +19,9 @@
 //!   演算子（`a + b`、`!a`、`a == b`）も、受け手と引数を持つ呼び出しである。`receiver` と `block` は無ければ `null`。
 //!
 //! - `{"symbol": 名前}`：シンボルリテラル、`{"array": [...]}`：配列リテラル
+//! - `{"hash": [[キー, 値], ...]}`：Hash リテラル（キーと値の組だけを持つもの）、`{"constant": 名前}`：定数の参照
 //!
-//! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、状態変数と定数の参照、括弧、
+//! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、Record の値、`Set[...]`、状態変数と定数の参照、括弧、
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
 //! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
@@ -554,6 +555,9 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "array"@ {
         // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}
         ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)
+    } else if k == "hash"@ {
+        // Record の値 { a: x, ... } は {"record": [{"name": "a", "expr": x}, ...]}（[`record_rel`]）
+        record_rel(b, e, cx)
     } else if k == "parentheses"@ {
         // (式) は、その式
         arr(b) matches Some(xs) && xs.len() == 1 && ast_rel(xs[0], e, cx)
@@ -579,6 +583,69 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else {
         false
     }
+}
+
+/// IRの Record のフィールドの名前。
+pub open spec fn field_name(f: Json) -> Option<Seq<char>> {
+    match get(f, "name"@) {
+        Some(n) => str_of(n),
+        None => None,
+    }
+}
+
+/// Hash の組 `p`（`[キー, 値]`）のキーが、シンボルリテラルなら、その名前。
+pub open spec fn pair_key(p: Json) -> Option<Seq<char>> {
+    match arr(p) {
+        Some(kv) => if kv.len() == 2 {
+            symbol_of(kv[0])
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// Hash の組の列 `ps` の `n` 番目から先で、キーが `l` の最初の組の位置。
+pub open spec fn key_index(ps: Seq<Json>, l: Seq<char>, n: nat) -> Option<nat>
+    decreases ps.len() - n,
+{
+    if n >= ps.len() {
+        None
+    } else if pair_key(ps[n as int]) == Some(l) {
+        Some(n)
+    } else {
+        key_index(ps, l, n + 1)
+    }
+}
+
+/// Hash の値 `b`（`[キー, 値]` の組の配列）は、IRの Record の値 `{"record": [{"name", "expr"}, ...]}` を表す。
+///
+/// IRのフィールドは型の順に並び、Hash の組の順とは限らない。フィールドの名前は互いに異なり、フィールドと組は同じ数で、
+/// どのフィールドについても、キーがその名前の最初の組の値が、フィールドの `expr` を表す。名前が異なるので、フィールドから
+/// 組への対応は単射になり、数が同じなので、どの組もちょうど1つのフィールドに対応する。
+pub open spec fn record_rel(b: Json, e: Json, cx: AstCtx) -> bool
+    decreases b, 3nat,
+    via record_rel_dec
+{
+    arr(b) matches Some(ps) && (one(e) matches Some((k, f)) && k == "record"@ && (arr(f) matches Some(fs) && fs.len()
+        == ps.len() && (forall|i: int, j: int|
+        0 <= i < j < fs.len() ==> #[trigger] field_name(fs[i]) != #[trigger] field_name(fs[j])) && forall|i: int|
+        0 <= i < fs.len() ==> (#[trigger] field_name(fs[i]) matches Some(l) && (key_index(ps, l, 0) matches Some(j)
+            && j < ps.len() && assoc_rel(ps[j as int], fs[i], cx)))))
+}
+
+/// Hash の組 `p`（`[キー, 値]`）の値は、IRの Record のフィールド `f`（`{"name", "expr"}`）の `expr` を表す。
+pub open spec fn assoc_rel(p: Json, f: Json, cx: AstCtx) -> bool
+    decreases p, 2nat,
+    via assoc_rel_dec
+{
+    arr(p) matches Some(kv) && kv.len() == 2 && get(f, "expr"@) is Some && ast_rel(kv[1], at(f, "expr"@), cx)
+}
+
+/// `Set[a, ...]`（受け手が定数 `Set` の `[]`）は、IRの `{"set": {"of": 型, "items": [a, ...]}}` を表す。
+/// 要素の型は制約しない（相手の型と合わなければ、中核の型付けが拒否する）。
+pub open spec fn set_ctor(b: Json) -> bool {
+    get(b, "receiver"@) matches Some(r) && (one(r) matches Some((k, x)) && k == "constant"@ && str_of(x) == Some("Set"@))
 }
 
 /// リテラルの節点の種類（整数、true、false、シンボル）。
@@ -742,6 +809,9 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                     )),
                     }
                 }
+            } else if set_ctor(b) {
+                name == "[]"@ && (one(e) matches Some((k, o)) && k == "set"@ && get(o, "of"@) is Some && (get(o, "items"@)
+                    matches Some(it) && (arr(it) matches Some(ys) && args_rel(at(b, "arguments"@), ys, cx))))
             } else if get(b, "receiver"@) == Some(Json::Null) {
                 match minmax_key(name) {
                     // min(a, b) は {"ite": [{"le": [a, b]}, a, b]}、max は "ge"（`Functions#min`）。
@@ -908,6 +978,16 @@ proof fn ast_rel_dec(a: Json, e: Json, cx: AstCtx) {
 #[via_fn]
 proof fn node_rel_dec(k: Seq<char>, b: Json, e: Json, cx: AstCtx) {
     lemma_arr_dec(b);
+}
+
+#[via_fn]
+proof fn record_rel_dec(b: Json, e: Json, cx: AstCtx) {
+    lemma_arr_dec(b);
+}
+
+#[via_fn]
+proof fn assoc_rel_dec(p: Json, f: Json, cx: AstCtx) {
+    lemma_arr_dec(p);
 }
 
 #[via_fn]

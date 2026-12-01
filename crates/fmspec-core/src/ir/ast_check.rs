@@ -11,6 +11,8 @@ use crate::ir::ast::{action_kind, arm_rel, output_rel, update_rel, value_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel, decl_rel, function_key, integer_of};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{assoc_rel, field_name, key_index, pair_key, record_rel, set_ctor};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{
     bound_names, count_of, count_terms, dec, digit, fresh, inst_name, instance_of, instances, iter_block,
 };
@@ -1408,6 +1410,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("variant");
         reveal_strlit("array");
         reveal_strlit("tuple");
+        reveal_strlit("hash");
         reveal_strlit("parentheses");
         reveal_strlit("and");
         reveal_strlit("or");
@@ -1429,6 +1432,8 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
             },
             None => AstCheck::Mismatch,
         }
+    } else if eqk(k, "hash") {
+        check_record(b, e, cx)
     } else if eqk(k, "parentheses") {
         match arr_exec(b) {
             Some(xs) => if xs.len() == 1 {
@@ -1482,6 +1487,234 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
     } else {
         AstCheck::Unsupported
     }
+}
+
+/// IRの Record のフィールドの名前（[`field_name`]）。
+fn field_name_exec(f: &Json) -> (r: Option<&Vec<char>>)
+    ensures
+        match r {
+            Some(n) => field_name(*f) == Some(n@),
+            None => field_name(*f) is None,
+        },
+{
+    proof {
+        reveal_strlit("name");
+    }
+    match get_exec(f, "name") {
+        Some(n) => str_exec(n),
+        None => None,
+    }
+}
+
+/// Hash の組のキー（[`pair_key`]）。
+fn pair_key_exec(p: &Json) -> (r: Option<&Vec<char>>)
+    ensures
+        match r {
+            Some(l) => pair_key(*p) == Some(l@),
+            None => pair_key(*p) is None,
+        },
+{
+    match arr_exec(p) {
+        Some(kv) => if kv.len() == 2 {
+            symbol_of_exec(&kv[0])
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// キーが `l` の最初の組の位置（[`key_index`]）。
+fn key_index_exec(ps: &Vec<Json>, l: &Vec<char>) -> (r: Option<usize>)
+    ensures
+        match r {
+            Some(j) => key_index(ps@, l@, 0) == Some(j as nat) && j < ps@.len(),
+            None => key_index(ps@, l@, 0) is None,
+        },
+{
+    let mut j = 0;
+    while j < ps.len()
+        invariant
+            j <= ps@.len(),
+            key_index(ps@, l@, 0) == key_index(ps@, l@, j as nat),
+        decreases ps.len() - j,
+    {
+        let same = match pair_key_exec(&ps[j]) {
+            Some(k) => chars_eq(k, l),
+            None => false,
+        };
+        if same {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Hash の値が、IRの Record の値 `e` を表すかを確かめる（[`record_rel`]）。
+fn check_record<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> record_rel(*b, *e, actx(*cx)),
+    decreases b, 3nat,
+{
+    proof {
+        lemma_arr_dec(*b);
+        reveal_strlit("record");
+    }
+    let ps = match arr_exec(b) {
+        Some(ps) => ps,
+        None => return AstCheck::Unsupported,
+    };
+    let (k, f) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if !eqk(k, "record") {
+        return AstCheck::Mismatch;
+    }
+    let fs = match arr_exec(f) {
+        Some(fs) => fs,
+        None => return AstCheck::Mismatch,
+    };
+    if fs.len() != ps.len() {
+        return AstCheck::Mismatch;
+    }
+    let mut i = 0;
+    while i < fs.len()
+        invariant
+            i <= fs@.len(),
+            fs@.len() == ps@.len(),
+            arr(*b) == Some(ps@),
+            one(*e) == Some((k@, *f)),
+            k@ == "record"@,
+            arr(*f) == Some(fs@),
+            forall|q: int| 0 <= q < ps@.len() ==> decreases_to!(*b => #[trigger] ps@[q]),
+            forall|q: int, t: int| 0 <= q < t < i ==> #[trigger] field_name(fs@[q]) != #[trigger] field_name(fs@[t]),
+            forall|q: int|
+                0 <= q < i ==> (#[trigger] field_name(fs@[q]) matches Some(l) && (key_index(ps@, l, 0) matches Some(j)
+                    && j < ps@.len() && assoc_rel(ps@[j as int], fs@[q], actx(*cx)))),
+        decreases fs.len() - i,
+    {
+        let name = match field_name_exec(&fs[i]) {
+            Some(n) => n,
+            None => return AstCheck::Mismatch,
+        };
+        let mut q = 0;
+        while q < i
+            invariant
+                q <= i,
+                i < fs@.len(),
+                arr(*f) == Some(fs@),
+                field_name(fs@[i as int]) == Some(name@),
+                forall|t: int| 0 <= t < q ==> field_name(#[trigger] fs@[t]) != field_name(fs@[i as int]),
+            decreases i - q,
+        {
+            match field_name_exec(&fs[q]) {
+                Some(m) => if chars_eq(m, name) {
+                    return AstCheck::Mismatch;
+                },
+                None => {},
+            }
+            q += 1;
+        }
+        let j = match key_index_exec(ps, name) {
+            Some(j) => j,
+            None => return AstCheck::Mismatch,
+        };
+        match check_assoc(&ps[j], &fs[i], cx) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
+        proof {
+            assert forall|q: int, t: int| 0 <= q < t < i + 1 implies #[trigger] field_name(fs@[q]) != #[trigger] field_name(
+                fs@[t],
+            ) by {
+                if t == i {
+                    assert(field_name(fs@[q]) != field_name(fs@[i as int]));
+                }
+            }
+        }
+        i += 1;
+    }
+    AstCheck::Verified
+}
+
+/// Hash の組の値が、IRの Record のフィールド `f` の `expr` を表すかを確かめる（[`assoc_rel`]）。
+fn check_assoc<'a>(p: &'a Json, f: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> assoc_rel(*p, *f, actx(*cx)),
+    decreases p, 2nat,
+{
+    proof {
+        lemma_arr_dec(*p);
+        reveal_strlit("expr");
+    }
+    let kv = match arr_exec(p) {
+        Some(kv) => kv,
+        None => return AstCheck::Unsupported,
+    };
+    if kv.len() != 2 {
+        return AstCheck::Unsupported;
+    }
+    match get_exec(f, "expr") {
+        Some(x) => check_ast(&kv[1], x, cx),
+        None => AstCheck::Mismatch,
+    }
+}
+
+/// 呼び出しの受け手が、定数 `Set` か（[`set_ctor`]）。
+fn is_set_ctor(b: &Json) -> (r: bool)
+    ensures
+        r == set_ctor(*b),
+{
+    proof {
+        reveal_strlit("receiver");
+        reveal_strlit("constant");
+        reveal_strlit("Set");
+    }
+    match get_exec(b, "receiver") {
+        Some(r) => match one_exec(r) {
+            Some((k, x)) => eqk(k, "constant") && match str_exec(x) {
+                Some(n) => eqk(n, "Set"),
+                None => false,
+            },
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// `Set[a, ...]` の引数の配列 `argj` が、IRの Set の値 `e` を表すかを確かめる。
+fn check_set<'a>(argj: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> (one(*e) matches Some((k, o)) && k == "set"@ && get(o, "of"@) is Some && (get(o, "items"@)
+            matches Some(it) && (arr(it) matches Some(ys) && args_rel(*argj, ys, actx(*cx))))),
+    decreases argj, 1nat,
+{
+    proof {
+        reveal_strlit("set");
+        reveal_strlit("of");
+        reveal_strlit("items");
+    }
+    let (k, o) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if !eqk(k, "set") || get_exec(o, "of").is_none() {
+        return AstCheck::Mismatch;
+    }
+    let ys = match get_exec(o, "items") {
+        Some(it) => match arr_exec(it) {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let r = check_list(argj, ys, 0, cx);
+    proof {
+        assert(ys@.skip(0) =~= ys@);
+    }
+    r
 }
 
 /// `&&` と `||` の2つの式が、IRのキー `key` のオペランドを表すかを確かめる（[`pair_rel`]）。
@@ -1658,6 +1891,7 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         reveal_strlit("const");
         reveal_strlit("next");
         reveal_strlit("ite");
+        reveal_strlit("[]");
     }
     if present(b, "block").is_some() {
         return if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
@@ -1744,6 +1978,11 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
             },
             None => check_const_ref(name, e, cx),
         }
+    } else if is_set_ctor(b) {
+        if !eqk(name, "[]") {
+            return AstCheck::Unsupported;
+        }
+        check_set(argj, e, cx)
     } else if matches!(get_exec(b, "receiver"), Some(Json::Null)) {
         if let Some(cmp) = minmax_key_exec(name) {
             if args.len() != 2 {

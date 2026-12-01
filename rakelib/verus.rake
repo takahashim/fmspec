@@ -471,7 +471,15 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "                Some(&ys[1])", "                Some(&ys[0])", "ステップの guard を pc の条件と比べる"],
   ["ir/ast_check.rs", "            let q = inst_name_exec(cx.pname, cx.pid, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "            let q = inst_name_exec(cx.pname, 0, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "ローカル変数を最初のインスタンスの状態変数として読む"],
   ["ir/ast_check.rs", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_index_ref(e, \"next\", i) {", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "遷移後のローカル変数を遷移前の状態として読む"],
-  ["ir/ast_check.rs", "*m >= 0 && (*m as i128) == (cx.pid as i128) {", "*m >= 0 {", "インスタンスの番号の値を確かめない"]
+  ["ir/ast_check.rs", "*m >= 0 && (*m as i128) == (cx.pid as i128) {", "*m >= 0 {", "インスタンスの番号の値を確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"record\") {", "    if !eqk(k, \"tuple\") {", "Hash の値を Record 以外の式と照らす"],
+  ["ir/ast_check.rs", "    if fs.len() != ps.len() {\n        return AstCheck::Mismatch;", "    if fs.len() < ps.len() {\n        return AstCheck::Mismatch;", "Record のフィールドの数を確かめない"],
+  ["ir/ast_check.rs", "                Some(m) => if chars_eq(m, name) {", "                Some(m) => if false {", "Record のフィールドの名前の重複を確かめない"],
+  ["ir/ast_check.rs", "            Some(k) => chars_eq(k, l),", "            Some(_) => true,", "Hash の組のキーを確かめない"],
+  ["ir/ast_check.rs", "        Some(x) => check_ast(&kv[1], x, cx),", "        Some(x) => check_ast(&kv[0], x, cx),", "Hash の組のキーをフィールドの値と照らす"],
+  ["ir/ast_check.rs", "                Some(n) => eqk(n, \"Set\"),", "                Some(_) => true,", "Set[...] の受け手の定数の名前を確かめない"],
+  ["ir/ast_check.rs", "    if !eqk(k, \"set\") || get_exec(o, \"of\").is_none() {", "    if get_exec(o, \"of\").is_none() {", "Set[...] を Set 以外の式と照らす"],
+  ["ir/ast_check.rs", "        if !eqk(name, \"[]\") {\n            return AstCheck::Unsupported;\n        }\n        check_set", "        check_set", "Set の [] 以外の呼び出しを Set の値と照らす"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -628,7 +636,11 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "check_built"],
   ["ir/ast_check.rs", "    match present(d, \"values\") {", "values_exec"],
   ["ir/ast_check.rs", "    Some((pn, pid, pp, pl))\n}", "proc_scope_exec の受理"],
-  ["ir/ast_check.rs", "    match present(d, \"process\") {\n        None => Some(g),", "user_guard_exec"]
+  ["ir/ast_check.rs", "    match present(d, \"process\") {\n        None => Some(g),", "user_guard_exec"],
+  ["ir/ast_check.rs", "        let j = match key_index_exec(ps, name) {", "check_record のループ"],
+  ["ir/ast_check.rs", "            return Some(j);", "key_index_exec のループ"],
+  ["ir/ast_check.rs", "    match get_exec(f, \"expr\") {", "check_assoc"],
+  ["ir/ast_check.rs", "    r\n}\n\n/// `&&` と `||`", "check_set"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

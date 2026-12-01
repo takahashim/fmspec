@@ -147,6 +147,8 @@ module Fmspec
         when Prism::FalseNode then { "false" => {} }
         when Prism::SymbolNode then { "symbol" => node.unescaped }
         when Prism::ArrayNode then { "array" => node.elements.map { |element| node(element) } }
+        when Prism::HashNode then { "hash" => node.elements.map { |element| assoc(element) } }
+        when Prism::ConstantReadNode then { "constant" => node.name.to_s }
         when Prism::ParenthesesNode then { "parentheses" => statements(node.body) }
         when Prism::AndNode then { "and" => [node(node.left), node(node.right)] }
         when Prism::OrNode then { "or" => [node(node.left), node(node.right)] }
@@ -166,6 +168,13 @@ module Fmspec
           "block" => block && node(block),
           "safe_navigation" => node.safe_navigation?
         }
+      end
+
+      # Hash の要素。キーと値の組だけを写す（引数展開 ** は変換器が拒否する）。
+      def assoc(element)
+        unexpected(element) unless element.is_a?(Prism::AssocNode)
+
+        [node(element.key), node(element.value)]
       end
 
       def parameters(block)
@@ -414,8 +423,11 @@ module Fmspec
     # | a.union(b)、intersection、difference、subset? | union、intersection、difference、subset | Set × Set |
     # | forall(範囲) { \|x\| 式 }、exists(範囲) { \|x\| 式 } | forall、exists | 範囲は Enum の名前のシンボルリテラルか、Set、Map、List の式 |
     # | s.プロセス.all? { \|w, i\| 式 }、any?、count | all、any、ite の和 | インスタンスの数だけ本体を並べる。下の説明を参照 |
+    # | { a: x, ... } | record | フィールドの名前と数が型と同じ。IR のフィールドは型の順に並ぶ |
+    # | Set[a, ...] | set | 受け手は定数 Set だけ。要素は書いた順に並ぶ |
     #
-    # シンボルリテラル（Enum のラベル）と配列リテラル（Tuple の値）は、それだけでは型が決まらない。
+    # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）は、
+    # それだけでは型が決まらない。
     # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝、更新式と出力）にだけ書ける。
     #
     # プロセスのインスタンスは、IR では別々の状態変数なので、束縛変数を添字にして引けない。
@@ -426,6 +438,9 @@ module Fmspec
       # 型が決まる前のリテラル。Enum のラベルと、Tuple の値。
       Label = Struct.new(:value, :node)
       TupleLiteral = Struct.new(:items, :node)
+      # Hash で書いた Record の値（フィールドの名前から値へ）と、Set[...] で書いた Set の値。
+      RecordLiteral = Struct.new(:fields, :node)
+      SetLiteral = Struct.new(:items, :node)
       # 両方の枝が型の決まらないリテラルの ite。型が決まる場所で、枝をその型で読む。
       Conditional = Struct.new(:condition, :on_true, :on_false, :node)
 
@@ -593,15 +608,23 @@ module Fmspec
         if value.is_a?(TupleLiteral) && !kind.is_a?(Types::TupleKind)
           fail_at(value.node, "配列で書いた Tuple の値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
+        if value.is_a?(RecordLiteral) && !kind.is_a?(Types::RecordKind)
+          fail_at(value.node, "Hash で書いた Record の値は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
+        if value.is_a?(SetLiteral) && !kind.is_a?(Types::SetOf)
+          fail_at(value.node, "Set[...] で書いた Set の値は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
 
         checked(value.node) { Expr.lift(raw(value), kind) }
       end
 
-      # 式の API に渡す値。ラベルは Symbol、Tuple の値は Array にする。
+      # 式の API に渡す値。ラベルは Symbol、Tuple の値と Set の値は Array、Record の値は Hash にする。
+      # Set の値を Array にするのは、同じ要素を2度書いたときも、書いた要素をそのまま IR に並べるためである。
       def raw(value)
         case value
         when Label then value.value
-        when TupleLiteral then value.items.map { |item| raw(item) }
+        when TupleLiteral, SetLiteral then value.items.map { |item| raw(item) }
+        when RecordLiteral then value.fields.transform_values { |item| raw(item) }
         else value
         end
       end
@@ -610,6 +633,8 @@ module Fmspec
         case value
         when Label then "Enum のラベル #{value.value.inspect}"
         when Conditional then "両方の枝が型の決まらないリテラルの ite"
+        when RecordLiteral then "Hash で書いた Record の値"
+        when SetLiteral then "Set[...] で書いた Set の値"
         else "配列で書いた Tuple の値"
         end
       end
@@ -622,6 +647,7 @@ module Fmspec
         when Prism::FalseNode then Expr.lift(false)
         when Prism::SymbolNode then label(node)
         when Prism::ArrayNode then tuple(node)
+        when Prism::HashNode then record(node)
         when Prism::ParenthesesNode then parentheses(node)
         when Prism::AndNode then logical(node, "&&")
         when Prism::OrNode then logical(node, "||")
@@ -646,6 +672,36 @@ module Fmspec
         end
 
         TupleLiteral.new(node.elements.map { |element| convert_node(element) }, node)
+      end
+
+      def record(node)
+        fields = {}
+        node.elements.each do |element|
+          unless element.is_a?(Prism::AssocNode) && element.key.is_a?(Prism::SymbolNode) && element.key.unescaped
+            fail_at(element, "Record の値は { 名前: 値, ... } の形で書きます")
+          end
+
+          name = element.key.unescaped.to_sym
+          fail_at(element, "Record の値に、フィールド #{name} を2度書いています") if fields.key?(name)
+
+          fields[name] = convert_node(element.value)
+        end
+        RecordLiteral.new(fields, node)
+      end
+
+      # Set[a, ...]。受け手は定数 Set だけを読む。
+      def set_literal?(node)
+        node.receiver.is_a?(Prism::ConstantReadNode) && node.receiver.name == :Set && node.name == :[]
+      end
+
+      def set_literal(node)
+        fail_at(node, "Set[...] にブロックは渡せません") if node.block
+        arguments = node.arguments&.arguments || []
+        if arguments.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }
+          fail_at(node, "Set[...] の中に、引数展開やキーと値の組は書けません")
+        end
+
+        SetLiteral.new(arguments.map { |argument| convert_node(argument) }, node)
       end
 
       def local(node)
@@ -713,6 +769,7 @@ module Fmspec
         fail_at(node, "&. は使えません") if node.safe_navigation?
 
         name = node.name
+        return set_literal(node) if set_literal?(node)
         return reference(node) if state_reference?(node)
         return checked(node) { @builder.ast_reference(name, "next") } if next_reference?(node)
         return instance_reference(node) if instance_reference?(node)

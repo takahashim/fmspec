@@ -72,6 +72,41 @@ class InvariantAstCheckTest < Minitest::Test
     assert_equal({ "index" => "verified", "predicates" => "verified", "membership" => "verified" }, checked.ast_checks)
   end
 
+  # Record と Set の値のリテラル。IR の Record のフィールドは型の順に並び、Hash に書いた順とは限らない。
+  def literals
+    Fmspec.define(:literals) do
+      color = enum(:color, :red, :green)
+      state :r, record(x: int(0..2), y: int(0..2)), initial: { x: 0, y: 1 }
+      state :set, set_of(color), initial: Set[:red]
+      invariant_ast(:record) { |s| s.r != { y: 1, x: 2 } }
+      invariant_ast(:set) { |s| s.set != Set[:red, :green] || s.set == Set[] }
+    end
+  end
+
+  def test_record_and_set_literals_are_verified
+    assert_equal({ "record" => "verified", "set" => "verified" }, literals.ast_checks)
+  end
+
+  def test_a_wrong_record_or_set_literal_is_detected
+    swap = ->(fields) { [fields[0].merge("expr" => fields[1]["expr"]), fields[1].merge("expr" => fields[0]["expr"])] }
+    tampers = {
+      "フィールドの値" => ->(node) { node.key?("record") ? { "record" => swap.(node["record"]) } : node },
+      "フィールドの名前" => lambda do |node|
+        node.key?("record") ? { "record" => node["record"].map { |f| f.merge("name" => "x") } } : node
+      end,
+      "フィールドの数" => ->(node) { node.key?("record") ? { "record" => node["record"].take(1) } : node },
+      "Set の要素" => lambda do |node|
+        node.key?("set") ? { "set" => node["set"].merge("items" => node["set"]["items"].reverse) } : node
+      end,
+      "Set の要素の数" => lambda do |node|
+        node.key?("set") ? { "set" => node["set"].merge("items" => node["set"]["items"].take(1)) } : node
+      end
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter(tamper) { literals } }
+    end
+  end
+
   # 変換器が誤ったIRを出せば、構築時に InternalError になる。誤りは、変換の結果のIRを書き換えて作る。
   def test_a_converter_error_is_detected_at_build_time
     tampers = {

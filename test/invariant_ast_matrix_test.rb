@@ -68,8 +68,8 @@ class InvariantAstMatrixTest < Minitest::Test
     enum: ["s.c", { state: "s.d", constant: "s.default", literal: ":red" }],
     tuple: ["s.t", { state: "s.u", constant: "s.origin", literal: "[1, :red]", expressions: "[s.r[:x], s.c]" }],
     option: ["s.o", { state: "s.p", expression: "some(s.c)" }],
-    record: ["s.r", { state: "s.q" }],
-    set: ["s.set", { state: "s.set2" }],
+    record: ["s.r", { state: "s.q", literal: "{ tag: :green, x: 1 }", expressions: "{ x: s.n - 1, tag: s.c }" }],
+    set: ["s.set", { state: "s.set2", empty: "Set[]", literal: "Set[:red, :green]", expressions: "Set[s.c, s.d]" }],
     map: ["s.m", { state: "s.m2" }],
     list: ["s.l", { state: "s.l2" }]
   }.freeze

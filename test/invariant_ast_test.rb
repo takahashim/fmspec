@@ -962,6 +962,30 @@ class InvariantAstTest < Minitest::Test
     rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
       invariant_ast(:i) { |s| s.t == [*[1], :red] }
     end
+    rejected(/Hash で書いた Record の値は、int の式とは比べられません/, :composite) do
+      invariant_ast(:i) { |s| s.n == { x: 1 } }
+    end
+    rejected(/Hash で書いた Record の値は、map_of/, :composite) do
+      invariant_ast(:i) { |s| s.m == { red: 0 } }
+    end
+    rejected(/Record の値は \{ 名前: 値, ... \} の形で書きます/, :composite) do
+      invariant_ast(:i) { |s| s.r == { "x" => 1, tag: :red } }
+    end
+    rejected(/フィールド x, tag の Hash が必要です/, :composite) do
+      invariant_ast(:i) { |s| s.r == { x: 1 } }
+    end
+    rejected(/Set\[...\] で書いた Set の値は、int の式とは比べられません/, :composite) do
+      invariant_ast(:i) { |s| s.n == Set[] }
+    end
+    rejected(/Set\[...\] の中に、引数展開やキーと値の組は書けません/, :composite) do
+      invariant_ast(:i) { |s| s.set == Set[*[:red]] }
+    end
+    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
+      invariant_ast(:i) { |_s| Set[] == Set[] }
+    end
+    rejected(/Ruby の定数は参照できません/, :composite) do
+      invariant_ast(:i) { |s| s.set == ::Set[:red] }
+    end
     rejected(/Enum のラベル :red は、相手から型が決まる場所/, :composite) do
       invariant_ast(:i) { |s| some(:red) == s.o }
     end

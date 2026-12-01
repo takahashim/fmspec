@@ -42,13 +42,6 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/german_data.rb", "send_inv"] => LAMBDA,
     # Ruby の定数。
     ["crash/queue_worker.rb", "handle"] => /Ruby の定数は参照できません/,
-    ["tlaplus/models/dining_philosophers.rb", "take_left"] => /Ruby の定数は参照できません/,
-    # Record のリテラル。
-    ["tlaplus/models/channel.rb", "send"] => /使えない構文です（HashNode）/,
-    ["tlaplus/models/channel.rb", "rcv"] => /使えない構文です（HashNode）/,
-    ["tlaplus/models/german_data.rb", "store"] => /使えない構文です（HashNode）/,
-    # Set のリテラル（Set[...]）。
-    ["tlaplus/models/two_phase.rb", "tm_commit"] => /\[\] の引数は1個です/,
     # 型[:ラベル]（型を入れたローカル変数）。
     ["tlaplus/models/german_control.rb", "send_req"] => /ローカル変数 req の値（Fmspec::Types::Enum）は埋め込めません/,
     ["tlaplus/models/german_control.rb", "send_gnt"] => /ローカル変数 msg2 の値（Fmspec::Types::Enum）は埋め込めません/,
