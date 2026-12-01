@@ -1325,14 +1325,23 @@ pub open spec fn user_guard(d: Json, act: Json) -> Option<Json> {
     if absent(d, "process"@) {
         Some(at(act, "guard"@))
     } else {
-        match ir_op(at(act, "guard"@), "all"@) {
-            Some(ys) => if ys.len() == 2 {
-                Some(ys[1])
+        match (guard_prefix(d), ir_op(at(act, "guard"@), "all"@)) {
+            (Some(k), Some(ys)) => if ys.len() == k + 1 {
+                Some(ys[k as int])
             } else {
                 None
             },
-            None => None,
+            _ => None,
         }
+    }
+}
+
+/// プロセスの式ブロックの記録で、guard の `all` のうち、展開が作る前の要素の数。ステップは pc の条件の1つ。
+/// クラッシュの遷移（`on_crash`）の記録は `"crash": 数` を持ち、クラッシュの位置の条件（と回数の上限）の数を書く。
+pub open spec fn guard_prefix(d: Json) -> Option<nat> {
+    match get(d, "crash"@) {
+        Some(c) => nat_of(c),
+        None => Some(1),
     }
 }
 

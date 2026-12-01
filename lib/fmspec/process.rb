@@ -198,6 +198,8 @@ module Fmspec
         { "name" => @model.process.to_s, "instance" => @model.instance, "locals" => @model.locals.map(&:to_s) }
       end
 
+      def ast_owner = :step
+
       def build(&block)
         action, contracts = super
         at = Expr.new({ "var" => @pc[:index] }, @pc[:type]).eq(@pc[:type][@pc[:label]])
@@ -252,6 +254,19 @@ module Fmspec
         define_method(word) { |*| raise BuildError, "操作 #{@name}: on_crash では #{word} を使えません" }
       end
 
+      # 構文木から作る式の記録に添える、プロセスの名前、インスタンスの番号、ローカル変数の名前。
+      def ast_process
+        { "name" => @model.process.to_s, "instance" => @model.instance, "locals" => @model.locals.map(&:to_s) }
+      end
+
+      def ast_owner = :on_crash
+
+      # 構文木から作る式の記録。guard の all のうち、展開が作る前の要素（クラッシュの位置と、回数の上限）の数を
+      # "crash" に添える（中核の guard_prefix）。
+      def ast_records
+        super.map { |record| record.merge("crash" => @guard_prefix) }
+      end
+
       def build(&block)
         block ||= proc { |_s| nil }
         unless block.arity.negative? || block.arity == 1
@@ -265,6 +280,7 @@ module Fmspec
         end
         guards = [crash_point.node]
         guards << (counter < plan[:max_crashes]).node if plan[:mode] == :restart && !plan[:discard]
+        @guard_prefix = guards.length
         guards << action["guard"] unless action["guard"] == { "bool" => true }
         action["guard"] = guards.length == 1 ? guards[0] : { "all" => guards }
         [action, contracts.map { |c| c.merge("name" => @model.qualify(c["name"])) }]

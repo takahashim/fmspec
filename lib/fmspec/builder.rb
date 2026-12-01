@@ -496,7 +496,7 @@ module Fmspec
         # 有界応答性の展開は、初期条件をモニタの初期条件との all で1つずつ包む（Response.constrain）。
         record["wrapped"] = @responses.length if record["kind"] == "initial"
         record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
-                                 "lets", "index"))
+                                 "lets", "index", "crash"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -658,10 +658,15 @@ module Fmspec
       plan = { mode: crash[:mode], pc: { index: state_index(:"#{prefix}.pc"), type: pc }, at: crash[:at],
                first: labels.first, locals: locals, max_crashes: crash[:max_crashes], discard: crash[:discard] }
       plan[:crashes] = state_index(:"#{prefix}.crashes") if crash[:mode] == :restart
-      scope = Process::Scope.new(self, prefix, body.locals.map(&:first))
-      built, contracts = Process::CrashBuilder.new(scope, action, source_of([location]), plan).build(&block)
+      scope = Process::Scope.new(self, prefix, body.locals.map(&:first), process: name, instance: id)
+      builder = Process::CrashBuilder.new(scope, action, source_of([location]), plan)
+      built, contracts = builder.build(&block)
       @actions << built
       @contracts.concat(contracts)
+      builder.ast_records.each do |record|
+        record = record.merge("name" => scope.qualify(record["name"])) if record["kind"] == "contract"
+        @ast_records << [record, nil]
+      end
     end
 
     # 終端条件の既定。プロセスがあれば、すべてのインスタンスがプロセスを終えたこと。
@@ -1045,13 +1050,16 @@ module Fmspec
     # 構文木から作る式の記録に添える、プロセスの情報。操作ではなし（StepBuilder が上書きする）。
     def ast_process = nil
 
+    # 操作の式ブロックを直接書くブロックのメソッド名。
+    def ast_owner = :action
+
     # 操作の式ブロックを変換し、[式, ブロックの射影, let_ast なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
       expr, projection, @ast_scope, values, defined = InvariantAST.convert_in_action(
         builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
         choices: choices, method: method, what: what, name: name, kind: kind, contract: contract, process: ast_process,
-        lets: @let_bodies
+        lets: @let_bodies, owner: ast_owner
       )
       # 同じ操作の式ブロックは同じ Ruby の局所変数を読み、2回以上代入される名前は読まないので、値は食い違わない。
       @ast_values.merge!(values) do |key, old, new|

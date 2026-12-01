@@ -736,7 +736,7 @@ end
 
 - インスタンスの番号は、中核が、IRの操作の名前（`worker[1].a1`）の番号と照らして確かめる。
 - `process` のブロックの中で、そのブロックの引数に代入すると拒否する。
-- `on_crash` のブロックは、まだAST版で書けない。
+- `on_crash` のブロックにも、`guard_ast` と `update_ast` を書ける。ブロックの書き方は `step` と同じである。
 
 条件のある `goto` は、`goto_ast(:行き先) { 条件 }` で書ける。
 `goto_ast(:eat) { s.hungry && can_eat }` は `goto :eat, s.hungry & can_eat` と同じで、ブロックの書き方は `guard_ast` と同じである。

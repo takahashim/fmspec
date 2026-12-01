@@ -471,7 +471,8 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "    let v = match get_exec(&cx.vals[0], \"value\") {", "最初の構築時の値と比べる"],
   ["ir/ast_check.rs", "    if !starts_with_exec(&name, &pre) {", "    if false {", "インスタンスの番号をIRの操作の名前と照らさない"],
   ["ir/ast_check.rs", "        if s[i] != pre[i] {", "        if false {", "接頭辞の文字を比べない"],
-  ["ir/ast_check.rs", "                Some(&ys[1])", "                Some(&ys[0])", "ステップの guard を pc の条件と比べる"],
+  ["ir/ast_check.rs", "        Some(ys) => if ys.len() == k + 1 {\n            Some(&ys[k])", "        Some(ys) => if ys.len() == k + 1 {\n            Some(&ys[0])",
+   "ステップの guard を pc の条件と比べる"],
   ["ir/ast_check.rs", "            let q = inst_name_exec(cx.pname, cx.pid, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "            let q = inst_name_exec(cx.pname, 0, name);\n            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "ローカル変数を最初のインスタンスの状態変数として読む"],
   ["ir/ast_check.rs", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_index_ref(e, \"next\", i) {", "            return match index_of_exec(cx.states, &q) {\n                Some(i) => if is_var(e, i) {", "遷移後のローカル変数を遷移前の状態として読む"],
   ["ir/ast_check.rs", "*m >= 0 && (*m as i128) == (cx.pid as i128) {", "*m >= 0 {", "インスタンスの番号の値を確かめない"],
@@ -550,7 +551,9 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    let e = match get_exec(&params[i], \"in\") {", "    let e = match get_exec(&params[0], \"in\") {", "最初の公開引数のドメインと照らす"],
   ["ir/ast_check.rs", "        params: &rest,\n", "        params: &none,\n", "ドメインのブロックの前の公開引数を文脈に置かない"],
   ["ir/ast_check.rs", "        } else if eqk(kind, \"domain\") {\n            check_domain(", "        } else if eqk(kind, \"domain\") {\n            check_guard(",
-   "ドメインの記録を guard として確かめる"]
+   "ドメインの記録を guard として確かめる"],
+  ["ir/ast_check.rs", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 1,", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 2,",
+   "ステップの guard の前の要素を2つとする"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -707,7 +710,7 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "check_built"],
   ["ir/ast_check.rs", "    match present(d, \"values\") {", "values_exec"],
   ["ir/ast_check.rs", "    Some((pn, pid, pp, pl))\n}", "proc_scope_exec の受理"],
-  ["ir/ast_check.rs", "    match present(d, \"process\") {\n        None => Some(g),", "user_guard_exec"],
+  ["ir/ast_check.rs", "    match ir_op_exec(g, \"all\") {\n        Some(ys) => if ys.len() == k + 1 {", "user_guard_exec"],
   ["ir/ast_check.rs", "        match check_assoc(&ps[j], &fs[i], cx) {", "check_record のループ"],
   ["ir/ast_check.rs", "    key_index_exec(ps, name)\n}", "field_pair"],
   ["ir/ast_check.rs", "            AstCheck::Verified\n        } else {\n            AstCheck::Mismatch\n        },\n        None => AstCheck::Mismatch,\n    }\n}\n\n/// 構築時の値の Hash", "check_built_scalar の nil"],

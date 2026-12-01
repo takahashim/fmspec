@@ -21,7 +21,7 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{conj_left, domain_cx, domain_rel, wrapped_of};
+use crate::ir::ast::{conj_left, domain_cx, domain_rel, guard_prefix, wrapped_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
@@ -390,21 +390,34 @@ fn user_guard_exec<'b>(d: &Json, act: &'b Json) -> (r: Option<&'b Json>)
         reveal_strlit("guard");
         reveal_strlit("process");
         reveal_strlit("all");
+        reveal_strlit("crash");
     }
     let g = match get_exec(act, "guard") {
         Some(g) => g,
         None => return None,
     };
-    match present(d, "process") {
-        None => Some(g),
-        Some(_) => match ir_op_exec(g, "all") {
-            Some(ys) => if ys.len() == 2 {
-                Some(&ys[1])
-            } else {
-                None
-            },
-            None => None,
+    if present(d, "process").is_none() {
+        return Some(g);
+    }
+    let k: usize = match get_exec(d, "crash") {
+        None => 1,
+        Some(Json::Int(n)) => if 0 <= *n && *n <= 1000000 {
+            *n as usize
+        } else {
+            return None;
         },
+        Some(_) => return None,
+    };
+    proof {
+        assert(guard_prefix(*d) == Some(k as nat));
+    }
+    match ir_op_exec(g, "all") {
+        Some(ys) => if ys.len() == k + 1 {
+            Some(&ys[k])
+        } else {
+            None
+        },
+        None => None,
     }
 }
 

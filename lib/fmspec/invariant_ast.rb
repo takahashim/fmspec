@@ -76,11 +76,11 @@ module Fmspec
     # 名前を参照すると、その位置で本体の式を変換する。let_ast のときは、式の代わりに本体の式の構文木を返し、
     # 返す値の最後に定義する名前を添える（ほかは nil）。
     def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
-                          contract: nil, process: nil, lets: {})
+                          contract: nil, process: nil, lets: {}, owner: :action)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       head = "#{what}: #{where}"
       node, chain = Locator.block_node(block, name, snapshot, head, method: method, outer: true)
-      scope = Locator.action_scope(chain, head, method, step: !process.nil?)
+      scope = Locator.action_scope(chain, head, method, owner: owner, step: !process.nil?)
       parameter = scope.delete("process_parameter")
       let_names = scope.delete("lets")
       defined = method == :let_ast ? Locator.let_name!(chain.last.last, node, head) : nil
@@ -456,16 +456,16 @@ module Fmspec
       # 操作の式ブロック（guard_ast など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
       # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
       # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
-      # プロセスのステップ（`step`）なら、step のブロックに書き、step を含む process のブロックの引数の名前を
+      # `owner` は式ブロックを直接書くブロックのメソッド名（:action、:step、:on_crash）。
+      # プロセスのステップかクラッシュの遷移（`step`）なら、それを含む process のブロックの引数の名前を
       # "process_parameter" に返す（引数がなければ nil）。
-      def action_scope(chain, head, method, step: false)
+      def action_scope(chain, head, method, owner: :action, step: false)
         index = chain.length - 1
         call, block = chain[index]
         if BRANCHED.include?(method) && receiverless?(call, block, :on_accept, :on_reject) && chain.length >= 2
           index -= 1
           call, block = chain[index]
         end
-        owner = step ? :step : :action
         unless receiverless?(call, block, owner)
           where = BRANCHED.include?(method) ? "#{owner} のブロックか、その中の on_accept と on_reject のブロック" : "#{owner} のブロック"
           raise BuildError, "#{head}: #{method} は、#{where}に直接書きます（ほかのブロックの中には書けません）"

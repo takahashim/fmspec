@@ -404,6 +404,65 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # クラッシュの遷移。guard は、クラッシュの位置（と回数の上限）の条件と、on_crash の guard の連言になる。
+  def crashes(mode, ast: true)
+    Fmspec.define(:crashes) do
+      state :queue, int(0..3), initial: 2
+      state :faults, int(0..2), initial: 0
+      options = mode == :retries ? { crash: :restart, retries: 1 } : { crash: mode }
+      process :worker, count: 2, **options do |id|
+        local :holding, bool, initial: false
+        step(:fetch) do |s|
+          guard s.queue > 0
+          update queue: s.queue - 1, holding: true
+        end
+        step(:ack) do |_s|
+          update holding: false
+          goto :fetch
+        end
+        if ast
+          on_crash do |s|
+            guard_ast { s.faults < 2 }
+            guard_ast { s.queue < 3 || id == 0 }
+            update_ast(:queue) { ite(s.holding, s.queue + 1, s.queue) }
+            update_ast(:faults) { s.faults + 1 }
+          end
+        else
+          on_crash do |s|
+            guard s.faults < 2
+            guard (s.queue < 3) | Fmspec::Expr.lift(id).eq(0)
+            update queue: ite(s.holding, s.queue + 1, s.queue), faults: s.faults + 1
+          end
+        end
+      end
+    end
+  end
+
+  def test_on_crash_blocks_are_verified_and_match_the_tracing_form
+    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
+    %i[abort restart retries].each do |mode|
+      ast = crashes(mode)
+      assert_equal 6, ast.ast_checks.length, mode
+      assert(ast.ast_checks.values.all?("verified"), "#{mode}: #{ast.ast_checks}")
+      assert_equal without_source.(crashes(mode, ast: false)), without_source.(ast), mode
+    end
+  end
+
+  # 中核は、記録の "crash" の数の後ろの要素を、on_crash の guard と照らす。
+  def test_a_wrong_crash_guard_is_detected
+    original = Fmspec::Native.method(:check_invariant_ast)
+    [[:restart, 1], [:abort, 2], [:retries, 0]].each do |mode, prefix|
+      Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+        records = JSON.parse(document)
+        records["declarations"].each { |d| d["crash"] = prefix if d.key?("crash") }
+        original.(JSON.generate(records), ir)
+      end
+      assert_raises(Fmspec::InternalError, mode.to_s) { crashes(mode) }
+    end
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
   def test_terminal_ast_is_declared_once_with_a_direct_block
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do
