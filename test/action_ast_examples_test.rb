@@ -34,9 +34,9 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/sliding_puzzles.rb", ':"move_unit_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_square_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA,
-    # 集合の和と差と包含を、トレーシング版の演算子（| と - と <=）で書いている。
-    ["tlaplus/models/dining_philosophers.rb", "release"] => /bool の式が必要ですが、set_of/,
-    ["tlaplus/models/missionaries_and_cannibals.rb", "move"] => /int の式が必要ですが、set_of/
+    # 状態を引数に取る lambda（`safe.(s, left)` の本体が s.cannibals を参照する）。定義の本体は閉じていて状態を
+    # 参照できないので、定数の値を引数で渡す定義に書き換えることになる。
+    ["tlaplus/models/missionaries_and_cannibals.rb", "move"] => /定義の本体では、状態を引数に取って s.cannibals と参照できません/
   }.freeze
 
   @namespaces = 0
