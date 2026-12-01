@@ -696,8 +696,8 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     if lit_kind(k) {
         lit_rel(k, b, e)
     } else if k == "array"@ {
-        // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}
-        ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)
+        // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}、List の値は {"list": {..., "items": [a, b, ...]}}（[`list_value_rel`]）
+        (ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)) || list_value_rel(b, e, cx)
     } else if k == "constant"@ {
         // Ruby の定数は、構築時の値（[`built_rel`]）
         str_of(b) matches Some(w) && built_rel(w, e, cx)
@@ -705,8 +705,9 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
         // nil は値のない Option {"none": 型}。型は制約しない（相手の型と合わなければ、中核の型付けが拒否する）
         one(e) matches Some((key, _)) && key == "none"@
     } else if k == "hash"@ {
-        // Record の値 { a: x, ... } は {"record": [{"name": "a", "expr": x}, ...]}（[`record_rel`]）
-        record_rel(b, e, cx)
+        // Record の値 { a: x, ... } は {"record": [{"name": "a", "expr": x}, ...]}（[`record_rel`]）、
+        // Map の値 { k => v, ... } は {"map": {..., "items": [[k, v], ...]}}（[`map_rel`]）
+        record_rel(b, e, cx) || map_rel(b, e, cx)
     } else if k == "parentheses"@ {
         // (式) は、その式
         arr(b) matches Some(xs) && xs.len() == 1 && ast_rel(xs[0], e, cx)
@@ -781,6 +782,35 @@ pub open spec fn record_rel(b: Json, e: Json, cx: AstCtx) -> bool
         0 <= i < j < fs.len() ==> #[trigger] field_name(fs[i]) != #[trigger] field_name(fs[j])) && forall|i: int|
         0 <= i < fs.len() ==> (#[trigger] field_name(fs[i]) matches Some(l) && (key_index(ps, l, 0) matches Some(j)
             && j < ps.len() && assoc_rel(ps[j as int], fs[i], cx)))))
+}
+
+/// 配列リテラルの要素の配列 `b` は、IRの List の値 `{"list": {"of": 型, "max": 上限, "items": [a, ...]}}` を表す。
+/// 要素は記述順に対応する。要素の数が上限を超えないことは、中核の型付けが確かめる。
+pub open spec fn list_value_rel(b: Json, e: Json, cx: AstCtx) -> bool
+    decreases b, 3nat,
+{
+    one(e) matches Some((k, o)) && k == "list"@ && get(o, "of"@) is Some && get(o, "max"@) is Some && (get(o, "items"@)
+        matches Some(it) && (arr(it) matches Some(ys) && args_rel(b, ys, cx)))
+}
+
+/// Hash の値 `b`（`[キー, 値]` の組の配列）は、IRの Map の値 `{"map": {"key": 型, "value": 型, "items": [[k, v], ...]}}`
+/// を表す。IRの Map の値は組を記述順に put するので、組は記述順に、キーはキーに、値は値に対応する。
+pub open spec fn map_rel(b: Json, e: Json, cx: AstCtx) -> bool
+    decreases b, 3nat,
+    via map_rel_dec
+{
+    arr(b) matches Some(ps) && (one(e) matches Some((k, o)) && k == "map"@ && get(o, "key"@) is Some && get(o, "value"@)
+        is Some && (get(o, "items"@) matches Some(it) && (arr(it) matches Some(ys) && ys.len() == ps.len() && forall|i: int|
+        0 <= i < ps.len() ==> entry_rel(#[trigger] ps[i], ys[i], cx))))
+}
+
+/// Hash の組 `p`（`[キー, 値]`）は、IRの Map の組 `y`（`[キー, 値]`）を表す。
+pub open spec fn entry_rel(p: Json, y: Json, cx: AstCtx) -> bool
+    decreases p, 2nat,
+    via entry_rel_dec
+{
+    arr(p) matches Some(kv) && kv.len() == 2 && (arr(y) matches Some(ky) && ky.len() == 2 && ast_rel(kv[0], ky[0], cx)
+        && ast_rel(kv[1], ky[1], cx))
 }
 
 /// Hash の組 `p`（`[キー, 値]`）の値は、IRの Record のフィールド `f`（`{"name", "expr"}`）の `expr` を表す。
@@ -1287,6 +1317,16 @@ proof fn record_rel_dec(b: Json, e: Json, cx: AstCtx) {
 
 #[via_fn]
 proof fn assoc_rel_dec(p: Json, f: Json, cx: AstCtx) {
+    lemma_arr_dec(p);
+}
+
+#[via_fn]
+proof fn map_rel_dec(b: Json, e: Json, cx: AstCtx) {
+    lemma_arr_dec(b);
+}
+
+#[via_fn]
+proof fn entry_rel_dec(p: Json, y: Json, cx: AstCtx) {
     lemma_arr_dec(p);
 }
 

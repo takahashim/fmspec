@@ -66,8 +66,8 @@ class InvariantAstMatrixTest < Minitest::Test
     option: ["s.o", { state: "s.p", expression: "some(s.c)", empty: "nil" }],
     record: ["s.r", { state: "s.q", literal: "{ tag: :green, x: 1 }", expressions: "{ x: s.n - 1, tag: s.c }" }],
     set: ["s.set", { state: "s.set2", empty: "Set[]", literal: "Set[:red, :green]", expressions: "Set[s.c, s.d]" }],
-    map: ["s.m", { state: "s.m2" }],
-    list: ["s.l", { state: "s.l2" }]
+    map: ["s.m", { state: "s.m2", empty: "{}", literal: "{ red: 1, green: 2 }", expressions: "{ s.c => s.n - 1, :green => 0 }" }],
+    list: ["s.l", { state: "s.l2", empty: "[]", literal: "[1, 2]", expressions: "[s.n - 1, s.l.first]" }]
   }.freeze
 
   # 表の名前ごとに、手で書いた行。AST版のソース。

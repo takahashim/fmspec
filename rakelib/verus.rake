@@ -597,7 +597,15 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    target.push('d');\n", "", "モニタの状態変数の名前を作り損ねる"],
   ["ir/ast_check.rs", "    if ys.len() != 2 || !is_index_ref(&ys[0], \"var\", k) {", "    if ys.len() != 2 {", "モニタの状態変数を確かめない"],
   ["ir/ast_check.rs", "    if leaf {\n        return Some(x);", "    if true {\n        return Some(x);", "モニタの初期条件の leaf を見ない"],
-  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {\n            t\n", "        let e = if eqk(kind, \"trigger\") {\n            r\n", "トリガーを応答と照らす"]
+  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {\n            t\n", "        let e = if eqk(kind, \"trigger\") {\n            r\n", "トリガーを応答と照らす"],
+  # List と Map のリテラル
+  ["ir/ast_check.rs", "            None => check_list_value(b, e, cx),", "            None => AstCheck::Verified,", "Tuple でない配列リテラルを確かめない"],
+  ["ir/ast_check.rs", "if !eqk(k, \"list\") || get_exec(o, \"of\").is_none() || get_exec(o, \"max\").is_none() {", "if !eqk(k, \"list\") {", "List の値の型と上限を確かめない"],
+  ["ir/ast_check.rs", "        if is_map_value(e) {\n            check_map(b, e, cx)", "        if is_map_value(e) {\n            AstCheck::Verified", "Map の値を確かめない"],
+  ["ir/ast_check.rs", "if !eqk(k, \"map\") || get_exec(o, \"key\").is_none()", "if get_exec(o, \"key\").is_none()", "Map の値の種類を確かめない"],
+  ["ir/ast_check.rs", "    if ys.len() != ps.len() {\n        return AstCheck::Mismatch;\n    }\n    let mut i = 0;\n    while i < ps.len()", "    let mut i = 0;\n    while i < ps.len()", "Map の組の数を確かめない"],
+  ["ir/ast_check.rs", "    match check_ast(&kv[0], &ky[0], cx) {", "    match AstCheck::Verified {", "Map のキーを確かめない"],
+  ["ir/ast_check.rs", "    check_ast(&kv[1], &ky[1], cx)\n}", "    check_ast(&kv[1], &ky[0], cx)\n}", "Map の値をキーと照らす"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -800,7 +808,10 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "monitor_parts_exec"],
   ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {", "check_declaration の有界応答性"],
   ["ir/ast_check.rs", "    check_gblock(blk, e, &cx)\n}", "check_choice"],
-  ["ir/ast_check.rs", "    if eqk(kind, \"holds\") {\n        return match ir_op_exec(expr, \"implies\") {", "check_declaration の移行の holds"]
+  ["ir/ast_check.rs", "    if eqk(kind, \"holds\") {\n        return match ir_op_exec(expr, \"implies\") {", "check_declaration の移行の holds"],
+  ["ir/ast_check.rs", "        match check_entry(&ps[i], &ys[i], cx) {", "check_map のループ"],
+  ["ir/ast_check.rs", "    check_ast(&kv[1], &ky[1], cx)\n}", "check_entry"],
+  ["ir/ast_check.rs", "    r\n}\n\n/// Hash の値が、IRの Map", "check_list_value"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

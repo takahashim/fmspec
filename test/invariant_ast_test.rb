@@ -898,12 +898,13 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  # 型の決まらないリテラル（Enum のラベル、配列で書いた Tuple の値）は、相手から型が決まる場所にだけ書ける。
+  # 型の決まらないリテラル（Enum のラベル、配列で書いた Tuple か List の値、Hash で書いた Record か Map の値）は、
+  # 相手から型が決まる場所にだけ書ける。
   def test_untyped_literals_need_a_typed_counterpart
     rejected(/要素が 2 個の Array が必要です/, :composite) do
       invariant(:i) { |s| s.t == [1] }
     end
-    rejected(/配列で書いた Tuple の値は、int の式とは比べられません/, :composite) do
+    rejected(/配列で書いた値は、int の式とは比べられません/, :composite) do
       invariant(:i) { |s| s.n == [1, 2] }
     end
     rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
@@ -915,14 +916,21 @@ class InvariantAstTest < Minitest::Test
     rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
       invariant(:i) { |s| s.t == [*[1], :red] }
     end
-    rejected(/Hash で書いた Record の値は、int の式とは比べられません/, :composite) do
+    rejected(/Hash で書いた値は、int の式とは比べられません/, :composite) do
       invariant(:i) { |s| s.n == { x: 1 } }
     end
-    rejected(/Hash で書いた Record の値は、map_of/, :composite) do
-      invariant(:i) { |s| s.m == { red: 0 } }
+    rejected(/Hash で書いた Map の値 は、record\(/, :composite) do
+      invariant(:i) { |s| s.r == { 1 => 1, tag: :red } }
     end
-    rejected(/Record の値は \{ 名前: 値, ... \} の形で書きます/, :composite) do
-      invariant(:i) { |s| s.r == { "x" => 1, tag: :red } }
+    rejected(/要素が 2 個以下の Array が必要です/, :composite) do
+      invariant(:i) { |s| s.l == [1, 1, 1] }
+    end
+    rejected(/列挙型 color に :blue はありません/, :composite) do
+      invariant(:i) { |s| s.m == { blue: 0 } }
+    end
+    rejected(/構築時の値の Hash は、Map の値として使えません/, :composite) do
+      counts = { red: 0 } # rubocop:disable Lint/UselessAssignment
+      invariant(:i) { |s| s.m == counts }
     end
     rejected(/フィールド x, tag の Hash が必要です/, :composite) do
       invariant(:i) { |s| s.r == { x: 1 } }

@@ -11,7 +11,7 @@ use crate::ir::ast::{action_kind, arm_rel, output_rel, update_rel, value_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel, decl_rel, function_key, integer_of};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{assoc_rel, field_name, key_index, pair_key, record_rel, set_ctor};
+use crate::ir::ast::{assoc_rel, entry_rel, field_name, key_index, list_value_rel, map_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{base_type_rel, int_type_is, is_type, range_of, type_call, type_rel};
 #[cfg(verus_keep_ghost)]
@@ -42,6 +42,8 @@ use crate::ir::ast::{method_key, minmax_key, nary_key, nary_rel};
 use crate::ir::ast::{migration_of, phase_eq, phase_list, phase_name, phase_rel, phases_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{monitor_init, monitor_parts, wrapped_of};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{pair_key, record_rel, set_ctor};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
@@ -2117,7 +2119,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
                 }
                 r
             },
-            None => AstCheck::Mismatch,
+            None => check_list_value(b, e, cx),
         }
     } else if eqk(k, "constant") {
         match str_exec(b) {
@@ -2134,7 +2136,11 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
             None => AstCheck::Mismatch,
         }
     } else if eqk(k, "hash") {
-        check_record(b, e, cx)
+        if is_map_value(e) {
+            check_map(b, e, cx)
+        } else {
+            check_record(b, e, cx)
+        }
     } else if eqk(k, "parentheses") {
         match arr_exec(b) {
             Some(xs) => if xs.len() == 1 {
@@ -2372,6 +2378,140 @@ fn check_assoc<'a>(p: &'a Json, f: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         Some(x) => check_ast(&kv[1], x, cx),
         None => AstCheck::Mismatch,
     }
+}
+
+/// IRの式 `e` が、Map の値 `{"map": ...}` か。
+fn is_map_value(e: &Json) -> bool {
+    proof {
+        reveal_strlit("map");
+    }
+    match one_exec(e) {
+        Some((k, _)) => eqk(k, "map"),
+        None => false,
+    }
+}
+
+/// 配列リテラルの要素の配列 `b` が、IRの List の値 `e` を表すかを確かめる（[`list_value_rel`]）。
+fn check_list_value<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> list_value_rel(*b, *e, actx(*cx)),
+    decreases b, 3nat,
+{
+    proof {
+        reveal_strlit("list");
+        reveal_strlit("of");
+        reveal_strlit("max");
+        reveal_strlit("items");
+    }
+    let (k, o) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if !eqk(k, "list") || get_exec(o, "of").is_none() || get_exec(o, "max").is_none() {
+        return AstCheck::Mismatch;
+    }
+    let ys = match get_exec(o, "items") {
+        Some(it) => match arr_exec(it) {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let r = check_list(b, ys, 0, cx);
+    proof {
+        assert(ys@.skip(0) =~= ys@);
+    }
+    r
+}
+
+/// Hash の値が、IRの Map の値 `e` を表すかを確かめる（[`map_rel`]）。
+fn check_map<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> map_rel(*b, *e, actx(*cx)),
+    decreases b, 3nat,
+{
+    proof {
+        lemma_arr_dec(*b);
+        reveal_strlit("map");
+        reveal_strlit("key");
+        reveal_strlit("value");
+        reveal_strlit("items");
+    }
+    let ps = match arr_exec(b) {
+        Some(ps) => ps,
+        None => return AstCheck::Unsupported,
+    };
+    let (k, o) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if !eqk(k, "map") || get_exec(o, "key").is_none() || get_exec(o, "value").is_none() {
+        return AstCheck::Mismatch;
+    }
+    let it = match get_exec(o, "items") {
+        Some(it) => it,
+        None => return AstCheck::Mismatch,
+    };
+    let ys = match arr_exec(it) {
+        Some(ys) => ys,
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() != ps.len() {
+        return AstCheck::Mismatch;
+    }
+    let mut i = 0;
+    while i < ps.len()
+        invariant
+            i <= ps@.len(),
+            ys@.len() == ps@.len(),
+            arr(*b) == Some(ps@),
+            one(*e) == Some((k@, *o)),
+            k@ == "map"@,
+            get(*o, "key"@) is Some,
+            get(*o, "value"@) is Some,
+            get(*o, "items"@) == Some(*it),
+            arr(*it) == Some(ys@),
+            forall|q: int| 0 <= q < ps@.len() ==> decreases_to!(*b => #[trigger] ps@[q]),
+            forall|q: int| 0 <= q < i ==> entry_rel(#[trigger] ps@[q], ys@[q], actx(*cx)),
+        decreases ps.len() - i,
+    {
+        match check_entry(&ps[i], &ys[i], cx) {
+            AstCheck::Verified => {},
+            other => return other,
+        }
+        i += 1;
+    }
+    AstCheck::Verified
+}
+
+/// Hash の組が、IRの Map の組 `y` を表すかを確かめる（[`entry_rel`]）。
+fn check_entry<'a>(p: &'a Json, y: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> entry_rel(*p, *y, actx(*cx)),
+    decreases p, 2nat,
+{
+    proof {
+        lemma_arr_dec(*p);
+    }
+    let kv = match arr_exec(p) {
+        Some(kv) => kv,
+        None => return AstCheck::Unsupported,
+    };
+    if kv.len() != 2 {
+        return AstCheck::Unsupported;
+    }
+    let ky = match arr_exec(y) {
+        Some(ky) => ky,
+        None => return AstCheck::Mismatch,
+    };
+    if ky.len() != 2 {
+        return AstCheck::Mismatch;
+    }
+    match check_ast(&kv[0], &ky[0], cx) {
+        AstCheck::Verified => {},
+        other => return other,
+    }
+    check_ast(&kv[1], &ky[1], cx)
 }
 
 /// 呼び出しの受け手が、定数 `Set` か（[`set_ctor`]）。

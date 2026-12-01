@@ -706,6 +706,8 @@ module Fmspec
       # Hash で書いた Record の値（フィールドの名前から値へ）と、Set[...] で書いた Set の値。
       RecordLiteral = Struct.new(:fields, :node)
       SetLiteral = Struct.new(:items, :node)
+      # キーがシンボルでない組を含む Hash で書いた Map の値（[キー, 値] の配列）。
+      MapLiteral = Struct.new(:pairs, :node)
       # nil で書いた、値のない Option と、型の決まらないリテラルを包んだ some(...)（`some(:alice)` など）。
       Nothing = Struct.new(:node)
       SomeLiteral = Struct.new(:value, :node)
@@ -909,12 +911,16 @@ module Fmspec
         if value.is_a?(Label) && !kind.is_a?(Types::Enum)
           fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません")
         end
-        if value.is_a?(TupleLiteral) && !kind.is_a?(Types::TupleKind)
-          fail_at(value.node, "配列で書いた Tuple の値は、#{Types.kind_name(kind)} の式とは比べられません")
+        if value.is_a?(TupleLiteral) && !kind.is_a?(Types::TupleKind) && !kind.is_a?(Types::ListOf)
+          fail_at(value.node, "配列で書いた値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
-        if value.is_a?(RecordLiteral) && !kind.is_a?(Types::RecordKind)
-          fail_at(value.node, "Hash で書いた Record の値は、#{Types.kind_name(kind)} の式とは比べられません")
+        if value.is_a?(RecordLiteral) && !kind.is_a?(Types::RecordKind) && !kind.is_a?(Types::MapOf)
+          fail_at(value.node, "Hash で書いた値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
+        if value.is_a?(MapLiteral) && !kind.is_a?(Types::MapOf)
+          fail_at(value.node, "#{describe(value)} は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
+        return map_value(value, kind) if kind.is_a?(Types::MapOf)
         if value.is_a?(Nothing) && !kind.is_a?(Types::OptionKind)
           fail_at(value.node, "nil は、#{Types.kind_name(kind)} の式とは比べられません")
         end
@@ -928,6 +934,21 @@ module Fmspec
         checked(value.node) { Expr.lift(raw(value, kind), kind) }
       end
 
+      # Hash で書いた Map の値。IRの Map の値は組を記述順に put するので、組を書いた順に並べる。
+      # 構築時の値の Hash は、Record の値にだけ対応を定めているので、Map の値には使えない。
+      def map_value(value, kind)
+        unless value.node.is_a?(Prism::HashNode)
+          fail_at(value.node, "構築時の値の Hash は、Map の値として使えません。Hash リテラルを式ブロックに書きます")
+        end
+
+        pairs = value.is_a?(MapLiteral) ? value.pairs : value.fields.map { |name, item| [Label.new(name, value.node), item] }
+        items = pairs.map do |key, item|
+          [elaborate(key, kind.key.kind).expect(kind.key.kind, "Map のキー").node,
+           elaborate(item, kind.value.kind).expect(kind.value.kind, "Map の値").node]
+        end
+        Expr.new({ "map" => { "key" => kind.key.to_ir, "value" => kind.value.to_ir, "items" => items } }, kind)
+      end
+
       # 式の API に渡す値。ラベルは Symbol、Tuple の値と Set の値は Array、Record の値は Hash にする。
       # Set の値を Array にするのは、同じ要素を2度書いたときも、書いた要素をそのまま IR に並べるためである。
       # 要素の ite は、`kind` の要素の型で式にする（`{ cmd: ite(c, :a, :b), ... }` など）。
@@ -939,10 +960,17 @@ module Fmspec
           elaborate(value, kind)
         when Label then value.value
         when TupleLiteral
-          value.items.each_with_index.map { |item, i| raw(item, kind.is_a?(Types::TupleKind) ? kind.items[i] : nil) }
-        when SetLiteral then value.items.map { |item| raw(item, kind.is_a?(Types::SetOf) ? kind.elem.kind : nil) }
+          if kind.is_a?(Types::ListOf)
+            value.items.map { |item| raw(item, kind.elem.kind) }
+          else
+            value.items.each_with_index.map { |item, i| raw(item, kind.is_a?(Types::TupleKind) ? kind.items[i] : nil) }
+          end
+        when MapLiteral then elaborate(value, kind)
         when RecordLiteral
+          return elaborate(value, kind) if kind.is_a?(Types::MapOf)
+
           value.fields.to_h { |name, item| [name, raw(item, kind.is_a?(Types::RecordKind) ? kind[name] : nil)] }
+        when SetLiteral then value.items.map { |item| raw(item, kind.is_a?(Types::SetOf) ? kind.elem.kind : nil) }
         when Nothing then nil
         when SomeLiteral
           # Option の値は、値そのもので書く（Expr.lift が some にする）。値のない Option を包んだ値は書けない。
@@ -960,6 +988,7 @@ module Fmspec
         when RecordLiteral then "Hash で書いた Record の値"
         when SetLiteral then "Set[...] で書いた Set の値"
         when Nothing then "nil"
+        when MapLiteral then "Hash で書いた Map の値"
         when SomeLiteral then "型の決まらないリテラルの some(...)"
         else "配列で書いた Tuple の値"
         end
@@ -1007,11 +1036,15 @@ module Fmspec
       end
 
       def record(node)
+        unless node.elements.all? { |element| element.is_a?(Prism::AssocNode) }
+          fail_at(node, "Hash の値は { 名前: 値, ... } か { キー => 値, ... } の形で書きます")
+        end
+        unless node.elements.all? { |element| element.key.is_a?(Prism::SymbolNode) && element.key.unescaped }
+          return MapLiteral.new(node.elements.map { |element| [convert_node(element.key), convert_node(element.value)] }, node)
+        end
+
         fields = {}
         node.elements.each do |element|
-          unless element.is_a?(Prism::AssocNode) && element.key.is_a?(Prism::SymbolNode) && element.key.unescaped
-            fail_at(element, "Record の値は { 名前: 値, ... } の形で書きます")
-          end
 
           name = element.key.unescaped.to_sym
           fail_at(element, "Record の値に、フィールド #{name} を2度書いています") if fields.key?(name)
