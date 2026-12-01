@@ -21,6 +21,8 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{conj_left, wrapped_of};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
@@ -1209,6 +1211,31 @@ fn iter_block_exec<'b>(blk: &'b Json) -> (r: Option<(&'b Vec<char>, Option<&'b V
         }
     } else {
         None
+    }
+}
+
+/// 式 `e` から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`] の実行版）。
+fn conj_left_exec<'a>(e: &'a Json, n: usize) -> (r: Option<&'a Json>)
+    ensures
+        match r {
+            Some(x) => conj_left(*e, n as nat) == Some(*x),
+            None => conj_left(*e, n as nat) is None,
+        },
+    decreases n,
+{
+    proof {
+        reveal_strlit("all");
+    }
+    if n == 0 {
+        return Some(e);
+    }
+    match ir_op_exec(e, "all") {
+        Some(ys) => if ys.len() == 2 {
+            conj_left_exec(&ys[0], n - 1)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -3828,6 +3855,7 @@ fn check_declaration(
     procs: &Vec<Vec<char>>,
     counts: &Vec<usize>,
     terminal: Option<&Json>,
+    initial: Option<&Json>,
     acts: &Vec<Json>,
     act_names: &Vec<Vec<char>>,
     cons: &Vec<Json>,
@@ -3843,6 +3871,10 @@ fn check_declaration(
             Some(t) => !absent(ir, "terminal"@) && at(ir, "terminal"@) == *t,
             None => absent(ir, "terminal"@),
         },
+        match initial {
+            Some(t) => !absent(ir, "initial_constraint"@) && at(ir, "initial_constraint"@) == *t,
+            None => absent(ir, "initial_constraint"@),
+        },
         strs(inv_names@) == names_in(ir, "invariants"@),
         strs(states@) == names_in(ir, "states"@),
         strs(consts@) == names_in(ir, "constants"@),
@@ -3853,6 +3885,8 @@ fn check_declaration(
         reveal_strlit("kind");
         reveal_strlit("invariant");
         reveal_strlit("terminal");
+        reveal_strlit("initial");
+        reveal_strlit("wrapped");
         reveal_strlit("block");
         reveal_strlit("expr");
         reveal_strlit("guard");
@@ -3909,6 +3943,27 @@ fn check_declaration(
     if eqk(kind, "terminal") {
         return match terminal {
             Some(t) => check_block(block, t, states, consts, procs, counts, &vn, vals),
+            None => AstCheck::Mismatch,
+        };
+    }
+    if eqk(kind, "initial") {
+        let n: usize = match get_exec(d, "wrapped") {
+            None => 0,
+            Some(Json::Int(m)) => if 0 <= *m && *m <= 1000000 {
+                *m as usize
+            } else {
+                return AstCheck::Mismatch;
+            },
+            Some(_) => return AstCheck::Mismatch,
+        };
+        proof {
+            assert(wrapped_of(*d) == Some(n as nat));
+        }
+        return match initial {
+            Some(t) => match conj_left_exec(t, n) {
+                Some(e) => check_block(block, e, states, consts, procs, counts, &vn, vals),
+                None => AstCheck::Mismatch,
+            },
             None => AstCheck::Mismatch,
         };
     }
@@ -4090,6 +4145,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         reveal_strlit("states");
         reveal_strlit("constants");
         reveal_strlit("terminal");
+        reveal_strlit("initial_constraint");
         reveal_strlit("actions");
         reveal_strlit("contracts");
     }
@@ -4111,6 +4167,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
     let states = names_in_exec(ir, "states");
     let consts = names_in_exec(ir, "constants");
     let terminal = present(ir, "terminal");
+    let initial = present(ir, "initial_constraint");
     let none: Vec<Json> = Vec::new();
     let acts = match present(ir, "actions") {
         None => &none,
@@ -4161,6 +4218,10 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                 Some(t) => !absent(*ir, "terminal"@) && at(*ir, "terminal"@) == *t,
                 None => absent(*ir, "terminal"@),
             },
+            match initial {
+                Some(t) => !absent(*ir, "initial_constraint"@) && at(*ir, "initial_constraint"@) == *t,
+                None => absent(*ir, "initial_constraint"@),
+            },
             opt_arr(*ir, "actions"@) == Some(acts@),
             strs(act_names@) == names_in(*ir, "actions"@),
             opt_arr(*ir, "contracts"@) == Some(cons@),
@@ -4178,7 +4239,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         let r = match expand_lets(&ds[i]) {
             Some(y) => match expand_all(&y, defs) {
                 Some(x) => {
-                    let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
+                    let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, initial, acts, &act_names, cons, &con_names);
                     proof {
                         if r is Verified {
                             assert(let_expands(ds@[i as int], y));

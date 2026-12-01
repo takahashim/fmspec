@@ -254,6 +254,65 @@ class InvariantAstCheckTest < Minitest::Test
     assert_match(/終端条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
   end
 
+  # 初期条件。有界応答性は、初期条件をモニタの初期条件との all で包む。
+  def initials(ast: true, monitors: 0)
+    Fmspec.define(:initials) do
+      state :n, int(0..3), initial_in: 0..3
+      state :on, bool, initial_in: [false, true]
+      if ast
+        initially_ast { |s| s.n < 2 && (s.on || s.n == 0) }
+      else
+        initially { |s| (s.n < 2) & (s.on | s.n.eq(0)) }
+      end
+      action(:step) { |s| update n: ite(s.n < 3, s.n + 1, 0) }
+      monitors.times do |i|
+        responds(:"done#{i}", within: 3) do
+          trigger { |s| s.on }
+          response { |s| s.n.eq(3) }
+        end
+      end
+    end
+  end
+
+  def test_initially_ast_is_verified_and_matches_the_tracing_form
+    [0, 1, 2].each do |monitors|
+      ast = initials(monitors: monitors)
+      assert_equal({ initial: "verified" }, ast.ast_checks, monitors)
+      assert_equal initials(ast: false, monitors: monitors).to_ir["initial_constraint"], ast.to_ir["initial_constraint"]
+    end
+  end
+
+  # 中核は、記録の wrapped の数だけ、初期条件の all の1つ目をたどった式と照らす。
+  def test_a_wrong_initially_is_detected
+    error = assert_raises(Fmspec::InternalError) do
+      with_converter(->(node) { node.key?("lt") ? { "le" => node["lt"] } : node }) { initials }
+    end
+    assert_match(/初期条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
+
+    original = Fmspec::Native.method(:check_invariant_ast)
+    { "少ない" => 0, "多い" => 2 }.each do |what, wrapped|
+      Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+        records = JSON.parse(document)
+        records["declarations"].each { |d| d["wrapped"] = wrapped if d["kind"] == "initial" }
+        original.(JSON.generate(records), ir)
+      end
+      assert_raises(Fmspec::InternalError, what) { initials(monitors: 1) }
+    end
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_initially_ast_is_declared_once_with_a_direct_block
+    assert_raises(Fmspec::BuildError) { model { initially_ast(:x) { |s| s.on } } }
+    error = assert_raises(Fmspec::BuildError) do
+      model do
+        initially { |s| s.on }
+        initially_ast { |s| s.on }
+      end
+    end
+    assert_match(/initially は1つだけ書けます/, error.message)
+  end
+
   def test_terminal_ast_is_declared_once_with_a_direct_block
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do

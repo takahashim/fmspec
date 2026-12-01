@@ -1214,10 +1214,38 @@ pub open spec fn proc_counts(records: Json) -> Seq<nat> {
     instances(records).map_values(|x: Json| count_of(x))
 }
 
+/// 式 `e` から、2要素の `all` の1つ目を `n` 回たどった式。
+/// 有界応答性の展開は、初期条件 `c` を `{"all": [c, モニタの初期条件]}` で包む（`lib/fmspec/response.rb`）。
+pub open spec fn conj_left(e: Json, n: nat) -> Option<Json>
+    decreases n,
+{
+    if n == 0 {
+        Some(e)
+    } else {
+        match ir_op(e, "all"@) {
+            Some(ys) => if ys.len() == 2 {
+                conj_left(ys[0], (n - 1) as nat)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// 初期条件の記録の `"wrapped"`（初期条件を包んだ有界応答性のモニタの数）。なければ0。
+pub open spec fn wrapped_of(d: Json) -> Option<nat> {
+    match get(d, "wrapped"@) {
+        Some(w) => nat_of(w),
+        None => Some(0),
+    }
+}
+
 /// 宣言の記録が指すIRの式。
 ///
 /// - `{"kind": "invariant", "name"}`：IRの同じ名前の不変条件（最初に見つかったもの）の式
 /// - `{"kind": "terminal"}`：IRの終端条件の式
+/// - `{"kind": "initial", "wrapped": n}`：IRの初期条件から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`]）
 pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     match get(d, "kind"@) {
         Some(x) => if str_of(x) == Some("invariant"@) {
@@ -1227,6 +1255,11 @@ pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
             }
         } else if str_of(x) == Some("terminal"@) && !absent(ir, "terminal"@) {
             Some(at(ir, "terminal"@))
+        } else if str_of(x) == Some("initial"@) && !absent(ir, "initial_constraint"@) {
+            match wrapped_of(d) {
+                Some(n) => conj_left(at(ir, "initial_constraint"@), n),
+                None => None,
+            }
         } else {
             None
         },

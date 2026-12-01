@@ -540,7 +540,12 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        if let Some(key) = nary_key_exec(name) {\n            if args.len() < 3 {",
    "        if let Some(key) = nary_key_exec(name) {\n            if args.len() < 2 {", "引数が2個の all と any を受け付ける"],
   ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)",
-   "            let r = check_list(argj, ys, 1, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の最初の引数を確かめない"]
+   "            let r = check_list(argj, ys, 1, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の最初の引数を確かめない"],
+  ["ir/ast_check.rs", "            conj_left_exec(&ys[0], n - 1)", "            conj_left_exec(&ys[1], n - 1)", "初期条件の包みの2つ目をたどる"],
+  ["ir/ast_check.rs", "    if n == 0 {\n        return Some(e);", "    if n <= 1 {\n        return Some(e);", "初期条件の包みを1回少なくたどる"],
+  ["ir/ast_check.rs", "        let n: usize = match get_exec(d, \"wrapped\") {\n            None => 0,", "        let n: usize = match get_exec(d, \"wrapped\") {\n            None => 1,",
+   "wrapped がなければ1回たどる"],
+  ["ir/ast_check.rs", "            Some(t) => match conj_left_exec(t, n) {", "            Some(t) => match conj_left_exec(t, 0) {", "初期条件の包みをたどらない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -729,7 +734,9 @@ VERUS_CANARIES = [
   ["ir/ast_expand.rs", "            subst_exec(&ms[k].value, &ns, &ebs)\n", "expand_lets の記録の代入"],
   ["ir/ast_expand.rs", "    let y = Json::Obj(zs);", "expand_lets の受理"],
   ["ir/ast_check.rs", "                    let r = check_declaration(&x,", "check_declarations の let と定義の展開"],
-  ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の引数の照合"]
+  ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の引数の照合"],
+  ["ir/ast_check.rs", "            conj_left_exec(&ys[0], n - 1)", "conj_left_exec の再帰"],
+  ["ir/ast_check.rs", "        return match initial {\n            Some(t) => match conj_left_exec(t, n) {", "check_declaration の初期条件"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

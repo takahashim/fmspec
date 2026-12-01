@@ -110,6 +110,23 @@ module Fmspec
       nil
     end
 
+    # 初期条件の、構文木から作る版（invariant_ast と同じ書き方）。initially とどちらか1つだけ書ける。
+    #
+    #   initially_ast { |s| s.ack == s.rdy }
+    def initially_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
+      raise BuildError, "初期条件: #{where}: initially_ast は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "initially は1つだけ書けます" if @initially
+
+      expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :initially_ast)
+      @initially = expr
+      @ast_records << [{ "kind" => "initial", "name" => "initial" }, projection, values]
+      nil
+    end
+
     # 定数。記号的な状態から、状態変数と同じように名前で参照できる。
     # 複合型の値は、型を添えて書く（`constant :menu, set_of(item), Set[:apple, :bread]`）。
     #
@@ -447,9 +464,9 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast、terminal_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の宣言ごとに、構文木とIRの
+    # invariant_ast、terminal_ast、initially_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の宣言ごとに、構文木とIRの
     # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
-    # シンボル :terminal、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
+    # シンボル :terminal、初期条件は :initial、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
     # 出力は [:output, 操作の名前]、遷移契約は [:contract, 遷移契約の名前]）から、
     # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
     # 対応しなければ、変換器の誤りなので InternalError にする。
@@ -463,6 +480,8 @@ module Fmspec
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
+        # 有界応答性の展開は、初期条件をモニタの初期条件との all で1つずつ包む（Response.constrain）。
+        record["wrapped"] = @responses.length if record["kind"] == "initial"
         record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
                                  "lets"))
       end
@@ -479,6 +498,7 @@ module Fmspec
       records.zip(body.fetch("results")).to_h do |record, status|
         key, what = case record["kind"]
                     when "terminal" then [:terminal, "終端条件"]
+                    when "initial" then [:initial, "初期条件"]
                     when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
                     when "update" then [[:update, record["name"], record["target"]],
                                         "操作 #{record['name']} の #{record['target']} の更新"]
