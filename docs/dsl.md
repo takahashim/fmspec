@@ -900,6 +900,10 @@ end
 | `migration(名前, phases: [段階, ...])` | 段階の列。最初の段階から始まる |
 | `advance(段階) { \|s\| ... }` | その段階へ進む操作の中身。`action` のブロックと同じ語彙で、guardと更新を書く。公開引数は持たない |
 | `holds(名前, during: [段階, ...]) { \|s\| ... }` | 指定した段階で成り立つべき不変条件 |
+| `holds_ast(名前, during: [段階, ...]) { \|s\| ... }` | `holds` の、構文木から作る版。ブロックは `invariant_ast` と同じ構文で書く |
+
+`advance` のブロックには、`guard_ast` と `update_ast` も書ける。
+段階を参照する語彙（`s.rename.phase`、`reached`、`during`）は、AST版の式ブロックではまだ書けない。
 
 仕様は、基本のIRに次のように展開する。
 

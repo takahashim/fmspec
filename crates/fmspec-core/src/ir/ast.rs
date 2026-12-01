@@ -1319,12 +1319,29 @@ pub open spec fn monitor_target(d: Json, ir: Json, trigger: bool) -> Option<Json
 /// - `{"kind": "invariant", "name"}`：IRの同じ名前の不変条件（最初に見つかったもの）の式
 /// - `{"kind": "terminal"}`：IRの終端条件の式
 /// - `{"kind": "initial", "wrapped": n}`：IRの初期条件から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`]）
+/// - `{"kind": "holds", "name"}`：IRの同じ名前の不変条件の式 `{"implies": [段階の条件, 式]}` の、2つ目の式
+///   （移行の `holds_ast`。段階の条件は、展開が作る）
 /// - `{"kind": "trigger"}` と `{"kind": "response"}`：有界応答性のモニタの初期条件の、トリガーと応答の式（[`monitor_target`]）
 pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     match get(d, "kind"@) {
         Some(x) => if str_of(x) == Some("invariant"@) {
             match (index_of(names_in(ir, "invariants"@), name_of(d)), opt_arr(ir, "invariants"@)) {
                 (Some(i), Some(is)) => get(is[i], "expr"@),
+                _ => None,
+            }
+        } else if str_of(x) == Some("holds"@) {
+            match (index_of(names_in(ir, "invariants"@), name_of(d)), opt_arr(ir, "invariants"@)) {
+                (Some(i), Some(is)) => match get(is[i], "expr"@) {
+                    Some(e) => match ir_op(e, "implies"@) {
+                        Some(ys) => if ys.len() == 2 {
+                            Some(ys[1])
+                        } else {
+                            None
+                        },
+                        None => None,
+                    },
+                    None => None,
+                },
                 _ => None,
             }
         } else if str_of(x) == Some("terminal"@) && !absent(ir, "terminal"@) {
@@ -1400,7 +1417,7 @@ pub open spec fn proc_scope(d: Json, act: Json) -> Option<(Seq<char>, nat, Seq<c
 /// 操作の guard のうち、式ブロックが対応する部分。プロセスのステップの guard は `{"all": [pc の条件, guard]}` なので、
 /// その2つ目（pc の条件は、展開が作る）。
 pub open spec fn user_guard(d: Json, act: Json) -> Option<Json> {
-    if absent(d, "process"@) {
+    if absent(d, "process"@) && absent(d, "prefix"@) {
         Some(at(act, "guard"@))
     } else {
         match (guard_prefix(d), ir_op(at(act, "guard"@), "all"@)) {
@@ -1414,10 +1431,11 @@ pub open spec fn user_guard(d: Json, act: Json) -> Option<Json> {
     }
 }
 
-/// プロセスの式ブロックの記録で、guard の `all` のうち、展開が作る前の要素の数。ステップは pc の条件の1つ。
-/// クラッシュの遷移（`on_crash`）の記録は `"crash": 数` を持ち、クラッシュの位置の条件（と回数の上限）の数を書く。
+/// 展開が guard を作る操作の式ブロックの記録で、guard の `all` のうち、展開が作る前の要素の数。
+/// プロセスのステップは pc の条件の1つで、記録に書かない。クラッシュの遷移（`on_crash`）と移行の段階へ進む操作
+/// （`advance`）の記録は `"prefix": 数` を持ち、クラッシュの位置の条件（と回数の上限）か、段階の条件の数を書く。
 pub open spec fn guard_prefix(d: Json) -> Option<nat> {
-    match get(d, "crash"@) {
+    match get(d, "prefix"@) {
         Some(c) => nat_of(c),
         None => Some(1),
     }

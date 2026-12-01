@@ -448,13 +448,13 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  # 中核は、記録の "crash" の数の後ろの要素を、on_crash の guard と照らす。
+  # 中核は、記録の "prefix" の数の後ろの要素を、on_crash の guard と照らす。
   def test_a_wrong_crash_guard_is_detected
     original = Fmspec::Native.method(:check_invariant_ast)
     [[:restart, 1], [:abort, 2], [:retries, 0]].each do |mode, prefix|
       Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
         records = JSON.parse(document)
-        records["declarations"].each { |d| d["crash"] = prefix if d.key?("crash") }
+        records["declarations"].each { |d| d["prefix"] = prefix if d.key?("prefix") }
         original.(JSON.generate(records), ir)
       end
       assert_raises(Fmspec::InternalError, mode.to_s) { crashes(mode) }
@@ -535,6 +535,62 @@ class InvariantAstCheckTest < Minitest::Test
       end
     end
     assert_match(/trigger_ast にはブロックが必要です/, error.message)
+  end
+
+  # 移行。advance の guard は段階の条件との連言で、holds は段階の条件を前提にした含意になる。
+  def migrations(ast: true)
+    Fmspec.define(:migrations) do
+      state :old_name, int(0..2), initial: 1
+      state :new_name, int(0..2), initial: 0
+      state :unmigrated, int(0..1), initial: 1
+      action :backfill do |s|
+        guard s.unmigrated > 0
+        update new_name: s.old_name, unmigrated: 0
+      end
+      if ast
+        migration :rename, phases: %i[initial dual_write backfilled contracted] do
+          advance(:backfilled) do |s|
+            guard_ast { s.unmigrated == 0 }
+            update_ast(:new_name) { s.old_name }
+          end
+          holds_ast(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
+        end
+      else
+        migration :rename, phases: %i[initial dual_write backfilled contracted] do
+          advance(:backfilled) do |s|
+            guard s.unmigrated.eq(0)
+            update new_name: s.old_name
+          end
+          holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name.eq(s.old_name) }
+        end
+      end
+    end
+  end
+
+  def test_migration_blocks_are_verified_and_match_the_tracing_form
+    ast = migrations
+    assert_equal({ [:guard, "rename.backfilled"] => "verified", [:update, "rename.backfilled", "new_name"] => "verified",
+                   "rename.copied" => "verified" }, ast.ast_checks)
+    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
+    assert_equal without_source.(migrations(ast: false)), without_source.(ast)
+  end
+
+  def test_a_wrong_migration_block_is_detected
+    error = assert_raises(Fmspec::InternalError) do
+      with_converter(->(node) { node.key?("eq") && node["eq"][0] == { "var" => 1 } ? { "ne" => node["eq"] } : node }) { migrations }
+    end
+    assert_match(/不変条件 rename.copied: 構文木から作ったIRが、構文木と対応しません/, error.message)
+
+    original = Fmspec::Native.method(:check_invariant_ast)
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      records = JSON.parse(document)
+      records["declarations"].each { |d| d.delete("prefix") }
+      original.(JSON.generate(records), ir)
+    end
+    error = assert_raises(Fmspec::InternalError) { migrations }
+    assert_match(/操作 rename.backfilled の guard/, error.message)
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
 
   def test_terminal_ast_is_declared_once_with_a_direct_block

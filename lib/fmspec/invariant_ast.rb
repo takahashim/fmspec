@@ -574,7 +574,8 @@ module Fmspec
       end
 
       # BlockNode を直接持つ呼び出しが、受け手のない `method` の呼び出しであること。invariant_ast と update_ast は
-      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を、trigger_ast と response_ast は操作の名前を引数に取れる。
+      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を、trigger_ast と response_ast は操作の名前を、holds_ast は
+      # 名前と段階を引数に取れる。
       # ほかは引数を取らない。
       def direct!(call, name, head, method)
         unless call.is_a?(Prism::CallNode) && call.name == method && call.block.is_a?(Prism::BlockNode)
@@ -584,9 +585,10 @@ module Fmspec
         if call.receiver || call.safe_navigation?
           raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
         end
-        # returns_ast の引数は出力の型で、trigger_ast と response_ast の引数は操作の名前で、Ruby の式として評価する
+        # returns_ast の引数は出力の型で、trigger_ast と response_ast の引数は操作の名前で、holds_ast の引数は名前と段階で、
+        # Ruby の式として評価する
         # （構文木の変換の対象ではない）。
-        return if %i[returns_ast trigger_ast response_ast].include?(method)
+        return if %i[returns_ast trigger_ast response_ast holds_ast].include?(method)
 
         unless NAMED.key?(method)
           raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments

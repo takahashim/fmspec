@@ -262,9 +262,9 @@ module Fmspec
       def ast_owner = :on_crash
 
       # 構文木から作る式の記録。guard の all のうち、展開が作る前の要素（クラッシュの位置と、回数の上限）の数を
-      # "crash" に添える（中核の guard_prefix）。
+      # "prefix" に添える（中核の guard_prefix）。
       def ast_records
-        super.map { |record| record.merge("crash" => @guard_prefix) }
+        super.map { |record| record.merge("prefix" => @guard_prefix) }
       end
 
       def build(&block)

@@ -358,14 +358,25 @@ module Fmspec
         action = :"#{name}.#{to}"
         claim(action, "操作", :action)
         steps, location = body.advances[to] || [proc { |_s| nil }, caller_locations(1, 1)&.first]
-        built, contracts = Migration::StepBuilder.new(self, action, source_of([location]), phase, from, to).build(&steps)
+        builder = Migration::StepBuilder.new(self, action, source_of([location]), phase, from, to)
+        built, contracts = builder.build(&steps)
         @actions << built
         @contracts.concat(contracts)
+        builder.ast_records.each { |record| @ast_records << [record, nil] }
       end
-      body.invariants.each do |invariant, during, condition, location|
+      body.invariants.each do |invariant, during, condition, location, ast|
         qualified = :"#{name}.#{invariant}"
         claim(qualified, "不変条件", :invariant)
-        expr = lift(instance_exec(StateRef.new(self, "var"), &condition)).expect(:bool, "不変条件 #{qualified}")
+        expr = if ast
+                 node, projection, values = InvariantAST.convert(
+                   builder: self, name: nil, block: condition, location: location, snapshot: @ast_snapshot,
+                   method: :holds_ast, what: "不変条件 #{qualified}"
+                 )
+                 @ast_records << [{ "kind" => "holds", "name" => qualified.to_s }, projection, values]
+                 Expr.new(node, :bool)
+               else
+                 lift(instance_exec(StateRef.new(self, "var"), &condition)).expect(:bool, "不変条件 #{qualified}")
+               end
         node = Migration::Ref.new(self, name, phases, "var").during(*during).implies(expr).node
         @invariants << { "name" => qualified.to_s, "expr" => node, "source" => source_of([location]) }
       end
@@ -505,7 +516,7 @@ module Fmspec
           record["leaf"] = position.zero? && @initially.nil?
         end
         record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
-                                 "lets", "index", "crash"))
+                                 "lets", "index", "prefix"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -521,6 +532,7 @@ module Fmspec
         key, what = case record["kind"]
                     when "terminal" then [:terminal, "終端条件"]
                     when "initial" then [:initial, "初期条件"]
+                    when "holds" then [record["name"], "不変条件 #{record['name']}"]
                     when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
                                                      "有界応答性 #{record['name']} の #{record['kind']}"]
                     when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]

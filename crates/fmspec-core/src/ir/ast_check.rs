@@ -390,16 +390,16 @@ fn user_guard_exec<'b>(d: &Json, act: &'b Json) -> (r: Option<&'b Json>)
         reveal_strlit("guard");
         reveal_strlit("process");
         reveal_strlit("all");
-        reveal_strlit("crash");
+        reveal_strlit("prefix");
     }
     let g = match get_exec(act, "guard") {
         Some(g) => g,
         None => return None,
     };
-    if present(d, "process").is_none() {
+    if present(d, "process").is_none() && present(d, "prefix").is_none() {
         return Some(g);
     }
-    let k: usize = match get_exec(d, "crash") {
+    let k: usize = match get_exec(d, "prefix") {
         None => 1,
         Some(Json::Int(n)) => if 0 <= *n && *n <= 1000000 {
             *n as usize
@@ -4111,6 +4111,8 @@ fn check_declaration(
         reveal_strlit("wrapped");
         reveal_strlit("trigger");
         reveal_strlit("response");
+        reveal_strlit("holds");
+        reveal_strlit("implies");
         reveal_strlit("block");
         reveal_strlit("expr");
         reveal_strlit("guard");
@@ -4211,7 +4213,7 @@ fn check_declaration(
         };
         return check_block(block, e, states, consts, procs, counts, &vn, vals);
     }
-    if !eqk(kind, "invariant") {
+    if !eqk(kind, "invariant") && !eqk(kind, "holds") {
         return AstCheck::Unsupported;
     }
     let name = name_of_exec(d);
@@ -4227,6 +4229,16 @@ fn check_declaration(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    if eqk(kind, "holds") {
+        return match ir_op_exec(expr, "implies") {
+            Some(ys) => if ys.len() == 2 {
+                check_block(block, &ys[1], states, consts, procs, counts, &vn, vals)
+            } else {
+                AstCheck::Mismatch
+            },
+            None => AstCheck::Mismatch,
+        };
+    }
     check_block(block, expr, states, consts, procs, counts, &vn, vals)
 }
 

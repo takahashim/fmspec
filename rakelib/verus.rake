@@ -552,8 +552,12 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        params: &rest,\n", "        params: &none,\n", "ドメインのブロックの前の公開引数を文脈に置かない"],
   ["ir/ast_check.rs", "        } else if eqk(kind, \"domain\") {\n            check_domain(", "        } else if eqk(kind, \"domain\") {\n            check_guard(",
    "ドメインの記録を guard として確かめる"],
-  ["ir/ast_check.rs", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 1,", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 2,",
+  ["ir/ast_check.rs", "    let k: usize = match get_exec(d, \"prefix\") {\n        None => 1,", "    let k: usize = match get_exec(d, \"prefix\") {\n        None => 2,",
    "ステップの guard の前の要素を2つとする"],
+  ["ir/ast_check.rs", "                check_block(block, &ys[1], states, consts, procs, counts, &vn, vals)", "                check_block(block, &ys[0], states, consts, procs, counts, &vn, vals)",
+   "holds を段階の条件と照らす"],
+  ["ir/ast_check.rs", "    if present(d, \"process\").is_none() && present(d, \"prefix\").is_none() {", "    if present(d, \"process\").is_none() {",
+   "prefix のある記録の guard を、展開が作る要素ごと照らす"],
   ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "    Some((&zs[0], &xs[0]))", "モニタの応答とトリガーを入れ替える"],
   ["ir/ast_check.rs", "    target.push('d');\n", "", "モニタの状態変数の名前を作り損ねる"],
   ["ir/ast_check.rs", "    if ys.len() != 2 || !is_index_ref(&ys[0], \"var\", k) {", "    if ys.len() != 2 {", "モニタの状態変数を確かめない"],
@@ -752,7 +756,8 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "        return match initial {\n            Some(t) => match conj_left_exec(t, n) {", "check_declaration の初期条件"],
   ["ir/ast_check.rs", "    check_ast(&body[0], e, &cx)\n}\n\n/// 遷移契約のブロックが", "check_domain"],
   ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "monitor_parts_exec"],
-  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {", "check_declaration の有界応答性"]
+  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {", "check_declaration の有界応答性"],
+  ["ir/ast_check.rs", "    if eqk(kind, \"holds\") {\n        return match ir_op_exec(expr, \"implies\") {", "check_declaration の移行の holds"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

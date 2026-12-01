@@ -13,7 +13,7 @@ module Fmspec
   module Migration
     # `migration` のブロックの中の語彙。
     class Body
-      # 定義した advance（段階から [ブロック, 位置]）と holds（[名前, 段階, ブロック, 位置] の配列）。
+      # 定義した advance（段階から [ブロック, 位置]）と holds（[名前, 段階, ブロック, 位置, holds_ast か] の配列）。
       attr_reader :advances, :invariants
 
       def initialize(name, phases)
@@ -46,7 +46,20 @@ module Fmspec
         raise BuildError, "移行 #{@name}: holds #{name} の during: が空です" if during.empty?
 
         Lint.check!(block, "移行 #{@name} の holds #{name}")
-        @invariants << [name, during, block, caller_locations(1, 1)&.first]
+        @invariants << [name, during, block, caller_locations(1, 1)&.first, false]
+        nil
+      end
+
+      # holds の、構文木から作る版。ブロックの書き方と受け付ける構文は invariant_ast と同じ。
+      def holds_ast(name, during:, &block)
+        raise BuildError, "移行 #{@name}: holds_ast #{name} にはブロックが必要です" unless block
+
+        during = Array(during).map(&:to_sym)
+        unknown = during - @phases
+        raise BuildError, "移行 #{@name}: holds_ast #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
+        raise BuildError, "移行 #{@name}: holds_ast #{name} の during: が空です" if during.empty?
+
+        @invariants << [name, during, block, caller_locations(1, 1)&.first, true]
         nil
       end
     end
@@ -58,6 +71,14 @@ module Fmspec
         @phase = phase
         @from = from
         @to = to
+      end
+
+      def ast_owner = :advance
+
+      # 構文木から作る式の記録。guard は段階の条件との連言なので、展開が作る前の要素の数1を "prefix" に添える
+      # （中核の guard_prefix）。
+      def ast_records
+        super.map { |record| record.merge("prefix" => 1) }
       end
 
       def build(&block)
