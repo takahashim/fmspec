@@ -23,7 +23,10 @@
 //! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、状態変数と定数の参照、括弧、
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
-//! 量化（`forall`、`exists`）である。それ以外の構文には対応を定めない（[`ast_rel`] は偽）。
+//! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
+//! ブロックの引数でも操作の外側の名前でもないローカル変数は、宣言の記録に添えた構築時の値
+//! （`"values": [{"name", "value"}]`、値はリテラルの節点）のリテラルに対応する（[`built_rel`]）。
+//! それ以外の構文には対応を定めない（[`ast_rel`] は偽）。
 //! 検査は、それらを「対応を確かめられない」と報告し、対応したとは言わない。
 //!
 //! プロセスのインスタンスは、IRでは `プロセス[番号].名前` という名前の別々の状態変数である。
@@ -76,6 +79,9 @@ pub struct AstCtx {
     pub choices: Seq<Seq<char>>,
     /// 遷移契約のブロックの引数の名前。遷移後の状態と、（あれば）出力。遷移契約でなければ空。
     pub post: Seq<Seq<char>>,
+    /// 構築時の値の名前と、記録の `"values"` の要素 `{"name", "value"}`（同じ位置が対応する）。
+    pub vnames: Seq<Seq<char>>,
+    pub vals: Seq<crate::ir::ir_json::Json>,
 }
 
 pub open spec fn bound_names(bs: Seq<Bound>) -> Seq<Seq<char>> {
@@ -116,6 +122,8 @@ pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
         locals: cx.locals,
         choices: cx.choices,
         post: cx.post,
+        vnames: cx.vnames,
+        vals: cx.vals,
     }
 }
 
@@ -529,18 +537,8 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     decreases b, 4nat,
     via node_rel_dec
 {
-    if k == "integer"@ {
-        // 整数リテラル n は {"int": n}
-        b matches Json::Int(n) && (one(e) matches Some((key, x)) && key == "int"@ && x == Json::Int(n))
-    } else if k == "true"@ {
-        // true は {"bool": true}
-        one(e) == Some(("bool"@, Json::Bool(true)))
-    } else if k == "false"@ {
-        one(e) == Some(("bool"@, Json::Bool(false)))
-    } else if k == "symbol"@ {
-        // Enum のラベル :l は {"enum": {"type": 型, "variant": l}}。型は制約しない（相手の型と合わなければ、
-        // 中核の型付けが拒否する）
-        str_of(b) matches Some(l) && enum_variant(e) == Some(l)
+    if lit_kind(k) {
+        lit_rel(k, b, e)
     } else if k == "array"@ {
         // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}
         ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)
@@ -566,6 +564,30 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
             },
             None => post_rel(w, e, cx),
         }
+    } else {
+        false
+    }
+}
+
+/// リテラルの節点の種類（整数、true、false、シンボル）。
+pub open spec fn lit_kind(k: Seq<char>) -> bool {
+    k == "integer"@ || k == "true"@ || k == "false"@ || k == "symbol"@
+}
+
+/// リテラルの節点（種類 `k`、中身 `b`）は、IRの式 `e` を表す。構築時の値も、この規則で読む。
+pub open spec fn lit_rel(k: Seq<char>, b: Json, e: Json) -> bool {
+    if k == "integer"@ {
+        // 整数リテラル n は {"int": n}
+        b matches Json::Int(n) && (one(e) matches Some((key, x)) && key == "int"@ && x == Json::Int(n))
+    } else if k == "true"@ {
+        // true は {"bool": true}
+        one(e) == Some(("bool"@, Json::Bool(true)))
+    } else if k == "false"@ {
+        one(e) == Some(("bool"@, Json::Bool(false)))
+    } else if k == "symbol"@ {
+        // Enum のラベル :l は {"enum": {"type": 型, "variant": l}}。型は制約しない（相手の型と合わなければ、
+        // 中核の型付けが拒否する）
+        str_of(b) matches Some(l) && enum_variant(e) == Some(l)
     } else {
         false
     }
@@ -601,11 +623,25 @@ pub open spec fn index_ref(e: Json, key: Seq<char>) -> Option<nat> {
 ///
 /// - 操作のブロックの `i` 番目の公開引数の名前：`{"param": i}`
 /// - 内部選択を代入した局所変数（名前は内部選択と同じ）：`{"choice": j}`（j はIRの操作の内部選択の位置）
+/// - どちらでもなければ、構築時の値（[`built_rel`]）
 pub open spec fn outer_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
     match index_of(cx.params, w) {
         Some(i) => index_ref(e, "param"@) == Some(i as nat),
-        None => index_of(cx.locals, w) is Some && (index_of(cx.choices, w) matches Some(j) && index_ref(e, "choice"@)
-            == Some(j as nat)),
+        None => match index_of(cx.locals, w) {
+            Some(_) => index_of(cx.choices, w) matches Some(j) && index_ref(e, "choice"@) == Some(j as nat),
+            None => built_rel(w, e, cx),
+        },
+    }
+}
+
+/// 構築時の値の名前 `w` は、IRの式 `e` を表す。記録の値（リテラルの節点）が `e` に対応する（[`lit_rel`]）。
+/// 状態を指す引数の名前は、構築時の値にしない。
+pub open spec fn built_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
+    w != cx.param && match index_of(cx.vnames, w) {
+        Some(i) => i < cx.vals.len() && get(cx.vals[i], "value"@) is Some && (one(at(cx.vals[i], "value"@)) matches Some(
+            (k, b),
+        ) && lit_kind(k) && lit_rel(k, b, e)),
+        None => false,
     }
 }
 
@@ -924,6 +960,14 @@ pub open spec fn names_in(ir: Json, k: Seq<char>) -> Seq<Seq<char>> {
     }
 }
 
+/// 宣言の記録の、構築時の値の列 `"values": [{"name", "value"}, ...]`。なければ空。
+pub open spec fn values_of(d: Json) -> Seq<Json> {
+    match opt_arr(d, "values"@) {
+        Some(xs) => xs,
+        None => Seq::empty(),
+    }
+}
+
 /// ブロック `{"block": {"parameters": [p], "body": [式]}}` は、IRの式 `e` を表す。引数 `p` が状態を指す。
 pub open spec fn block_rel(
     a: Json,
@@ -932,6 +976,8 @@ pub open spec fn block_rel(
     consts: Seq<Seq<char>>,
     procs: Seq<Seq<char>>,
     counts: Seq<nat>,
+    vnames: Seq<Seq<char>>,
+    vals: Seq<Json>,
 ) -> bool {
     one(a) matches Some((k, b)) && k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && (arr(
         at(b, "parameters"@),
@@ -950,6 +996,8 @@ pub open spec fn block_rel(
             locals: Seq::empty(),
             choices: Seq::empty(),
             post: Seq::empty(),
+            vnames,
+            vals,
         },
     )))
 }
@@ -1047,6 +1095,8 @@ pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: S
                             locals: ls,
                             choices: names_in(act, "choices"@),
                             post: Seq::empty(),
+                            vnames: names_in(d, "values"@),
+                            vals: values_of(d),
                         },
                     )
                 } else {
@@ -1186,6 +1236,8 @@ pub open spec fn with_post(cx: AstCtx, ps: Seq<Seq<char>>) -> AstCtx {
         locals: cx.locals,
         choices: cx.choices,
         post: ps,
+        vnames: cx.vnames,
+        vals: cx.vals,
     }
 }
 
@@ -1271,6 +1323,8 @@ pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<
             names_in(ir, "constants"@),
             procs,
             counts,
+            names_in(d, "values"@),
+            values_of(d),
         ))
     }
 }

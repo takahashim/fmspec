@@ -196,10 +196,11 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  # 外側の値は constant で宣言して名前で参照する。ローカル変数は取り込めない。
+  # 外側のローカル変数は、整数、シンボル、true、false の値だけをリテラルとして埋め込む（構築時の値）。
+  # それ以外の値は取り込めない。引数で値を渡す書き方もない。
   def test_outer_values_are_not_captured
-    empty = 0
-    rejected(/ローカル変数 empty は参照できません。constant で宣言して、s\.名前 で参照します/) do
+    empty = "0"
+    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false です/) do
       invariant_ast(:i) { |s| s.n == empty }
     end
     refused(/invariant_ast の引数は名前だけです/) do

@@ -52,12 +52,14 @@ module Fmspec
       what = method == :terminal_ast ? "終端条件" : "不変条件 #{name}"
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
-      expr = Compiler.new(builder, block.source_location.first, what).convert(node)
-      [expr, Projection.node(node)]
+      chain = Locator.enclosing_block(snapshot.program, node)
+      compiler = Compiler.new(builder, block.source_location.first, what, build_time: BuildTime.new(block, chain))
+      expr = compiler.convert(node)
+      [expr, Projection.node(node), compiler.values]
     end
 
     # `ActionBuilder` の guard_ast、update_ast、returns_ast、accept_if_ast から呼ぶ。操作のブロックの中の式ブロックを
-    # `kind` の式（nil なら式から型を決める）に変換し、[式, ブロックの射影, 外側の名前の記録] を返す。
+    # `kind` の式（nil なら式から型を決める）に変換し、[式, ブロックの射影, 外側の名前の記録, 構築時の値] を返す。
     # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択を代入した局所変数を、外側の名前のまま参照する。
     #
     # `method` はブロックを直接持つ呼び出しのメソッド名、`what` はエラーの表示に使う式の説明、`name` は update_ast の
@@ -80,8 +82,44 @@ module Fmspec
       locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
       locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
       compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names,
-                                                                          contract: contract)
-      [compiler.convert_value(node, kind), Projection.node(node), scope.merge("choices" => locals)]
+                                                                          contract: contract,
+                                                                          build_time: BuildTime.new(block, chain))
+      [compiler.convert_value(node, kind), Projection.node(node), scope.merge("choices" => locals), compiler.values]
+    end
+
+    # 構築時の値（docs/plans/action_ast_rewrite.md）。式ブロックを作った時点の Ruby の局所変数を読む。
+    #
+    # 値はリテラルとして式に埋め込み、宣言の記録に添える。中核は、IRがそのリテラルであることを確かめる。
+    # 値そのものが正しいことは、定数の値と同じく、Ruby の側の信頼に残る。読んだ値が、名前を定義した1回の代入の
+    # 値であるように、式ブロックを含む最も外側のブロック（`Fmspec.define` のブロックなど）の中で2回以上代入される
+    # 名前は読まない。
+    class BuildTime
+      # `chain` は、式ブロックを含むブロックの列（[`Locator.enclosing_block`]）。
+      def initialize(block, chain)
+        @binding = block.binding
+        @root = chain.first&.last
+      end
+
+      def defined?(name) = @binding.local_variable_defined?(name)
+
+      def value(name) = @binding.local_variable_get(name)
+
+      # 最も外側のブロックの中で、名前 `name` に代入する箇所の数。ブロックの引数は数えない。
+      def writes(name)
+        @writes ||= begin
+          tally = Hash.new(0)
+          Locator.walk(@root) do |node|
+            tally[node.name] += 1 if Locator::WRITES.any? { |kind| node.is_a?(kind) }
+          end
+          tally
+        end
+        @writes[name]
+      end
+    end
+
+    # 構築時の値の Hash（名前からリテラルの射影へ）を、宣言の記録の "values" の列にする。
+    def value_records(values)
+      values.map { |name, value| { "name" => name, "value" => value } }
     end
 
     # Prism の構文木を、中核の受理文法（crates/fmspec-core/src/ir/ast.rs の冒頭）のJSONに機械的に写す。
@@ -399,8 +437,12 @@ module Fmspec
       # 状態は外側の名前 `state` で、公開引数と内部選択は `outer`（名前から式へ）で参照する。
       # `contract` は遷移契約（ensures_ast）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
       # 出力があれば出力を引数に取る。
-      def initialize(builder, file, what, state: nil, outer: {}, contract: nil)
+      # `build_time` は構築時の値（[`BuildTime`]）。読んだ値は `values` に残す。
+      def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil)
         @builder = builder
+        @build_time = build_time
+        # 読んだ構築時の値。名前から、リテラルの射影へ。
+        @values = {}
         @contract = contract
         @file = file
         @what = what
@@ -412,6 +454,9 @@ module Fmspec
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
         @instances = {}
       end
+
+      # 読んだ構築時の値。名前（文字列）から、リテラルの射影（中核の受理文法のJSON）へ。
+      attr_reader :values
 
       # BlockNode を、Bool の式（IR のノード）に変換する。
       def convert(block)
@@ -576,8 +621,31 @@ module Fmspec
         if node.name == @parameter
           fail_at(node, "#{node.name} は記号的な状態です。#{node.name}.名前 で状態変数と定数を参照します")
         end
+        return build_time(node) if @build_time&.defined?(node.name)
 
         fail_at(node, "ローカル変数 #{node.name} は参照できません。constant で宣言して、#{@parameter}.名前 で参照します")
+      end
+
+      # 構築時の値を、リテラルとして読む。
+      def build_time(node)
+        name = node.name
+        if @build_time.writes(name) > 1
+          fail_at(node, "ローカル変数 #{name} は2回以上代入されているので、値を埋め込めません。代入を1回にします")
+        end
+
+        value = @build_time.value(name)
+        literal, projection =
+          case value
+          when Integer then [checked(node) { Expr.lift(value) }, { "integer" => value }]
+          when true then [Expr.lift(true), { "true" => {} }]
+          when false then [Expr.lift(false), { "false" => {} }]
+          when Symbol then [Label.new(value, node), { "symbol" => value.to_s }]
+          else
+            fail_at(node, "ローカル変数 #{name} の値（#{value.class}）は埋め込めません。" \
+                          "埋め込めるのは、整数、シンボル、true、false です")
+          end
+        @values[name.to_s] = projection
+        literal
       end
 
       def parentheses(node)

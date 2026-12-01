@@ -418,7 +418,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            if present(o, \"in\").is_some() {", "            if false {", "型をたどる量化に in がないかを確かめない"],
   ["ir/ast_check.rs", "            match check_ast(&args[0], over, cx) {", "            match AstCheck::Verified {", "量化でたどる式を確かめない"],
   ["ir/ast_check.rs", "    check_ast(body, ir_body, &cq)", "    check_ast(body, ir_body, cx)", "量化の本体を束縛変数なしで読む"],
-  ["ir/ast_check.rs", "            Some(t) => check_block(block, t, states, consts, procs, counts),", "            Some(_) => AstCheck::Verified,", "終端条件の式を確かめない"],
+  ["ir/ast_check.rs", "            Some(t) => check_block(block, t, states, consts, procs, counts, &vn, vals),", "            Some(_) => AstCheck::Verified,", "終端条件の式を確かめない"],
   ["ir/ast_check.rs", "    let terminal = present(ir, \"terminal\");", "    let terminal = present(ir, \"initial_constraint\");", "終端条件として別の式を読む"],
   ["ir/ast_check.rs", "Some(i) => if is_index_ref(e, \"param\", i) {", "Some(i) => if is_index_ref(e, \"param\", 0) {", "公開引数の番号を確かめない"],
   ["ir/ast_check.rs", "Some(j) => if is_index_ref(e, \"choice\", j) {", "Some(j) => if is_index_ref(e, \"param\", j) {", "内部選択を公開引数として読む"],
@@ -461,7 +461,11 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            return check_list(argj, ys, 1, cx);", "            return AstCheck::Verified;", "min と max の枝を確かめない"],
   ["ir/ast_check.rs", "            Some((k, _)) => if eqk(k, \"remove\") {\n                check_bin(b, e, \"remove\", cx)", "            Some((k, _)) => if eqk(k, \"remove\") {\n                AstCheck::Verified", "Set の delete を確かめない"],
   ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {", "    if ys.len() < 1 {", "複合型のメソッドのオペランドの数を確かめない"],
-  ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }", "複合型のメソッドの受け手を確かめない"]
+  ["ir/ast_check.rs", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }\n    match check_receiver(b, &ys[0], cx) {\n        AstCheck::Verified => {},\n        other => return other,\n    }", "    if ys.len() < 1 || ys.len() - 1 != n {\n        return AstCheck::Mismatch;\n    }", "複合型のメソッドの受け手を確かめない"],
+  ["ir/ast_check.rs", "            None => check_built(w, e, cx),", "            None => AstCheck::Verified,", "構築時の値を確かめない"],
+  ["ir/ast_check.rs", "    if chars_eq(w, cx.p) {\n        return AstCheck::Unsupported;", "    if false {\n        return AstCheck::Unsupported;", "状態を指す引数の名前を構築時の値として読む"],
+  ["ir/ast_check.rs", "    let i = match index_of_exec(cx.vnames, w) {", "    let i = match index_of_exec(cx.locals, w) {", "構築時の値を内部選択の局所変数の名前で引く"],
+  ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "    let v = match get_exec(&cx.vals[0], \"value\") {", "最初の構築時の値と比べる"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -614,7 +618,9 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    check_ast(&body[0], e, &cp)\n}", "check_cblock"],
   ["ir/ast_check.rs", "    check_cblock(block, e, &cx)\n}", "check_contract"],
   ["ir/ast_check.rs", "            return check_list(argj, ys, 1, cx);", "check_call の min と max"],
-  ["ir/ast_check.rs", "        return check_nary(b, e, key, n, cx);", "check_method の複合型のメソッド"]
+  ["ir/ast_check.rs", "        return check_nary(b, e, key, n, cx);", "check_method の複合型のメソッド"],
+  ["ir/ast_check.rs", "    let v = match get_exec(&cx.vals[i], \"value\") {", "check_built"],
+  ["ir/ast_check.rs", "    match present(d, \"values\") {", "values_exec"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

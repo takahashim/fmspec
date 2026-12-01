@@ -27,7 +27,7 @@ class InvariantAstCheckTest < Minitest::Test
       state :n, int(0..3), initial: 0
       state :on, bool, initial: false
       invariant_ast(:p) { |s| ((s.n + -1 <= 2) && !s.on || true) && false }
-      block = @ast_records.first.last
+      block = @ast_records.first[1]
     end
     state = ->(name) { call({ "local" => "s" }, name, []) }
     sum = call(state.("n"), "+", [{ "integer" => -1 }])
@@ -308,8 +308,8 @@ class InvariantAstCheckTest < Minitest::Test
       Fmspec.define(:local) do
         state :sold, int(0..4), initial: 0
         action :purchase do |s|
-          limit = 4
-          guard_ast { s.sold < limit }
+          limit = s.sold + 1
+          guard_ast { limit <= 4 }
           update sold: s.sold + 1
         end
       end
@@ -567,6 +567,112 @@ class InvariantAstCheckTest < Minitest::Test
     yield
   ensure
     Compiler.define_method(:convert_value, original)
+  end
+
+  # 構築時の値。式ブロックを作った時点の Ruby の局所変数を、リテラルとして埋め込み、宣言の記録に添える。
+  def test_build_time_values_are_verified_and_match_the_tracing_form
+    ast = Fmspec.define(:built) do
+      color = enum(:color, :red, :green)
+      state :n, int(0..5), initial: 0
+      state :c, color, initial: :red
+      ceiling = 3
+      paint_to = :green
+      enabled = true
+      [[:inc, 1], [:add2, 2]].each do |label, step_by|
+        action label do |s|
+          guard_ast { s.n + step_by <= ceiling }
+          update_ast(:n) { s.n + step_by }
+        end
+      end
+      action :paint do |s|
+        guard_ast { enabled && s.c != paint_to }
+        update_ast(:c) { paint_to }
+      end
+      invariant_ast(:bounded) { |s| s.n <= ceiling }
+    end
+    tracing = Fmspec.define(:built) do
+      color = enum(:color, :red, :green)
+      state :n, int(0..5), initial: 0
+      state :c, color, initial: :red
+      [[:inc, 1], [:add2, 2]].each do |label, step_by|
+        action label do |s|
+          guard s.n + step_by <= 3
+          update n: s.n + step_by
+        end
+      end
+      action :paint do |s|
+        guard s.c.ne(:green)
+        update c: :green
+      end
+      invariant(:bounded) { |s| s.n <= 3 }
+    end
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    assert_equal 7, ast.ast_checks.size
+    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
+    # トレーシング版には enabled && がないので、guard の all の分だけ違う。それ以外は一致する。
+    ast_ir = without_source.(ast)
+    paint = ast_ir["actions"].find { |act| act["name"] == "paint" }
+    assert_equal({ "bool" => true }, paint["guard"]["all"][0])
+    paint["guard"] = paint["guard"]["all"][1]
+    assert_equal without_source.(tracing), ast_ir
+  end
+
+  def test_a_wrong_build_time_value_is_detected
+    built = lambda do
+      Fmspec.define(:built) do
+        state :n, int(0..5), initial: 0
+        ceiling = 3
+        action :inc do |s|
+          guard_ast { s.n < ceiling }
+          update_ast(:n) { s.n + 1 }
+        end
+        invariant_ast(:bounded) { |s| s.n <= ceiling }
+      end
+    end
+    assert_equal({ [:guard, "inc"] => "verified", [:update, "inc", "n"] => "verified", "bounded" => "verified" },
+                 built.().ast_checks)
+    # 記録の値だけを変えると、IRのリテラルと合わないので検出する。
+    original = Fmspec::InvariantAST.method(:value_records)
+    Fmspec::InvariantAST.define_singleton_method(:value_records) do |values|
+      original.(values).map { |record| record.merge("value" => { "integer" => 4 }) }
+    end
+    assert_raises(Fmspec::InternalError) { built.() }
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
+  end
+
+  def test_build_time_values_are_literals_assigned_once
+    cases = {
+      /ローカル変数 twice は2回以上代入されているので、値を埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          twice = 1
+          twice = 2
+          invariant_ast(:bounded) { |s| s.n <= twice }
+        end
+      end,
+      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false です/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          word = "3"
+          invariant_ast(:bounded) { |s| s.n <= word }
+        end
+      end,
+      /ローカル変数 poured の値（Fmspec::Expr）は埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          action :inc do |s|
+            poured = s.n + 1
+            guard_ast { poured <= 5 }
+            update_ast(:n) { s.n + 1 }
+          end
+        end
+      end
+    }
+    cases.each do |message, build|
+      error = assert_raises(Fmspec::BuildError) { build.() }
+      assert_match message, error.message
+    end
   end
 
   def test_models_without_invariant_ast_have_no_checks

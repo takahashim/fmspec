@@ -248,13 +248,13 @@ module Fmspec
       end
 
       claim(name, "不変条件", :invariant)
-      expr, projection = InvariantAST.convert(builder: self, name: name, block: block, location: location,
-                                              snapshot: @ast_snapshot)
+      expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
+                                                      snapshot: @ast_snapshot)
       # 宣言の記録は、モデルへの登録と同じステップで作り、登録した宣言を指す（docs/plans/ast_unification.md の
       # 「検証したモデル」）。記録の名前は、登録した宣言の名前から読む。
       entry = { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
       @invariants << entry
-      @ast_records << [entry, projection]
+      @ast_records << [entry, projection, values]
       nil
     end
 
@@ -268,10 +268,10 @@ module Fmspec
       raise BuildError, "終端条件: #{where}: terminal_ast は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "terminal は1つだけ書けます" if @terminal
 
-      expr, projection = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
-                                              snapshot: @ast_snapshot, method: :terminal_ast)
+      expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :terminal_ast)
       @terminal = expr
-      @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection]
+      @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection, values]
       nil
     end
 
@@ -431,10 +431,12 @@ module Fmspec
 
       # 不変条件の記録は、登録した宣言（entry）から名前を読む。終端条件の記録は、IRの terminal を指す。
       # 操作の式の記録は、操作の名前と、外側の名前と、ブロック（guard はブロックの列、更新式と出力は値）を持つ。
-      records = @ast_records.map do |entry, projection|
+      # 構築時の値は、名前と値（リテラルの射影）の組の列 "values" にする。
+      records = @ast_records.map do |entry, projection, values|
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
-        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block"))
+        record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
+        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -655,6 +657,8 @@ module Fmspec
       @ast_scope = nil
       # ensures_ast の、遷移契約の名前とブロックの射影。
       @ast_contracts = []
+      # 操作の式ブロックが読んだ構築時の値。名前からリテラルの射影へ。
+      @ast_values = {}
     end
 
     # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
@@ -664,14 +668,17 @@ module Fmspec
     # 合わせて、IRの ite に対応させる。
     def ast_records
       records = []
-      record = ->(kind, extra) { records << { "kind" => kind, "name" => @name.to_s, "scope" => @ast_scope }.merge(extra) }
+      values = @ast_values.empty? ? {} : { "values" => InvariantAST.value_records(@ast_values) }
+      record = lambda do |kind, extra|
+        records << { "kind" => kind, "name" => @name.to_s, "scope" => @ast_scope }.merge(extra).merge(values)
+      end
       record.("guard", "blocks" => @ast_guards) unless @ast_guards.empty?
       @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
       record.("output", "value" => @always.ast_output) if @always.ast_output
       branch_records(record) if @ast_condition
       @ast_contracts.each do |name, block|
         records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => @ast_scope,
-                     "block" => block }
+                     "block" => block }.merge(values)
       end
       records
     end
@@ -924,10 +931,16 @@ module Fmspec
     # 操作の式ブロックを変換し、[式, ブロックの射影] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
-      expr, projection, @ast_scope = InvariantAST.convert_in_action(
+      expr, projection, @ast_scope, values = InvariantAST.convert_in_action(
         builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
         choices: choices, method: method, what: what, name: name, kind: kind, contract: contract
       )
+      # 同じ操作の式ブロックは同じ Ruby の局所変数を読み、2回以上代入される名前は読まないので、値は食い違わない。
+      @ast_values.merge!(values) do |key, old, new|
+        raise InternalError, "操作 #{@name}: 構築時の値 #{key} が式ブロックによって違います" unless old == new
+
+        old
+      end
       [expr, projection]
     end
 

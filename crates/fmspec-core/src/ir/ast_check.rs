@@ -15,6 +15,8 @@ use crate::ir::ast::{
     bound_names, count_of, count_terms, dec, digit, fresh, inst_name, instance_of, instances, iter_block,
 };
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{built_rel, lit_kind, lit_rel, values_of};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
@@ -99,6 +101,8 @@ pub struct Cx<'a> {
     pub locals: &'a Vec<Vec<char>>,
     pub choices: &'a Vec<Vec<char>>,
     pub post: &'a Vec<Vec<char>>,
+    pub vnames: &'a Vec<Vec<char>>,
+    pub vals: &'a Vec<Json>,
 }
 
 pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
@@ -113,6 +117,8 @@ pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
         locals: strs(cx.locals@),
         choices: strs(cx.choices@),
         post: strs(cx.post@),
+        vnames: strs(cx.vnames@),
+        vals: cx.vals@,
     }
 }
 
@@ -148,6 +154,8 @@ fn push_bound<'a>(cx: &Cx<'a>, b: BoundExec<'a>) -> (r: Cx<'a>)
         locals: cx.locals,
         choices: cx.choices,
         post: cx.post,
+        vnames: cx.vnames,
+        vals: cx.vals,
     }
 }
 
@@ -230,9 +238,76 @@ fn check_outer<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
                 },
                 None => AstCheck::Mismatch,
             },
-            None => AstCheck::Unsupported,
+            None => check_built(w, e, cx),
         },
     }
+}
+
+/// 構築時の値の名前が、IRの式 `e` を表すかを確かめる（[`built_rel`]）。
+fn check_built<'a>(w: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> built_rel(w@, *e, actx(*cx)),
+{
+    proof {
+        reveal_strlit("value");
+    }
+    if chars_eq(w, cx.p) {
+        return AstCheck::Unsupported;
+    }
+    let i = match index_of_exec(cx.vnames, w) {
+        Some(i) => i,
+        None => return AstCheck::Unsupported,
+    };
+    if i >= cx.vals.len() {
+        return AstCheck::Mismatch;
+    }
+    let v = match get_exec(&cx.vals[i], "value") {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
+    match one_exec(v) {
+        Some((k, b)) => if is_lit_kind(k) {
+            check_lit(k, b, e)
+        } else {
+            AstCheck::Mismatch
+        },
+        None => AstCheck::Mismatch,
+    }
+}
+
+/// 宣言の記録の、構築時の値の列（[`values_of`]）。なければ `empty`。列でなければ `None`。
+fn values_exec<'b>(d: &'b Json, empty: &'b Vec<Json>) -> (r: Option<&'b Vec<Json>>)
+    requires
+        empty@.len() == 0,
+    ensures
+        r matches Some(v) ==> v@ == values_of(*d),
+{
+    proof {
+        reveal_strlit("values");
+    }
+    match present(d, "values") {
+        None => {
+            proof {
+                assert(empty@ =~= values_of(*d));
+            }
+            Some(empty)
+        },
+        Some(x) => arr_exec(x),
+    }
+}
+
+/// リテラルの節点の種類か（[`lit_kind`]）。
+fn is_lit_kind(k: &Vec<char>) -> (r: bool)
+    ensures
+        r == lit_kind(k@),
+{
+    proof {
+        reveal_strlit("integer");
+        reveal_strlit("true");
+        reveal_strlit("false");
+        reveal_strlit("symbol");
+    }
+    eqk(k, "integer") || eqk(k, "true") || eqk(k, "false") || eqk(k, "symbol")
 }
 
 /// IRの式が `{key: {}}` か（[`empty_ref`]）。
@@ -1078,15 +1153,12 @@ fn check_ast<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     check_node(k, b, e, cx)
 }
 
-/// 構文木の節点が、IRの式 `e` を表すかを確かめる（[`node_rel`]）。
-fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
-    AstCheck)
+/// リテラルの節点が、IRの式 `e` を表すかを確かめる（[`lit_rel`]）。
+fn check_lit(k: &Vec<char>, b: &Json, e: &Json) -> (r: AstCheck)
     ensures
-        r is Verified ==> node_rel(k@, *b, *e, actx(*cx)),
-    decreases b, 4nat,
+        r is Verified ==> lit_rel(k@, *b, *e),
 {
     proof {
-        lemma_arr_dec(*b);
         reveal_strlit("integer");
         reveal_strlit("int");
         reveal_strlit("true");
@@ -1096,15 +1168,6 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("enum");
         reveal_strlit("type");
         reveal_strlit("variant");
-        reveal_strlit("array");
-        reveal_strlit("tuple");
-        reveal_strlit("parentheses");
-        reveal_strlit("and");
-        reveal_strlit("or");
-        reveal_strlit("call");
-        reveal_strlit("all");
-        reveal_strlit("any");
-        reveal_strlit("local");
     }
     if eqk(k, "integer") {
         let n = match b {
@@ -1164,6 +1227,41 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
             },
             None => AstCheck::Mismatch,
         }
+    } else {
+        AstCheck::Unsupported
+    }
+}
+
+/// 構文木の節点が、IRの式 `e` を表すかを確かめる（[`node_rel`]）。
+fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
+    AstCheck)
+    ensures
+        r is Verified ==> node_rel(k@, *b, *e, actx(*cx)),
+    decreases b, 4nat,
+{
+    proof {
+        lemma_arr_dec(*b);
+        reveal_strlit("integer");
+        reveal_strlit("int");
+        reveal_strlit("true");
+        reveal_strlit("false");
+        reveal_strlit("bool");
+        reveal_strlit("symbol");
+        reveal_strlit("enum");
+        reveal_strlit("type");
+        reveal_strlit("variant");
+        reveal_strlit("array");
+        reveal_strlit("tuple");
+        reveal_strlit("parentheses");
+        reveal_strlit("and");
+        reveal_strlit("or");
+        reveal_strlit("call");
+        reveal_strlit("all");
+        reveal_strlit("any");
+        reveal_strlit("local");
+    }
+    if is_lit_kind(k) {
+        check_lit(k, b, e)
     } else if eqk(k, "array") {
         match ir_op_exec(e, "tuple") {
             Some(ys) => {
@@ -2060,9 +2158,11 @@ fn check_block(
     consts: &Vec<Vec<char>>,
     procs: &Vec<Vec<char>>,
     counts: &Vec<usize>,
+    vnames: &Vec<Vec<char>>,
+    vals: &Vec<Json>,
 ) -> (r: AstCheck)
     ensures
-        r is Verified ==> block_rel(*a, *e, strs(states@), strs(consts@), strs(procs@), nats(counts@)),
+        r is Verified ==> block_rel(*a, *e, strs(states@), strs(consts@), strs(procs@), nats(counts@), strs(vnames@), vals@),
 {
     proof {
         reveal_strlit("block");
@@ -2109,6 +2209,8 @@ fn check_block(
         locals: &none,
         choices: &none,
         post: &none,
+        vnames,
+        vals,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2238,6 +2340,8 @@ fn scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<Vec<char>
                     locals: strs(ls@),
                     choices: strs(choices@),
                     post: Seq::empty(),
+                    vnames: names_in(*d, "values"@),
+                    vals: values_of(*d),
                 },
             ),
 {
@@ -2376,6 +2480,15 @@ fn check_update(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2388,6 +2501,8 @@ fn check_update(
         locals: &ls,
         choices: &choices,
         post: &none,
+        vnames: &vn,
+        vals,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2481,6 +2596,15 @@ fn check_output(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2493,6 +2617,8 @@ fn check_output(
         locals: &ls,
         choices: &choices,
         post: &none,
+        vnames: &vn,
+        vals,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2537,6 +2663,15 @@ fn check_guard(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2549,6 +2684,8 @@ fn check_guard(
         locals: &ls,
         choices: &choices,
         post: &none,
+        vnames: &vn,
+        vals,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2638,6 +2775,8 @@ fn check_cblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         locals: cx.locals,
         choices: cx.choices,
         post: &ps,
+        vnames: cx.vnames,
+        vals: cx.vals,
     };
     proof {
         assert(bounds(cp.binds@) =~= bounds(cx.binds@));
@@ -2725,6 +2864,15 @@ fn check_contract(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let none: Vec<Vec<char>> = Vec::new();
     let cx = Cx {
         p: &ps[0],
@@ -2737,6 +2885,8 @@ fn check_contract(
         locals: &ls,
         choices: &choices,
         post: &none,
+        vnames: &vn,
+        vals,
     };
     proof {
         assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
@@ -2831,9 +2981,18 @@ fn check_declaration(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     if eqk(kind, "terminal") {
         return match terminal {
-            Some(t) => check_block(block, t, states, consts, procs, counts),
+            Some(t) => check_block(block, t, states, consts, procs, counts, &vn, vals),
             None => AstCheck::Mismatch,
         };
     }
@@ -2853,7 +3012,7 @@ fn check_declaration(
         Some(x) => x,
         None => return AstCheck::Mismatch,
     };
-    check_block(block, expr, states, consts, procs, counts)
+    check_block(block, expr, states, consts, procs, counts, &vn, vals)
 }
 
 /// 宣言の記録の、プロセスの名前とインスタンスの数（[`proc_names`]、[`proc_counts`]）。
