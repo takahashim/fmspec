@@ -514,8 +514,8 @@ end
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
 `min`、`max` と、複合型のメソッド（`size`、`first`、`last`、`pop`、`shift`、`unwrap`、`keys`、`add`、`push`、`delete`、`key?`、`put`、`union`、`intersection`、`difference`、`subset?`）は書ける。
 集合の演算は、演算子（`|`、`&`、`-`、`<=`）ではなくメソッドの名前で書く。
-不変条件の中の `let`、複合型の量化（`c.all? { |x| ... }` など）、移行の状態への参照には、まだ対応していない。
-合成時の不変条件、移行の `holds` も対象外である。
+不変条件の中の `let`、複合型の量化（`c.all? { |x| ... }` など）には、まだ対応していない。
+合成時の不変条件も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
 ## 式
@@ -923,7 +923,8 @@ end
 | `holds_ast(名前, during: [段階, ...]) { \|s\| ... }` | `holds` の、構文木から作る版。ブロックは `invariant_ast` と同じ構文で書く |
 
 `advance` のブロックには、`guard_ast` と `update_ast` も書ける。
-段階を参照する語彙（`s.rename.phase`、`reached`、`during`）は、AST版の式ブロックではまだ書けない。
+AST版の式ブロックでも、`s.rename.phase`、`s.rename.during(:a, :b)`、`s.rename.reached(:dual_write)` で段階を参照できる（遷移前の状態だけ）。
+中核は、宣言の記録に添えた段階の列を、IRの状態変数 `rename.phase` の列挙型の値の列と照らしてから、`reached` の対応を確かめる。
 
 仕様は、基本のIRに次のように展開する。
 

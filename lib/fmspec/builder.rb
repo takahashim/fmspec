@@ -451,15 +451,19 @@ module Fmspec
       end
 
       raise BuildError, "遷移後の状態からは、プロセス #{name} の状態を参照できません" if @processes.key?(name) && ref == "next"
-      if @processes.key?(name)
-        raise BuildError, "プロセス #{name} の状態は、#{name}[番号].名前 の形で参照します（番号は整数リテラル）"
+      raise BuildError, "プロセス #{name} の状態は、#{name}[番号].名前 の形で参照します" if @processes.key?(name)
+      if @migrations.key?(name)
+        raise BuildError, "移行 #{name} の段階は、#{name}.phase、#{name}.during(:段階, ...)、#{name}.reached(:段階) で参照します"
       end
-      raise BuildError, "invariant_ast から移行の状態は参照できません: #{name}" if @migrations.key?(name)
 
       raise BuildError, "未定義の状態変数または定数です: #{name}"
     end
 
     def ast_process?(name) = @processes.key?(name)
+    def ast_migration?(name) = @migrations.key?(name)
+
+    # 構文木から作る式の、移行の段階の参照（`s.移行.phase` など）。遷移前の状態だけを参照する。
+    def ast_migration(name) = Migration::Ref.new(self, name, @migrations.fetch(name), "var")
     def ast_process_count(name) = @processes.fetch(name)[:count]
 
     # invariant_ast の、プロセスのインスタンスの状態への参照。`name` は pc、done、crashed、crashes か、ローカル変数。
@@ -501,6 +505,7 @@ module Fmspec
       # 不変条件の記録は、登録した宣言（entry）から名前を読む。終端条件の記録は、IRの terminal を指す。
       # 操作の式の記録は、操作の名前と、外側の名前と、ブロック（guard はブロックの列、更新式と出力は値）を持つ。
       # 構築時の値は、名前と値（リテラルの射影）の組の列 "values" にする。
+      phases = @migrations.map { |name, list| { "name" => name.to_s, "variants" => list.map(&:to_s) } }
       records = @ast_records.map do |entry, projection, values|
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
@@ -515,8 +520,10 @@ module Fmspec
           record["depth"] = @responses.length - 1 - position
           record["leaf"] = position.zero? && @initially.nil?
         end
-        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
-                                 "lets", "index", "prefix"))
+        record = record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process",
+                                          "gotos", "lets", "index", "prefix"))
+        # 移行の段階の列。式ブロックの s.移行.reached などが段階の順を使う。検査器はIRの列挙型 移行.phase と照らす。
+        phases.empty? ? record : record.merge("phases" => phases)
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。

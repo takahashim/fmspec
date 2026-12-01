@@ -87,6 +87,9 @@ pub struct AstCtx {
     /// 構築時の値の名前と、記録の `"values"` の要素 `{"name", "value"}`（同じ位置が対応する）。
     pub vnames: Seq<Seq<char>>,
     pub vals: Seq<crate::ir::ir_json::Json>,
+    /// 移行の段階の列。記録の `"phases"` の要素 `{"name": 移行, "variants": [段階, ...]}`（[`phases_ok`] で
+    /// IRの列挙型と照らしたもの）。
+    pub phases: Seq<crate::ir::ir_json::Json>,
     /// プロセスのステップの式ブロックでは、プロセスの名前、インスタンスの番号、プロセスのブロックの引数の名前
     /// （インスタンスの番号を指す。なければ空）、プロセスのローカル変数の名前。ステップでなければ、空と0。
     pub pname: Seq<char>,
@@ -135,6 +138,7 @@ pub open spec fn with_bound(cx: AstCtx, b: Bound) -> AstCtx {
         post: cx.post,
         vnames: cx.vnames,
         vals: cx.vals,
+        phases: cx.phases,
         pname: cx.pname,
         pid: cx.pid,
         pparam: cx.pparam,
@@ -390,6 +394,65 @@ pub open spec fn var_of(e: Json) -> Option<nat> {
         },
         None => None,
     }
+}
+
+/// 移行 `m` の段階の列（文脈の段階の列 [`AstCtx::phases`] から読む）。
+pub open spec fn phase_list(cx: AstCtx, m: Seq<char>) -> Option<Seq<Seq<char>>> {
+    match index_of(cx.phases.map_values(|p: Json| name_of(p)), m) {
+        Some(i) => if i < cx.phases.len() {
+            match get(cx.phases[i], "variants"@) {
+                Some(v) => str_list(v),
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 受け手 `r` が `s.移行`（文脈の段階の列に名前がある移行で、プロセスのローカル変数でない）なら、移行の名前。
+pub open spec fn migration_of(r: Json, cx: AstCtx) -> Option<Seq<char>> {
+    match one(r) {
+        Some((k, x)) => if k == "call"@ && plain_call(x) && on_state(x, cx) && call_args(x).len() == 0
+            && index_of(cx.plocals, call_name(x)) is None && index_of(cx.phases.map_values(|p: Json| name_of(p)), call_name(x))
+            is Some {
+            Some(call_name(x))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// IRの式 `y` は、段階の状態変数（添字 `i`）が段階 `l` に等しいこと `{"eq": [{"var": i}, ラベル l]}` である。
+pub open spec fn phase_eq(y: Json, i: nat, l: Seq<char>) -> bool {
+    ir_op(y, "eq"@) matches Some(zs) && zs.len() == 2 && var_of(zs[0]) == Some(i) && enum_variant(zs[1]) == Some(l)
+}
+
+/// 移行 `m` の段階の参照 `s.m.name(引数)` は、IRの式 `e` を表す（`Migration::Ref`）。段階の状態変数は `m.phase`、
+/// 段階の列は `vs` である。
+///
+/// - `phase`（引数なし）：`{"var": m.phase の添字}`
+/// - `during(:a, ...)`（1個以上の段階の名前のシンボル）：書いた順に `{"any": [段階 == a, ...]}`
+/// - `reached(:p)`（段階の名前のシンボル）：`vs` の `p` から後の段階 `v` について、順に `{"any": [段階 == v, ...]}`
+pub open spec fn phase_rel(m: Seq<char>, name: Seq<char>, args: Seq<Json>, e: Json, cx: AstCtx) -> bool {
+    phase_list(cx, m) matches Some(vs) && (index_of(cx.states, phase_name(m)) matches Some(i) && if name == "phase"@ {
+        args.len() == 0 && var_of(e) == Some(i as nat)
+    } else if name == "during"@ {
+        args.len() >= 1 && (ir_op(e, "any"@) matches Some(ys) && ys.len() == args.len() && forall|k: int|
+            0 <= k < args.len() ==> (symbol_of(#[trigger] args[k]) matches Some(l) && index_of(vs, l) is Some && phase_eq(
+                ys[k],
+                i as nat,
+                l,
+            )))
+    } else if name == "reached"@ {
+        args.len() == 1 && (symbol_of(args[0]) matches Some(p) && (index_of(vs, p) matches Some(j) && (ir_op(e, "any"@)
+            matches Some(ys) && ys.len() + j == vs.len() && forall|k: int|
+            0 <= k < ys.len() ==> phase_eq(#[trigger] ys[k], i as nat, vs[j + k]))))
+    } else {
+        false
+    })
 }
 
 /// 受け手 `r` が `s.プロセス` なら、プロセスの名前とインスタンスの数。
@@ -946,9 +1009,12 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                 }
             } else {
                 match get(b, "receiver"@) {
-                    Some(r) => match instance_of(r, cx) {
-                        Some((pn, id)) => args.len() == 0 && member_rel(pn, id, name, e, cx),
-                        None => method_rel(b, name, args, e, cx),
+                    Some(r) => match migration_of(r, cx) {
+                        Some(m) => phase_rel(m, name, args, e, cx),
+                        None => match instance_of(r, cx) {
+                            Some((pn, id)) => args.len() == 0 && member_rel(pn, id, name, e, cx),
+                            None => method_rel(b, name, args, e, cx),
+                        },
                     },
                     None => method_rel(b, name, args, e, cx),
                 }
@@ -1185,6 +1251,67 @@ pub open spec fn names_in(ir: Json, k: Seq<char>) -> Seq<Seq<char>> {
     }
 }
 
+/// 宣言の記録の、移行の段階の列 `"phases": [{"name": 移行, "variants": [段階, ...]}, ...]`。なければ空。
+pub open spec fn phases_of(d: Json) -> Seq<Json> {
+    match opt_arr(d, "phases"@) {
+        Some(xs) => xs,
+        None => Seq::empty(),
+    }
+}
+
+/// 移行 `m` の段階の状態変数の名前 `m.phase`。
+pub open spec fn phase_name(m: Seq<char>) -> Seq<char> {
+    m + ".phase"@
+}
+
+/// IRの列挙型 `name` の値の列。
+pub open spec fn enum_variants(ir: Json, name: Seq<char>) -> Option<Seq<Seq<char>>> {
+    match (index_of(names_in(ir, "enums"@), name), opt_arr(ir, "enums"@)) {
+        (Some(i), Some(es)) => if i < es.len() {
+            match get(es[i], "variants"@) {
+                Some(v) => str_list(v),
+                None => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// IRの状態変数 `name` の型が列挙型なら、その名前。
+pub open spec fn state_enum(ir: Json, name: Seq<char>) -> Option<Seq<char>> {
+    match (index_of(names_in(ir, "states"@), name), opt_arr(ir, "states"@)) {
+        (Some(i), Some(xs)) => if i < xs.len() {
+            match get(xs[i], "type"@) {
+                Some(t) => match one(t) {
+                    Some((k, x)) => if k == "enum"@ {
+                        str_of(x)
+                    } else {
+                        None
+                    },
+                    None => None,
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// 記録の段階の列 `p` は、IRの状態変数 `移行.phase` の型の列挙型の値の列（宣言した段階の順）と一致する。
+pub open spec fn phase_ok(p: Json, ir: Json) -> bool {
+    get(p, "variants"@) matches Some(v) && (str_list(v) matches Some(vs) && (state_enum(ir, phase_name(name_of(p)))
+        matches Some(t) && enum_variants(ir, t) == Some(vs)))
+}
+
+/// 記録のどの段階の列も、IRと一致する（[`phase_ok`]）。
+pub open spec fn phases_ok(d: Json, ir: Json) -> bool {
+    forall|i: int| 0 <= i < phases_of(d).len() ==> phase_ok(#[trigger] phases_of(d)[i], ir)
+}
+
 /// 宣言の記録の、構築時の値の列 `"values": [{"name", "value"}, ...]`。なければ空。
 pub open spec fn values_of(d: Json) -> Seq<Json> {
     match opt_arr(d, "values"@) {
@@ -1203,6 +1330,7 @@ pub open spec fn block_rel(
     counts: Seq<nat>,
     vnames: Seq<Seq<char>>,
     vals: Seq<Json>,
+    phases: Seq<Json>,
 ) -> bool {
     one(a) matches Some((k, b)) && k == "block"@ && get(b, "parameters"@) is Some && get(b, "body"@) is Some && (arr(
         at(b, "parameters"@),
@@ -1223,6 +1351,7 @@ pub open spec fn block_rel(
             post: Seq::empty(),
             vnames,
             vals,
+            phases,
             pname: Seq::empty(),
             pid: 0,
             pparam: Seq::empty(),
@@ -1507,6 +1636,7 @@ pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: S
                             post: Seq::empty(),
                             vnames: names_in(d, "values"@),
                             vals: values_of(d),
+                            phases: phases_of(d),
                             pname: pn,
                             pid,
                             pparam: pp,
@@ -1679,6 +1809,7 @@ pub open spec fn domain_cx(
         post: Seq::empty(),
         vnames: names_in(d, "values"@),
         vals: values_of(d),
+        phases: phases_of(d),
         pname: Seq::empty(),
         pid: 0,
         pparam: Seq::empty(),
@@ -1791,6 +1922,7 @@ pub open spec fn with_post(cx: AstCtx, ps: Seq<Seq<char>>) -> AstCtx {
         post: ps,
         vnames: cx.vnames,
         vals: cx.vals,
+        phases: cx.phases,
         pname: cx.pname,
         pid: cx.pid,
         pparam: cx.pparam,
@@ -1860,7 +1992,7 @@ pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
-    if kind_of(d) matches Some(k) && action_kind(k) {
+    phases_ok(d, ir) && if kind_of(d) matches Some(k) && action_kind(k) {
         action_of(ir, name_of(d)) matches Some(act) && act_rel(
             kind_of(d)->Some_0,
             d,
@@ -1882,6 +2014,7 @@ pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<
             counts,
             names_in(d, "values"@),
             values_of(d),
+            phases_of(d),
         ))
     }
 }

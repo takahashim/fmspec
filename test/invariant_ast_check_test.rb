@@ -3,6 +3,7 @@
 require_relative "test_helper"
 require "fmspec"
 require "json"
+require "tmpdir"
 
 # invariant_ast の構文木とIRの対応を、中核の検証済みの検査（crates/fmspec-core/src/ir/ast_check.rs）で
 # 確かめる経路（docs/plans/ast_unification.md の段階2）。
@@ -592,6 +593,95 @@ class InvariantAstCheckTest < Minitest::Test
     assert_match(/操作 rename.backfilled の guard/, error.message)
   ensure
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  # 移行の段階の参照。phase は段階の状態変数、during は書いた段階との比較の any、reached は段階の列のその段階から
+  # 後の段階との比較の any になる。
+  def phases(ast: true)
+    Fmspec.define(:phases) do
+      state :x, int(0..1), initial: 0
+      migration :flag, phases: %i[off half on] do
+        if ast
+          holds_ast(:only_when_on, during: %i[on]) { |s| implies(s.x == 1, s.flag.phase == :on) }
+        else
+          holds(:only_when_on, during: %i[on]) { |s| implies(s.x.eq(1), s.flag.phase.eq(:on)) }
+        end
+      end
+      if ast
+        action(:set) do |s|
+          guard_ast { s.flag.reached(:half) && s.x == 0 }
+          update_ast(:x) { ite(s.flag.during(:on, :half), 1, 0) }
+        end
+        invariant_ast(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
+      else
+        action(:set) do |s|
+          guard s.flag.reached(:half) & s.x.eq(0)
+          update x: ite(s.flag.during(:on, :half), 1, 0)
+        end
+        invariant(:settled) { |s| implies(s.x.eq(1), s.flag.reached(:half)) }
+      end
+    end
+  end
+
+  def test_phases_are_verified_and_match_the_tracing_form
+    ast = phases
+    assert_equal 4, ast.ast_checks.size
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
+    assert_equal without_source.(phases(ast: false)), without_source.(ast)
+  end
+
+  def test_a_wrong_phase_is_detected
+    # reached が段階の列の最後の段階を落とすと、検出する。
+    reached = Fmspec::Migration::Ref.instance_method(:reached)
+    Fmspec::Migration::Ref.define_method(:reached) { |p| during(p) }
+    assert_raises(Fmspec::InternalError) { phases }
+    Fmspec::Migration::Ref.define_method(:reached, reached)
+    # 記録の段階の列の順を変えると、IRの列挙型と合わないので検出する。
+    original = Fmspec::Native.method(:check_invariant_ast)
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      records = JSON.parse(document)
+      records["declarations"].each { |d| d["phases"]&.each { |p| p["variants"] = p["variants"].reverse } }
+      original.(JSON.generate(records), ir)
+    end
+    assert_raises(Fmspec::InternalError) { phases }
+    # 記録から段階の列を除くと、段階の参照を確かめられない。
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      records = JSON.parse(document)
+      records["declarations"].each { |d| d.delete("phases") }
+      original.(JSON.generate(records), ir)
+    end
+    assert_raises(Fmspec::InternalError) { phases }
+  ensure
+    Fmspec::Migration::Ref.define_method(:reached, reached) if reached
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_phase_errors_are_reported
+    usage = /移行 flag の段階は、flag.phase、flag.during\(:段階, ...\)、flag.reached\(:段階\) で参照します/
+    cases = {
+      "移行そのもの" => [usage, "s.flag == :on"],
+      "知らない語彙" => [usage, "s.flag.phases == :on"],
+      "reached の引数が2つ" => [usage, "s.flag.reached(:half, :on)"],
+      "during の引数がない" => [usage, "s.flag.during"],
+      "シンボルでない引数" => [usage, "s.flag.during(s.x)"],
+      "ない段階" => [/移行 flag に段階 nope はありません/, "s.flag.reached(:nope)"]
+    }
+    cases.each do |what, (message, body)|
+      source = <<~RUBY
+        Fmspec.define(:phase_errors) do
+          state :x, int(0..1), initial: 0
+          migration :flag, phases: %i[off half on]
+          invariant_ast(:i) { |s| #{body} }
+        end
+      RUBY
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "phase_errors.rb")
+        File.write(path, source)
+        error = assert_raises(Fmspec::BuildError, what) { load path }
+        assert_match message, error.message, what
+      end
+    end
   end
 
   # 内部選択の動的ドメイン。ブロックは、操作のブロックの引数と、それより前の内部選択を参照する。

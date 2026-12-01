@@ -25,6 +25,8 @@ use crate::ir::ast::{choice_rel, conj_left, domain_cx, domain_rel, guard_prefix}
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{enum_variants, phase_ok, phases_ok, state_enum};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{instance_number, ir_fresh, quant_rel};
@@ -34,6 +36,8 @@ use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, p
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{method_key, minmax_key, nary_key, nary_rel};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{migration_of, phase_eq, phase_list, phase_name, phase_rel, phases_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{monitor_init, monitor_parts, wrapped_of};
 #[cfg(verus_keep_ghost)]
@@ -116,6 +120,7 @@ pub struct Cx<'a> {
     pub post: &'a Vec<Vec<char>>,
     pub vnames: &'a Vec<Vec<char>>,
     pub vals: &'a Vec<Json>,
+    pub phases: &'a Vec<Json>,
     pub pname: &'a Vec<char>,
     pub pid: usize,
     pub pparam: &'a Vec<char>,
@@ -136,6 +141,7 @@ pub open spec fn actx<'a>(cx: Cx<'a>) -> AstCtx {
         post: strs(cx.post@),
         vnames: strs(cx.vnames@),
         vals: cx.vals@,
+        phases: cx.phases@,
         pname: cx.pname@,
         pid: cx.pid as nat,
         pparam: cx.pparam@,
@@ -177,6 +183,7 @@ fn push_bound<'a>(cx: &Cx<'a>, b: BoundExec<'a>) -> (r: Cx<'a>)
         post: cx.post,
         vnames: cx.vnames,
         vals: cx.vals,
+        phases: cx.phases,
         pname: cx.pname,
         pid: cx.pid,
         pparam: cx.pparam,
@@ -645,6 +652,27 @@ fn values_exec<'b>(d: &'b Json, empty: &'b Vec<Json>) -> (r: Option<&'b Vec<Json
     }
 }
 
+/// 宣言の記録の、移行の段階の列（[`phases_of`] の実行版）。
+fn phases_exec<'b>(d: &'b Json, empty: &'b Vec<Json>) -> (r: Option<&'b Vec<Json>>)
+    requires
+        empty@.len() == 0,
+    ensures
+        r matches Some(v) ==> v@ == phases_of(*d),
+{
+    proof {
+        reveal_strlit("phases");
+    }
+    match present(d, "phases") {
+        None => {
+            proof {
+                assert(empty@ =~= phases_of(*d));
+            }
+            Some(empty)
+        },
+        Some(x) => arr_exec(x),
+    }
+}
+
 /// リテラルの節点の種類か（[`lit_kind`]）。
 fn is_lit_kind(k: &Vec<char>) -> (r: bool)
     ensures
@@ -894,6 +922,224 @@ fn plain_parts(c: &Json) -> (r: Option<(&Vec<char>, &Vec<Json>)>)
         None => return None,
     };
     Some((name, args))
+}
+
+/// 段階の列の要素の名前の列。
+fn phase_names_exec(ps: &Vec<Json>) -> (r: Vec<Vec<char>>)
+    ensures
+        strs(r@) == ps@.map_values(|p: Json| name_of(p)),
+{
+    let mut out: Vec<Vec<char>> = Vec::new();
+    let mut i = 0;
+    while i < ps.len()
+        invariant
+            i <= ps@.len(),
+            strs(out@) =~= ps@.take(i as int).map_values(|p: Json| name_of(p)),
+        decreases ps.len() - i,
+    {
+        let n = name_of_exec(&ps[i]);
+        let ghost before = out@;
+        out.push(n);
+        proof {
+            assert(ps@.take(i as int + 1) =~= ps@.take(i as int).push(ps@[i as int]));
+            assert(strs(out@) =~= strs(before).push(name_of(ps@[i as int])));
+        }
+        i += 1;
+    }
+    proof {
+        assert(ps@.take(ps@.len() as int) =~= ps@);
+    }
+    out
+}
+
+/// 受け手が `s.移行` なら、移行の名前（[`migration_of`] の実行版）。
+fn migration_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<&'a Vec<char>>)
+    ensures
+        match res {
+            Some(m) => migration_of(*r, actx(*cx)) == Some(m@),
+            None => migration_of(*r, actx(*cx)) is None,
+        },
+{
+    proof {
+        reveal_strlit("call");
+    }
+    let (k, x) = match one_exec(r) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if !eqk(k, "call") {
+        return None;
+    }
+    let (name, args) = match plain_parts(x) {
+        Some(na) => na,
+        None => return None,
+    };
+    if !is_on_state(x, cx) || args.len() != 0 || index_of_exec(cx.plocals, name).is_some() {
+        return None;
+    }
+    if index_of_exec(&phase_names_exec(cx.phases), name).is_some() {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// 移行の段階の列（[`phase_list`] の実行版）。
+fn phase_list_exec<'a>(cx: &Cx<'a>, m: &Vec<char>) -> (r: Option<Vec<Vec<char>>>)
+    ensures
+        r matches Some(vs) ==> phase_list(actx(*cx), m@) == Some(strs(vs@)),
+{
+    proof {
+        reveal_strlit("variants");
+    }
+    let i = match index_of_exec(&phase_names_exec(cx.phases), m) {
+        Some(i) => i,
+        None => return None,
+    };
+    if i >= cx.phases.len() {
+        return None;
+    }
+    match get_exec(&cx.phases[i], "variants") {
+        Some(v) => str_list_exec(v),
+        None => None,
+    }
+}
+
+/// 移行の段階の状態変数の名前（[`phase_name`] の実行版）。
+fn phase_name_exec(m: &Vec<char>) -> (r: Vec<char>)
+    ensures
+        r@ == phase_name(m@),
+{
+    proof {
+        reveal_strlit(".phase");
+    }
+    let mut out = copy_chars(m);
+    out.push('.');
+    out.push('p');
+    out.push('h');
+    out.push('a');
+    out.push('s');
+    out.push('e');
+    proof {
+        assert(out@ =~= m@ + ".phase"@);
+    }
+    out
+}
+
+/// IRの式 `y` が、段階の状態変数が段階 `l` に等しいことかを確かめる（[`phase_eq`]）。
+fn is_phase_eq(y: &Json, i: usize, l: &Vec<char>) -> (r: bool)
+    ensures
+        r ==> phase_eq(*y, i as nat, l@),
+{
+    proof {
+        reveal_strlit("eq");
+    }
+    match ir_op_exec(y, "eq") {
+        Some(zs) => zs.len() == 2 && is_var(&zs[0], i) && is_variant(&zs[1], l),
+        None => false,
+    }
+}
+
+/// 移行の段階の参照が、IRの式 `e` を表すかを確かめる（[`phase_rel`]）。
+fn check_phase<'a>(m: &Vec<char>, name: &Vec<char>, args: &Vec<Json>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
+    ensures
+        r is Verified ==> phase_rel(m@, name@, args@, *e, actx(*cx)),
+{
+    proof {
+        reveal_strlit("phase");
+        reveal_strlit("during");
+        reveal_strlit("reached");
+        reveal_strlit("any");
+    }
+    let vs = match phase_list_exec(cx, m) {
+        Some(vs) => vs,
+        None => return AstCheck::Mismatch,
+    };
+    let i = match index_of_exec(cx.states, &phase_name_exec(m)) {
+        Some(i) => i,
+        None => return AstCheck::Mismatch,
+    };
+    if eqk(name, "phase") {
+        return if args.len() == 0 && is_var(e, i) {
+            AstCheck::Verified
+        } else {
+            AstCheck::Mismatch
+        };
+    }
+    if eqk(name, "during") {
+        if args.len() == 0 {
+            return AstCheck::Unsupported;
+        }
+        let ys = match ir_op_exec(e, "any") {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        };
+        if ys.len() != args.len() {
+            return AstCheck::Mismatch;
+        }
+        let mut k = 0;
+        while k < args.len()
+            invariant
+                k <= args@.len(),
+                ys@.len() == args@.len(),
+                phase_list(actx(*cx), m@) == Some(strs(vs@)),
+                forall|q: int|
+                    0 <= q < k ==> (symbol_of(#[trigger] args@[q]) matches Some(l) && index_of(strs(vs@), l) is Some
+                        && phase_eq(ys@[q], i as nat, l)),
+            decreases args.len() - k,
+        {
+            let l = match symbol_of_exec(&args[k]) {
+                Some(l) => l,
+                None => return AstCheck::Unsupported,
+            };
+            if index_of_exec(&vs, l).is_none() {
+                return AstCheck::Mismatch;
+            }
+            if !is_phase_eq(&ys[k], i, l) {
+                return AstCheck::Mismatch;
+            }
+            k += 1;
+        }
+        return AstCheck::Verified;
+    }
+    if eqk(name, "reached") {
+        if args.len() != 1 {
+            return AstCheck::Unsupported;
+        }
+        let p = match symbol_of_exec(&args[0]) {
+            Some(p) => p,
+            None => return AstCheck::Unsupported,
+        };
+        let j = match index_of_exec(&vs, p) {
+            Some(j) => j,
+            None => return AstCheck::Mismatch,
+        };
+        let ys = match ir_op_exec(e, "any") {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        };
+        if j >= vs.len() || ys.len() != vs.len() - j {
+            return AstCheck::Mismatch;
+        }
+        let mut t = j;
+        while t < vs.len()
+            invariant
+                j <= t <= vs@.len(),
+                ys@.len() == vs@.len() - j,
+                forall|q: int| 0 <= q < t - j ==> phase_eq(#[trigger] ys@[q], i as nat, strs(vs@)[j + q]),
+            decreases vs.len() - t,
+        {
+            if !is_phase_eq(&ys[t - j], i, &vs[t]) {
+                return AstCheck::Mismatch;
+            }
+            proof {
+                assert(strs(vs@)[j + (t - j) as int] == vs@[t as int]@);
+            }
+            t += 1;
+        }
+        return AstCheck::Verified;
+    }
+    AstCheck::Unsupported
 }
 
 /// 受け手が `s.プロセス` なら、プロセスの名前とインスタンスの数（[`process_of`] の実行版）。
@@ -2453,13 +2699,16 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         r
     } else {
         match get_exec(b, "receiver") {
-            Some(r) => match instance_of_exec(r, cx) {
-                Some((pn, id)) => if args.len() != 0 {
-                    AstCheck::Unsupported
-                } else {
-                    check_member(pn, id, name, e, cx)
+            Some(r) => match migration_of_exec(r, cx) {
+                Some(m) => check_phase(m, name, args, e, cx),
+                None => match instance_of_exec(r, cx) {
+                    Some((pn, id)) => if args.len() != 0 {
+                        AstCheck::Unsupported
+                    } else {
+                        check_member(pn, id, name, e, cx)
+                    },
+                    None => check_method(b, name, args, e, cx),
                 },
-                None => check_method(b, name, args, e, cx),
             },
             None => check_method(b, name, args, e, cx),
         }
@@ -3004,9 +3253,20 @@ fn check_block(
     counts: &Vec<usize>,
     vnames: &Vec<Vec<char>>,
     vals: &Vec<Json>,
+    phases: &Vec<Json>,
 ) -> (r: AstCheck)
     ensures
-        r is Verified ==> block_rel(*a, *e, strs(states@), strs(consts@), strs(procs@), nats(counts@), strs(vnames@), vals@),
+        r is Verified ==> block_rel(
+            *a,
+            *e,
+            strs(states@),
+            strs(consts@),
+            strs(procs@),
+            nats(counts@),
+            strs(vnames@),
+            vals@,
+            phases@,
+        ),
 {
     proof {
         reveal_strlit("block");
@@ -3056,6 +3316,7 @@ fn check_block(
         post: &none,
         vnames,
         vals,
+        phases,
         pname: &nochars,
         pid: 0,
         pparam: &nochars,
@@ -3191,6 +3452,7 @@ fn scope_exec(d: &Json, act: &Json) -> (r: Option<(Vec<Vec<char>>, Vec<Vec<char>
                     post: Seq::empty(),
                     vnames: names_in(*d, "values"@),
                     vals: values_of(*d),
+                    phases: phases_of(*d),
                     pname: proc_scope(*d, *act)->Some_0.0,
                     pid: proc_scope(*d, *act)->Some_0.1,
                     pparam: proc_scope(*d, *act)->Some_0.2,
@@ -3342,6 +3604,10 @@ fn check_update(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -3360,6 +3626,7 @@ fn check_update(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -3547,6 +3814,10 @@ fn check_goto(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -3568,6 +3839,7 @@ fn check_goto(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -3664,6 +3936,10 @@ fn check_output(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -3682,6 +3958,7 @@ fn check_output(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -3739,6 +4016,10 @@ fn check_guard(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -3757,6 +4038,7 @@ fn check_guard(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -3849,6 +4131,10 @@ fn check_choice(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -3867,6 +4153,7 @@ fn check_choice(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -3960,6 +4247,10 @@ fn check_domain(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let rest = tail_names(&ps);
     let none: Vec<Vec<char>> = Vec::new();
     let nothing: Vec<char> = Vec::new();
@@ -3976,6 +4267,7 @@ fn check_domain(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &nothing,
         pid: 0,
         pparam: &nothing,
@@ -4048,6 +4340,7 @@ fn check_cblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         post: &ps,
         vnames: cx.vnames,
         vals: cx.vals,
+        phases: cx.phases,
         pname: cx.pname,
         pid: cx.pid,
         pparam: cx.pparam,
@@ -4148,6 +4441,10 @@ fn check_contract(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -4166,6 +4463,7 @@ fn check_contract(
         post: &none,
         vnames: &vn,
         vals,
+        phases: phs,
         pname: &pn,
         pid,
         pparam: &pp,
@@ -4203,6 +4501,152 @@ pub open spec fn declarations(records: Json) -> Seq<Json> {
     }
 }
 
+/// IRの列挙型の値の列（[`enum_variants`] の実行版）。
+fn enum_variants_exec(ir: &Json, name: &Vec<char>) -> (r: Option<Vec<Vec<char>>>)
+    ensures
+        r matches Some(vs) ==> enum_variants(*ir, name@) == Some(strs(vs@)),
+{
+    proof {
+        reveal_strlit("enums");
+        reveal_strlit("variants");
+    }
+    let i = match index_of_exec(&names_in_exec(ir, "enums"), name) {
+        Some(i) => i,
+        None => return None,
+    };
+    let es = match present(ir, "enums") {
+        Some(x) => match arr_exec(x) {
+            Some(es) => es,
+            None => return None,
+        },
+        None => return None,
+    };
+    if i >= es.len() {
+        return None;
+    }
+    match get_exec(&es[i], "variants") {
+        Some(v) => str_list_exec(v),
+        None => None,
+    }
+}
+
+/// IRの状態変数の型の列挙型の名前（[`state_enum`] の実行版）。
+fn state_enum_exec<'a>(ir: &'a Json, name: &Vec<char>) -> (r: Option<&'a Vec<char>>)
+    ensures
+        r matches Some(t) ==> state_enum(*ir, name@) == Some(t@),
+{
+    proof {
+        reveal_strlit("states");
+        reveal_strlit("type");
+        reveal_strlit("enum");
+    }
+    let i = match index_of_exec(&names_in_exec(ir, "states"), name) {
+        Some(i) => i,
+        None => return None,
+    };
+    let xs = match present(ir, "states") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+        None => return None,
+    };
+    if i >= xs.len() {
+        return None;
+    }
+    let t = match get_exec(&xs[i], "type") {
+        Some(t) => t,
+        None => return None,
+    };
+    match one_exec(t) {
+        Some((k, x)) => if eqk(k, "enum") {
+            str_exec(x)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 2つの名前の列が等しいか。
+fn strs_eq(a: &Vec<Vec<char>>, b: &Vec<Vec<char>>) -> (r: bool)
+    ensures
+        r ==> strs(a@) == strs(b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|q: int| 0 <= q < i ==> #[trigger] a@[q]@ == b@[q]@,
+        decreases a.len() - i,
+    {
+        if !chars_eq(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(strs(a@) =~= strs(b@));
+    }
+    true
+}
+
+/// 記録の段階の列が、IRと一致するかを確かめる（[`phase_ok`]）。
+fn check_phase_ok(p: &Json, ir: &Json) -> (r: bool)
+    ensures
+        r ==> phase_ok(*p, *ir),
+{
+    proof {
+        reveal_strlit("variants");
+    }
+    let v = match get_exec(p, "variants") {
+        Some(v) => v,
+        None => return false,
+    };
+    let vs = match str_list_exec(v) {
+        Some(vs) => vs,
+        None => return false,
+    };
+    let t = match state_enum_exec(ir, &phase_name_exec(&name_of_exec(p))) {
+        Some(t) => t,
+        None => return false,
+    };
+    match enum_variants_exec(ir, t) {
+        Some(ws) => strs_eq(&ws, &vs),
+        None => false,
+    }
+}
+
+/// 記録のどの段階の列も、IRと一致するかを確かめる（[`phases_ok`]）。
+fn check_phases(d: &Json, ir: &Json) -> (r: bool)
+    ensures
+        r ==> phases_ok(*d, *ir),
+{
+    let empty: Vec<Json> = Vec::new();
+    let ps = match phases_exec(d, &empty) {
+        Some(ps) => ps,
+        None => return false,
+    };
+    let mut i = 0;
+    while i < ps.len()
+        invariant
+            i <= ps@.len(),
+            ps@ == phases_of(*d),
+            forall|q: int| 0 <= q < i ==> phase_ok(#[trigger] phases_of(*d)[q], *ir),
+        decreases ps.len() - i,
+    {
+        if !check_phase_ok(&ps[i], ir) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// 宣言の記録が、IRの同じ名前の宣言に対応するかを確かめる（[`decl_rel`]）。
 fn check_declaration(
     d: &Json,
@@ -4237,6 +4681,7 @@ fn check_declaration(
         strs(inv_names@) == names_in(ir, "invariants"@),
         strs(states@) == names_in(ir, "states"@),
         strs(consts@) == names_in(ir, "constants"@),
+        phases_ok(*d, ir),
     ensures
         r is Verified ==> decl_rel(*d, ir, strs(procs@), nats(counts@)),
 {
@@ -4310,9 +4755,13 @@ fn check_declaration(
         Some(v) => v,
         None => return AstCheck::Mismatch,
     };
+    let phs = match phases_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     if eqk(kind, "terminal") {
         return match terminal {
-            Some(t) => check_block(block, t, states, consts, procs, counts, &vn, vals),
+            Some(t) => check_block(block, t, states, consts, procs, counts, &vn, vals, phs),
             None => AstCheck::Mismatch,
         };
     }
@@ -4331,7 +4780,7 @@ fn check_declaration(
         }
         return match initial {
             Some(t) => match conj_left_exec(t, n) {
-                Some(e) => check_block(block, e, states, consts, procs, counts, &vn, vals),
+                Some(e) => check_block(block, e, states, consts, procs, counts, &vn, vals, phs),
                 None => AstCheck::Mismatch,
             },
             None => AstCheck::Mismatch,
@@ -4352,7 +4801,7 @@ fn check_declaration(
         } else {
             r
         };
-        return check_block(block, e, states, consts, procs, counts, &vn, vals);
+        return check_block(block, e, states, consts, procs, counts, &vn, vals, phs);
     }
     if !eqk(kind, "invariant") && !eqk(kind, "holds") {
         return AstCheck::Unsupported;
@@ -4373,14 +4822,14 @@ fn check_declaration(
     if eqk(kind, "holds") {
         return match ir_op_exec(expr, "implies") {
             Some(ys) => if ys.len() == 2 {
-                check_block(block, &ys[1], states, consts, procs, counts, &vn, vals)
+                check_block(block, &ys[1], states, consts, procs, counts, &vn, vals, phs)
             } else {
                 AstCheck::Mismatch
             },
             None => AstCheck::Mismatch,
         };
     }
-    check_block(block, expr, states, consts, procs, counts, &vn, vals)
+    check_block(block, expr, states, consts, procs, counts, &vn, vals, phs)
 }
 
 /// 宣言の記録の、プロセスの名前とインスタンスの数（[`proc_names`]、[`proc_counts`]）。
@@ -4636,7 +5085,11 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         let r = match expand_lets(&ds[i]) {
             Some(y) => match expand_all(&y, defs) {
                 Some(x) => {
-                    let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, initial, acts, &act_names, cons, &con_names);
+                    let r = if check_phases(&x, ir) {
+                        check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, initial, acts, &act_names, cons, &con_names)
+                    } else {
+                        AstCheck::Mismatch
+                    };
                     proof {
                         if r is Verified {
                             assert(let_expands(ds@[i as int], y));

@@ -1073,6 +1073,7 @@ module Fmspec
 
         name = node.name
         return set_literal(node) if set_literal?(node)
+        return migration_reference(node) if migration_reference?(node)
         return reference(node) if state_reference?(node)
         return checked(node) { @builder.ast_reference(name, "next") } if next_reference?(node)
         return instance_reference(node) if instance_reference?(node)
@@ -1173,6 +1174,31 @@ module Fmspec
 
       def reference(node)
         checked(node) { @builder.ast_reference(node.name) }
+      end
+
+      # `s.移行.phase`、`s.移行.during(:段階, ...)`、`s.移行.reached(:段階)` の形。
+      def migration_reference?(node)
+        receiver = node.receiver
+        receiver.is_a?(Prism::CallNode) && state_reference?(receiver) && @builder.ast_migration?(receiver.name)
+      end
+
+      def migration_reference(node)
+        migration = node.receiver.name
+        usage = "移行 #{migration} の段階は、#{migration}.phase、#{migration}.during(:段階, ...)、" \
+                "#{migration}.reached(:段階) で参照します"
+        fail_at(node, usage) if node.block
+        arguments = node.arguments&.arguments || []
+        phases = arguments.map { |argument| argument.is_a?(Prism::SymbolNode) ? argument.unescaped.to_sym : nil }
+        valid = case node.name
+                when :phase then arguments.empty?
+                when :during then !arguments.empty? && phases.all?
+                when :reached then arguments.length == 1 && phases.all?
+                else false
+                end
+        fail_at(node, usage) unless valid
+
+        reference = @builder.ast_migration(migration)
+        checked(node) { node.name == :phase ? reference.phase : reference.public_send(node.name, *phases) }
       end
 
       # `s.プロセス[番号].name` の形。番号は、整数リテラル、プロセスのブロックの引数（自分の番号）、整数の構築時の値で書く。
