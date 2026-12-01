@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "fmspec"
+require "json"
 
 # invariant_ast の構文木とIRの対応を、中核の検証済みの検査（crates/fmspec-core/src/ir/ast_check.rs）で
 # 確かめる経路（docs/plans/ast_unification.md の段階2）。
@@ -1253,19 +1254,27 @@ class InvariantAstCheckTest < Minitest::Test
     without_source = ->(model) { model.to_ir["actions"].map { |x| x.except("source") } }
     assert_equal without_source.(records_and_nil(ast: false)), without_source.(built)
 
-    # 記録の値だけを変えると、IRのリテラルと合わないので検出する。
+    # 記録の値だけを変えると、IRのリテラルと合わないので検出する。値は JSON の文字列にして書き換える
+    # （Hash#inspect の書式は Ruby の版で違う）。
     original = Fmspec::InvariantAST.method(:value_records)
     tampers = {
-      "フィールドのラベル" => ->(v) { v.to_s.sub('"idle"', '"busy"') },
-      "フィールドの nil" => ->(v) { v.to_s.sub('{"nil" => {}}]', '{"integer" => 1}]') },
-      "フィールドの名前" => ->(v) { v.to_s.sub('{"symbol" => "n"}', '{"symbol" => "m"}') },
-      "nil" => ->(v) { v.to_s == '{"nil" => {}}' ? '{"integer" => 0}' : v.to_s }
+      "フィールドのラベル" => ->(v) { v.sub('"idle"', '"busy"') },
+      "フィールドの nil" => ->(v) { v.sub('{"nil":{}}]', '{"integer":1}]') },
+      "フィールドの名前" => ->(v) { v.sub('{"symbol":"n"}', '{"symbol":"m"}') },
+      "nil" => ->(v) { v == '{"nil":{}}' ? '{"integer":0}' : v }
     }
     tampers.each do |what, tamper|
+      changed = false
       Fmspec::InvariantAST.define_singleton_method(:value_records) do |values|
-        original.(values).map { |record| record.merge("value" => eval(tamper.(record["value"]))) } # rubocop:disable Security/Eval
+        original.(values).map do |record|
+          json = JSON.generate(record["value"])
+          tampered = tamper.(json)
+          changed ||= tampered != json
+          record.merge("value" => JSON.parse(tampered))
+        end
       end
       assert_raises(Fmspec::InternalError, what) { records_and_nil }
+      assert changed, "#{what}: 書き換える箇所がありません"
     end
   ensure
     Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original

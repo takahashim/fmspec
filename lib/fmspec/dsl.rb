@@ -2,6 +2,7 @@
 
 # 仕様記述DSL。native extension を読み込まずに、仕様の定義とIRの生成までを行える。
 # 検査（check、simulate など）には `require "fmspec"` が要る。
+# AST版の宣言を含む仕様は、組み立てのときに対応を確かめるので、native extension をそのときに読み込む。
 require "json"
 require_relative "version"
 require_relative "errors"
@@ -21,6 +22,17 @@ require_relative "coverage"
 require_relative "scheduler"
 require_relative "compose"
 require_relative "refinement"
+
+module Fmspec
+  # native extension を読み込む。fmspec/dsl だけを読み込んだときに、拡張が要る処理（AST版の宣言の対応の検査）から呼ぶ。
+  def self.require_native(purpose)
+    return if defined?(Fmspec::Native)
+
+    require_relative "../fmspec"
+  rescue LoadError => e
+    raise LoadError, "fmspec: #{purpose}には native extension が要ります（#{e.message}）"
+  end
+end
 
 # Ruby で書く実行可能な形式仕様と、モデル検査。
 #

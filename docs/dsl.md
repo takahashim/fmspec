@@ -37,6 +37,8 @@ Tickets.check(max_states: 10_000).verified? # => true
 記号式どうしの演算は、計算をせずに式を組み立てる。
 
 `require "fmspec/dsl"` だけなら、native extensionを読み込まずに、仕様の定義とIRの生成（`Model#to_ir`）までを行える。
+ただし、AST版の宣言（`invariant_ast`、`guard_ast` など）を含む仕様は、組み立てのときに中核の検査で構文木との対応を確かめるので、そのときに native extension を読み込む。
+拡張がなければ、組み立ては `LoadError` になる。
 
 ## 型
 

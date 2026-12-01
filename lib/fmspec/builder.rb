@@ -525,6 +525,8 @@ module Fmspec
       # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。
       definitions = @ast_definitions.select(&:used).map(&:projection)
       document = { "declarations" => records, "instances" => instances, "definitions" => definitions }
+      # AST版の宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
+      Fmspec.require_native("AST版の宣言（invariant_ast など）の対応の検査")
       body = JSON.parse(Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
       raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
 
