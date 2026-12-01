@@ -129,14 +129,14 @@ Ruby の側の信頼をなくすには、中核がソースを自分で解析し
 ブロックを1つずつ書き直して読み込み、記録がすべて `verified` になることと、操作と遷移契約のIRが元のモデルと一致することを確かめる。
 比べる前に、量化の束縛変数の名前と、整数のリテラルどうしの演算をそろえる。
 トレーシング版は `n - 1` を Ruby が計算してリテラルにするが、AST版は演算のまま残すからである（意味は同じである）。
+同じ理由で、定数の参照 `{"const": 名前}` は、IRの定数の値に置き換えてから比べる（トレーシング版は値を埋め込む）。
 
-結果、87個（`action` 57個、`step` 30個）でIRが一致した。
-残る5個がAST版でまだ書けない理由は、次のとおりである。
+結果、88個（`action` 58個、`step` 30個）でIRが一致した。
+残る4個がAST版でまだ書けない理由は、次のとおりである。
 
 | 理由 | ブロック数 | 例 |
 |---|---|---|
 | Ruby の側で式を組み立てる lambda | 4 | `free.(s, :tall, a, dx, dy)` |
-| 状態を引数に取る lambda | 1 | `safe.(s, left)` |
 
 書けなかった理由の多くは、語彙と型付けを足せば書けるものだった。
 当初は `ite(c, :black, s.tcolor)` のような `ite` の枝の Enum のラベルにも型が付かず、2個が書けなかった。
@@ -189,9 +189,11 @@ dining_philosophers_pcal の loop は、操作のブロックの中で lambda �
 AST版は1つの演算に書き方を1つだけ与えるので、集合の演算はメソッドの名前（`union`、`difference`、`subset?`、`intersection`）で書く。
 書き直し器は型を知らないので、オペランドが Set かを構文から判定する。
 `Set[...]`、`set_of` で宣言した状態変数と定数と公開引数、値が Set の Map の添字、Set の式を代入した局所変数と、それらの演算を Set とみなす。
+lambda の引数は、呼び出しで Set を渡したものを Set とみなす。
 どちらかのオペランドが Set なら、演算子をメソッドの呼び出しにする。
 そうでなければ、これまでどおり `|` を `||` に、`&` を `&&` にする。
 dining_philosophers の release は、これでIRが一致する。
-missionaries_and_cannibals の move は、集合の演算子を直した先で、状態を引数に取る lambda（`safe = ->(s, group) { ... s.cannibals ... }`）で止まる。
-定義の本体は閉じていて状態を参照できないので、定数の値を引数で渡す定義（`define_ast(:safe) { |c, m, group| ... }` と `safe(s.cannibals, s.missionaries, left)`）に書き換えることになる。
-手でそう書き換えると、記録はすべて `verified` になり、IRは定数の参照の形を除いて一致する。
+missionaries_and_cannibals の move は、集合の演算子を直した先で、状態を引数に取る lambda（`safe = ->(s, group) { ... s.cannibals ... }`）で止まった。
+定義の本体は閉じていて状態を参照できないからである。
+`safe` が状態から読むのは定数の `cannibals` と `missionaries` だけなので、これは表現力ではなく書き方の問題である。
+例のトレーシング版を、定数の値を引数で渡す lambda（`safe = ->(c, m, group) { ... }` と `safe.(s.cannibals, s.missionaries, left)`）に直し、IRが一致するようになった。

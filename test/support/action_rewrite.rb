@@ -17,7 +17,8 @@ require "prism"
 # 式をローカル変数に代入する文（`名前 = 式`）は、`名前 = let_ast { 式 }` にする。
 # オペランドが Set の集合の演算子（`|`、`&`、`-`、`<=`）は、`union`、`intersection`、`difference`、`subset?` にする。
 # 書き直し器は型を知らないので、`Set[...]`、`set_of` で宣言した状態変数と定数と公開引数、値が Set の Map の添字、
-# Set の式を代入した局所変数と、それらの演算をオペランドに持つものを Set とみなす。
+# Set の式を代入した局所変数と、それらの演算をオペランドに持つものを Set とみなす。lambda の引数は、呼び出しで Set を
+# 渡したものを Set とみなす。
 # ほかの部分はソースのまま残す。
 module ActionRewrite
   RENAMES = { :& => "&&", :| => "||", :eq => "==", :ne => "!=" }.freeze
@@ -33,7 +34,8 @@ module ActionRewrite
   # ローカル変数の名前から、その代入の節点へ。`used` は、書き直した式が呼んだ lambda の名前。
   # `sets` は Set の状態変数と定数の名前から、Set なら :set、値が Set の Map なら :map へ。`set_locals` は、
   # 書き直すブロックの中で Set を指すローカル変数（公開引数と、Set の式を代入した局所変数）の名前。
-  Context = Struct.new(:types, :lambdas, :used, :sets, :set_locals)
+  # `set_args` は lambda の名前から、呼び出しで Set を渡した引数の位置の列へ。
+  Context = Struct.new(:types, :lambdas, :used, :sets, :set_locals, :set_args)
 
   module_function
 
@@ -46,7 +48,8 @@ module ActionRewrite
   # `index` 番目の書き直せるブロックだけを書き直したソース。
   def rewrite(source, index)
     _, statements, set_params = scan(source).fetch(index)
-    context = Context.new(enum_locals(source), lambda_locals(source), [], set_declarations(source), set_params)
+    context = Context.new(enum_locals(source), lambda_locals(source), [], set_declarations(source), set_params,
+                          Hash.new { |hash, key| hash[key] = [] })
     edits = statements.filter_map do |st|
       replaced = statement(st, " " * st.location.start_column, context)
       [st.location.start_offset, st.location.length, replaced] if replaced
@@ -60,9 +63,9 @@ module ActionRewrite
   end
 
   # 呼んだ lambda の定義を、lambda の代入の後ろに加える編集。定義の本体から呼ぶ lambda も加える。
-  # 定義の本体からは、書き直すブロックのローカル変数は見えない。
+  # 定義の本体からは、書き直すブロックのローカル変数は見えない。lambda の引数は、呼び出しで Set を渡したものを
+  # Set とみなす。
   def definitions(context)
-    context.set_locals = []
     added = []
     until (pending = context.used.uniq - added).empty?
       added.concat(pending)
@@ -74,7 +77,9 @@ module ActionRewrite
     added.map do |name|
       write = context.lambdas.fetch(name)
       lambda = write.value
-      parameters = lambda.parameters.parameters.requireds.map(&:name).join(", ")
+      names = lambda.parameters.parameters.requireds.map(&:name)
+      context.set_locals = context.set_args[name].map { |i| names[i] }
+      parameters = names.join(", ")
       body = expr(lambda.body.body.first, context)
       offset = write.location.start_offset + write.location.length
       [offset, 0, "\n#{' ' * write.location.start_column}define_ast(:#{name}) { |#{parameters}| #{body} }"]
@@ -249,6 +254,7 @@ module ActionRewrite
     arguments = node.is_a?(Prism::CallNode) ? node.arguments&.arguments || [] : []
     if lambda_call?(node, context)
       context.used << node.receiver.name
+      arguments.each_with_index { |argument, i| context.set_args[node.receiver.name] << i if set?(argument, context) }
       return "#{node.receiver.name}(#{arguments.map { |argument| expr(argument, context) }.join(', ')})"
     end
 

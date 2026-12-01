@@ -11,7 +11,8 @@ require "tmpdir"
 # 書き直せるブロック（test/support/action_rewrite.rb）を1つずつ書き直して読み込み、次を確かめる。
 # - 書き直したブロックの構文木とIRの対応の記録が、すべて verified になる。
 # - 操作と遷移契約のIRが、元のモデルと一致する。量化の束縛変数の名前（トレーシング版は通し番号で作る）と、
-#   整数のリテラルどうしの演算（トレーシング版は Ruby が計算する。AST版は演算のまま残す）はそろえてから比べる。
+#   整数のリテラルどうしの演算（トレーシング版は Ruby が計算する。AST版は演算のまま残す）と、定数（トレーシング版は
+#   値を埋め込む。AST版は参照のまま残す）はそろえてから比べる。
 #
 # AST版でまだ書けないブロックは GAPS に、拒否の理由とあわせて挙げる。
 class ActionAstExamplesTest < Minitest::Test
@@ -33,10 +34,7 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/sliding_puzzles.rb", ':"move_tall_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_unit_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_square_#{tag}"'] => LAMBDA,
-    ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA,
-    # 状態を引数に取る lambda（`safe.(s, left)` の本体が s.cannibals を参照する）。定義の本体は閉じていて状態を
-    # 参照できないので、定数の値を引数で渡す定義に書き換えることになる。
-    ["tlaplus/models/missionaries_and_cannibals.rb", "move"] => /定義の本体では、状態を引数に取って s.cannibals と参照できません/
+    ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA
   }.freeze
 
   @namespaces = 0
@@ -106,8 +104,22 @@ class ActionAstExamplesTest < Minitest::Test
   # 操作と遷移契約のIR。ソースの位置を除き、量化の束縛変数の名前を操作ごとの出現順の番号にし、整数のリテラルどうしの
   # 演算を計算する。
   def canonical(model)
-    model.to_ir.slice("actions", "contracts").transform_values do |items|
-      items.map { |item| normalize(item.except("source"), {}) }
+    ir = model.to_ir
+    constants = Array(ir["constants"]).to_h { |constant| [constant["name"], constant["value"]] }
+    ir.slice("actions", "contracts").transform_values do |items|
+      items.map { |item| normalize(inline(item.except("source"), constants), {}) }
+    end
+  end
+
+  # 定数の参照 {"const": 名前} を、IRの定数の値にする（トレーシング版は値を埋め込み、AST版は参照のまま残す）。
+  def inline(node, constants)
+    case node
+    when Array then node.map { |item| inline(item, constants) }
+    when Hash
+      return constants.fetch(node["const"]) if node.size == 1 && constants.key?(node["const"])
+
+      node.transform_values { |value| inline(value, constants) }
+    else node
     end
   end
 
