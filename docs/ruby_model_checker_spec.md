@@ -140,7 +140,7 @@ Nupurは公開crateではなく、Makiriのワークスペース内で使う前�
 
 ### 4.1 設計原則と利用者向けAPI
 
-最も頻繁に使う操作が短く記述できることを優先する。仕様の構築時にRubyブロックを実行して型付きIRを生成し、探索時には任意のRubyコードを呼び出さない。Rubyの名前空間は `Fmspec` とする。
+最も頻繁に使う操作が短く記述できることを優先する。仕様の構築時に、式を書いたブロック（式ブロック）を実行せずにPrismの構文木から型付きIRを生成し、探索時には任意のRubyコードを呼び出さない。Rubyの名前空間は `Fmspec` とする。
 
 ```ruby
 Tickets = Fmspec.define(:tickets) do
@@ -148,13 +148,13 @@ Tickets = Fmspec.define(:tickets) do
   constant :capacity, 3
 
   action :purchase, quantity: 1..2 do |s, quantity|
-    guard s.sold + quantity <= s.capacity
-    update sold: s.sold + quantity
+    guard { s.sold + quantity <= s.capacity }
+    update(:sold) { s.sold + quantity }
   end
 
   action :cancel do |s|
-    guard s.sold > 0
-    update sold: s.sold - 1
+    guard { s.sold > 0 }
+    update(:sold) { s.sold - 1 }
   end
 
   invariant(:capacity_respected) { |s| s.sold <= s.capacity }
@@ -165,11 +165,11 @@ Tickets.check(max_states: 10_000)
 
 チケットの販売上限は3枚で、状態型は4枚まで表現できる。上のモデルでは0〜3枚に到達し、検査結果は `Verified` となる。購入のguardだけを削除すると、2枚ずつ2回購入して4枚に達し、`capacity_respected` の最短反例を得る。5枚への更新は状態型の範囲外で評価エラーになる。各ケースを独立に検査する条件を§17.1.1に示す。
 
-- `s` は読み取り専用の記号的な現在状態であり、定数も名前で参照できる。実際のRubyオブジェクトではない。
+- `s` は現在状態の名前であり、式ブロックの中で状態変数と定数を `s.名前` で参照する。値を持つRubyオブジェクトではなく、式ブロックの外で式に使うと構築時のエラーになる。
 - actionの引数は宣言した有限ドメインから列挙する。状態と先行する引数から決まる動的ドメインも書ける（[ir.md](ir.md#遷移)）。
 - `guard` を省略すれば常に有効。`update` は同時代入で、書かれていない変数は維持する。
-- 算術・比較演算子は式ノードを構築する。等価性は `eq` / `ne`、論理積・論理和は `&` / `|`（括弧必須）、否定は `not_`、条件式は `ite` を使用する。
-- Rubyの `if`、`&&`、`||`、`!`、`==` を記号式に適用しない。記号的ブロックのソースをPrismで構文検査し、ブロック内での誤用を診断する（[dsl.md](dsl.md#記号ブロックで使えない構文)）。
+- 式ブロックの算術、比較、`==`、`!=`、`&&`、`||`、`!` は、対応するIRの式になる。条件式は `if` ではなく `ite` で書く。表にない構文は構築時に拒否する（[dsl.md](dsl.md)）。
+- 生成したIRが式ブロックの構文木に対応することは、Verusで検証した中核が構築時に確かめる。
 - 定数の組み立てや静的な仕様生成には通常のRubyを利用できる。任意のRubyコードの純粋性を保証するものではない。
 - 型の推論はリテラルと有限ドメインから開始し、曖昧な場合は明示型を要求する。
 
@@ -482,7 +482,7 @@ binding = Tickets.bind do
 end
 ```
 
-`setup` は各テストケースで新しい実装コンテキストを返す。`command` は実装への副作用を許すRubyブロックであり、仕様側の記号式とは明確に区別する。`observe` は実装状態を仕様上の値へ射影する。初期状態と各操作後に宣言した観測値を比較する。部分観測の場合は後述の候補状態集合を維持する。定数は観測不要。未登録操作・観測名、余分な登録、型不一致は事前診断する。`teardown` は失敗時もensureで呼び出す。
+`setup` は各テストケースで新しい実装コンテキストを返す。`command` は実装への副作用を許すRubyブロックであり、仕様側の式ブロックとは明確に区別する。`observe` は実装状態を仕様上の値へ射影する。初期状態と各操作後に宣言した観測値を比較する。部分観測の場合は後述の候補状態集合を維持する。定数は観測不要。未登録操作・観測名、余分な登録、型不一致は事前診断する。`teardown` は失敗時もensureで呼び出す。
 
 操作名が一致する場合の `command :cancel, method: :refund` や `observe :sold, method: :sold` といった短縮形も用意する。暗黙のメソッド名推測は行わない。
 
@@ -567,14 +567,14 @@ MBTでは複数の経路、遷移・引数カバレッジ、ランダムウォ�
 
 ```ruby
 action :cancel, user: UserId, order: OrderId do |s, user, order|
-  accept_if s.orders[order].owner.eq(user)
+  accept_if { s.orders[order][:owner] == user }
   on_accept do
-    update orders: cancel_order(s.orders, order)
-    returns :success
+    update(:orders) { cancel_order(s.orders, order) }
+    returns(result) { :success }
   end
   on_reject do
     unchanged
-    returns :forbidden
+    returns(result) { :forbidden }
   end
 end
 ```
@@ -828,7 +828,7 @@ Ruby側にはBindingの雛形生成、RSpecへの組み込み、反例から固�
 
 - 外部モデル検査ツールやNode.jsなしで仕様検査・MBTを実行できる。
 - 利用者がIRやRust APIを操作せず、仕様・Bindingで検証を開始できる。
-- 記号的条件の誤用を拒否し、生成IRを確認できる。
+- 式ブロックで使えない構文を拒否し、生成IRを確認できる。
 - 同一seed・バージョンで再現可能。失敗縮小は同じ違反を保つ。
 - 拒否操作の副作用、二重決済、Webhook重複、ジョブ再試行の代表的なSUT変異を検出する。
 - 部分観測の候補集合が空になった場合に不適合とする。複数候補が残るだけでは失敗にしない。
@@ -857,7 +857,6 @@ Ruby側にはBindingの雛形生成、RSpecへの組み込み、反例から固�
 - 性能SLO、対応Ruby/Rustバージョン、配布形式。
 - SMT、時相論理の優先順位。
 - 対応Rubyの下限（Makiriは3.3以上）、バイナリgemを用意するプラットフォーム、ソースインストールに必要なRustのバージョン。
-- 記号ブロックの構文検査の方針（ブロックから呼ぶヘルパーメソッド内の分岐、同一行に複数あるブロックの特定、正当な静的分岐の扱い）。
 - 詳細化の検査で、出力と操作名の対応も照合するか。
 
 次の事項は未決事項としていたが、[ir.md](ir.md) で定めた。

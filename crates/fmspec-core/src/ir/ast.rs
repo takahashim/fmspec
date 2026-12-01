@@ -207,7 +207,7 @@ pub open spec fn procs_ok(procs: Seq<Seq<char>>, counts: Seq<nat>, states: Seq<S
     &&& forall|i: int, j: nat| 0 <= i < procs.len() && j < counts[i] ==> index_of(states, #[trigger] inst_name(procs[i], j, "pc"@)) is Some
 }
 
-/// 2項の演算子のメソッド名と、IRのキー（`docs/dsl.md` の「AST から作る不変条件」の表）。
+/// 2項の演算子のメソッド名と、IRのキー（`docs/dsl.md` の「式」の「書ける式」の表）。
 pub open spec fn binary_key(name: Seq<char>) -> Option<Seq<char>> {
     if name == "+"@ {
         Some("add"@)

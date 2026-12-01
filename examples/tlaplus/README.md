@@ -50,7 +50,7 @@ TLCの側では検査する。
 DSLの状態変数は、TLA+の状態変数と一対一に対応させてある。
 TLA+で定義域の全体を持つ関数は、すべてのキーを持つMapで表す。
 `TwoPhase.tla` の `msgs`（`Prepared`、`Commit`、`Abort` の3種類のメッセージの集合）は、`Prepared` を送ったRMの集合と、`Commit` と `Abort` を送ったかどうかの2つの真偽値で表す。
-`MissionariesAndCannibals.tla` の `IsSafe` は、Rubyのlambdaで書いて記号ブロックから呼ぶ。
+`MissionariesAndCannibals.tla` の `IsSafe` は、`define` で定義し、式ブロックから呼ぶ。
 
 PlusCalから翻訳された仕様は、DSLの `process` で書く。
 PlusCalのプロセス（`proc \in 1..2` など）はインスタンスを持つプロセス `worker` に、ラベルはステップに、`pc` はインスタンスごとのプログラムカウンタに、`"Done"` は `:done` にあたる。
