@@ -336,7 +336,7 @@ Rubyのヘルパーの呼び出し、`if`、条件演算子、代入、ローカ
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（`"verified"` は確かめた、`"unsupported"` は対応を定めていない構文を含む）。
 変換器が受け付ける構文を足したのに対応を足し忘れると、`"unsupported"` になる。
-キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]` である。
+キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]` である。
 
 終端条件も、同じ書き方の `terminal_ast` で書ける。
 ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
@@ -363,10 +363,31 @@ end
 - 同じ操作の中で `guard` と一緒には書けない。複数書くと、書いた順の論理積になる。
 - 参照できる外側の名前は、操作のブロックの引数と、`名前 = choose(:名前, 型)` の形で一度だけ代入した局所変数に限る。操作のブロックの中で引数に代入していると拒否する。
 
+更新式、出力、受理条件も、同じ書き方の `update_ast`、`returns_ast`、`accept_if_ast` で書ける。
+`update_ast(:sold) { 式 }` は `update sold: 式` と、`returns_ast(型) { 式 }` は `returns 式, 型` と同じである（型は省略できる）。
+
+```ruby
+action :purchase, quantity: 1..2 do |s, quantity|
+  allowed = choose(:allowed, bool)
+  accept_if_ast { s.sold + quantity <= s.capacity && allowed }
+  on_accept do
+    update_ast(:sold) { s.sold + quantity }
+    returns_ast { true }
+  end
+  on_reject do
+    returns_ast { false }
+  end
+end
+```
+
+- `update_ast` の引数は、更新する状態変数の名前のシンボルリテラル1つである。
+- `update_ast` と `returns_ast` は、操作のブロックか、その中の `on_accept` と `on_reject` のブロックに直接書く。
+- `on_accept` と `on_reject` の中に書くには、受理条件を `accept_if_ast` で書く。`accept_if_ast` を書いた操作の `on_accept` と `on_reject` では、`update` と `returns` は使えない。受理と拒否の枝は、受理条件と合わせて1つの条件式として確かめるからである。
+
 これは試験的なAPIである。
 `invariant` と混在でき、重複した名前は従来どおり拒否される。
 `let`、`min`、`max`、複合型のその他の演算（`size`、`key?`、集合の演算など）、移行の状態への参照には、まだ対応していない。
-更新式、遷移契約、合成時の不変条件、移行の `holds` も対象外である。
+遷移契約、合成時の不変条件、移行の `holds` も対象外である。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
 ## 式

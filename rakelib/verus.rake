@@ -430,7 +430,17 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    if bs.len() == 1 {\n        return check_gblock(&bs[0], g, &cx);", "    if bs.len() >= 1 {\n        return check_gblock(&bs[0], g, &cx);", "複数の guard の最初だけを確かめる"],
   ["ir/ast_check.rs", "    if ys.len() != bs.len() {", "    if ys.len() < bs.len() {", "guard の数と all の要素の数を比べない"],
   ["ir/ast_check.rs", "        match check_gblock(&bs[i], &ys[i], &cx) {", "        match check_gblock(&bs[0], &ys[i], &cx) {", "all の要素を最初の guard と比べる"],
-  ["ir/ast_check.rs", "        return check_guard(d, &acts[k], states, consts, procs, counts);", "        return check_guard(d, &acts[0], states, consts, procs, counts);", "guard を最初の操作と比べる"]
+  ["ir/ast_check.rs", "            check_guard(d, &acts[k], states, consts, procs, counts)", "            check_guard(d, &acts[0], states, consts, procs, counts)", "guard を最初の操作と比べる"],
+  ["ir/ast_check.rs", "            Some(t) => if is_index_ref(e, \"var\", t) {", "            Some(t) => if is_index_ref(e, \"var\", 0) {", "書かれていない枝を最初の状態変数と比べる"],
+  ["ir/ast_check.rs", "            None => AstCheck::Mismatch,\n        },\n    }\n}", "            None => AstCheck::Verified,\n        },\n    }\n}", "出力の書かれていない枝を受け入れる"],
+  ["ir/ast_check.rs", "        return check_gblock(v, e, cx);", "        return AstCheck::Verified;", "更新式と出力のブロックを確かめない"],
+  ["ir/ast_check.rs", "    match check_gblock(c, &ys[0], cx) {", "    match AstCheck::Verified {", "受理条件を確かめない"],
+  ["ir/ast_check.rs", "    match check_arm(get_exec(b, \"accept\"), &ys[1], cx, keep) {", "    match check_arm(get_exec(b, \"reject\"), &ys[1], cx, keep) {", "受理と拒否の枝を取り違える"],
+  ["ir/ast_check.rs", "    check_arm(get_exec(b, \"reject\"), &ys[2], cx, keep)\n}", "    check_arm(get_exec(b, \"reject\"), &ys[1], cx, keep)\n}", "拒否の枝を受理の式と比べる"],
+  ["ir/ast_check.rs", "            Some(tj) => if is_nat(tj, i) {", "            Some(_) => if true {", "更新先の状態変数の番号を確かめない"],
+  ["ir/ast_check.rs", "                return match check_value(v, e, &cx, Some(i)) {", "                return match check_value(v, e, &cx, Some(0)) {", "書かれていない枝を最初の状態変数で埋める"],
+  ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "    check_value(v, e, &cx, Some(0))\n}", "出力の書かれていない枝を状態変数で埋める"],
+  ["ir/ast_check.rs", "            check_update(d, &acts[k], states, consts, procs, counts)", "            check_output(d, &acts[k], states, consts, procs, counts)", "更新式を出力として確かめる"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -576,7 +586,10 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "        i += 1;\n    }\n    proof {\n        assert(strs(out@) =~= xs@", "str_list_exec のループ"],
   ["ir/ast_check.rs", "        out.push(copy_chars(&v[i]));", "tail_names のループ"],
   ["ir/ast_check.rs", "        match check_gblock(&bs[i], &ys[i], &cx) {", "check_guard のループ"],
-  ["ir/ast_check.rs", "    check_ast(&body[0], e, cx)\n}", "check_gblock の受理"]
+  ["ir/ast_check.rs", "    check_ast(&body[0], e, cx)\n}", "check_gblock の受理"],
+  ["ir/ast_check.rs", "                return match check_value(v, e, &cx, Some(i)) {", "check_update のループ"],
+  ["ir/ast_check.rs", "    check_arm(get_exec(b, \"reject\"), &ys[2], cx, keep)\n}", "check_value の受理"],
+  ["ir/ast_check.rs", "    check_value(v, e, &cx, None)\n}", "check_output"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

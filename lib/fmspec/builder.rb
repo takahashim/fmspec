@@ -145,7 +145,7 @@ module Fmspec
       action, contracts = builder.build(&block)
       @actions << action
       @contracts.concat(contracts)
-      @ast_records << [builder.ast_record, nil] if builder.ast_record
+      builder.ast_records.each { |record| @ast_records << [record, nil] }
       nil
     end
 
@@ -418,20 +418,21 @@ module Fmspec
                                   ast_checks: check_invariant_ast(ir))
     end
 
-    # invariant_ast、terminal_ast、guard_ast の宣言ごとに、構文木とIRの対応を中核の検証済みの検査で確かめる
-    # （docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件はシンボル :terminal、操作の guard は
-    # [:guard, 操作の名前]）から、
+    # invariant_ast、terminal_ast と、操作の式ブロック（guard_ast、update_ast、returns_ast）の宣言ごとに、構文木とIRの
+    # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
+    # シンボル :terminal、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
+    # 出力は [:output, 操作の名前]）から、
     # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
     # 対応しなければ、変換器の誤りなので InternalError にする。
     def check_invariant_ast(ir)
       return {} if @ast_records.empty?
 
       # 不変条件の記録は、登録した宣言（entry）から名前を読む。終端条件の記録は、IRの terminal を指す。
-      # 操作の guard の記録は、操作の名前と、guard_ast のブロックの列と、外側の名前を持つ。
+      # 操作の式の記録は、操作の名前と、外側の名前と、ブロック（guard はブロックの列、更新式と出力は値）を持つ。
       records = @ast_records.map do |entry, projection|
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
-        record.merge(entry.slice("blocks", "scope"))
+        record.merge(entry.slice("blocks", "scope", "target", "value"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -444,6 +445,9 @@ module Fmspec
         key, what = case record["kind"]
                     when "terminal" then [:terminal, "終端条件"]
                     when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
+                    when "update" then [[:update, record["name"], record["target"]],
+                                        "操作 #{record['name']} の #{record['target']} の更新"]
+                    when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
         if status == "mismatch"
@@ -618,7 +622,11 @@ module Fmspec
   class ActionBuilder
     include Functions
 
-    Branch = Struct.new(:updates, :output)
+    # 受理と拒否の枝（と、枝の外）の更新と出力。`ast_updates` は update_ast で書いた更新の、更新先から
+    # ブロックの射影へ、`ast_output` は returns_ast で書いた出力のブロックの射影。
+    Branch = Struct.new(:updates, :output, :ast_updates, :ast_output) do
+      def self.empty = new({}, nil, {}, nil)
+    end
 
     def initialize(model, name, params, source)
       @model = model
@@ -632,22 +640,41 @@ module Fmspec
       # 引数と内部選択の、動的ドメインの式。
       @domains = {}
       @guards = []
-      @always = Branch.new({}, nil)
+      @always = Branch.empty
       @accept = nil
       @reject = nil
       @condition = nil
       @branch = @always
       @ensures = []
-      # guard_ast のブロックの射影と、外側の名前の記録。
+      # guard_ast のブロックの射影と、accept_if_ast のブロックの射影と、外側の名前の記録（最後に変換したときのもの）。
       @ast_guards = []
+      @ast_condition = nil
       @ast_scope = nil
     end
 
-    # guard_ast を書いた操作の、構文木とIRの対応の記録。guard_ast がなければ nil。
-    def ast_record
-      return if @ast_guards.empty?
+    # 操作の式ブロック（guard_ast、update_ast、returns_ast）の、構文木とIRの対応の記録の列。
+    #
+    # 外側の名前の記録は、最後に変換したときのものを使う。内部選択は増えるだけなので、それより前に変換した
+    # ブロックが参照する名前も含む。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と
+    # 合わせて、IRの ite に対応させる。
+    def ast_records
+      records = []
+      record = ->(kind, extra) { records << { "kind" => kind, "name" => @name.to_s, "scope" => @ast_scope }.merge(extra) }
+      record.("guard", "blocks" => @ast_guards) unless @ast_guards.empty?
+      @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
+      record.("output", "value" => @always.ast_output) if @always.ast_output
+      return records unless @ast_condition
 
-      { "kind" => "guard", "name" => @name.to_s, "blocks" => @ast_guards, "scope" => @ast_scope }
+      accept = @accept || Branch.empty
+      reject = @reject || Branch.empty
+      (accept.ast_updates.keys | reject.ast_updates.keys).each do |target|
+        value = branch_value(accept.ast_updates[target], reject.ast_updates[target])
+        record.("update", "target" => state_name(target), "value" => value)
+      end
+      if accept.ast_output || reject.ast_output
+        record.("output", "value" => branch_value(accept.ast_output, reject.ast_output))
+      end
+      records
     end
 
     # 操作のブロックを実行し、IRの操作と遷移契約を返す。
@@ -707,18 +734,66 @@ module Fmspec
       raise BuildError, "操作 #{@name} の guard: #{where}: guard_ast は引数を取りません" unless rest.empty? && options.empty?
 
       top_level!("guard_ast")
-      choices = @choices.each_with_index.to_h { |(name, type), i| [name, Expr.new({ "choice" => i }, type.kind)] }
-      expr, projection, scope = InvariantAST.convert_in_action(builder: @model, action: @name, block: block,
-                                                               location: location, snapshot: @model.ast_snapshot,
-                                                               args: @args, choices: choices)
+      expr, projection = convert_ast(block, location, :guard_ast, "操作 #{@name} の guard")
       @guards << expr
       @ast_guards << projection
-      @ast_scope = scope
+      nil
+    end
+
+    # Prism の構文木から作る、試行版の更新式。`update_ast(:sold) { s.sold + quantity }` は `update sold: ...` と同じ。
+    # ブロックの書き方は guard_ast と同じ。on_accept と on_reject の中に書くには、受理条件を accept_if_ast で書く。
+    def update_ast(target = nil, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      head = "操作 #{@name} の #{target} の更新: #{location && "#{location.path}:#{location.lineno}"}"
+      raise BuildError, "#{head}: ブロックが必要です" unless block
+      unless target.is_a?(Symbol) && rest.empty? && options.empty?
+        raise BuildError, "#{head}: update_ast の引数は、更新する状態変数の名前1つです"
+      end
+
+      branched!("update_ast")
+      index = @model.state_index(target)
+      type = @model.states[index][:type]
+      raise BuildError, "操作 #{@name}: #{target} への代入が重複しています" if @branch.updates.key?(index)
+
+      expr, projection = convert_ast(block, location, :update_ast, "操作 #{@name} の #{target} の更新",
+                                     name: target, kind: type.kind)
+      @branch.updates[index] = expr
+      @branch.ast_updates[index] = projection
+      nil
+    end
+
+    # Prism の構文木から作る、試行版の出力。`returns_ast(int(0..9)) { s.sold }` は `returns s.sold, int(0..9)` と同じ。
+    def returns_ast(type = nil, &block)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, "操作 #{@name} の出力: ブロックが必要です" unless block
+
+      branched!("returns_ast")
+      raise BuildError, "操作 #{@name}: returns が重複しています" if @branch.output
+
+      type &&= Types.coerce(type, "操作 #{@name} の出力")
+      expr, projection = convert_ast(block, location, :returns_ast, "操作 #{@name} の出力", kind: type&.kind)
+      output!(expr, type)
+      @branch.ast_output = projection
+      nil
+    end
+
+    # Prism の構文木から作る、試行版の受理条件。これを書いた操作の on_accept と on_reject では、
+    # 更新と出力を update_ast と returns_ast で書く。
+    def accept_if_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, "操作 #{@name} の accept_if: ブロックが必要です" unless block
+      raise BuildError, "操作 #{@name} の accept_if: accept_if_ast は引数を取りません" unless rest.empty? && options.empty?
+
+      top_level!("accept_if_ast")
+      raise BuildError, "操作 #{@name}: accept_if は1つだけ書けます" if @condition
+
+      @condition, @ast_condition = convert_ast(block, location, :accept_if_ast, "操作 #{@name} の accept_if")
       nil
     end
 
     # 状態更新。同時代入で、書かれていない変数は維持する。式は遷移前の状態で評価する。
     def update(**assignments)
+      traced!("update")
       assignments.each do |name, value|
         target = @model.state_index(name)
         type = @model.states[target][:type]
@@ -752,17 +827,11 @@ module Fmspec
 
     # 出力。型を省略すると、式から決める（整数は範囲なし）。
     def returns(value, type = nil)
+      traced!("returns")
       raise BuildError, "操作 #{@name}: returns が重複しています" if @branch.output
 
       type &&= Types.coerce(type, "操作 #{@name} の出力")
-      expr = lift(value, type&.kind)
-      unless Types.scalar?(type ? type.kind : expr.kind)
-        raise BuildError, "操作 #{@name}: 出力の型は bool、int、enum に限ります（#{Types.kind_name(type ? type.kind : expr.kind)}）"
-      end
-
-      type ||= output_type(expr)
-
-      @branch.output = [expr.expect(type.kind, "操作 #{@name} の出力"), type]
+      output!(lift(value, type&.kind), type)
       nil
     end
 
@@ -820,6 +889,49 @@ module Fmspec
 
     def declared_enums = @model.declared_enums
 
+    def state_name(index) = @model.states[index][:name].to_s
+
+    # 操作の式ブロックを変換し、[式, ブロックの射影] を返す。外側の名前の記録は @ast_scope に残す。
+    def convert_ast(block, location, method, what, name: nil, kind: :bool)
+      choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
+      expr, projection, @ast_scope = InvariantAST.convert_in_action(
+        builder: @model, block: block, location: location, snapshot: @model.ast_snapshot, args: @args,
+        choices: choices, method: method, what: what, name: name, kind: kind
+      )
+      [expr, projection]
+    end
+
+    # 受理と拒否の枝の中の update_ast と returns_ast には、accept_if_ast が必要。
+    def branched!(what)
+      return if @branch.equal?(@always) || @ast_condition
+
+      raise BuildError, "操作 #{@name}: on_accept と on_reject の中の #{what} には、受理条件を accept_if_ast で書きます"
+    end
+
+    # accept_if_ast を書いた操作の on_accept と on_reject では、update と returns ではなく、update_ast と returns_ast を使う。
+    def traced!(what)
+      return if @branch.equal?(@always) || !@ast_condition
+
+      raise BuildError, "操作 #{@name}: accept_if_ast を書いた操作の on_accept と on_reject では、#{what} ではなく #{what}_ast を使います"
+    end
+
+    def output!(expr, type)
+      unless Types.scalar?(type ? type.kind : expr.kind)
+        raise BuildError, "操作 #{@name}: 出力の型は bool、int、enum に限ります（#{Types.kind_name(type ? type.kind : expr.kind)}）"
+      end
+
+      type ||= output_type(expr)
+      @branch.output = [expr.expect(type.kind, "操作 #{@name} の出力"), type]
+    end
+
+    # 受理と拒否の枝の値の記録。書かれていない枝は、IRでは更新先の状態変数をそのまま残す。
+    def branch_value(accept, reject)
+      arms = { "condition" => @ast_condition }
+      arms["accept"] = accept if accept
+      arms["reject"] = reject if reject
+      { "branch" => arms }
+    end
+
     def top_level!(what)
       return if @branch.equal?(@always)
 
@@ -833,7 +945,7 @@ module Fmspec
       raise BuildError, "操作 #{@name}: #{what} の前に accept_if を書きます" unless @condition
 
       Lint.check!(block, "操作 #{@name} の #{what}", statements: :effect)
-      @branch = Branch.new({}, nil)
+      @branch = Branch.empty
       block.call
       @branch
     ensure
@@ -886,8 +998,8 @@ module Fmspec
       output = @always.output
       return [updates, output] unless @condition
 
-      accept = @accept || Branch.new({}, nil)
-      reject = @reject || Branch.new({}, nil)
+      accept = @accept || Branch.empty
+      reject = @reject || Branch.empty
       (accept.updates.keys | reject.updates.keys).each do |target|
         name = @model.states[target][:name]
         raise BuildError, "操作 #{@name}: #{name} への代入が重複しています" if updates.key?(target)

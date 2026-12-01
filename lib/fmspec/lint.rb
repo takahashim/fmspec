@@ -141,7 +141,7 @@ module Fmspec
     end
 
     # 構文木から式を作る語彙。ブロックは実行せず、変換器が構文を検査するので、ここでは検査しない。
-    AST_METHODS = %i[guard_ast].freeze
+    AST_METHODS = %i[guard_ast update_ast returns_ast accept_if_ast].freeze
 
     def scan(block, file, what)
       walk(block) do |node|

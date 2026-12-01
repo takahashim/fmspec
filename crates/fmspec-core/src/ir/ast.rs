@@ -917,9 +917,9 @@ pub open spec fn gblock_rel(a: Json, e: Json, cx: AstCtx) -> bool {
     ) == Some(Seq::<Json>::empty()) && (arr(at(b, "body"@)) matches Some(xs) && xs.len() == 1 && ast_rel(xs[0], e, cx))
 }
 
-/// 操作の guard の記録 `{"kind": "guard", "name", "blocks": [ブロック, ...], "scope": {"parameters", "choices"}}` の
-/// 文脈。`parameters` は操作のブロックの引数の名前（状態と公開引数）、`choices` は内部選択を代入した局所変数の名前。
-pub open spec fn guard_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: Seq<Seq<char>>, procs: Seq<Seq<char>>, counts: Seq<nat>) -> Option<AstCtx> {
+/// 操作の式の記録（guard、更新式、出力）の文脈。記録の `"scope": {"parameters", "choices"}` の
+/// `parameters` は操作のブロックの引数の名前（状態と公開引数）、`choices` は内部選択を代入した局所変数の名前。
+pub open spec fn action_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: Seq<Seq<char>>, procs: Seq<Seq<char>>, counts: Seq<nat>) -> Option<AstCtx> {
     match get(d, "scope"@) {
         Some(sc) => match (get(sc, "parameters"@), get(sc, "choices"@)) {
             (Some(pj), Some(cj)) => match (str_list(pj), str_list(cj)) {
@@ -948,20 +948,8 @@ pub open spec fn guard_cx(d: Json, act: Json, states: Seq<Seq<char>>, consts: Se
     }
 }
 
-/// 操作の guard の記録のブロックの列は、IRの同じ名前の操作の guard に対応する。
+/// 操作の guard の記録 `{"kind": "guard", "name", "blocks", "scope"}` のブロックの列は、IRの操作 `act` の guard に対応する。
 /// ブロックが1つなら guard そのもの、2つ以上なら guard は `{"all": [...]}` で、各ブロックが同じ位置の式に対応する。
-pub open spec fn guard_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
-    action_of(ir, name_of(d)) matches Some(act) && guard_act_rel(
-        d,
-        act,
-        names_in(ir, "states"@),
-        names_in(ir, "constants"@),
-        procs,
-        counts,
-    )
-}
-
-/// 操作の guard の記録のブロックの列は、IRの操作 `act` の guard に対応する（[`guard_rel`]）。
 pub open spec fn guard_act_rel(
     d: Json,
     act: Json,
@@ -970,7 +958,7 @@ pub open spec fn guard_act_rel(
     procs: Seq<Seq<char>>,
     counts: Seq<nat>,
 ) -> bool {
-    get(act, "guard"@) is Some && get(d, "blocks"@) is Some && (guard_cx(d, act, states, consts, procs, counts) matches Some(
+    get(act, "guard"@) is Some && get(d, "blocks"@) is Some && (action_cx(d, act, states, consts, procs, counts) matches Some(
         cx,
     ) && arr(at(d, "blocks"@)) matches Some(bs) && bs.len() >= 1 && if bs.len() == 1 {
         gblock_rel(bs[0], at(act, "guard"@), cx)
@@ -978,6 +966,99 @@ pub open spec fn guard_act_rel(
         ir_op(at(act, "guard"@), "all"@) matches Some(ys) && ys.len() == bs.len() && forall|i: int|
             0 <= i < bs.len() ==> gblock_rel(#[trigger] bs[i], ys[i], cx)
     })
+}
+
+/// 受理と拒否の枝 `a`（書かれていなければ `None`）は、IRの式 `e` を表す。
+/// 書かれていない枝は、`keep`（更新先の状態変数の番号）があれば、その状態変数をそのまま残す `{"var": keep}`。
+pub open spec fn arm_rel(a: Option<Json>, e: Json, cx: AstCtx, keep: Option<nat>) -> bool {
+    match a {
+        Some(x) => gblock_rel(x, e, cx),
+        None => keep matches Some(t) && index_ref(e, "var"@) == Some(t),
+    }
+}
+
+/// 更新式と出力の記録の値 `v` は、IRの式 `e` を表す。
+///
+/// - `{"block": ...}`：引数を取らないブロックが `e` を表す
+/// - `{"branch": {"condition", "accept", "reject"}}`：`e` は `{"ite": [c, a, r]}` で、受理条件のブロックが `c` を、
+///   受理と拒否の枝が `a` と `r` を表す（[`arm_rel`]）
+pub open spec fn value_rel(v: Json, e: Json, cx: AstCtx, keep: Option<nat>) -> bool {
+    match one(v) {
+        Some((k, b)) => if k == "block"@ {
+            gblock_rel(v, e, cx)
+        } else if k == "branch"@ {
+            get(b, "condition"@) is Some && (ir_op(e, "ite"@) matches Some(ys) && ys.len() == 3 && gblock_rel(
+                at(b, "condition"@),
+                ys[0],
+                cx,
+            ) && arm_rel(get(b, "accept"@), ys[1], cx, keep) && arm_rel(get(b, "reject"@), ys[2], cx, keep))
+        } else {
+            false
+        },
+        None => false,
+    }
+}
+
+/// 更新式の記録 `{"kind": "update", "name", "target", "scope", "value"}` は、IRの操作 `act` の、状態変数 `target` への
+/// 更新に対応する。IRの更新は、更新先の状態変数の番号 `target` と式 `expr` の組で、同じ番号への更新は1つしかない
+/// （IRの検査が確かめる）ので、番号の合う更新があることを言えば足りる。
+pub open spec fn update_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    get(d, "value"@) is Some && (action_cx(d, act, states, consts, procs, counts) matches Some(cx) && get(
+        d,
+        "target"@,
+    ) matches Some(tj) && str_of(tj) matches Some(t) && index_of(states, t) matches Some(i) && opt_arr(
+        act,
+        "updates"@,
+    ) matches Some(us) && exists|k: int|
+        0 <= k < us.len() && get(#[trigger] us[k], "target"@) is Some && nat_of(at(us[k], "target"@)) == Some(
+            i as nat,
+        ) && get(us[k], "expr"@) is Some && value_rel(at(d, "value"@), at(us[k], "expr"@), cx, Some(i as nat)))
+}
+
+/// 出力の記録 `{"kind": "output", "name", "scope", "value"}` は、IRの操作 `act` の出力の式に対応する。
+pub open spec fn output_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    get(d, "value"@) is Some && (action_cx(d, act, states, consts, procs, counts) matches Some(cx) && get(
+        act,
+        "output"@,
+    ) matches Some(o) && get(o, "expr"@) matches Some(e) && value_rel(at(d, "value"@), e, cx, None))
+}
+
+/// 操作の式の記録は、IRの操作 `act` に対応する。
+pub open spec fn act_rel(
+    k: Seq<char>,
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    if k == "guard"@ {
+        guard_act_rel(d, act, states, consts, procs, counts)
+    } else if k == "update"@ {
+        update_rel(d, act, states, consts, procs, counts)
+    } else {
+        k == "output"@ && output_rel(d, act, states, consts, procs, counts)
+    }
+}
+
+/// 操作の式の記録の種類か。
+pub open spec fn action_kind(k: Seq<char>) -> bool {
+    k == "guard"@ || k == "update"@ || k == "output"@
 }
 
 pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
@@ -990,12 +1071,20 @@ pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
 /// 宣言の記録は、記録が指すIRに対応する。
 ///
 /// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
-/// - 操作の guard：[`guard_rel`]
+/// - 操作の guard、更新式、出力 `{"kind", "name", "scope", ...}`：IRの同じ名前の操作に対応する（[`act_rel`]）
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
-    if kind_of(d) == Some("guard"@) {
-        guard_rel(d, ir, procs, counts)
+    if kind_of(d) matches Some(k) && action_kind(k) {
+        action_of(ir, name_of(d)) matches Some(act) && act_rel(
+            kind_of(d)->Some_0,
+            d,
+            act,
+            names_in(ir, "states"@),
+            names_in(ir, "constants"@),
+            procs,
+            counts,
+        )
     } else {
         get(d, "block"@) is Some && (decl_target(d, ir) matches Some(e) && block_rel(
             at(d, "block"@),

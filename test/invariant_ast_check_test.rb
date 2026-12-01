@@ -341,6 +341,131 @@ class InvariantAstCheckTest < Minitest::Test
     assert_match(/&& と and は使えません/, error.message)
   end
 
+  # 更新式、出力、受理条件。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と合わせて ite に対応する。
+  def store(&body)
+    Fmspec.define(:store) do
+      state :sold, int(0..4), initial: 0
+      state :phase, enum(:phase, :open, :closed), initial: :open
+      state :rejected, int(0..9), initial: 0
+      instance_exec(&body)
+    end
+  end
+
+  def store_ast
+    store do
+      action :purchase, quantity: 1..2 do |s, quantity|
+        allowed = choose(:allowed, bool)
+        accept_if_ast { s.sold + quantity <= 4 && allowed }
+        on_accept do
+          update_ast(:sold) { s.sold + quantity }
+          returns_ast { true }
+        end
+        on_reject do
+          update_ast(:rejected) { ite(s.rejected < 9, s.rejected + 1, s.rejected) }
+          returns_ast { false }
+        end
+      end
+      action :close do |s|
+        update_ast(:phase) { :closed }
+        returns_ast(int(0..4)) { s.sold }
+      end
+    end
+  end
+
+  def test_updates_and_outputs_are_verified_and_match_the_tracing_form
+    tracing = store do
+      action :purchase, quantity: 1..2 do |s, quantity|
+        allowed = choose(:allowed, bool)
+        accept_if (s.sold + quantity <= 4) & allowed
+        on_accept do
+          update sold: s.sold + quantity
+          returns true
+        end
+        on_reject do
+          update rejected: ite(s.rejected < 9, s.rejected + 1, s.rejected)
+          returns false
+        end
+      end
+      action :close do |s|
+        update phase: :closed
+        returns s.sold, int(0..4)
+      end
+    end
+    ast = store_ast
+    expected = {
+      [:update, "purchase", "sold"] => "verified", [:update, "purchase", "rejected"] => "verified",
+      [:output, "purchase"] => "verified", [:update, "close", "phase"] => "verified", [:output, "close"] => "verified"
+    }
+    assert_equal expected, ast.ast_checks
+    without_source = ->(built) { built.to_ir["actions"].map { |act| act.except("source") } }
+    assert_equal without_source.(tracing), without_source.(ast)
+  end
+
+  def test_a_wrong_update_or_output_is_detected
+    tampers = {
+      "公開引数" => ->(node) { node == { "param" => 0 } ? { "int" => 1 } : node },
+      "出力" => ->(node) { node == { "bool" => true } ? { "bool" => false } : node },
+      "ラベル" => ->(node) { node.dig("enum", "variant") == "closed" ? { "enum" => node["enum"].merge("variant" => "open") } : node }
+    }
+    tampers.each do |what, tamper|
+      assert_raises(Fmspec::InternalError, what) { with_converter_value(tamper) { store_ast } }
+    end
+    # 受理と拒否の枝をまとめる処理（ActionBuilder#merge）の誤りも、対応しないので検出する。
+    # ここでは、出力の ite の枝を入れ替える。
+    original = Fmspec::ActionBuilder.instance_method(:merge)
+    Fmspec::ActionBuilder.define_method(:merge) do
+      updates, output = original.bind(self).call
+      if output && output[0].node.key?("ite")
+        condition, accept, reject = output[0].node["ite"]
+        output = [Fmspec::Expr.new({ "ite" => [condition, reject, accept] }, output[0].kind), output[1]]
+      end
+      [updates, output]
+    end
+    assert_raises(Fmspec::InternalError) { store_ast }
+  ensure
+    Fmspec::ActionBuilder.define_method(:merge, original) if original
+  end
+
+  def test_branches_are_written_entirely_with_ast_or_with_tracing
+    cases = {
+      /on_accept と on_reject の中の update_ast には、受理条件を accept_if_ast で書きます/ => lambda do
+        store do
+          action :x do |s|
+            accept_if s.sold < 4
+            on_accept { update_ast(:sold) { s.sold + 1 } }
+          end
+        end
+      end,
+      /update ではなく update_ast を使います/ => lambda do
+        store do
+          action :x do |s|
+            accept_if_ast { s.sold < 4 }
+            on_accept { update sold: s.sold + 1 }
+          end
+        end
+      end,
+      /シンボルリテラル/ => lambda do
+        store do
+          action :x do |s|
+            target = :sold
+            update_ast(target) { s.sold + 1 }
+          end
+        end
+      end,
+      /update_ast は、action のブロックか、その中の on_accept と on_reject のブロックに直接書きます/ => lambda do
+        store do
+          action :x do |s|
+            [1].each { update_ast(:sold) { s.sold + 1 } }
+          end
+        end
+      end
+    }
+    cases.each do |pattern, build|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { build.call }
+      assert_match pattern, error.message
+    end
+  end
+
   # 変換器が作った式（guard_ast の Expr）の IR の各節点に `tamper` を当てる。
   def with_converter_value(tamper)
     original = Compiler.instance_method(:convert_value)
@@ -351,8 +476,8 @@ class InvariantAstCheckTest < Minitest::Test
       else node
       end
     end
-    Compiler.define_method(:convert_value) do |block|
-      expr = original.bind(self).call(block)
+    Compiler.define_method(:convert_value) do |block, *rest|
+      expr = original.bind(self).call(block, *rest)
       Fmspec::Expr.new(rewrite.(expr.node), expr.kind)
     end
     yield

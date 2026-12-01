@@ -56,19 +56,19 @@ module Fmspec
       [expr, Projection.node(node)]
     end
 
-    # `ActionBuilder#guard_ast` から呼ぶ。操作のブロックの中の guard_ast のブロックを Bool の式に変換し、
-    # [式, ブロックの射影, 外側の名前の記録] を返す。ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、
-    # 内部選択を代入した局所変数を、外側の名前のまま参照する。
+    # `ActionBuilder` の guard_ast、update_ast、returns_ast、accept_if_ast から呼ぶ。操作のブロックの中の式ブロックを
+    # `kind` の式（nil なら式から型を決める）に変換し、[式, ブロックの射影, 外側の名前の記録] を返す。
+    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択を代入した局所変数を、外側の名前のまま参照する。
     #
-    # `args` は公開引数の式（位置の順）、`choices` は内部選択の名前から式への Hash で、guard_ast を呼んだ時点のもの。
-    # 外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
+    # `method` はブロックを直接持つ呼び出しのメソッド名、`what` はエラーの表示に使う式の説明、`name` は update_ast の
+    # 更新先の状態変数の名前。`args` は公開引数の式（位置の順）、`choices` は内部選択の名前から式への Hash で、
+    # 呼んだ時点のもの。外側の名前の記録 {"parameters" => [状態, 公開引数...], "choices" => [内部選択の局所変数...]} は、
     # 中核の対応の検査に渡す。
-    def convert_in_action(builder:, action:, block:, location:, snapshot:, args:, choices:)
-      what = "操作 #{action} の guard"
+    def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       head = "#{what}: #{where}"
-      node, outer = Locator.block_node(block, nil, snapshot, head, method: :guard_ast, outer: true)
-      scope = Locator.action_scope(outer, head)
+      node, chain = Locator.block_node(block, name, snapshot, head, method: method, outer: true)
+      scope = Locator.action_scope(chain, head, method)
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
         raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
@@ -78,7 +78,7 @@ module Fmspec
       locals = scope.fetch("choices").select { |name| choices.key?(name.to_sym) }
       locals.each { |name| names[name.to_sym] = choices.fetch(name.to_sym) }
       compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names)
-      [compiler.convert_value(node), Projection.node(node), scope.merge("choices" => locals)]
+      [compiler.convert_value(node, kind), Projection.node(node), scope.merge("choices" => locals)]
     end
 
     # Prism の構文木を、中核の受理文法（crates/fmspec-core/src/ir/ast.rs の冒頭）のJSONに機械的に写す。
@@ -158,10 +158,11 @@ module Fmspec
       module_function
 
       # 宣言に渡されたブロックの BlockNode を返す。`head` はエラーの先頭に付ける「不変条件名: 位置」。
-      # `outer` なら、[BlockNode, 外側のブロック] を返す。外側のブロックは、BlockNode を含む最も内側の BlockNode。
+      # `outer` なら、[BlockNode, 外側のブロックの列] を返す。外側のブロックの列は、BlockNode を含む BlockNode と
+      # それを直接持つ呼び出しの組を、外側から順に並べたもの。
       def block_node(block, name, snapshot, head, method: :invariant_ast, outer: false)
-        if method == :invariant_ast && !name.is_a?(Symbol)
-          raise BuildError, "#{head}: 不変条件の名前はシンボルリテラルで書きます: #{name.inspect}"
+        if NAMED.key?(method) && !name.is_a?(Symbol)
+          raise BuildError, "#{head}: #{NAMED.fetch(method)}はシンボルリテラルで書きます: #{name.inspect}"
         end
 
         file, line = block.source_location
@@ -191,9 +192,9 @@ module Fmspec
         [node, enclosing_block(program, node)]
       end
 
-      # `node` を含む最も内側の BlockNode と、それを直接持つ呼び出しの組。
+      # `node` を含む BlockNode と、それを直接持つ呼び出しの組の列（外側から順に）。
       def enclosing_block(root, node, parent = nil, chain = [])
-        return chain.last if root.equal?(node)
+        return chain if root.equal?(node)
         return unless root
 
         chain += [[parent, root]] if root.is_a?(Prism::BlockNode)
@@ -208,12 +209,22 @@ module Fmspec
       WRITES = [Prism::LocalVariableWriteNode, Prism::LocalVariableOperatorWriteNode, Prism::LocalVariableAndWriteNode,
                 Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
 
-      # guard_ast を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
+      # 名前を引数に取る宣言のメソッドと、その名前の説明。
+      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前" }.freeze
+      # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
+      BRANCHED = %i[update_ast returns_ast].freeze
+
+      # 操作の式ブロック（guard_ast など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
       # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
-      def action_scope(outer, head)
-        call, block = outer
-        unless call.is_a?(Prism::CallNode) && call.name == :action && call.receiver.nil? && call.block.equal?(block)
-          raise BuildError, "#{head}: guard_ast は、action のブロックに直接書きます（ほかのブロックの中には書けません）"
+      # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
+      def action_scope(chain, head, method)
+        call, block = chain.last
+        if BRANCHED.include?(method) && receiverless?(call, block, :on_accept, :on_reject) && chain.length >= 2
+          call, block = chain[-2]
+        end
+        unless receiverless?(call, block, :action)
+          where = BRANCHED.include?(method) ? "action のブロックか、その中の on_accept と on_reject のブロック" : "action のブロック"
+          raise BuildError, "#{head}: #{method} は、#{where}に直接書きます（ほかのブロックの中には書けません）"
         end
 
         parameters = Projection.parameters(block)
@@ -226,6 +237,11 @@ module Fmspec
         end
         choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
         { "parameters" => parameters, "choices" => choices }
+      end
+
+      # `block` を直接持つ、受け手のない `names` のどれかの呼び出しか。
+      def receiverless?(call, block, *names)
+        call.is_a?(Prism::CallNode) && names.include?(call.name) && call.receiver.nil? && call.block.equal?(block)
       end
 
       def choice_write?(node, name)
@@ -268,7 +284,8 @@ module Fmspec
         found
       end
 
-      # BlockNode を直接持つ呼び出しが、受け手のない invariant_ast(:名前)（終端条件なら引数のない terminal_ast）であること。
+      # BlockNode を直接持つ呼び出しが、受け手のない `method` の呼び出しであること。invariant_ast と update_ast は
+      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を引数に取れる。ほかは引数を取らない。
       def direct!(call, name, head, method)
         unless call.is_a?(Prism::CallNode) && call.name == method && call.block.is_a?(Prism::BlockNode)
           through = call.is_a?(Prism::CallNode) ? "（#{call.name} に付いています）" : ""
@@ -277,7 +294,10 @@ module Fmspec
         if call.receiver || call.safe_navigation?
           raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
         end
-        unless method == :invariant_ast
+        # returns_ast の引数は出力の型で、Ruby の式として評価する（構文木の変換の対象ではない）。
+        return if method == :returns_ast
+
+        unless NAMED.key?(method)
           raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments
 
           return
@@ -286,7 +306,7 @@ module Fmspec
         arguments = call.arguments&.arguments || []
         first = arguments.first
         unless arguments.length == 1 && first.is_a?(Prism::SymbolNode) && first.unescaped
-          raise BuildError, "#{head}: invariant_ast の引数は、不変条件の名前のシンボルリテラル1つです"
+          raise BuildError, "#{head}: #{method} の引数は、#{NAMED.fetch(method)}のシンボルリテラル1つです"
         end
         return if first.unescaped.b == name.to_s.b
 
@@ -380,8 +400,8 @@ module Fmspec
         convert_value(block).node
       end
 
-      # BlockNode を、Bool の式に変換する。
-      def convert_value(block)
+      # BlockNode を、`kind` の式に変換する。`kind` が nil なら、式から型を決める。
+      def convert_value(block, kind = :bool)
         if @state
           unless block.parameters.nil?
             fail_at(block, "#{@what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します")
@@ -390,7 +410,11 @@ module Fmspec
         else
           @parameter = parameter(block)
         end
-        value = expression(body_of(block))
+        body = body_of(block)
+        return expression(body) if kind.nil?
+        return typed(body, kind, "#{@what} の本体") unless kind == :bool
+
+        value = expression(body)
         checked(block) { value.expect(:bool, "#{@what} の本体") }
       end
 
