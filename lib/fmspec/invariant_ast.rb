@@ -643,6 +643,7 @@ module Fmspec
       EQUALITY = { :== => "eq", :!= => "ne" }.freeze
       # 受け手のない呼び出しで書く関数。
       FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
+                    all: :junction, any: :junction,
                     min: :extremum, max: :extremum }.freeze
       # プロセスのインスタンスをたどる書き方。
       ITERATIONS = %i[all? any? count].freeze
@@ -672,7 +673,7 @@ module Fmspec
         Prism::SelfNode => "self は使えません"
       }.freeze
       VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
-                   "ite、implies、some、min、max、forall、exists、[]、some?、none?、include?、empty?、" \
+                   "ite、implies、some、min、max、all、any、forall、exists、[]、some?、none?、include?、empty?、" \
                    "size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、" \
                    "union、intersection、difference、subset? です"
 
@@ -1227,6 +1228,22 @@ module Fmspec
         a = elaborate(a, b.kind) unless a.is_a?(Expr)
         b = elaborate(b, a.kind) unless b.is_a?(Expr)
         checked(node) { Fmspec.ite(c, a, b) }
+      end
+
+      # n項の論理演算 all(a, b, c, ...) と any(...)。1つの演算の書き方を1つにするため、引数は3個以上にする。
+      # 2個なら && と || で、1個なら式そのもので書く。
+      def junction(node)
+        fail_at(node, "#{node.name} にはブロックを付けられません") if node.block
+        list = node.arguments&.arguments || []
+        if list.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }
+          fail_at(node, "引数展開とキーワード引数は使えません")
+        end
+        if list.length < 3
+          pair = node.name == :all ? "&&" : "||"
+          fail_at(node, "#{node.name} の引数は3個以上です（#{list.length}個あります）。2個なら #{pair} で、1個なら式そのものを書きます")
+        end
+        operands = list.map { |argument| operand(argument, :bool, node.name.to_s) }
+        node.name == :all ? Fmspec.all(*operands) : Fmspec.any(*operands)
       end
 
       def implication(node)

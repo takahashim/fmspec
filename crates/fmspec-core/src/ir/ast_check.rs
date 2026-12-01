@@ -31,7 +31,7 @@ use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, p
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{method_key, minmax_key, nary_rel};
+use crate::ir::ast::{method_key, minmax_key, nary_key, nary_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
@@ -1408,6 +1408,27 @@ fn minmax_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
     }
 }
 
+/// n項の論理演算のIRのキー（[`nary_key`] の実行版）。
+fn nary_key_exec(name: &Vec<char>) -> (r: Option<&'static str>)
+    ensures
+        match r {
+            Some(k) => k.is_ascii() && nary_key(name@) == Some(k@),
+            None => nary_key(name@) is None,
+        },
+{
+    proof {
+        reveal_strlit("all");
+        reveal_strlit("any");
+    }
+    if eqk(name, "all") {
+        Some("all")
+    } else if eqk(name, "any") {
+        Some("any")
+    } else {
+        None
+    }
+}
+
 /// 関数のIRのキーと引数の数（[`function_key`] の実行版）。
 fn function_key_exec(name: &Vec<char>) -> (r: Option<(&'static str, usize)>)
     ensures
@@ -2209,6 +2230,20 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
                 assert(zs@.skip(0) =~= zs@);
             }
             return check_list(argj, ys, 1, cx);
+        }
+        if let Some(key) = nary_key_exec(name) {
+            if args.len() < 3 {
+                return AstCheck::Unsupported;
+            }
+            let ys = match ir_op_exec(e, key) {
+                Some(ys) => ys,
+                None => return AstCheck::Mismatch,
+            };
+            let r = check_list(argj, ys, 0, cx);
+            proof {
+                assert(ys@.skip(0) =~= ys@);
+            }
+            return r;
         }
         let (key, n) = match function_key_exec(name) {
             Some(x) => x,

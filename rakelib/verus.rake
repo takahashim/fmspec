@@ -535,7 +535,12 @@ VERUS_MUTANTS = [
   ["ir/ast_expand.rs", "        let v = if eqk(&ms[k].key, \"lets\") {", "        let v = if true {", "記録のどの要素にも let を代入しない"],
   ["ir/ast_expand.rs", "            if !hygienic_exec(&ms[k].value, &ns, &ebs) {\n                return None;\n            }\n", "", "記録で名前が捕まらないことを確かめない"],
   ["ir/ast_expand.rs", "            subst_exec(&ms[k].value, &ns, &ebs)\n", "            copy_exec(&ms[k].value)\n", "記録に let を代入しない"],
-  ["ir/ast_check.rs", "            Some(y) => match expand_all(&y, defs) {", "            Some(y) => match expand_all(&ds[i], defs) {", "let を代入する前の記録を展開する"]
+  ["ir/ast_check.rs", "            Some(y) => match expand_all(&y, defs) {", "            Some(y) => match expand_all(&ds[i], defs) {", "let を代入する前の記録を展開する"],
+  ["ir/ast_check.rs", "    if eqk(name, \"all\") {\n        Some(\"all\")", "    if eqk(name, \"all\") {\n        Some(\"any\")", "all を any にする"],
+  ["ir/ast_check.rs", "        if let Some(key) = nary_key_exec(name) {\n            if args.len() < 3 {",
+   "        if let Some(key) = nary_key_exec(name) {\n            if args.len() < 2 {", "引数が2個の all と any を受け付ける"],
+  ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)",
+   "            let r = check_list(argj, ys, 1, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の最初の引数を確かめない"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -723,7 +728,8 @@ VERUS_CANARIES = [
   ["ir/ast_expand.rs", "        let eb = subst_exec(body, &ns, &ebs);", "expand_lets の let のループ"],
   ["ir/ast_expand.rs", "            subst_exec(&ms[k].value, &ns, &ebs)\n", "expand_lets の記録の代入"],
   ["ir/ast_expand.rs", "    let y = Json::Obj(zs);", "expand_lets の受理"],
-  ["ir/ast_check.rs", "                    let r = check_declaration(&x,", "check_declarations の let と定義の展開"]
+  ["ir/ast_check.rs", "                    let r = check_declaration(&x,", "check_declarations の let と定義の展開"],
+  ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の引数の照合"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

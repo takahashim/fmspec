@@ -170,12 +170,17 @@ german_data の recv_inv_ack は、`型.value(x)` を `x` に直したうえで�
 残る4個は sliding_puzzles の駒の移動で、`lambda do ... end` の中で、駒の形を Ruby の値で選び分け、項の配列を `any` と `all` に渡して式を組み立てる。
 本体が式1つではないので、定義には書き直せない。
 AST版で書くには、駒の形ごとに式を書き下すことになる。
+n項の `all` と `any`（引数は3個以上）を足し、駒の形ごとに定義を書き下したAST版を test/fixtures/action_ast/ に置いた。
+手で書いたAST版は、記録がすべて `verified` になり、操作のIRが元の例と一致する。
+比べる前に、トレーシング版の要素が1つの `all` と `any`（1マスの駒の項）を、その要素にそろえる。
+例のソースは、形の表を Ruby で回す書き方のまま残す。
 
 書き直しの対象のブロックの `goto` は、当初は書き直さずに残していたので、条件のある `goto` は比較に含まれていなかった。
 条件のある `goto` を書く `goto_ast(:行き先) { 条件 }` を足し、書き直し器で `goto :行き先, 条件` を `goto_ast` に直すようにした。
 対象のブロックのうち、条件のある `goto` を持つのは bakery の4個（条件は内部選択の `again`）で、どれもIRが一致する。
 条件のある `goto` を持つほかのステップのうち、bakery の e2 と w1 は、`let_ast` を足した後に書き直しの対象に入り、IRが一致する。
 dining_philosophers_pcal の loop は、操作のブロックの中で lambda を代入するので、書き直しの対象に入らない。
+整数を計算する lambda を process のブロックの構築時の値に、状態を読む lambda を `let_ast` と `define_ast` にして手で書いたAST版も、test/fixtures/action_ast/ に置き、IRが元の例と一致することを確かめている。
 
 中間の局所変数（`poured = min(s.big + s.small, 5)`、18個）は、操作の中の名前付きの式 `let_ast` で書く。
 `poured = let_ast { min(s.big + s.small, 5) }` と書くと、後に書く式ブロックの中の `poured` は、その式を表す。

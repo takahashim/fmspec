@@ -49,6 +49,24 @@ class ActionAstExamplesTest < Minitest::Test
     define_method(:"test_#{file.delete_suffix('.rb').tr('/', '_')}") { compare(file) }
   end
 
+  # 書き直せない例を手でAST版に書いた写し（test/fixtures/action_ast/）。元の例とIRを比べる。
+  FIXTURES = File.expand_path("fixtures/action_ast", __dir__)
+  HAND_WRITTEN = {
+    "tlaplus/models/sliding_puzzles.rb" => "sliding_puzzles.rb",
+    "tlaplus/models/dining_philosophers_pcal.rb" => "dining_philosophers_pcal.rb"
+  }.freeze
+
+  HAND_WRITTEN.each do |file, fixture|
+    define_method(:"test_hand_written_#{fixture.delete_suffix('.rb')}") do
+      source = File.read(File.join(EXAMPLES, file), encoding: Encoding::UTF_8)
+      written = File.read(File.join(FIXTURES, fixture), encoding: Encoding::UTF_8)
+      after = load_models(file, written)
+      after.each { |model| assert(model.ast_checks.values.all?("verified"), "#{fixture}: #{model.ast_checks}") }
+      refute_empty after.first.ast_checks
+      assert_equal load_models(file, source).map { |model| canonical(model) }, after.map { |model| canonical(model) }
+    end
+  end
+
   def test_every_gap_is_a_rewritable_block
     keys = Dir[File.join(EXAMPLES, "**/*.rb")].flat_map do |path|
       file = path.delete_prefix("#{EXAMPLES}/")
@@ -102,7 +120,8 @@ class ActionAstExamplesTest < Minitest::Test
   end
 
   # 操作と遷移契約のIR。ソースの位置を除き、量化の束縛変数の名前を操作ごとの出現順の番号にし、整数のリテラルどうしの
-  # 演算を計算する。
+  # 演算を計算し、要素が1つの all と any をその要素にする（トレーシング版は項の配列をそのまま all と any にするが、
+  # AST版の all と any は引数を3個以上とる）。
   def canonical(model)
     ir = model.to_ir
     constants = Array(ir["constants"]).to_h { |constant| [constant["name"], constant["value"]] }
@@ -141,9 +160,16 @@ class ActionAstExamplesTest < Minitest::Test
         value = names.fetch(value, value) if key == "local" && value.is_a?(String)
         [key, normalize(value, names)]
       end
-      fold(out)
+      fold(single(out))
     else node
     end
+  end
+
+  def single(node)
+    return node unless node.size == 1 && %w[all any].include?(node.keys.first)
+
+    operands = node.values.first
+    operands.is_a?(Array) && operands.length == 1 ? operands.first : node
   end
 
   # 整数のリテラルどうしの演算を計算する。IRの div と mod は床除算で、Ruby の Integer#div と % と同じである。

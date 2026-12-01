@@ -1255,6 +1255,97 @@ class InvariantAstCheckTest < Minitest::Test
   end
   # rubocop:enable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
 
+  # 引数が3個以上の all と any。
+  def junctions(ast: true)
+    Fmspec.define(:junctions) do
+      state :n, int(0..5), initial: 0
+      state :on, bool, initial: false
+      if ast
+        action :step do |s|
+          guard_ast { all(s.n > 0, s.n < 5, s.n != 2) }
+          update_ast(:on) { any(s.on, s.n == 1, s.n == 4, all(s.on, s.n > 1, !s.on)) }
+        end
+      else
+        action :step do |s|
+          guard Fmspec.all(s.n > 0, s.n < 5, s.n.ne(2))
+          update on: Fmspec.any(s.on, s.n.eq(1), s.n.eq(4), Fmspec.all(s.on, s.n > 1, s.on.not_))
+        end
+      end
+    end
+  end
+
+  def test_junctions_are_verified_and_match_the_tracing_form
+    ast = junctions
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
+    assert_equal without_source.(junctions(ast: false)), without_source.(ast)
+  end
+
+  # 中核は、all と any の名前と、引数の並びをIRと照らし、引数が2個以下の呼び出しは対応を定めていない構文として扱う。
+  def test_a_wrong_junction_is_detected
+    original = Fmspec::ActionBuilder.instance_method(:ast_records)
+    tampers = {
+      "名前" => [->(c) { c.merge("name" => "any") }, :mismatch],
+      "引数の順" => [->(c) { c.merge("arguments" => c["arguments"].reverse) }, :mismatch],
+      "2個の引数" => [->(c) { c.merge("arguments" => c["arguments"].take(2)) }, :unsupported]
+    }
+    tampers.each do |what, (tamper, outcome)|
+      Fmspec::ActionBuilder.define_method(:ast_records) do
+        original.bind(self).call.map do |r|
+          next r unless r["kind"] == "guard"
+
+          block = r["blocks"][0]["block"]
+          call = tamper.(block["body"][0]["call"])
+          r.merge("blocks" => [{ "block" => block.merge("body" => [{ "call" => call }]) }])
+        end
+      end
+      if outcome == :mismatch
+        assert_raises(Fmspec::InternalError, what) { junctions }
+      else
+        assert_equal "unsupported", junctions.ast_checks[[:guard, "step"]], what
+      end
+    end
+  ensure
+    Fmspec::ActionBuilder.define_method(:ast_records, original)
+  end
+
+  def test_junction_errors_are_reported
+    cases = {
+      /all の引数は3個以上です（2個あります）。2個なら && で、1個なら式そのものを書きます/ => lambda do
+        Fmspec.define(:junctions) do
+          state :n, int(0..5), initial: 0
+          action(:step) { |s| guard_ast { all(s.n > 0, s.n < 5) } }
+        end
+      end,
+      /any の引数は3個以上です（1個あります）。2個なら \|\| で、1個なら式そのものを書きます/ => lambda do
+        Fmspec.define(:junctions) do
+          state :n, int(0..5), initial: 0
+          action(:step) { |s| guard_ast { any(s.n > 0) } }
+        end
+      end,
+      /any にはブロックを付けられません/ => lambda do
+        Fmspec.define(:junctions) do
+          state :n, int(0..5), initial: 0
+          action :step do |s|
+            guard_ast { any(s.n > 0, s.n < 5, s.n != 2) { true } }
+          end
+        end
+      end,
+      /引数展開とキーワード引数は使えません/ => lambda do
+        Fmspec.define(:junctions) do
+          state :n, int(0..5), initial: 0
+          action :step do |s|
+            guard_ast { all(*[s.n > 0, s.n < 5, s.n != 2]) }
+          end
+        end
+      end
+    }
+    cases.each do |pattern, run|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { run.call }
+      assert_match pattern, error.message
+    end
+  end
+
   def test_step_blocks_refer_to_the_instance_but_not_the_program_counter
     cases = {
       /ステップの式ブロックからプログラムカウンタ pc は参照できません/ => lambda do

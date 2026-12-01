@@ -320,6 +320,17 @@ pub open spec fn function_key(name: Seq<char>) -> Option<(Seq<char>, nat)> {
     }
 }
 
+/// 受け手のない呼び出しで書く、n項の論理演算の名前と、IRのキー。引数は3個以上（2個は `&&` と `||` で書く）。
+pub open spec fn nary_key(name: Seq<char>) -> Option<Seq<char>> {
+    if name == "all"@ {
+        Some("all"@)
+    } else if name == "any"@ {
+        Some("any"@)
+    } else {
+        None
+    }
+}
+
 /// 構文木の式が、シンボルリテラルなら、その名前。
 pub open spec fn symbol_of(a: Json) -> Option<Seq<char>> {
     match one(a) {
@@ -826,6 +837,7 @@ pub open spec fn on_next(b: Json, cx: AstCtx) -> bool {
 /// - `s.名前`：名前が状態変数なら `{"var": 添字}`（最初に見つかった添字）、そうでなく定数なら `{"const": 名前}`
 /// - 遷移契約の `t.名前`：名前が状態変数なら `{"next": 添字}`、そうでなく定数なら `{"const": 名前}`
 /// - 受け手のない `f(a, ...)`：[`function_key`] のキーで `{キー: [a, ...]}`
+/// - 受け手のない `all(a, b, c, ...)` と `any(...)`（引数は3個以上）：`{"all": [a, b, c, ...]}` と `{"any": [...]}`
 /// - 受け手がインスタンス（[`instance_of`]）の `r.name`：[`member_rel`]
 /// - それ以外の受け手のある呼び出し：[`method_rel`]
 /// - ブロックを持つ呼び出し：受け手がなければ [`quant_rel`]、あれば [`iter_rel`]
@@ -877,9 +889,16 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                         ys.skip(1),
                         cx,
                     ))),
-                    None => function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(
-                        ys,
-                    ) && args_rel(at(b, "arguments"@), ys, cx)),
+                    None => match nary_key(name) {
+                        Some(key) => args.len() >= 3 && (ir_op(e, key) matches Some(ys) && args_rel(
+                            at(b, "arguments"@),
+                            ys,
+                            cx,
+                        )),
+                        None => function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(
+                            ys,
+                        ) && args_rel(at(b, "arguments"@), ys, cx)),
+                    },
                 }
             } else {
                 match get(b, "receiver"@) {
