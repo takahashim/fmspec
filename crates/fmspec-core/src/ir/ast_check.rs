@@ -21,6 +21,8 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_fresh, quant_rel};
@@ -3076,6 +3078,204 @@ fn check_update(
     AstCheck::Mismatch
 }
 
+/// IRの式 `e` が、ラベル `t` の Enum の値か（[`enum_variant`]）。
+fn is_variant(e: &Json, t: &Vec<char>) -> (r: bool)
+    ensures
+        r ==> enum_variant(*e) == Some(t@),
+{
+    proof {
+        reveal_strlit("enum");
+        reveal_strlit("type");
+        reveal_strlit("variant");
+    }
+    let (key, o) = match one_exec(e) {
+        Some(x) => x,
+        None => return false,
+    };
+    if !eqk(key, "enum") {
+        return false;
+    }
+    match get_exec(o, "type") {
+        Some(ty) => if str_exec(ty).is_none() {
+            return false;
+        },
+        None => return false,
+    }
+    match get_exec(o, "variant") {
+        Some(v) => match str_exec(v) {
+            Some(x) => chars_eq(x, t),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// goto_ast の列の `j` 番目からが、式 `e` の条件の連なりを表すかを確かめる（[`goto_chain`]）。
+fn check_chain<'a>(gs: &'a Vec<Json>, j: usize, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    requires
+        j <= gs@.len(),
+    ensures
+        r is Verified ==> goto_chain(gs@.skip(j as int), *e, actx(*cx)),
+    decreases gs@.len() - j,
+{
+    proof {
+        reveal_strlit("ite");
+        reveal_strlit("block");
+        reveal_strlit("target");
+    }
+    if j == gs.len() {
+        proof {
+            assert(gs@.skip(j as int).len() == 0);
+        }
+        return AstCheck::Verified;
+    }
+    let ys = match ir_op_exec(e, "ite") {
+        Some(ys) => ys,
+        None => return AstCheck::Mismatch,
+    };
+    if ys.len() != 3 {
+        return AstCheck::Mismatch;
+    }
+    let b = match get_exec(&gs[j], "block") {
+        Some(b) => b,
+        None => return AstCheck::Mismatch,
+    };
+    let t = match get_exec(&gs[j], "target") {
+        Some(tj) => match str_exec(tj) {
+            Some(t) => t,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    match check_gblock(b, &ys[0], cx) {
+        AstCheck::Verified => {},
+        other => return other,
+    }
+    if !is_variant(&ys[1], t) {
+        return AstCheck::Mismatch;
+    }
+    let r = check_chain(gs, j + 1, &ys[2], cx);
+    proof {
+        let s = gs@.skip(j as int);
+        assert(s[0] == gs@[j as int]);
+        assert(s.drop_first() =~= gs@.skip(j + 1));
+    }
+    r
+}
+
+/// goto_ast の記録が、IRの操作 `act` のプログラムカウンタの更新に対応するかを確かめる（[`goto_rel`]）。
+#[verifier::loop_isolation(false)]
+fn check_goto(
+    d: &Json,
+    act: &Json,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
+) -> (r: AstCheck)
+    ensures
+        r is Verified ==> goto_rel(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)),
+{
+    proof {
+        reveal_strlit("gotos");
+        reveal_strlit("updates");
+        reveal_strlit("target");
+        reveal_strlit("expr");
+        reveal_strlit("values");
+    }
+    let gs = match get_exec(d, "gotos") {
+        Some(x) => match arr_exec(x) {
+            Some(gs) => gs,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let (ps, params, ls, choices) = match scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
+    let (pn, pid, pp, pl) = match proc_scope_exec(d, act) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    if pn.len() == 0 {
+        return AstCheck::Mismatch;
+    }
+    let none: Vec<Vec<char>> = Vec::new();
+    let cx = Cx {
+        p: &ps[0],
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Vec::new(),
+        params: &params,
+        locals: &ls,
+        choices: &choices,
+        post: &none,
+        vnames: &vn,
+        vals,
+        pname: &pn,
+        pid,
+        pparam: &pp,
+        plocals: &pl,
+    };
+    proof {
+        assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
+        assert(action_cx(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)) == Some(actx(cx)));
+    }
+    let pc = inst_name_exec(&pn, pid, &pc_chars());
+    let i = match index_of_exec(states, &pc) {
+        Some(i) => i,
+        None => return AstCheck::Mismatch,
+    };
+    let us = match present(act, "updates") {
+        Some(x) => match arr_exec(x) {
+            Some(us) => us,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let mut k = 0;
+    while k < us.len()
+        invariant
+            k <= us@.len(),
+        decreases us.len() - k,
+    {
+        match get_exec(&us[k], "target") {
+            Some(tj) => if is_nat(tj, i) {
+                let e = match get_exec(&us[k], "expr") {
+                    Some(e) => e,
+                    None => return AstCheck::Mismatch,
+                };
+                return match check_chain(gs, 0, e, &cx) {
+                    AstCheck::Verified => {
+                        proof {
+                            let kk = k as int;
+                            assert(gs@.skip(0) =~= gs@);
+                            assert(get(us@[kk], "target"@) is Some && nat_of(at(us@[kk], "target"@)) == Some(
+                                i as nat,
+                            ) && get(us@[kk], "expr"@) is Some && goto_chain(gs@, at(us@[kk], "expr"@), actx(cx)));
+                        }
+                        AstCheck::Verified
+                    },
+                    other => other,
+                };
+            },
+            None => {},
+        }
+        k += 1;
+    }
+    AstCheck::Mismatch
+}
+
 /// 出力の記録が、IRの操作 `act` の出力に対応するかを確かめる（[`output_rel`]）。
 fn check_output(
     d: &Json,
@@ -3498,6 +3698,7 @@ fn check_declaration(
         reveal_strlit("guard");
         reveal_strlit("update");
         reveal_strlit("output");
+        reveal_strlit("goto");
         reveal_strlit("contract");
         reveal_strlit("actions");
     }
@@ -3508,7 +3709,7 @@ fn check_declaration(
         },
         None => return AstCheck::Mismatch,
     };
-    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") {
+    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") || eqk(kind, "goto") {
         let name = name_of_exec(d);
         let k = match index_of_exec(act_names, &name) {
             Some(k) => k,
@@ -3523,6 +3724,8 @@ fn check_declaration(
             check_guard(d, &acts[k], states, consts, procs, counts)
         } else if eqk(kind, "update") {
             check_update(d, &acts[k], states, consts, procs, counts)
+        } else if eqk(kind, "goto") {
+            check_goto(d, &acts[k], states, consts, procs, counts)
         } else {
             check_output(d, &acts[k], states, consts, procs, counts)
         };

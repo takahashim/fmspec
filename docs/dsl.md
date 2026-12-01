@@ -386,7 +386,7 @@ Rubyのヘルパーや lambda の呼び出し、`if`、条件演算子、代入�
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（`"verified"` は確かめた、`"unsupported"` は対応を定めていない構文を含む）。
 変換器が受け付ける構文を足したのに対応を足し忘れると、`"unsupported"` になる。
-キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
+キーは不変条件の名前で、終端条件はシンボル `:terminal`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、プロセスのステップの `goto_ast` は `[:goto, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
 
 終端条件も、同じ書き方の `terminal_ast` で書ける。
 ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
@@ -679,7 +679,7 @@ Counter.check.trace.steps.map(&:action)
 条件は、ほかの式と同じく遷移前の状態で評価する。
 PlusCal と違い、同じステップの `update` の結果は条件に現れない。
 
-ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast` を使える（「AST から作る不変条件」の節）。
+ステップの中でも、`guard_ast`、`update_ast`、`returns_ast`、`accept_if_ast`、`ensures_ast` と、条件のある `goto` を書く `goto_ast` を使える（「AST から作る不変条件」の節）。
 式ブロックは `step` のブロックに直接書く。
 式ブロックからは、`process` のブロックの引数（インスタンスの番号）を整数として、ローカル変数を `s.名前` で参照できる。
 `process` のブロックの中で計算した値（`this = id + 1`）は、構築時の値として参照できる。
@@ -695,13 +695,20 @@ end
 
 - インスタンスの番号は、中核が、IRの操作の名前（`worker[1].a1`）の番号と照らして確かめる。
 - `process` のブロックの中で、そのブロックの引数に代入すると拒否する。
-- `goto` の条件と `on_crash` のブロックは、まだAST版で書けない。
+- `on_crash` のブロックは、まだAST版で書けない。
+
+条件のある `goto` は、`goto_ast(:行き先) { 条件 }` で書ける。
+`goto_ast(:eat) { s.hungry && can_eat }` は `goto :eat, s.hungry & can_eat` と同じで、ブロックの書き方は `guard_ast` と同じである。
+条件のない `goto` は、これまでどおり `goto :行き先` と書き、`goto_ast` のあとに書ける。
+同じステップの中で、条件のある `goto` と `goto_ast` は一緒に書けない。
+中核は、`goto_ast` の条件と行き先が、プログラムカウンタの更新の、書いた順の条件の連なりに対応することを確かめる。
+連なりの最後の行き先（次のステップか、条件のない `goto` の行き先）は、展開が作る部分として確かめない。
 
 ```ruby
 step(:loop) do |s|
-  update forks: ...
-  goto :eat, s.hungry & can_eat
-  goto :think, s.hungry.not_
+  can_eat = choose(:can_eat, bool)
+  goto_ast(:eat) { s.hungry && can_eat }
+  goto_ast(:think) { !s.hungry }
   goto :loop
 end
 ```

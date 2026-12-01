@@ -463,7 +463,7 @@ module Fmspec
         record = { "kind" => entry.fetch("kind", "invariant"), "name" => entry.fetch("name") }
         record["block"] = projection if projection
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
-        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process"))
+        record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -482,6 +482,7 @@ module Fmspec
                     when "update" then [[:update, record["name"], record["target"]],
                                         "操作 #{record['name']} の #{record['target']} の更新"]
                     when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
+                    when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
                     when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
@@ -714,12 +715,16 @@ module Fmspec
       @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
       record.("output", "value" => @always.ast_output) if @always.ast_output
       branch_records(record) if @ast_condition
+      step_records(record)
       @ast_contracts.each do |name, block|
         records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => scope,
                      "block" => block }.merge(values)
       end
       records
     end
+
+    # プロセスのステップだけが持つ記録（StepBuilder の goto_ast）。
+    def step_records(_record); end
 
     # 受理と拒否の枝の update_ast と returns_ast の記録。
     def branch_records(record)

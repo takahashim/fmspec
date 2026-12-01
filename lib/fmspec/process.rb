@@ -146,6 +146,8 @@ module Fmspec
         @following = following
         # [行き先, 条件（なければ nil）] の列。書いた順に並べる。
         @gotos = []
+        # goto_ast の {"target" => 行き先, "block" => ブロックの射影} の列。書いた順に並べる。
+        @ast_gotos = []
       end
 
       # 次に実行するステップを変える。条件を渡すと、条件が真のときだけ変える。
@@ -158,8 +160,36 @@ module Fmspec
           raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
         end
 
+        unless condition.nil? || @ast_gotos.empty?
+          raise BuildError, "操作 #{@name}: 条件のある goto と goto_ast は一緒に書けません"
+        end
+
         target = label(step)
         @gotos << [target, condition.nil? ? nil : lift(condition).expect(:bool, "操作 #{@name} の goto の条件")]
+        nil
+      end
+
+      # Prism の構文木から作る、試行版の条件付きの goto。`goto_ast(:e2) { !empty }` は `goto :e2, empty.not_` と同じ。
+      # ブロックの書き方は guard_ast と同じ。条件のない goto は、これまでどおり `goto :行き先` と書く。
+      # 同じステップの中で、条件のある goto とは一緒に書けない。
+      def goto_ast(step = nil, *rest, **options, &block)
+        location = caller_locations(1, 1)&.first
+        head = "操作 #{@name} の goto: #{location && "#{location.path}:#{location.lineno}"}"
+        raise BuildError, "#{head}: ブロックが必要です" unless block
+        unless step.is_a?(Symbol) && rest.empty? && options.empty?
+          raise BuildError, "#{head}: goto_ast の引数は、行き先のステップの名前1つです"
+        end
+
+        top_level!("goto_ast")
+        if @gotos.any? { |_, c| c.nil? }
+          raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
+        end
+        raise BuildError, "操作 #{@name}: 条件のある goto と goto_ast は一緒に書けません" unless @gotos.empty? || !@ast_gotos.empty?
+
+        target = label(step)
+        expr, projection = convert_ast(block, location, :goto_ast, "操作 #{@name} の goto の条件", name: step)
+        @gotos << [target, expr]
+        @ast_gotos << { "target" => step.to_s, "block" => projection }
         nil
       end
 
@@ -178,6 +208,11 @@ module Fmspec
       end
 
       private
+
+      # goto_ast の記録。IRのプログラムカウンタの更新の、条件の連なりに対応する。
+      def step_records(record)
+        record.("goto", "gotos" => @ast_gotos) unless @ast_gotos.empty?
+      end
 
       # 次のプログラムカウンタの式。goto を書いた順に条件式で重ね、最後は次のステップにする。
       def next_step

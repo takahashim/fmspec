@@ -3,7 +3,7 @@
 require "prism"
 
 # 例の `action` と `step` のブロックの guard と update を、トレーシング版からAST版（guard_ast、update_ast）に
-# 機械的に書き直す（docs/plans/action_ast_rewrite.md）。
+# 機械的に書き直す（docs/plans/action_ast_rewrite.md）。条件のある `goto :行き先, 条件` は `goto_ast(:行き先) { 条件 }` にする。
 #
 # 書き直しはソースの文字列の上で行い、AST版の変換器とは独立している。式の中では、トレーシング版の書き方のうち
 # AST版に別の書き方があるもの（`&` と `&&`、`|` と `||`、`eq` と `==`、`ne` と `!=`、`not_` と `!`、
@@ -154,6 +154,9 @@ module ActionRewrite
 
     case statement.name
     when :guard then "guard_ast { #{expr(statement.arguments.arguments.first, context)} }"
+    when :goto
+      target, condition = statement.arguments.arguments
+      "goto_ast(#{target.slice}) { #{expr(condition, context)} }" if condition
     when :update
       statement.arguments.arguments.first.elements.map do |pair|
         "update_ast(:#{pair.key.unescaped}) { #{expr(pair.value, context)} }"

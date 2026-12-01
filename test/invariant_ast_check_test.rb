@@ -951,6 +951,108 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::Process::Scope.define_method(:ast_reference, reference) if reference
   end
 
+  # 条件のある goto。goto_ast の条件と行き先は、IRのプログラムカウンタの更新の、書いた順の ite の連なりに対応する。
+  def gotos(ast: true)
+    Fmspec.define(:gotos) do
+      state :n, int(0..3), initial: 0
+      process :worker, count: 2 do |_id|
+        local :seen, bool, initial: false
+        if ast
+          step(:a) do |s|
+            again = choose(:again, bool)
+            goto_ast(:a) { again && s.n < 2 }
+            goto_ast(:c) { s.seen }
+            update_ast(:n) { ite(s.n < 3, s.n + 1, s.n) }
+          end
+        else
+          step(:a) do |s|
+            again = choose(:again, bool)
+            goto :a, again & (s.n < 2)
+            goto :c, s.seen
+            update n: ite(s.n < 3, s.n + 1, s.n)
+          end
+        end
+        step(:b) { |_s| update seen: true }
+        step(:c) do |s|
+          goto_ast(:b) { !s.seen }
+          goto :done
+        end
+      end
+    end
+  end
+
+  def test_gotos_are_verified_and_match_the_tracing_form
+    ast = gotos
+    checks = ast.ast_checks.select { |key, _| key.is_a?(Array) && key.first == :goto }
+    assert_equal %w[worker[0].a worker[0].c worker[1].a worker[1].c], checks.keys.map(&:last).sort
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    tracing = gotos(ast: false)
+    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") }.reject { |x| x["name"].end_with?(".c") } }
+    assert_equal without_source.(tracing), without_source.(ast)
+  end
+
+  def test_a_wrong_goto_is_detected
+    original = Fmspec::Process::StepBuilder.instance_method(:next_step)
+    tampers = {
+      "行き先" => ->(gs) { gs.map { |_target, condition| [gs.last.first, condition] } },
+      "順" => ->(gs) { gs.length == 2 ? gs.reverse : gs },
+      "条件" => ->(gs) { gs.map { |target, condition| [target, condition && condition.not_] } },
+      "数" => ->(gs) { gs.length == 2 ? gs.take(1) : gs }
+    }
+    tampers.each do |what, tamper|
+      Fmspec::Process::StepBuilder.define_method(:next_step) do
+        saved = @gotos
+        @gotos = tamper.(saved)
+        original.bind(self).call
+      ensure
+        @gotos = saved
+      end
+      assert_raises(Fmspec::InternalError, what) { gotos }
+    end
+  ensure
+    Fmspec::Process::StepBuilder.define_method(:next_step, original) if original
+    Fmspec::Process::StepBuilder.send(:private, :next_step) if original
+  end
+
+  def test_goto_ast_errors_are_reported
+    build = lambda do |&body|
+      Fmspec.define(:gotos) do
+        process :worker, count: 1 do |_id|
+          local :seen, bool, initial: false
+          step(:a, &body)
+          step(:b) { |_s| unchanged }
+        end
+      end
+    end
+    cases = {
+      /条件のある goto と goto_ast は一緒に書けません/ => lambda do
+        build.() do |s|
+          goto :b, s.seen
+          goto_ast(:a) { s.seen }
+        end
+      end,
+      /条件のない goto のあとに goto は書けません/ => lambda do
+        build.() do |s|
+          goto :b
+          goto_ast(:a) { s.seen }
+        end
+      end,
+      /goto の行き先 :x は、ステップの名前か :done です/ => -> { build.() { |s| goto_ast(:x) { s.seen } } },
+      /goto_ast の引数は、行き先のステップの名前1つです/ => -> { build.() { |s| goto_ast("b") { s.seen } } },
+      /goto の条件 の本体: bool の式が必要ですが、int の式です/ => lambda do
+        Fmspec.define(:gotos) do
+          process :worker, count: 1 do |_id|
+            step(:a) { |_s| goto_ast(:a) { 1 } }
+          end
+        end
+      end
+    }
+    cases.each do |pattern, run|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { run.call }
+      assert_match pattern, error.message
+    end
+  end
+
   def test_step_blocks_refer_to_the_instance_but_not_the_program_counter
     cases = {
       /ステップの式ブロックからプログラムカウンタ pc は参照できません/ => lambda do

@@ -426,7 +426,7 @@ module Fmspec
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
       NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前",
-                define_ast: "定義の名前" }.freeze
+                define_ast: "定義の名前", goto_ast: "行き先のステップの名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update_ast returns_ast].freeze
 

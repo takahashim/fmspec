@@ -1386,6 +1386,49 @@ pub open spec fn output_rel(
     ) matches Some(o) && get(o, "expr"@) matches Some(e) && value_rel(at(d, "value"@), e, cx, None))
 }
 
+/// goto_ast の列 `gs`（各要素は `{"target": 行き先, "block": 条件}`）は、プログラムカウンタの更新の式 `e` の、
+/// 書いた順の条件の連なりを表す。`e` は `{"ite": [c, l, r]}` で、先頭の条件のブロックが `c` を表し、`l` は行き先の
+/// ラベルで、`r` は残りの列を表す。列の後の式（次のステップか、条件のない goto の行き先）は、展開が作る部分で、
+/// 確かめない。
+pub open spec fn goto_chain(gs: Seq<Json>, e: Json, cx: AstCtx) -> bool
+    decreases gs.len(),
+{
+    if gs.len() == 0 {
+        true
+    } else {
+        match (ir_op(e, "ite"@), get(gs[0], "block"@), get(gs[0], "target"@)) {
+            (Some(ys), Some(b), Some(tj)) => ys.len() == 3 && (str_of(tj) matches Some(t) && gblock_rel(b, ys[0], cx)
+                && enum_variant(ys[1]) == Some(t)) && goto_chain(gs.drop_first(), ys[2], cx),
+            _ => false,
+        }
+    }
+}
+
+/// goto_ast の記録 `{"kind": "goto", "name", "scope", "process", "gotos"}` は、IRの操作 `act` の、プロセスの
+/// インスタンスのプログラムカウンタ（状態変数 `プロセス[番号].pc`）の更新に対応する（[`goto_chain`]）。
+pub open spec fn goto_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    get(d, "gotos"@) is Some && match (action_cx(d, act, states, consts, procs, counts), arr(at(d, "gotos"@))) {
+        (Some(cx), Some(gs)) => cx.pname.len() > 0 && match (
+            index_of(states, inst_name(cx.pname, cx.pid, "pc"@)),
+            opt_arr(act, "updates"@),
+        ) {
+            (Some(i), Some(us)) => exists|k: int|
+                0 <= k < us.len() && get(#[trigger] us[k], "target"@) is Some && nat_of(at(us[k], "target"@)) == Some(
+                    i as nat,
+                ) && get(us[k], "expr"@) is Some && goto_chain(gs, at(us[k], "expr"@), cx),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// 操作の式の記録は、IRの操作 `act` に対応する。
 pub open spec fn act_rel(
     k: Seq<char>,
@@ -1400,6 +1443,8 @@ pub open spec fn act_rel(
         guard_act_rel(d, act, states, consts, procs, counts)
     } else if k == "update"@ {
         update_rel(d, act, states, consts, procs, counts)
+    } else if k == "goto"@ {
+        goto_rel(d, act, states, consts, procs, counts)
     } else {
         k == "output"@ && output_rel(d, act, states, consts, procs, counts)
     }
@@ -1407,7 +1452,7 @@ pub open spec fn act_rel(
 
 /// 操作の式の記録の種類か。
 pub open spec fn action_kind(k: Seq<char>) -> bool {
-    k == "guard"@ || k == "update"@ || k == "output"@
+    k == "guard"@ || k == "update"@ || k == "output"@ || k == "goto"@
 }
 
 /// 文脈に、遷移契約のブロックの引数の名前を置く。
