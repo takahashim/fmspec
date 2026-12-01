@@ -648,6 +648,9 @@ fn unrank_seq_at(
         lemma_codes_concat(a, b);
         assert(enc_seq(vs, us, enums@) == a + b);
         assert(rank_seq(vs, us, enums@) == (r / k) as int * k as int + (r % k) as int);
+        // 補題の r == k * (r / k) + r % k とつなぐ。掛け算の順序の入れ替えを Z3 の非線形の推論に任せない。
+        vstd::arithmetic::mul::lemma_mul_is_commutative((r / k) as int, k as int);
+        assert(rank_seq(vs, us, enums@) == r);
         assert(out@ =~= before + codes(enc_seq(vs, us, enums@)));
     }
     Ghost(vs)
