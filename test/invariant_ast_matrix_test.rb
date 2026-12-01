@@ -85,7 +85,7 @@ class InvariantAstMatrixTest < Minitest::Test
           "all(s.n > 0, any(s.on, s.up, s.c == :red), s.enabled, !s.up)"],
     any: ["any(s.on, s.up, s.n == s.k)"],
     implies: ["implies(s.on, s.up)", "implies(s.n > 0, s.enabled)"],
-    some: ["s.o == some(s.c)"],
+    some: ["s.o == some(s.c)", "s.p != some(:red)", "s.o == ite(s.on, some(:green), nil)"],
     forall: ["forall(:color) { |x| s.m[x] <= 2 }",
              "forall(s.set) { |x| s.c == x }",
              "forall(s.m) { |x| s.m[x] > 0 }",

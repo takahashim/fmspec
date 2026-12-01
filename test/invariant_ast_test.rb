@@ -942,8 +942,14 @@ class InvariantAstTest < Minitest::Test
     rejected(/nil は、int の式とは比べられません/, :composite) do
       invariant(:i) { |s| s.n == nil } # rubocop:disable Style/NilComparison
     end
-    rejected(/Enum のラベル :red は、相手から型が決まる場所/, :composite) do
-      invariant(:i) { |s| some(:red) == s.o }
+    rejected(/型の決まらないリテラルの some\(...\) は、int の式とは比べられません/, :composite) do
+      invariant(:i) { |s| s.n == some(:red) }
+    end
+    rejected(/Enum のラベル :red は、option\(enum\(color\)\) の式とは比べられません。値のある Option は some\(:red\) と書きます/, :composite) do
+      invariant(:i) { |s| s.o == :red }
+    end
+    rejected(/some\(nil\) は書けません/, :composite) do
+      invariant(:i) { |s| s.o == some(nil) }
     end
   end
 

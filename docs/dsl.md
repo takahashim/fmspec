@@ -385,7 +385,7 @@ invariant(:no_milk_alone) { |s| implies(s.items.include?(:milk), s.items.size ==
 - Tupleの値は、配列リテラル（`[1, true]`）で書く。
 - Recordの値は、Hashリテラル（`{ x: 1, tag: :red }`）で書く。型のフィールドをすべて、1度ずつ書く（書く順は問わない）。
 - Setの値は、`Set[a, ...]` で書く。
-- 値のないOptionは `nil` で書く。
+- 値のないOptionは `nil` で書き、値のあるOptionは `some(値)` で書く。`some(:alice)` や `some([1, :red])` のように、`some` の引数にもリテラルを書ける。
 
 これらのリテラルは、それだけでは型が決まらないので、相手から型が決まる場所にだけ書ける。
 相手から型が決まる場所は、`==` と `!=` のオペランド（もう一方が式のとき）、`update` の更新式、型を書いた `returns`、Mapの添字、`include?`、`add`、`push`、`put` などの引数、もう一方が式の `ite` の枝である。
@@ -559,7 +559,6 @@ load path
 次のものは、まだ式ブロックで書けない。
 
 - ListとMapのリテラル。`[a, b]` はTupleの値、`{ k: v }` はRecordの値として読む。Listは `push` で、Mapは `put` で組み立てる。
-- Enumのラベル（とTuple、Recordのリテラル）を、Optionの式と比べること。`s.holder == :alice` も `s.holder == some(:alice)` も型が決まらず拒否する（`some` の引数は型の決まった式に限る）。`s.holder.some? && s.holder.unwrap == :alice` と書くか、値を定数（`constant :alice, user, :alice`）にして `some(s.alice)` と書く。整数は型が決まるので、`some(1)` と書ける。
 - 不変条件などの、状態を受け取る式ブロックの中の `let`。`let` は操作の中にだけ書ける。式に名前を付けるには `define` を使う。
 - Rubyの識別子でない名前の状態変数（`state :"job[0].pc", ...` のように宣言したもの）の参照。`s.名前` の形で書けない。
 - Setの `+` などの演算子。`union` などのメソッドで書く。

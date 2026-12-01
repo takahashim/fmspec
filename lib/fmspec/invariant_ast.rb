@@ -706,8 +706,9 @@ module Fmspec
       # Hash で書いた Record の値（フィールドの名前から値へ）と、Set[...] で書いた Set の値。
       RecordLiteral = Struct.new(:fields, :node)
       SetLiteral = Struct.new(:items, :node)
-      # nil で書いた、値のない Option。
+      # nil で書いた、値のない Option と、型の決まらないリテラルを包んだ some(...)（`some(:alice)` など）。
       Nothing = Struct.new(:node)
+      SomeLiteral = Struct.new(:value, :node)
       # 両方の枝が型の決まらないリテラルの ite。型が決まる場所で、枝をその型で読む。
       Conditional = Struct.new(:condition, :on_true, :on_false, :node)
 
@@ -901,6 +902,10 @@ module Fmspec
           return checked(value.node) { Functions.ite(value.condition, on_true, on_false) }
         end
 
+        if value.is_a?(Label) && kind.is_a?(Types::OptionKind)
+          fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません。" \
+                              "値のある Option は some(#{value.value.inspect}) と書きます")
+        end
         if value.is_a?(Label) && !kind.is_a?(Types::Enum)
           fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません")
         end
@@ -912,6 +917,9 @@ module Fmspec
         end
         if value.is_a?(Nothing) && !kind.is_a?(Types::OptionKind)
           fail_at(value.node, "nil は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
+        if value.is_a?(SomeLiteral) && !kind.is_a?(Types::OptionKind)
+          fail_at(value.node, "#{describe(value)} は、#{Types.kind_name(kind)} の式とは比べられません")
         end
         if value.is_a?(SetLiteral) && !kind.is_a?(Types::SetOf)
           fail_at(value.node, "Set[...] で書いた Set の値は、#{Types.kind_name(kind)} の式とは比べられません")
@@ -936,6 +944,11 @@ module Fmspec
         when RecordLiteral
           value.fields.to_h { |name, item| [name, raw(item, kind.is_a?(Types::RecordKind) ? kind[name] : nil)] }
         when Nothing then nil
+        when SomeLiteral
+          # Option の値は、値そのもので書く（Expr.lift が some にする）。値のない Option を包んだ値は書けない。
+          fail_at(value.node, "some(nil) は書けません") if value.value.is_a?(Nothing)
+
+          raw(value.value, kind.is_a?(Types::OptionKind) ? kind.inner : nil)
         else value
         end
       end
@@ -947,6 +960,7 @@ module Fmspec
         when RecordLiteral then "Hash で書いた Record の値"
         when SetLiteral then "Set[...] で書いた Set の値"
         when Nothing then "nil"
+        when SomeLiteral then "型の決まらないリテラルの some(...)"
         else "配列で書いた Tuple の値"
         end
       end
@@ -1397,8 +1411,10 @@ module Fmspec
         operand(premise, :bool, "implies").implies(operand(conclusion, :bool, "implies"))
       end
 
+      # `some(式)`。引数が型の決まらないリテラル（`some(:alice)` など）なら、相手の Option の型で読む。
       def some(node)
-        Functions.some(expression(arguments(node, 1).first))
+        value = convert_node(arguments(node, 1).first)
+        value.is_a?(Expr) ? Functions.some(value) : SomeLiteral.new(value, node)
       end
 
       # `forall(範囲) { |x| 式 }` と `exists(範囲) { |x| 式 }`。ブロックは実行せず、本体を束縛変数の式とともに変換する。
