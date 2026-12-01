@@ -25,23 +25,15 @@ class ActionAstExamplesTest < Minitest::Test
     "crash/queue_worker.rb" => [:QueueWorker, [[]]]
   }.freeze
 
-  LAMBDA = /メソッド呼び出し call は使えません/
+  LAMBDA = /lambda は呼べません/
   # AST版でまだ書けないブロック。[ファイル, ブロックの名前] から、拒否の理由へ。
   GAPS = {
-    # ヘルパーの lambda（式に名前を付ける書き方は未定）。
-    ["tlaplus/models/inner_fifo.rb", "s_send"] => LAMBDA,
-    ["tlaplus/models/inner_fifo.rb", "buf_rcv"] => LAMBDA,
-    ["tlaplus/models/inner_fifo.rb", "buf_send"] => LAMBDA,
-    ["tlaplus/models/inner_fifo.rb", "r_rcv"] => LAMBDA,
+    # Ruby の側で式を組み立てる lambda（駒の形を Ruby の値で選び分け、項の配列を any と all に渡す）。
+    # 本体が式1つではないので、define_ast の定義に書き直せない。
     ["tlaplus/models/sliding_puzzles.rb", ':"move_tall_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_unit_#{tag}"'] => LAMBDA,
     ["tlaplus/models/sliding_puzzles.rb", ':"move_square_#{tag}"'] => LAMBDA,
-    ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA,
-    ["tlaplus/models/german_data.rb", "send_req"] => LAMBDA,
-    ["tlaplus/models/german_data.rb", "recv_req"] => LAMBDA,
-    ["tlaplus/models/german_data.rb", "send_inv"] => LAMBDA,
-    # 型.value(値) を値のリテラルに直すと、残るのは lambda。
-    ["tlaplus/models/german_data.rb", "recv_inv_ack"] => LAMBDA
+    ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA
   }.freeze
 
   @namespaces = 0

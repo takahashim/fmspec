@@ -136,6 +136,156 @@ module Fmspec
       values.map { |name, value| { "name" => name, "value" => value } }
     end
 
+    # `define_ast` の定義（crates/fmspec-core/src/ir/ast_expand.rs）。`index` は宣言した順の番号で、本体からは
+    # それより前の定義だけを呼べる。`body` は本体の式の構文木。`used` は、式ブロックの中で展開したか。
+    Definition = Struct.new(:name, :index, :parameters, :body, :used) do
+      # 中核に渡す定義の記録 {"name", "parameters", "body"}。本体は、展開したときに変換できたので写せる。
+      def projection
+        @projection ||= { "name" => name.to_s, "parameters" => parameters.map(&:to_s),
+                          "body" => Projection.node(body) }
+      end
+    end
+
+    # `Builder#define_ast` から呼ぶ。ブロックを特定し、引数と本体を確かめて、定義を返す。本体の式は、使う位置で変換する。
+    #
+    # 本体は閉じている。参照できるのは、定義の引数と、本体の中のブロックの引数だけで、Ruby の定数は Set[...] の
+    # 受け手の Set だけを書ける。本体の中のブロックの引数は、定義の引数と重ならない。
+    def define(builder:, name:, block:, location:, snapshot:, index:)
+      where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
+      what = "定義 #{name}"
+      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define_ast)
+      fail_at = lambda do |at, message|
+        position = at.location
+        raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
+      end
+      if Compiler::FUNCTIONS.key?(name)
+        fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
+      end
+      fail_at.(node, "#{name} は定義済みです") if builder.ast_definition(name)
+
+      parameters = definition_parameters(node) or
+        fail_at.(node, "定義のブロックは、通常の位置引数だけを受け取ります（例: |c, m|）")
+      body = node.body
+      statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
+      fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
+
+      closed!(statements.first, parameters, parameters, fail_at)
+      Definition.new(name, index, parameters, statements.first, false)
+    end
+
+    # 定義のブロックの引数の名前。通常の位置引数でなければ nil。
+    def definition_parameters(node)
+      list = node.parameters
+      return [] if list.nil?
+      return unless list.is_a?(Prism::BlockParametersNode) && list.locals.empty?
+
+      list = list.parameters
+      return [] if list.nil?
+      return unless list.optionals.empty? && list.rest.nil? && list.posts.empty? && list.keywords.empty? &&
+                    list.keyword_rest.nil? && list.block.nil? && list.requireds.all?(Prism::RequiredParameterNode)
+
+      list.requireds.map(&:name)
+    end
+
+    # 本体が、名前の列 `scope` のもとで閉じていること。`parameters` は定義の引数の名前。
+    def closed!(node, scope, parameters, fail_at)
+      case node
+      when Prism::LocalVariableReadNode
+        unless scope.include?(node.name)
+          fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{node.name}）")
+        end
+      when Prism::ConstantReadNode
+        fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）") unless node.name == :Set
+      when Prism::BlockNode
+        names = definition_parameters(node) || []
+        names.each do |name|
+          fail_at.(node, "ブロックの引数 #{name} が、定義の引数と重なっています。別の名前にします") if parameters.include?(name)
+        end
+        closed!(node.body, scope + names, parameters, fail_at) if node.body
+      else
+        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at) }
+      end
+    end
+
+    # 定義の展開を、射影の上で行う（中核の `expands` と同じ形）。変換器は構文木の上で展開するので、ここでは
+    # 代入で名前が捕まらないこと（中核の `hygienic`）を確かめるためにだけ使う。
+    module Expansion
+      # 定義 `definition` の本体のブロックの引数 `name` が、代入で名前を捕まえる。
+      class Capture < StandardError
+        attr_reader :definition, :name
+
+        def initialize(definition, name)
+          @definition = definition
+          @name = name
+          super("#{definition}: #{name}")
+        end
+      end
+
+      module_function
+
+      # `tree` の中の、定義 `defs`（定義の記録の列）の呼び出しを展開した木。名前が捕まるなら Capture。
+      def expand(tree, defs)
+        found = def_call(tree, defs)
+        return map(tree) { |child| expand(child, defs) } unless found
+
+        index, args = found
+        definition = defs[index]
+        parameters = definition.fetch("parameters")
+        body = expand(definition.fetch("body"), defs.first(index))
+        values = args.map { |arg| expand(arg, defs) }
+        binders(body).each do |name|
+          if parameters.include?(name) || values.any? { |value| mentions?(value, name) }
+            raise Capture.new(definition.fetch("name"), name)
+          end
+        end
+        substitute(body, parameters.zip(values).to_h)
+      end
+
+      # 受け手もブロックもない、定義の呼び出しなら [定義の位置, 引数の列]。
+      def def_call(tree, defs)
+        call = tree.is_a?(Hash) && tree.size == 1 && tree["call"]
+        return unless call.is_a?(Hash) && call["receiver"].nil? && call["block"].nil? && call["safe_navigation"] == false
+
+        index = defs.index { |definition| definition.fetch("name") == call["name"] }
+        index && [index, call.fetch("arguments")]
+      end
+
+      def map(tree, &)
+        case tree
+        when Array then tree.map(&)
+        when Hash then tree.transform_values(&)
+        else tree
+        end
+      end
+
+      def children(tree)
+        case tree
+        when Array then tree
+        when Hash then tree.values
+        else []
+        end
+      end
+
+      def binders(tree)
+        block = tree.is_a?(Hash) && tree.size == 1 && tree["block"]
+        own = block.is_a?(Hash) ? block.fetch("parameters") : []
+        own + children(tree).flat_map { |child| binders(child) }
+      end
+
+      def mentions?(tree, name)
+        return true if tree.is_a?(Hash) && tree.size == 1 && tree["local"] == name
+
+        children(tree).any? { |child| mentions?(child, name) }
+      end
+
+      def substitute(tree, values)
+        local = tree.is_a?(Hash) && tree.size == 1 && tree["local"]
+        return values.fetch(local) if local.is_a?(String) && values.key?(local)
+
+        map(tree) { |child| substitute(child, values) }
+      end
+    end
+
     # Prism の構文木を、中核の受理文法（crates/fmspec-core/src/ir/ast.rs の冒頭）のJSONに機械的に写す。
     #
     # ここは信頼基盤に含まれるので、意味の判断（どのメソッドがどの演算か、名前が状態か定数か）を含めない。
@@ -275,7 +425,8 @@ module Fmspec
                 Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
-      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前" }.freeze
+      NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前",
+                define_ast: "定義の名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update_ast returns_ast].freeze
 
@@ -432,6 +583,7 @@ module Fmspec
     # | { a: x, ... } | record | フィールドの名前と数が型と同じ。IR のフィールドは型の順に並ぶ |
     # | Set[a, ...] | set | 受け手は定数 Set だけ。要素は書いた順に並ぶ |
     # | nil | none | 値のない Option |
+    # | 名前(a, ...) | define_ast の定義の本体の式 | 本体の引数の参照を、呼び出しの引数の式として変換する |
     #
     # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）、
     # nil（値のない Option）は、それだけでは型が決まらない。
@@ -512,6 +664,10 @@ module Fmspec
         @bound = {}
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
         @instances = {}
+        # 定義の本体を変換している間の、定義の引数。名前から [引数の構文木, 呼び出し側の環境] へ。
+        @arguments = nil
+        # 定義の本体を変換している間の、その定義の番号。本体からは、それより前の定義だけを呼べる。
+        @limit = nil
       end
 
       # 読んだ構築時の値。名前（文字列）から、リテラルの射影（中核の受理文法のJSON）へ。
@@ -627,16 +783,24 @@ module Fmspec
           fail_at(value.node, "Set[...] で書いた Set の値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
 
-        checked(value.node) { Expr.lift(raw(value), kind) }
+        checked(value.node) { Expr.lift(raw(value, kind), kind) }
       end
 
       # 式の API に渡す値。ラベルは Symbol、Tuple の値と Set の値は Array、Record の値は Hash にする。
       # Set の値を Array にするのは、同じ要素を2度書いたときも、書いた要素をそのまま IR に並べるためである。
-      def raw(value)
+      # 要素の ite は、`kind` の要素の型で式にする（`{ cmd: ite(c, :a, :b), ... }` など）。
+      def raw(value, kind = nil)
         case value
+        when Conditional
+          fail_at(value.node, "#{describe(value)} の型が決まりません") unless kind
+
+          elaborate(value, kind)
         when Label then value.value
-        when TupleLiteral, SetLiteral then value.items.map { |item| raw(item) }
-        when RecordLiteral then value.fields.transform_values { |item| raw(item) }
+        when TupleLiteral
+          value.items.each_with_index.map { |item, i| raw(item, kind.is_a?(Types::TupleKind) ? kind.items[i] : nil) }
+        when SetLiteral then value.items.map { |item| raw(item, kind.is_a?(Types::SetOf) ? kind.elem.kind : nil) }
+        when RecordLiteral
+          value.fields.to_h { |name, item| [name, raw(item, kind.is_a?(Types::RecordKind) ? kind[name] : nil)] }
         when Nothing then nil
         else value
         end
@@ -725,6 +889,10 @@ module Fmspec
       end
 
       def local(node)
+        if @arguments&.key?(node.name)
+          argument, caller = @arguments.fetch(node.name)
+          return within(caller) { convert_node(argument) }
+        end
         return @bound.fetch(node.name) if @bound.key?(node.name)
         return @outer.fetch(node.name) if @outer.key?(node.name)
         return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
@@ -817,6 +985,9 @@ module Fmspec
         return instance_reference(node) if instance_reference?(node)
         return instance_variable_reference(node) if instance_variable_reference?(node)
         return iteration(node) if iteration?(node)
+        if node.receiver.nil? && (definition = @builder.ast_definition(name))
+          return definition_call(node, definition)
+        end
         return function(node) if node.receiver.nil?
         return negation(node) if name == :!
         return equality(node) if EQUALITY.key?(name)
@@ -829,11 +1000,61 @@ module Fmspec
 
         fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います") if TRACING.key?(name)
         fail_at(node, "状態の参照 #{@parameter}.#{name} には、引数もブロックも付けられません") if state?(node.receiver)
+        if @arguments && plain_call?(node) && node.receiver.is_a?(Prism::LocalVariableReadNode) &&
+           @arguments.key?(node.receiver.name)
+          fail_at(node, "定義の本体では、状態を引数に取って #{node.receiver.name}.#{name} と参照できません。" \
+                        "状態変数の値を引数で渡します（例: 定義の名前(s.#{name})）")
+        end
+        if name == :call && node.receiver.is_a?(Prism::LocalVariableReadNode)
+          fail_at(node, "lambda は呼べません。式に名前を付けるには、define_ast(:名前) { |引数| 式 } で定義し、名前(引数) で呼びます")
+        end
         if name == :value && node.arguments&.arguments&.length == 1
           fail_at(node, "型.value(値) は使えません。値をリテラル（シンボル、配列、Hash、Set[...]、nil）で書きます（型は相手から決まります）")
         end
 
         fail_at(node, "メソッド呼び出し #{name} は使えません。#{VOCABULARY}")
+      end
+
+      # 定義の呼び出し `名前(引数, ...)`。定義の本体を、定義の引数を呼び出しの引数に結んだ環境で変換する。
+      # 本体は閉じているので、本体の環境には、定義の引数と本体の中のブロックの引数のほかの名前はない。
+      # 引数は、参照した位置で、呼び出し側の環境で変換する。
+      def definition_call(node, definition)
+        name = definition.name
+        if @limit && definition.index >= @limit
+          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます（#{name}）")
+        end
+        fail_at(node, "定義 #{name} の呼び出しにブロックは渡せません") if node.block
+        arguments = arguments(node, definition.parameters.length)
+        caller = environment
+        body = [{}, {}, {}, nil, nil, nil, definition.parameters.zip(arguments.map { |a| [a, caller] }).to_h,
+                definition.index]
+        value = within(body) { convert_node(definition.body) }
+        definition.used = true
+        hygienic!(node)
+        value
+      end
+
+      # 展開で名前が捕まらないこと（中核の `hygienic`）。射影の上で、中核と同じ展開をして確かめる。
+      def hygienic!(node)
+        definitions = @builder.ast_definitions
+        definitions = definitions.first(@limit) if @limit
+        Expansion.expand(Projection.node(node), definitions.map(&:projection))
+      rescue Expansion::Capture => e
+        fail_at(node, "定義 #{e.definition} を展開すると、ブロックの引数 #{e.name} が、引数の式の名前 #{e.name} を捕まえます。" \
+                      "ブロックの引数を別の名前にします")
+      end
+
+      ENVIRONMENT = %i[@bound @outer @instances @parameter @next @out @arguments @limit].freeze
+
+      # 名前を解決する環境。
+      def environment = ENVIRONMENT.map { |variable| instance_variable_get(variable) }
+
+      def within(env)
+        saved = environment
+        ENVIRONMENT.zip(env).each { |variable, value| instance_variable_set(variable, value) }
+        yield
+      ensure
+        ENVIRONMENT.zip(saved).each { |variable, value| instance_variable_set(variable, value) }
       end
 
       def state?(node) = node.is_a?(Prism::LocalVariableReadNode) && node.name == @parameter

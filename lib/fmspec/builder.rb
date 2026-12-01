@@ -42,6 +42,8 @@ module Fmspec
       @invariants = []
       # invariant_ast の宣言の記録。[登録した宣言, ブロックの射影] の列。
       @ast_records = []
+      # define_ast の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
+      @ast_definitions = []
       @contracts = []
       @terminal = nil
       @initially = nil
@@ -258,6 +260,31 @@ module Fmspec
       nil
     end
 
+    # 構文木から作る式（invariant_ast、guard_ast など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
+    # 「式の定義」）。ブロックは実行しない。式ブロックの中の `名前(引数, ...)` は、本体の引数の参照を呼び出しの引数に
+    # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数と、本体の中のブロックの引数だけである。
+    # 本体からは、それより前の定義を呼べる。
+    #
+    #   define_ast(:ready) { |c| c[:rdy] == c[:ack] }
+    #   action(:send) { |s| guard_ast { ready(s.in) } }
+    def define_ast(name, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "定義 #{name}: #{where}: ブロックが必要です" unless block
+      unless name.is_a?(Symbol) && rest.empty? && options.empty?
+        raise BuildError, "定義 #{name}: #{where}: define_ast の引数は、定義の名前のシンボル1つです"
+      end
+
+      @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
+                                              snapshot: @ast_snapshot, index: @ast_definitions.length)
+      nil
+    end
+
+    # 名前 `name` の define_ast の定義。なければ nil。
+    def ast_definition(name) = @ast_definitions.find { |definition| definition.name == name }
+
+    attr_reader :ast_definitions
+
     # Prism の構文木から作る、試行版の終端条件。`invariant_ast` と同じく、ブロックは実行せず、本体の式1つを IR に変換する。
     #
     #   terminal_ast { |s| s.sold == s.capacity }
@@ -441,7 +468,10 @@ module Fmspec
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
       instances = @processes.map { |process, entry| { "name" => process.to_s, "count" => entry.fetch(:count) } }
-      document = { "declarations" => records, "instances" => instances }
+      # 式ブロックの中で展開した define_ast の定義。展開した定義の本体から呼ぶ定義も展開しているので、
+      # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。
+      definitions = @ast_definitions.select(&:used).map(&:projection)
+      document = { "declarations" => records, "instances" => instances, "definitions" => definitions }
       body = JSON.parse(Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
       raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
 

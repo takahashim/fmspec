@@ -120,6 +120,8 @@ module Fmspec
       end
 
       def ast_process?(name) = @model.ast_process?(name)
+      def ast_definition(name) = @model.ast_definition(name)
+      def ast_definitions = @model.ast_definitions
       def ast_process_count(name) = @model.ast_process_count(name)
       def ast_instance_reference(process, id, name) = @model.ast_instance_reference(process, id, name)
       def enums = @model.enums

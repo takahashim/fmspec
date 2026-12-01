@@ -1037,6 +1037,70 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
+  # 式の定義（define_ast）の誤り。定義の誤りは、定義の名前と、ファイルの行と列が付く。
+  def test_definition_errors_are_reported
+    defined = lambda do |pattern, &block|
+      error = assert_raises(Fmspec::BuildError) { composite(&block) }
+      assert_match pattern, error.message
+      assert_match(/定義 \S+: #{Regexp.escape(__FILE__)}:\d+(:\d+)?: /, error.message)
+    end
+    outer = 1
+    defined.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）/) do
+      define_ast(:f) { |x| x + outer }
+    end
+    defined.(/定義の本体に書ける Ruby の定数は、Set\[\.\.\.\] の Set だけです（LIMIT）/) do
+      define_ast(:f) { |x| x < LIMIT }
+    end
+    defined.(/ブロックの引数 x が、定義の引数と重なっています/) do
+      define_ast(:f) { |x| forall(:color) { |x| x == :red } }
+    end
+    defined.(/定義の本体は式1つにします/) do
+      define_ast(:f) do |x|
+        x
+        x
+      end
+    end
+    defined.(/定義のブロックは、通常の位置引数だけを受け取ります/) { define_ast(:f) { |x, y = 1| x + y } }
+    defined.(/ite は式の関数の名前なので、定義の名前にできません/) { define_ast(:ite) { |x| x } }
+    defined.(/f は定義済みです/) do
+      define_ast(:f) { |x| x }
+      define_ast(:f) { |x| x }
+    end
+    defined.(/define_ast の引数は、定義の名前のシンボル1つです/) { define_ast("f") { |x| x } }
+
+    rejected(/inc の引数は1個です（2個あります）/, :composite) do
+      define_ast(:inc) { |x| x + 1 }
+      invariant_ast(:i) { |s| inc(s.n, 1) <= 2 }
+    end
+    rejected(/定義 inc の呼び出しにブロックは渡せません/, :composite) do
+      define_ast(:inc) { |x| x + 1 }
+      invariant_ast(:i) { |s| inc(s.n) { |y| y } <= 2 }
+    end
+    rejected(/定義の本体からは、それより前に定義したものだけを呼べます（g）/, :composite) do
+      define_ast(:f) { |x| g(x) }
+      define_ast(:g) { |x| x + 1 }
+      invariant_ast(:i) { |s| f(s.n) <= 2 }
+    end
+    rejected(/定義の本体からは、それより前に定義したものだけを呼べます（f）/, :composite) do
+      define_ast(:f) { |x| f(x) }
+      invariant_ast(:i) { |s| f(s.n) <= 2 }
+    end
+    # 本体のブロックの引数が、呼び出しの引数の名前を捕まえる展開は拒否する。
+    rejected(/定義 other を展開すると、ブロックの引数 c が、引数の式の名前 c を捕まえます/, :composite) do
+      define_ast(:other) { |x| exists(:color) { |c| c != x } }
+      invariant_ast(:i) { |_s| forall(:color) { |c| other(c) } }
+    end
+    rejected(/lambda は呼べません。式に名前を付けるには、define_ast\(:名前\)/, :composite) do
+      inc = ->(x) { x + 1 }
+      invariant_ast(:i) { |s| inc.(s.n) <= 2 }
+    end
+    # 定義の本体は閉じているので、状態は引数で渡す。
+    rejected(/定義の本体では、状態を引数に取って s\.n と参照できません/, :composite) do
+      define_ast(:low) { |s| s.n < 2 }
+      invariant_ast(:i) { |s| low(s) }
+    end
+  end
+
   def test_process_state_errors_are_reported
     rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
       invariant_ast(:i) { |s| s.worker == 0 }

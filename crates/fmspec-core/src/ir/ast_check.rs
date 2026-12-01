@@ -5,7 +5,7 @@
 //! `Verified` なら [`crate::ir::ast::decl_rel`] が成り立つ。`Unsupported` と `Mismatch` は何も主張しない。
 
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{action_cx, action_of, gblock_rel, guard_act_rel, index_ref, kind_of, outer_rel, str_list};
+use crate::ir::ast::{action_cx, gblock_rel, guard_act_rel, index_ref, outer_rel, str_list};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{action_kind, arm_rel, output_rel, update_rel, value_rel};
 #[cfg(verus_keep_ghost)]
@@ -13,9 +13,7 @@ use crate::ir::ast::{args_rel, ast_rel, bin_rel, binary_key, block_rel, call_rel
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{assoc_rel, field_name, key_index, pair_key, record_rel, set_ctor};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{
-    bound_names, count_of, count_terms, dec, digit, fresh, inst_name, instance_of, instances, iter_block,
-};
+use crate::ir::ast::{bound_names, count_of, count_terms, dec, digit};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{built_rel, built_value_rel, lit_kind, lit_rel, values_of};
 #[cfg(verus_keep_ghost)]
@@ -23,7 +21,9 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{ir_fresh, quant_cx, quant_rel};
+use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{ir_fresh, quant_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
 #[cfg(verus_keep_ghost)]
@@ -34,6 +34,9 @@ use crate::ir::ast::{method_key, minmax_key, nary_rel};
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_scope, user_guard};
+use crate::ir::ast_expand::expand_all;
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast_expand::expands;
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
@@ -2576,7 +2579,7 @@ proof fn lemma_index_of_bound(s: Seq<Seq<char>>, x: Seq<char>)
 }
 
 /// オブジェクトの `name` の文字列（[`name_of`] の実行版）。
-fn name_of_exec(j: &Json) -> (r: Vec<char>)
+pub(crate) fn name_of_exec(j: &Json) -> (r: Vec<char>)
     ensures
         r@ == name_of(*j),
 {
@@ -3433,6 +3436,19 @@ fn check_contract(
     check_cblock(block, e, &cx)
 }
 
+/// 記録の `define_ast` の定義の列。なければ空。
+pub open spec fn definitions(records: Json) -> Seq<Json> {
+    match opt_arr(records, "definitions"@) {
+        Some(ds) => ds,
+        None => Seq::empty(),
+    }
+}
+
+/// 宣言の記録 `d` の定義の呼び出しを展開した記録が、IRの同じ名前の宣言に対応する（[`decl_rel`]、[`expands`]）。
+pub open spec fn decl_holds(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>, defs: Seq<Json>) -> bool {
+    exists|x: Json| #[trigger] expands(d, x, defs) && decl_rel(x, ir, procs, counts)
+}
+
 /// 宣言の記録の列 `{"declarations": [...]}` の要素。
 pub open spec fn declarations(records: Json) -> Seq<Json> {
     match opt_arr(records, "declarations"@) {
@@ -3696,15 +3712,17 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             proc_counts(*records),
             names_in(*ir, "states"@),
         ) && forall|i: int|
-            0 <= i < rs@.len() ==> (#[trigger] rs@[i] is Verified ==> decl_rel(
+            0 <= i < rs@.len() ==> (#[trigger] rs@[i] is Verified ==> decl_holds(
                 declarations(*records)[i],
                 *ir,
                 proc_names(*records),
                 proc_counts(*records),
+                definitions(*records),
             )),
 {
     proof {
         reveal_strlit("declarations");
+        reveal_strlit("definitions");
         reveal_strlit("invariants");
         reveal_strlit("states");
         reveal_strlit("constants");
@@ -3754,10 +3772,19 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
     if !check_procs(&procs, &counts, &states) {
         return None;
     }
+    let no_defs: Vec<Json> = Vec::new();
+    let defs = match present(records, "definitions") {
+        None => &no_defs,
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+    };
     let mut out: Vec<AstCheck> = Vec::new();
     let mut i = 0;
     while i < ds.len()
         invariant
+            definitions(*records) == defs@,
             i <= ds@.len(),
             out@.len() == i,
             declarations(*records) == ds@,
@@ -3776,15 +3803,27 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             opt_arr(*ir, "contracts"@) == Some(cons@),
             strs(con_names@) == names_in(*ir, "contracts"@),
             forall|q: int|
-                0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_rel(
+                0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_holds(
                     ds@[q],
                     *ir,
                     proc_names(*records),
                     proc_counts(*records),
+                    defs@,
                 )),
         decreases ds.len() - i,
     {
-        let r = check_declaration(&ds[i], Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
+        let r = match expand_all(&ds[i], defs) {
+            Some(x) => {
+                let r = check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, acts, &act_names, cons, &con_names);
+                proof {
+                    if r is Verified {
+                        assert(expands(ds@[i as int], x, defs@));
+                    }
+                }
+                r
+            },
+            None => AstCheck::Unsupported,
+        };
         out.push(r);
         i += 1;
     }

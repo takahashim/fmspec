@@ -12,6 +12,8 @@ require "prism"
 # 型を入れたローカル変数（`型 = enum(:名前, ...)`）を使う書き方は、AST版の書き方にする。`型[:ラベル]` は `:ラベル` に、
 # `forall(型)` と `exists(型)` は `forall(:名前)` と `exists(:名前)` にする。値のない Option の `none(型)` は `nil` に、
 # `型.value(値)` は `値` にする。
+# 式に名前を付けた lambda（`名前 = ->(引数) { 式 }`）を `名前.(引数)` で呼ぶ書き方は、`名前(引数)` にし、
+# lambda の代入の後ろに、同じ式の定義 `define_ast(:名前) { |引数| 式 }` を加える。
 # ほかの部分はソースのまま残す。
 module ActionRewrite
   RENAMES = { :& => "&&", :| => "||", :eq => "==", :ne => "!=" }.freeze
@@ -19,6 +21,9 @@ module ActionRewrite
   KEEP = %i[choose unchanged goto label].freeze
 
   Unit = Struct.new(:kind, :name, :line)
+  # 書き直しの文脈。`types` は列挙型を代入したローカル変数の名前から列挙型の名前へ、`lambdas` は lambda を代入した
+  # ローカル変数の名前から、その代入の節点へ。`used` は、書き直した式が呼んだ lambda の名前。
+  Context = Struct.new(:types, :lambdas, :used)
 
   module_function
 
@@ -31,13 +36,44 @@ module ActionRewrite
   # `index` 番目の書き直せるブロックだけを書き直したソース。
   def rewrite(source, index)
     _, statements = scan(source).fetch(index)
-    types = enum_locals(source)
+    context = Context.new(enum_locals(source), lambda_locals(source), [])
+    edits = statements.filter_map do |st|
+      replaced = statement(st, " " * st.location.start_column, context)
+      [st.location.start_offset, st.location.length, replaced] if replaced
+    end
+    edits.concat(definitions(context))
     out = source.b.dup
-    statements.sort_by { |st| -st.location.start_offset }.each do |st|
-      replaced = statement(st, " " * st.location.start_column, types)
-      out[st.location.start_offset, st.location.length] = replaced.b if replaced
+    edits.sort_by { |offset, length, _| [-offset, -length] }.each do |offset, length, text|
+      out[offset, length] = text.b
     end
     out.force_encoding(Encoding::UTF_8)
+  end
+
+  # 呼んだ lambda の定義を、lambda の代入の後ろに加える編集。定義の本体から呼ぶ lambda も加える。
+  def definitions(context)
+    added = []
+    until (pending = context.used.uniq - added).empty?
+      added.concat(pending)
+      pending.each do |name|
+        write = context.lambdas.fetch(name)
+        write.value.body.body.first.then { |body| context.used.concat(expr_calls(body, context)) }
+      end
+    end
+    added.map do |name|
+      write = context.lambdas.fetch(name)
+      lambda = write.value
+      parameters = lambda.parameters.parameters.requireds.map(&:name).join(", ")
+      body = expr(lambda.body.body.first, context)
+      offset = write.location.start_offset + write.location.length
+      [offset, 0, "\n#{' ' * write.location.start_column}define_ast(:#{name}) { |#{parameters}| #{body} }"]
+    end
+  end
+
+  # 式の中で呼ぶ lambda の名前。
+  def expr_calls(node, context)
+    found = []
+    walk(node) { |child| found << child.receiver.name if lambda_call?(child, context) }
+    found
   end
 
   def scan(source)
@@ -73,6 +109,29 @@ module ActionRewrite
     found
   end
 
+  # 引数が通常の位置引数だけで、本体が式1つの lambda を代入したローカル変数の名前から、代入の節点へ。
+  def lambda_locals(source)
+    found = {}
+    walk(Prism.parse(source).value) do |node|
+      next unless node.is_a?(Prism::LocalVariableWriteNode) && node.value.is_a?(Prism::LambdaNode)
+
+      parameters = node.value.parameters&.parameters
+      body = node.value.body
+      next unless parameters.is_a?(Prism::ParametersNode) && parameters.optionals.empty? && parameters.rest.nil? &&
+                  parameters.posts.empty? && parameters.keywords.empty? && parameters.keyword_rest.nil? &&
+                  parameters.block.nil? && body.is_a?(Prism::StatementsNode) && body.body.length == 1
+
+      found[node.name] = node
+    end
+    found
+  end
+
+  # `名前.(引数)` の形の lambda の呼び出し。
+  def lambda_call?(node, context)
+    node.is_a?(Prism::CallNode) && node.name == :call && node.receiver.is_a?(Prism::LocalVariableReadNode) &&
+      context.lambdas.key?(node.receiver.name) && node.block.nil?
+  end
+
   def rewritable?(statement)
     if statement.is_a?(Prism::LocalVariableWriteNode)
       return statement.value.is_a?(Prism::CallNode) && statement.value.name == :choose
@@ -90,40 +149,46 @@ module ActionRewrite
     end
   end
 
-  def statement(statement, indent, types)
+  def statement(statement, indent, context)
     return unless statement.is_a?(Prism::CallNode)
 
     case statement.name
-    when :guard then "guard_ast { #{expr(statement.arguments.arguments.first, types)} }"
+    when :guard then "guard_ast { #{expr(statement.arguments.arguments.first, context)} }"
     when :update
       statement.arguments.arguments.first.elements.map do |pair|
-        "update_ast(:#{pair.key.unescaped}) { #{expr(pair.value, types)} }"
+        "update_ast(:#{pair.key.unescaped}) { #{expr(pair.value, context)} }"
       end.join("\n#{indent}")
     end
   end
 
-  # 式のソースを、AST版の書き方にする。`types` は、列挙型を代入したローカル変数の名前から、列挙型の名前へ。
-  def expr(node, types)
+  # 式のソースを、AST版の書き方にする。
+  def expr(node, context)
+    types = context.types
     arguments = node.is_a?(Prism::CallNode) ? node.arguments&.arguments || [] : []
+    if lambda_call?(node, context)
+      context.used << node.receiver.name
+      return "#{node.receiver.name}(#{arguments.map { |argument| expr(argument, context) }.join(', ')})"
+    end
+
     if node.is_a?(Prism::CallNode) && node.receiver && RENAMES.key?(node.name) && arguments.length == 1
-      "(#{expr(node.receiver, types)}) #{RENAMES.fetch(node.name)} (#{expr(arguments.first, types)})"
+      "(#{expr(node.receiver, context)}) #{RENAMES.fetch(node.name)} (#{expr(arguments.first, context)})"
     elsif node.is_a?(Prism::CallNode) && node.receiver && node.name == :not_ && arguments.empty?
-      "!(#{expr(node.receiver, types)})"
+      "!(#{expr(node.receiver, context)})"
     elsif node.is_a?(Prism::CallNode) && node.receiver && node.name == :implies && arguments.length == 1
-      "implies(#{expr(node.receiver, types)}, #{expr(arguments.first, types)})"
+      "implies(#{expr(node.receiver, context)}, #{expr(arguments.first, context)})"
     elsif node.is_a?(Prism::CallNode) && node.receiver.nil? && %i[forall exists].include?(node.name) &&
           arguments.length == 1 && type_local?(arguments.first, types) && node.block
-      "#{node.name}(:#{types.fetch(arguments.first.name)}) #{splice(node.block, types)}"
+      "#{node.name}(:#{types.fetch(arguments.first.name)}) #{splice(node.block, context)}"
     elsif node.is_a?(Prism::CallNode) && node.name == :value && arguments.length == 1 &&
           node.receiver.is_a?(Prism::LocalVariableReadNode)
-      expr(arguments.first, types)
+      expr(arguments.first, context)
     elsif node.is_a?(Prism::CallNode) && node.receiver.nil? && node.name == :none && arguments.length == 1 && node.block.nil?
       "nil"
     elsif node.is_a?(Prism::CallNode) && node.name == :[] && type_local?(node.receiver, types) &&
           arguments.length == 1 && arguments.first.is_a?(Prism::SymbolNode)
       arguments.first.slice
     else
-      splice(node, types)
+      splice(node, context)
     end
   end
 
@@ -133,11 +198,11 @@ module ActionRewrite
   end
 
   # 子を書き直したソースで置き換える。
-  def splice(node, types)
+  def splice(node, context)
     text = node.slice.b.dup
     base = node.location.start_offset
     node.compact_child_nodes.sort_by { |child| -child.location.start_offset }.each do |child|
-      replaced = expr(child, types)
+      replaced = expr(child, context)
       next if replaced == child.slice
 
       text[child.location.start_offset - base, child.location.length] = replaced.b

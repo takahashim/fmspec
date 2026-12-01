@@ -11,8 +11,8 @@
 #
 # `rake verus` と `rake verus:proof` は、変異の検査を除いて、証明とその他の検査だけを行う。
 # 変異の検査は、変種ごとに crate 全体を検証し直すので、すべて回すと数時間かかる。CI では回さない。
-# 証明を変えたときに手元で、変えたファイルに絞って実行する。crate のどこからも証明を使われないモジュール
-# （VERUS_LEAF_MODULES）の変種は、そのモジュールだけを検証する。
+# 証明を変えたときに手元で、変えたファイルに絞って実行する。crate のほかのモジュールから証明を使われない
+# モジュールの組（VERUS_LEAF_GROUPS）の変種は、その組のモジュールだけを検証する。
 #
 #   VERUS_MUTANTS_FILES=cert.rs,trace.rs rake verus:mutants
 #
@@ -484,7 +484,31 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "            Some(w) => check_built(w, e, cx),", "            Some(_) => AstCheck::Verified,", "定数を構築時の値と照らさない"],
   ["ir/ast_check.rs", "    if !eqk(key, \"set\") || get_exec(o, \"of\").is_none() {", "    if get_exec(o, \"of\").is_none() {", "構築時の Set を Set 以外の式と照らす"],
   ["ir/ast_check.rs", "    if ys.len() != vs.len() {", "    if ys.len() < vs.len() {", "構築時の Set の要素の数を確かめない"],
-  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "        match check_lit(k2, b2, &ys[0]) {", "構築時の Set の要素を先頭の要素とだけ照らす"]
+  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "        match check_lit(k2, b2, &ys[0]) {", "構築時の Set の要素を先頭の要素とだけ照らす"],
+  ["ir/ast_expand.rs", "        if chars_eq(&v[i], x) {", "        if !chars_eq(&v[i], x) {", "contains_exec の名前の比較を逆にする"],
+  ["ir/ast_expand.rs", "        Some((k, v)) => if eqk(k, \"local\") {", "        Some((k, v)) => if true {", "local でない節点もローカル変数の参照とする"],
+  ["ir/ast_expand.rs", "        Json::Bool(b) => Json::Bool(*b),", "        Json::Bool(b) => Json::Bool(!*b),", "真偽値を反転して写す"],
+  ["ir/ast_expand.rs", "            return copy_exec(&eas[j]);", "            return copy_exec(&eas[0]);", "代入する木を先頭の引数にする"],
+  ["ir/ast_expand.rs", "                let v = subst_exec(&ms[i].value, ps, eas);", "                let v = copy_exec(&ms[i].value);", "Object の値に代入しない"],
+  ["ir/ast_expand.rs", "                Some(w) => contains_exec(scope, w),", "                Some(_) => true,", "閉じているかで、ローカル変数を範囲と照らさない"],
+  ["ir/ast_expand.rs", "                Some(w) => eqk(w, \"Set\"),", "                Some(_) => true,", "閉じているかで、定数を Set に限らない"],
+  ["ir/ast_expand.rs", "                if !closed_exec(&xs[i], scope) {\n                    return false;", "                if !closed_exec(&xs[i], scope) {\n                    return true;", "閉じているかで、配列の残りの要素を確かめない"],
+  ["ir/ast_expand.rs", "        append_names(out, &ps);\n        proof {\n            lemma_concat_contains(start, strs(ps@));\n        }\n", "", "ブロックの引数を集めない"],
+  ["ir/ast_expand.rs", "                collect_binders(&xs[i], out);\n", "", "配列の要素の中のブロックの引数を集めない"],
+  ["ir/ast_expand.rs", "        out.push(copy_chars(w));\n", "", "ローカル変数の参照の名前を集めない"],
+  ["ir/ast_expand.rs", "        collect_mentions(&eas[j], &mut names);\n", "", "引数の木に現れる名前を集めない"],
+  ["ir/ast_expand.rs", "        if contains_exec(ps, &binders[k]) || contains_exec(&names, &binders[k]) {", "        if contains_exec(ps, &binders[k]) {", "ブロックの引数と、引数の木の名前との重なりを確かめない"],
+  ["ir/ast_expand.rs", "        if contains_exec(ps, &binders[k]) || contains_exec(&names, &binders[k]) {", "        if contains_exec(&names, &binders[k]) {", "ブロックの引数と、定義の引数との重なりを確かめない"],
+  ["ir/ast_expand.rs", "    if !matches!(get_exec(c, \"receiver\"), Some(Json::Null)) || ", "    if ", "受け手のある呼び出しも定義の呼び出しとする"],
+  ["ir/ast_expand.rs", "    if !matches!(get_exec(c, \"safe_navigation\"), Some(Json::Bool(false))) {\n        return None;\n    }\n", "", "&. の呼び出しも定義の呼び出しとする"],
+  ["ir/ast_expand.rs", "    let names = def_names_exec(defs, n);", "    let names = def_names_exec(defs, defs.len());", "後の定義の名前でも呼び出しを探す"],
+  ["ir/ast_expand.rs", "        if args.len() != ps.len() {", "        if args.len() > ps.len() {", "引数の足りない呼び出しを展開する"],
+  ["ir/ast_expand.rs", "        let eb = match expand_exec(body, defs, i) {", "        let eb = match expand_exec(body, defs, n) {", "本体を、後の定義でも展開する"],
+  ["ir/ast_expand.rs", "            match expand_exec(&args[j], defs, n) {", "            match Some(copy_exec(&args[j])) {", "引数を展開しない"],
+  ["ir/ast_expand.rs", "        if !closed_exec(&eb, &ps) || !hygienic_exec(&eb, &ps, &eas) {", "        if !hygienic_exec(&eb, &ps, &eas) {", "本体が閉じていることを確かめない"],
+  ["ir/ast_expand.rs", "        if !closed_exec(&eb, &ps) || !hygienic_exec(&eb, &ps, &eas) {", "        if !closed_exec(&eb, &ps) {", "名前が捕まらないことを確かめない"],
+  ["ir/ast_expand.rs", "                match expand_exec(&xs[i], defs, n) {", "                match Some(copy_exec(&xs[i])) {", "配列の要素を展開しない"],
+  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "    let r = expand_exec(a, defs, 0);", "定義を使わずに展開する"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -646,7 +670,20 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "            return Some(j);", "key_index_exec のループ"],
   ["ir/ast_check.rs", "    match get_exec(f, \"expr\") {", "check_assoc"],
   ["ir/ast_check.rs", "    r\n}\n\n/// `&&` と `||`", "check_set"],
-  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "check_built_value のループ"]
+  ["ir/ast_check.rs", "        match check_lit(k2, b2, &ys[i]) {", "check_built_value のループ"],
+  ["ir/ast_expand.rs", "                assert(strs(v@)[i as int] == x@);", "contains_exec の発見"],
+  ["ir/ast_expand.rs", "        out.push(copy_chars(&v[i]));", "append_names のループ"],
+  ["ir/ast_expand.rs", "                let v = copy_exec(&ms[i].value);", "copy_exec の Object のループ"],
+  ["ir/ast_expand.rs", "            return copy_exec(&eas[j]);", "subst_exec の代入"],
+  ["ir/ast_expand.rs", "                    closed_exec(body, &inner)", "closed_exec のブロック"],
+  ["ir/ast_expand.rs", "        append_names(out, &ps);", "collect_binders のブロック"],
+  ["ir/ast_expand.rs", "        out.push(copy_chars(w));", "collect_mentions の参照"],
+  ["ir/ast_expand.rs", "        out.push(name_of_exec(&defs[k]));", "def_names_exec のループ"],
+  ["ir/ast_expand.rs", "            match arr_exec(aj) {\n                Some(args) => Some((i, args)),", "def_call_exec の発見"],
+  ["ir/ast_expand.rs", "    true\n}\n\n/// 木 `a` の、最初の", "hygienic_exec の受理"],
+  ["ir/ast_expand.rs", "        let x = subst_exec(&eb, &ps, &eas);", "expand_exec の呼び出しの展開"],
+  ["ir/ast_expand.rs", "                match expand_exec(&ms[i].value, defs, n) {", "expand_exec の Object のループ"],
+  ["ir/ast_expand.rs", "    let r = expand_exec(a, defs, defs.len());", "expand_all"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)
@@ -655,22 +692,22 @@ def verus_replace_once(text, from, to, what)
   text.sub(from) { to }
 end
 
-# crate のほかのモジュールから使われないモジュール。ファイルから、検証するモジュールの名前へ。
-# このモジュールを壊しても、ほかのモジュールの証明は変わらないので、変種はこのモジュールだけを検証する。
-VERUS_LEAF_MODULES = { "ir/ast_check.rs" => "ir::ast_check" }.freeze
+# crate のほかのモジュールから使われないモジュールの組。組の中のモジュールは、互いの証明を使ってよい。
+# 組のモジュールを壊しても、組の外のモジュールの証明は変わらないので、変種は組のモジュールだけを検証する。
+VERUS_LEAF_GROUPS = [%w[ir/ast_check.rs ir/ast_expand.rs]].freeze
 
-# 変種を検証するモジュール。ほかのファイルが使っていれば、使われないという前提が崩れているので止める。
+# 変種を検証するモジュール。組の外のファイルが使っていれば、使われないという前提が崩れているので止める。
 def verus_variant_modules(file)
-  mod = VERUS_LEAF_MODULES[file] or return []
-  name = mod.split("::").last
+  group = VERUS_LEAF_GROUPS.find { |files| files.include?(file) } or return []
+  names = group.map { |f| Regexp.escape(File.basename(f, ".rs")) }
   users = Dir[File.join(VERUS_CRATE, "src/**/*.rs")].reject do |path|
     rel = path.delete_prefix(File.join(VERUS_CRATE, "src/"))
-    rel == file || rel.end_with?("/mod.rs") || rel == "lib.rs"
-  end.select { |path| File.read(path, encoding: Encoding::UTF_8).match?(/\b#{Regexp.escape(name)}::/) }
+    group.include?(rel) || rel.end_with?("/mod.rs") || rel == "lib.rs"
+  end.select { |path| File.read(path, encoding: Encoding::UTF_8).match?(/\b(#{names.join('|')})::/) }
   unless users.empty?
-    abort "verus: #{file} は #{users.join(', ')} から使われている。VERUS_LEAF_MODULES から外す"
+    abort "verus: #{group.join('、')} は #{users.join(', ')} から使われている。VERUS_LEAF_GROUPS から外す"
   end
-  [mod]
+  group.map { |f| f.delete_suffix(".rs").gsub("/", "::") }
 end
 
 def verus_variant(name, file, description)

@@ -698,6 +698,86 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
   end
 
+  # 式の定義（define_ast）。本体からは前の定義を呼べ、本体の中に量化を書ける。
+  def definitions
+    Fmspec.define(:definitions) do
+      node = enum(:node, :a, :b)
+      state :inp, record(val: int(0..2), rdy: int(0..1), ack: int(0..1)), initial: { val: 0, rdy: 0, ack: 0 }
+      state :owner, map_of(node, node), initial: { a: :a, b: :b }
+      define_ast(:ready) { |c| c[:rdy] == c[:ack] }
+      define_ast(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
+      define_ast(:owned) { |m, i| ready(m) && exists(:node) { |k| k == i } }
+      action :send, msg: int(0..2) do |s, msg|
+        guard_ast { ready(s.inp) }
+        update_ast(:inp) { sent(s.inp, msg) }
+      end
+      action :take, i: node do |s, i|
+        guard_ast { owned(s.inp, s.owner[i]) }
+        update_ast(:owner) { s.owner.put(i, ite(ready(s.inp), :a, :b)) }
+      end
+      invariant_ast(:sane) { |s| forall(:node) { |j| owned(s.inp, j) || !ready(s.inp) } }
+    end
+  end
+
+  def test_definitions_are_verified_and_match_the_tracing_form
+    built = definitions
+    assert_equal 5, built.ast_checks.size
+    assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
+    tracing = Fmspec.define(:definitions) do
+      node = enum(:node, :a, :b)
+      state :inp, record(val: int(0..2), rdy: int(0..1), ack: int(0..1)), initial: { val: 0, rdy: 0, ack: 0 }
+      state :owner, map_of(node, node), initial: { a: :a, b: :b }
+      ready = ->(c) { c[:rdy].eq(c[:ack]) }
+      owned = ->(m, i) { ready.(m) & exists(node) { |k| k.eq(i) } }
+      action :send, msg: int(0..2) do |s, msg|
+        guard ready.(s.inp)
+        update inp: { val: msg, rdy: 1 - s.inp[:rdy], ack: s.inp[:ack] }
+      end
+      action :take, i: node do |s, i|
+        guard owned.(s.inp, s.owner[i])
+        update owner: s.owner.put(i, ite(ready.(s.inp), node[:a], node[:b]))
+      end
+      invariant(:sane) { |s| forall(node) { |j| owned.(s.inp, j) | ready.(s.inp).not_ } }
+    end
+    canonical = lambda do |model|
+      names = {}
+      rename = lambda do |node|
+        case node
+        when Hash
+          node.to_h do |key, value|
+            value = names[value] ||= "q#{names.size}" if %w[name local].include?(key) && value.is_a?(String) && value.start_with?("_")
+            [key, rename.(value)]
+          end
+        when Array then node.map { |item| rename.(item) }
+        else node
+        end
+      end
+      model.to_ir.slice("actions", "invariants").transform_values { |items| items.map { |item| rename.(item.except("source")) } }
+    end
+    assert_equal canonical.(tracing), canonical.(built)
+  end
+
+  # 中核は、定義の記録で展開した木をIRと照らす。定義の本体を書き換えれば対応せず、展開できない定義
+  # （本体が閉じていない）なら、対応を定めていない構文として扱う。
+  def test_a_wrong_definition_is_detected
+    original = Fmspec::InvariantAST::Definition.instance_method(:projection)
+    tampers = {
+      "本体のフィールド" => [->(d) { d["name"] == "ready" ? d.merge("body" => JSON.parse(JSON.generate(d["body"]).sub('"rdy"', '"val"'))) : d }, :mismatch],
+      "引数の順" => [->(d) { d["name"] == "sent" ? d.merge("parameters" => d["parameters"].reverse) : d }, :mismatch],
+      "引数の名前" => [->(d) { d["name"] == "ready" ? d.merge("parameters" => ["x"]) : d }, :unsupported]
+    }
+    tampers.each do |what, (tamper, outcome)|
+      Fmspec::InvariantAST::Definition.define_method(:projection) { tamper.(original.bind(self).call) }
+      if outcome == :mismatch
+        assert_raises(Fmspec::InternalError, what) { definitions }
+      else
+        assert_includes definitions.ast_checks.values, "unsupported", what
+      end
+    end
+  ensure
+    Fmspec::InvariantAST::Definition.define_method(:projection, original)
+  end
+
   def test_a_wrong_build_time_value_is_detected
     built = lambda do
       Fmspec.define(:built) do
