@@ -1,0 +1,202 @@
+[
+  {
+    "name": "swap",
+    "params": [],
+    "choices": [
+      {
+        "name": "x",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "var": 0
+        }
+      },
+      {
+        "name": "y",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "insert": [
+            {
+              "var": 1
+            },
+            {
+              "choice": 0
+            }
+          ]
+        }
+      }
+    ],
+    "guard": {
+      "bool": true
+    },
+    "updates": [
+      {
+        "target": 0,
+        "expr": {
+          "remove": [
+            {
+              "var": 0
+            },
+            {
+              "choice": 0
+            }
+          ]
+        }
+      },
+      {
+        "target": 1,
+        "expr": {
+          "insert": [
+            {
+              "var": 1
+            },
+            {
+              "choice": 1
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "worker[0].pick",
+    "params": [],
+    "choices": [
+      {
+        "name": "z",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "ite": [
+            {
+              "eq": [
+                {
+                  "int": 0
+                },
+                {
+                  "int": 0
+                }
+              ]
+            },
+            {
+              "var": 0
+            },
+            {
+              "var": 1
+            }
+          ]
+        }
+      }
+    ],
+    "guard": {
+      "eq": [
+        {
+          "var": 2
+        },
+        {
+          "enum": {
+            "type": "worker.pc",
+            "variant": "pick"
+          }
+        }
+      ]
+    },
+    "updates": [
+      {
+        "target": 1,
+        "expr": {
+          "insert": [
+            {
+              "var": 1
+            },
+            {
+              "choice": 0
+            }
+          ]
+        }
+      },
+      {
+        "target": 2,
+        "expr": {
+          "enum": {
+            "type": "worker.pc",
+            "variant": "done"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "worker[1].pick",
+    "params": [],
+    "choices": [
+      {
+        "name": "z",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "ite": [
+            {
+              "eq": [
+                {
+                  "int": 1
+                },
+                {
+                  "int": 0
+                }
+              ]
+            },
+            {
+              "var": 0
+            },
+            {
+              "var": 1
+            }
+          ]
+        }
+      }
+    ],
+    "guard": {
+      "eq": [
+        {
+          "var": 3
+        },
+        {
+          "enum": {
+            "type": "worker.pc",
+            "variant": "pick"
+          }
+        }
+      ]
+    },
+    "updates": [
+      {
+        "target": 1,
+        "expr": {
+          "insert": [
+            {
+              "var": 1
+            },
+            {
+              "choice": 0
+            }
+          ]
+        }
+      },
+      {
+        "target": 3,
+        "expr": {
+          "enum": {
+            "type": "worker.pc",
+            "variant": "done"
+          }
+        }
+      }
+    ]
+  }
+]

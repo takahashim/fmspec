@@ -12,20 +12,14 @@ module Fmspec
   #   end
   #   CounterRefinesAtomic.check.refines?
   class Refinement
-    include Functions
-
     # 写像のブロックの中の語彙。
     class Builder
-      include Functions
-
       def initialize(refinement)
         @refinement = refinement
       end
 
-      # 抽象モデルの状態変数 `name` の写像。ブロックは具体モデルの記号的な状態を受け取る。
-      def map(name, &block) = @refinement.add_map(name, caller_locations(1, 1), &block)
-
-      # 写像の、構文木から作る版。`s.名前` は具体モデルの状態変数を指す。
+      # 抽象モデルの状態変数 `name` の写像。ブロックは実行せず、本体の式1つを IR に変換する。
+      # `s.名前` は具体モデルの状態変数を指す。
       #
       #   map_ast(:count) { |s| s.low + s.high }
       def map_ast(name, *rest, **options, &block)
@@ -55,21 +49,6 @@ module Fmspec
       @ast_snapshot = ast_snapshot
       @ast_records = []
       @ast_checks = {}
-    end
-
-    def add_map(name, locations, &block)
-      name = name.to_s
-      raise BuildError, "写像 #{name} にはブロックが必要です" unless block
-
-      type = @abstract_types[name]
-      raise BuildError, "抽象モデル #{@abstract.name} に状態変数 #{name} はありません" unless type
-      raise BuildError, "状態変数 #{name} の写像は定義済みです" if @maps.key?(name)
-
-      Lint.check!(block, "写像 #{name}")
-      value = instance_exec(StateRef.new(self, "var"), &block)
-      expr = Expr.lift(value, type.kind, enums: declared_enums).expect(type.kind, "写像 #{name}")
-      @maps[name] = { "state" => name, "expr" => expr.node, "source" => source_of(locations) }
-      nil
     end
 
     def add_map_ast(name, rest, options, location, &block)
@@ -161,8 +140,6 @@ module Fmspec
     def inspect = "#<Fmspec::Refinement #{name}: #{@concrete.name} -> #{@abstract.name}>"
 
     private
-
-    def declared_enums = @enums.values
 
     # 構文木から作った写像を、中核の検査で照らす。照らすIRは、具体モデルのIRの不変条件を、詳細化の文書の写像の式に
     # 置き換えたものである（不変条件の名前は、抽象モデルの状態変数の名前）。写像の式は具体モデルの状態の上の式なので、

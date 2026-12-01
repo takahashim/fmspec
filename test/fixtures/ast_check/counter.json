@@ -1,0 +1,145 @@
+{
+  "actions": [
+    {
+      "name": "purchase",
+      "params": [
+        {
+          "name": "quantity",
+          "type": {
+            "int": {
+              "min": 1,
+              "max": 2
+            }
+          }
+        }
+      ],
+      "choices": [
+        {
+          "name": "allowed",
+          "type": {
+            "bool": {}
+          }
+        }
+      ],
+      "guard": {
+        "le": [
+          {
+            "add": [
+              {
+                "var": 0
+              },
+              {
+                "param": 0
+              }
+            ]
+          },
+          {
+            "int": 4
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "choice": 0
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "param": 0
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        }
+      ],
+      "output": {
+        "type": {
+          "bool": {}
+        },
+        "expr": {
+          "choice": 0
+        }
+      }
+    }
+  ],
+  "contracts": [
+    {
+      "name": "grows",
+      "action": "purchase",
+      "expr": {
+        "all": [
+          {
+            "ge": [
+              {
+                "next": 0
+              },
+              {
+                "var": 0
+              }
+            ]
+          },
+          {
+            "implies": [
+              {
+                "output": {}
+              },
+              {
+                "eq": [
+                  {
+                    "next": 0
+                  },
+                  {
+                    "add": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "param": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "bounded",
+      "action": "purchase",
+      "expr": {
+        "any": [
+          {
+            "le": [
+              {
+                "next": 0
+              },
+              {
+                "int": 4
+              }
+            ]
+          },
+          {
+            "not": [
+              {
+                "choice": 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

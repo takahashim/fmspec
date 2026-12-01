@@ -24,8 +24,6 @@ module Fmspec
   module Response
     # `responds` のブロックの中の語彙。
     class Body
-      include Functions
-
       # 定義した trigger と response。`{actions:, expr:, defined:}`。
       # `ast_records` は、trigger_ast と response_ast の [宣言の記録, ブロックの射影, 構築時の値] の列。
       attr_reader :triggers, :responses, :ast_records
@@ -38,42 +36,30 @@ module Fmspec
         @ast_records = []
       end
 
-      # トリガー。操作の名前を並べるか、記号的な状態を受け取って Bool の式を返すブロックを渡す。両方を書くと、どちらか。
-      def trigger(*actions, &block) = define(@triggers, "trigger", actions, block)
+      # トリガー。操作の名前を並べるか、状態の Bool の式のブロック（invariant_ast と同じ書き方）を渡す。
+      # 両方を書くと、どちらか。
+      def trigger_ast(*actions, &block) = define(@triggers, "trigger", actions, block, caller_locations(1, 1)&.first)
 
-      # 応答。書き方は trigger と同じ。
-      def response(*actions, &block) = define(@responses, "response", actions, block)
+      # 応答。書き方は trigger_ast と同じ。
 
-      # trigger と response の、構文木から作る版。ブロックの書き方と受け付ける構文は invariant_ast と同じ。
-      def trigger_ast(*actions, &block) = define(@triggers, "trigger", actions, block, ast: caller_locations(1, 1)&.first)
-
-      def response_ast(*actions, &block) = define(@responses, "response", actions, block, ast: caller_locations(1, 1)&.first)
+      def response_ast(*actions, &block) = define(@responses, "response", actions, block, caller_locations(1, 1)&.first)
 
       private
 
-      def declared_enums = @model.declared_enums
-
-      # `ast` は、trigger_ast と response_ast のときの呼び出し位置（ブロックは構文木から変換する）。
-      def define(part, what, actions, block, ast: nil)
+      # `location` は、ブロックを書いた呼び出し位置（ブロックは構文木から変換する）。
+      def define(part, what, actions, block, location)
         raise BuildError, "有界応答性 #{@name}: #{what} は1つだけ書けます" if part[:defined]
-        raise BuildError, "有界応答性 #{@name}: #{what} には、操作の名前かブロックを渡します" if actions.empty? && !block
-        raise BuildError, "有界応答性 #{@name}: #{what}_ast にはブロックが必要です" if ast && !block
+        raise BuildError, "有界応答性 #{@name}: #{what}_ast には、操作の名前かブロックを渡します" if actions.empty? && !block
 
         part[:defined] = true
         part[:actions] = actions.map(&:to_s)
         return unless block
 
-        if ast
-          part[:expr], projection, values = InvariantAST.convert(
-            builder: @model, name: nil, block: block, location: ast, snapshot: @model.ast_snapshot,
-            method: :"#{what}_ast", what: "有界応答性 #{@name} の #{what}"
-          )
-          @ast_records << [{ "kind" => what, "name" => @name.to_s }, projection, values]
-          return
-        end
-
-        Lint.check!(block, "有界応答性 #{@name} の #{what}")
-        part[:expr] = lift(instance_exec(StateRef.new(@model, "var"), &block)).expect(:bool, "有界応答性 #{@name} の #{what}").node
+        part[:expr], projection, values = InvariantAST.convert(
+          builder: @model, name: nil, block: block, location: location, snapshot: @model.ast_snapshot,
+          method: :"#{what}_ast", what: "有界応答性 #{@name} の #{what}"
+        )
+        @ast_records << [{ "kind" => what, "name" => @name.to_s }, projection, values]
       end
     end
 

@@ -26,7 +26,7 @@ Gem::Specification.new do |spec|
 
   # ext/fmspec/extconf.rb が、拡張のビルドに使う。
   spec.add_dependency "rb_sys", "~> 0.9"
-  # invariant_ast とブロックの構文検査（lib/fmspec/lint.rb）が、ブロックのソースを解析するのに使う。
+  # invariant_ast などが、ブロックのソースを解析するのに使う。
   # デフォルト gem の版は Ruby ごとに違うので、試した範囲（1.8 から 2.x）に固定する。
   # 受理する構文の表現が変わっても、黙った誤変換ではなく拒否として現れる（test/invariant_ast_test.rb の契約テスト）。
   spec.add_dependency "prism", ">= 1.8", "< 3"

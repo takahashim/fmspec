@@ -356,8 +356,8 @@ module Fmspec
     end
   end
 
-  # 型と式を組み立てる関数。仕様の定義の中でも、外（`Fmspec.ite` など）でも使える。
-  module Functions
+  # 型を作る関数。仕様の定義のブロック（`Fmspec.define` など）の中で使う。
+  module TypeFunctions
     # 整数型。`int(0..4)`。
     def int(range) = Types.coerce(range, "int")
 
@@ -380,22 +380,24 @@ module Fmspec
 
     # 長さに上限のある列の型。`list_of(int(0..3), max: 4)`。値は Array で書く。
     def list_of(type, max:) = Types::ListOf.new(type, max)
+  end
+
+  # 式を組み立てる内部の関数。構文木から作る式の変換器と、組み立てが加える式（条件式など）が使う。
+  module Functions
+    module_function
 
     # 値のある Option の式。
     def some(value)
-      x = lift(value)
+      x = Expr.lift(value)
       Expr.new({ "some" => [x.node] }, Types::OptionKind.new(x.kind))
     end
 
-    # 値のない Option の式。`none(user)`。
-    def none(type) = Expr.none(Types.coerce(type, "none"))
-
     # 条件に続いて、選ばれた枝だけを評価する条件式。
     def ite(condition, on_true, on_false)
-      c = lift(condition).expect(:bool, "ite の条件")
+      c = Expr.lift(condition).expect(:bool, "ite の条件")
       # 片方が Symbol や複合型のリテラルなら、もう片方の式の型で読む。
-      a = lift(on_true, on_false.is_a?(Expr) ? on_false.kind : nil)
-      b = lift(on_false, a.kind)
+      a = Expr.lift(on_true, on_false.is_a?(Expr) ? on_false.kind : nil)
+      b = Expr.lift(on_false, a.kind)
       unless a.kind == b.kind
         raise BuildError, "ite: 2つの枝は同じ型にします（#{Types.kind_name(a.kind)} と #{Types.kind_name(b.kind)}）"
       end
@@ -405,95 +407,27 @@ module Fmspec
 
     # 記述順に評価し、最初の偽で打ち切る。
     def all(*operands)
-      Expr.new({ "all" => operands.map { |o| lift(o).expect(:bool, "all").node } }, :bool)
+      Expr.new({ "all" => operands.map { |o| Expr.lift(o).expect(:bool, "all").node } }, :bool)
     end
 
     # 記述順に評価し、最初の真で打ち切る。
     def any(*operands)
-      Expr.new({ "any" => operands.map { |o| lift(o).expect(:bool, "any").node } }, :bool)
+      Expr.new({ "any" => operands.map { |o| Expr.lift(o).expect(:bool, "any").node } }, :bool)
     end
 
-    # 集合の要素（Set、Map のキー、List の要素）か、型の値のすべてで、ブロックの式が真。
-    # 正規順にたどり、最初の偽で打ち切る。`forall(color) { |c| ... }`、`forall(s.items) { |x| ... }`。
-    def forall(over, &block) = quantify("forall", over, block)
-
-    # どれかの値で、ブロックの式が真。正規順にたどり、最初の真で打ち切る。
-    def exists(over, &block) = quantify("exists", over, block)
-
-    # 値を一度だけ評価して、ブロックに渡す。`let(s.queue.first) { |x| ... }`。
-    def let(value, &block)
-      raise BuildError, "let にはブロックが必要です" unless block
-
-      x = lift(value)
-      name = Expr.fresh_local
-      body = lift(block.call(Expr.new({ "local" => name }, x.kind)))
-      Expr.new({ "let" => { "name" => name, "value" => x.node, "body" => body.node } }, body.kind)
-    end
-
-    # 小さいほう。`min(s.charges + 1, 2)` は、2で飽和するカウンタの増分になる。
+    # 小さいほう。
     def min(left, right)
-      a = lift(left).expect(:int, "min")
-      b = lift(right).expect(:int, "min")
+      a = Expr.lift(left).expect(:int, "min")
+      b = Expr.lift(right).expect(:int, "min")
       ite(a <= b, a, b)
     end
 
     # 大きいほう。
     def max(left, right)
-      a = lift(left).expect(:int, "max")
-      b = lift(right).expect(:int, "max")
+      a = Expr.lift(left).expect(:int, "max")
+      b = Expr.lift(right).expect(:int, "max")
       ite(a >= b, a, b)
     end
-
-    def implies(premise, conclusion)
-      lift(premise).expect(:bool, "implies").implies(conclusion)
-    end
-
-    def not_(operand)
-      lift(operand).not_
-    end
-
-    private
-
-    def lift(value, kind = nil)
-      Expr.lift(value, kind, enums: declared_enums)
-    end
-
-    def quantify(op, over, block)
-      if over.is_a?(Expr)
-        over.public_send(op == "forall" ? :all? : :any?, &block)
-      else
-        type = Types.coerce(over, op)
-        raise BuildError, "#{op}: 型 #{type} は値が多いか、set、map、list を含むので、量化できません" unless type.keyable?
-
-        Expr.quantify(op, { "type" => type.to_ir }, type, block)
-      end
-    end
-
-    # Symbol をラベルとして読むときに探す列挙型。仕様の定義の中では、宣言済みの列挙型になる。
-    def declared_enums = nil
   end
-
-  extend Functions
 end
 
-module Fmspec
-  # Ruby の真偽値と nil の論理演算（`true & x`、`false | x`、`nil ^ x` など）に記号式を渡すと、
-  # Ruby は記号式を値として「真」と読み、結果は Ruby の真偽値になる。書いたつもりの条件は式に残らない。
-  # 記号ブロックの外のヘルパー（lambda やメソッド）でも起きるので、構文検査ではなく、実行時に拒否する。
-  # 記号式どうし、または記号式が左にある演算（`記号式 & true`）は Expr の演算子になるので、影響しない。
-  module RubyBooleanGuard
-    %i[& | ^].each do |op|
-      define_method(op) do |other|
-        if other.is_a?(Expr)
-          location = caller_locations(1, 1)&.first
-          where = location ? "#{location.path}:#{location.lineno}: " : ""
-          raise BuildError, "#{where}#{inspect} #{op} 記号式 は Ruby の真偽値の演算になり、記号式が式に残りません。" \
-                            "記号式を左に書くか、all(...) や any(...) を使います"
-        end
-        super(other)
-      end
-    end
-  end
-
-  [TrueClass, FalseClass, NilClass].each { |klass| klass.prepend(RubyBooleanGuard) }
-end

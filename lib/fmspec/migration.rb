@@ -6,14 +6,14 @@ module Fmspec
   # - 段階 `移行.phase` は、段階の名前をラベルに持つ列挙型 `移行.phase` の状態変数で、最初の段階から始まる。
   # - 2番目以降の段階ごとに、その段階へ進む操作 `移行.段階` を作る。直前の段階にいるときだけ有効で、実行すると段階が進む。
   #   `advance` で、進む条件（guard）と、進むときの更新（列の追加など）を書ける。
-  # - `holds` は、指定した段階で成り立つべき不変条件である（不変条件 `移行.名前`）。
+  # - `holds_ast` は、指定した段階で成り立つべき不変条件である（不変条件 `移行.名前`）。
   #
   # 混在するバージョン、バックフィル、再試行は、普通の状態変数と操作で書き、段階を guard で参照する。
   # これは移行の手順のモデルであり、実DBの移行全体の正しさを証明するものではない。
   module Migration
     # `migration` のブロックの中の語彙。
     class Body
-      # 定義した advance（段階から [ブロック, 位置]）と holds（[名前, 段階, ブロック, 位置, holds_ast か] の配列）。
+      # 定義した advance（段階から [ブロック, 位置]）と holds_ast（[名前, 段階, ブロック, 位置] の配列）。
       attr_reader :advances, :invariants
 
       def initialize(name, phases)
@@ -31,26 +31,11 @@ module Fmspec
         raise BuildError, "移行 #{@name}: 最初の段階 #{phase} へは進めません" if phase == @phases.first
         raise BuildError, "移行 #{@name}: advance #{phase} は定義済みです" if @advances.key?(phase)
 
-        Lint.check!(block, "移行 #{@name} の advance #{phase}", statements: :effect)
         @advances[phase] = [block, caller_locations(1, 1)&.first]
         nil
       end
 
-      # 段階 `during` で成り立つべき不変条件。ブロックは記号的な状態を受け取り、Bool の式を返す。
-      def holds(name, during:, &block)
-        raise BuildError, "移行 #{@name}: holds #{name} にはブロックが必要です" unless block
-
-        during = Array(during).map(&:to_sym)
-        unknown = during - @phases
-        raise BuildError, "移行 #{@name}: holds #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
-        raise BuildError, "移行 #{@name}: holds #{name} の during: が空です" if during.empty?
-
-        Lint.check!(block, "移行 #{@name} の holds #{name}")
-        @invariants << [name, during, block, caller_locations(1, 1)&.first, false]
-        nil
-      end
-
-      # holds の、構文木から作る版。ブロックの書き方と受け付ける構文は invariant_ast と同じ。
+      # 段階 `during` で成り立つべき不変条件。ブロックの書き方と受け付ける構文は invariant_ast と同じ。
       def holds_ast(name, during:, &block)
         raise BuildError, "移行 #{@name}: holds_ast #{name} にはブロックが必要です" unless block
 
@@ -59,7 +44,7 @@ module Fmspec
         raise BuildError, "移行 #{@name}: holds_ast #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
         raise BuildError, "移行 #{@name}: holds_ast #{name} の during: が空です" if during.empty?
 
-        @invariants << [name, during, block, caller_locations(1, 1)&.first, true]
+        @invariants << [name, during, block, caller_locations(1, 1)&.first]
         nil
       end
     end
@@ -91,7 +76,7 @@ module Fmspec
       end
     end
 
-    # 記号的な状態の `s.移行`。
+    # 移行の段階の参照（式ブロックの `s.移行.phase` など）。
     class Ref
       def initialize(model, name, phases, ref)
         @model = model

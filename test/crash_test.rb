@@ -23,30 +23,39 @@ class CrashTest < Minitest::Test
     end
   end
 
-  # 上のジョブを、クラッシュの操作を手で書いて定義したもの。
-  # 状態変数の名前 job[0].pc は、AST版の式ブロックの s.名前 で参照できないので、トレーシング版で書く。
+  # 上のジョブの展開を、手で書いたIR。ステップごとの操作と、保存の前に落ちて最初のステップからやり直す操作
+  # job[0].crash を持ち、プログラムカウンタ job[0].pc と、クラッシュの回数 job[0].crashes を状態変数に加える。
   def checkout_by_hand
-    Fmspec.define(:checkout) do
-      state :charges, int(0..2), initial: 0
-      state :paid, bool, initial: false
-      pc = enum(:"job.pc", :charge, :save, :done)
-      state :"job[0].pc", pc, initial: :charge
-      state :"job[0].crashes", int(0..1), initial: 0
-      action :"job[0].charge" do |s|
-        guard s.__send__(:"job[0].pc").eq(:charge)
-        update charges: min(s.charges + 1, 2), "job[0].pc": :save
-      end
-      action :"job[0].save" do |s|
-        guard s.__send__(:"job[0].pc").eq(:save)
-        update paid: true, "job[0].pc": :done
-      end
-      action :"job[0].crash" do |s|
-        guard all(s.__send__(:"job[0].pc").eq(:save), s.__send__(:"job[0].crashes") < 1)
-        update "job[0].pc": :charge, "job[0].crashes": s.__send__(:"job[0].crashes") + 1
-      end
-      invariant(:charged_at_most_once) { |s| s.charges <= 1 }
-      terminal { |s| s.__send__(:"job[0].pc").eq(:done) }
+    pc = { "var" => 2 }
+    crashes = { "var" => 3 }
+    label = ->(name) { { "enum" => { "type" => "job.pc", "variant" => name } } }
+    at = ->(name) { { "eq" => [pc, label.(name)] } }
+    action = lambda do |name, guard, updates|
+      { "name" => name, "params" => [], "choices" => [], "guard" => guard,
+        "updates" => updates.map { |target, expr| { "target" => target, "expr" => expr } } }
     end
+    charged = { "add" => [{ "var" => 0 }, { "int" => 1 }] }
+    {
+      "ir_version" => 1,
+      "name" => "checkout",
+      "enums" => [{ "name" => "job.pc", "variants" => %w[charge save done] }],
+      "states" => [
+        { "id" => 0, "name" => "charges", "type" => { "int" => { "min" => 0, "max" => 2 } }, "initial" => { "int" => 0 } },
+        { "id" => 1, "name" => "paid", "type" => { "bool" => {} }, "initial" => { "bool" => false } },
+        { "id" => 2, "name" => "job[0].pc", "type" => { "enum" => "job.pc" }, "initial" => label.("charge") },
+        { "id" => 3, "name" => "job[0].crashes", "type" => { "int" => { "min" => 0, "max" => 1 } }, "initial" => { "int" => 0 } }
+      ],
+      "actions" => [
+        action.("job[0].charge", at.("charge"),
+                [[0, { "ite" => [{ "le" => [charged, { "int" => 2 }] }, charged, { "int" => 2 }] }], [2, label.("save")]]),
+        action.("job[0].save", at.("save"), [[1, { "bool" => true }], [2, label.("done")]]),
+        action.("job[0].crash", { "all" => [at.("save"), { "lt" => [crashes, { "int" => 1 }] }] },
+                [[2, label.("charge")], [3, { "add" => [crashes, { "int" => 1 }] }]])
+      ],
+      "invariants" => [{ "name" => "charged_at_most_once", "expr" => { "le" => [{ "var" => 0 }, { "int" => 1 }] } }],
+      "contracts" => [],
+      "terminal" => at.("done")
+    }
   end
 
   # 2つのワーカーが、ロックを取ってから数える。接続が切れると、DBはロックを解放する（release_on_crash）。
@@ -85,7 +94,7 @@ class CrashTest < Minitest::Test
   end
 
   def test_the_expansion_is_the_same_as_writing_the_crash_by_hand
-    assert_equal strip_sources(checkout_by_hand.to_ir), strip_sources(checkout.to_ir)
+    assert_equal checkout_by_hand, strip_sources(checkout.to_ir)
     assert_equal({ job: { count: 1, steps: %i[charge save], crash: :restart } }, checkout.processes)
   end
 

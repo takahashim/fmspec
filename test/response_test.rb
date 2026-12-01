@@ -31,7 +31,7 @@ class ResponseTest < Minitest::Test
       end
       terminal_ast { |s| s.done } if terminal
       responds(:processed, within: within, counting: counting, on_terminal: on_terminal) do
-        trigger :enqueue
+        trigger_ast :enqueue
         response_ast { |s| s.done }
       end
     end
@@ -127,7 +127,7 @@ class ResponseTest < Minitest::Test
       /on_terminal:/ => proc { responds(:r, within: 1, on_terminal: :ignore) { nil } },
       /未定義の操作です: missing/ => proc {
         responds(:r, within: 1) do
-          trigger :missing
+          trigger_ast :missing
           response_ast { |s| s.x == 0 }
         end
       },

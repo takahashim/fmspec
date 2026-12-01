@@ -7,6 +7,10 @@ require "tmpdir"
 # Prism の構文木から不変条件を作る試行 API（docs/plans/invariant_ast.md の v0）。
 # ブロックを実行せず、型と構文を構築時に検査する。
 class InvariantAstTest < Minitest::Test
+  # 不変条件の期待するIR。トレーシング版（構文木から作る版より前の、ブロックを実行して式を作る書き方）で
+  # 同じ不変条件を書いたときのIRを、トレーシング版を削除する前に写したもの。
+  EXPECTED = JSON.parse(File.read(File.expand_path("fixtures/invariant_ast/expected_invariants.json", __dir__)))
+
   def base(&block)
     Fmspec.define(:m) do
       color = enum(:color, :red, :green)
@@ -36,8 +40,8 @@ class InvariantAstTest < Minitest::Test
       constant :origin, tuple(int(0..2), color), [0, :red]
       process :worker, count: 2 do |_id|
         local :holding, bool, initial: false
-        step(:take) { |_s| update holding: true }
-        step(:drop) { |_s| update holding: false }
+        step(:take) { |_s| update_ast(:holding) { true } }
+        step(:drop) { |_s| update_ast(:holding) { false } }
       end
       instance_eval(&block)
     end
@@ -420,25 +424,11 @@ class InvariantAstTest < Minitest::Test
 
     error = assert_raises(Fmspec::BuildError) do
       base do
-        invariant(:i) { |s| s.n >= 0 }
+        invariant_ast(:i) { |s| s.n >= 0 }
         invariant_ast(:i) { |s| s.n >= 0 }
       end
     end
     assert_match(/不変条件 i は、不変条件として定義済み/, error.message)
-
-    error = assert_raises(Fmspec::BuildError) do
-      base do
-        invariant_ast(:i) { |s| s.n >= 0 }
-        invariant(:i) { |s| s.n >= 0 }
-      end
-    end
-    assert_match(/不変条件 i は、不変条件として定義済み/, error.message)
-
-    mixed = base do
-      invariant(:tracing) { |s| s.n >= 0 }
-      invariant_ast(:ast) { |s| s.n >= 0 }
-    end
-    assert_equal exprs(mixed)[0], exprs(mixed)[1]
   end
 
   # ブロックの特定。ブロックを直接持つ呼び出しが invariant_ast でなければ拒否する。
@@ -653,8 +643,9 @@ class InvariantAstTest < Minitest::Test
   end
 
   # docs/plans/invariant_ast_rewrite.md で「v0 で書ける」とした8件と、含意を足せば書ける2件（26番、28番）。
-  # トレーシング版と比べる。定数を参照する30番だけは、リテラルが名前参照に変わる。
-  def test_the_rewritable_invariants_match_the_tracing_form
+  # 期待するIRは、トレーシング版で同じ不変条件を書いたときのIR（EXPECTED）である。
+  # 定数を参照する30番だけは、リテラルが名前参照に変わる。
+  def test_the_rewritable_invariants_match_the_expected_ir
     model = Fmspec.define(:rewrite) do
       status = enum(:status, :pending, :paid, :cancelled)
       state :charges, int(0..2), initial: 0
@@ -667,35 +658,22 @@ class InvariantAstTest < Minitest::Test
       state :status, status, initial: :pending
       constant :capacity, 3
 
-      invariant(:t02) { |s| s.charges <= 1 }
       invariant_ast(:a02) { |s| s.charges <= 1 }
-      invariant(:t03) { |s| s.mails <= 1 }
       invariant_ast(:a03) { |s| s.mails <= 1 }
-      invariant(:t06) { |s| s.big.ne(4) }
       invariant_ast(:a06) { |s| s.big != 4 }
-      invariant(:t24) { |s| s.charges <= 1 }
       invariant_ast(:a24) { |s| s.charges <= 1 }
-      invariant(:t25) { |s| s.fulfillments <= 1 }
       invariant_ast(:a25) { |s| s.fulfillments <= 1 }
-      invariant(:t26) { |s| s.status.eq(:paid).implies(s.charges.eq(1)) }
       invariant_ast(:a26) { |s| implies(s.status == :paid, s.charges == 1) }
-      invariant(:t27) { |s| s.status.eq(:paid).eq(s.fulfillments.eq(1)) }
       invariant_ast(:a27) { |s| (s.status == :paid) == (s.fulfillments == 1) }
-      invariant(:t28) { |s| s.status.eq(:cancelled).implies(s.charges.eq(0)) }
       invariant_ast(:a28) { |s| implies(s.status == :cancelled, s.charges == 0) }
-      invariant(:t29) { |s| (s.balance + s.withdrawn).eq(2) }
       invariant_ast(:a29) { |s| s.balance + s.withdrawn == 2 }
-      invariant(:t30) { |s| s.sold <= s.capacity }
       invariant_ast(:a30) { |s| s.sold <= s.capacity }
     end
 
     by_name = model.to_ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
-    %w[02 03 06 24 25 26 27 28 29].each { |n| assert_equal by_name.fetch("t#{n}"), by_name.fetch("a#{n}"), n }
-    assert_equal({ "le" => [{ "var" => 6 }, { "int" => 3 }] }, by_name.fetch("t30"))
+    %w[02 03 06 24 25 26 27 28 29].each { |n| assert_equal EXPECTED.fetch(n), by_name.fetch("a#{n}"), n }
+    assert_equal({ "le" => [{ "var" => 6 }, { "int" => 3 }] }, EXPECTED.fetch("30"))
     assert_equal({ "le" => [{ "var" => 6 }, { "const" => "capacity" }] }, by_name.fetch("a30"))
-    %w[02 03 06 24 25 26 27 28 29 30].each do |n|
-      assert_equal model.check(invariants: [:"t#{n}"]).status, model.check(invariants: [:"a#{n}"]).status, n
-    end
   end
 
   # 定数は名前で参照するので、with で定数を変えて作り直すと、不変条件の意味も変わる。
@@ -814,40 +792,28 @@ class InvariantAstTest < Minitest::Test
 
   # ---- v0 の後に足した語彙（含意、複合型、量化、プロセスの状態） ----
 
-  def test_added_vocabulary_matches_the_tracing_form
+  def test_added_vocabulary_matches_the_expected_ir
     model = composite do
-      invariant(:t_implies) { |s| (s.n > 0).implies(s.n > 1) }
       invariant_ast(:a_implies) { |s| implies(s.n > 0, s.n > 1) }
-      invariant(:t_map) { |s| s.m[:red] <= s.m[s.t[1]] }
       invariant_ast(:a_map) { |s| s.m[:red] <= s.m[s.t[1]] }
-      invariant(:t_list) { |s| s.l[s.n].eq(s.l[0]) }
       invariant_ast(:a_list) { |s| s.l[s.n] == s.l[0] }
-      invariant(:t_record) { |s| s.r[:tag].eq(:red) & (s.r[:x] < 2) }
       invariant_ast(:a_record) { |s| s.r[:tag] == :red && s.r[:x] < 2 }
-      invariant(:t_tuple) { |s| s.t.ne([2, :green]) & s.t.eq(s.origin) }
       invariant_ast(:a_tuple) { |s| s.t != [2, :green] && s.t == s.origin }
-      invariant(:t_tuple_of_expressions) { |s| s.t.eq([s.n, s.r[:tag]]) }
       invariant_ast(:a_tuple_of_expressions) { |s| s.t == [s.n, s.r[:tag]] }
-      invariant(:t_option) { |s| s.o.none? | (s.o.some? & s.o.eq(some(s.r[:tag]))) }
       invariant_ast(:a_option) { |s| s.o.none? || (s.o.some? && s.o == some(s.r[:tag])) }
-      invariant(:t_collections) { |s| s.set.include?(:red) & s.set.empty?.not_ & s.l.include?(1) & s.m.empty?.not_ }
       invariant_ast(:a_collections) { |s| s.set.include?(:red) && !s.set.empty? && s.l.include?(1) && !s.m.empty? }
-      invariant(:t_forall_type) { |s| forall(enums[:color]) { |c| s.m[c] <= 2 } }
       invariant_ast(:a_forall_type) { |s| forall(:color) { |c| s.m[c] <= 2 } }
-      invariant(:t_quantify_in) { |s| forall(s.set) { |c| exists(s.m) { |k| k.eq(c) } } & exists(s.l) { |x| x > 0 } }
       invariant_ast(:a_quantify_in) { |s| forall(s.set) { |c| exists(s.m) { |k| k == c } } && exists(s.l) { |x| x > 0 } }
-      invariant(:t_process) { |s| (s.worker[0].pc.eq(:take) | s.worker[1].holding).implies(s.worker[1].done.not_) }
       invariant_ast(:a_process) { |s| implies(s.worker[0].pc == :take || s.worker[1].holding, !s.worker[1].done) }
     end
 
     ir = model.to_ir
     constants = ir["constants"].to_h { |constant| [constant["name"], constant["value"]] }
     by_name = ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
-    names = by_name.keys.grep(/\At_/).map { |name| name.delete_prefix("t_") }
+    names = by_name.keys.grep(/\Aa_/).map { |name| name.delete_prefix("a_") }
     assert_equal 11, names.length
     names.each do |name|
-      assert_equal canonical_expr(by_name.fetch("t_#{name}"), constants), canonical_expr(by_name.fetch("a_#{name}"), constants), name
-      assert_equal model.check(invariants: [:"t_#{name}"]).status, model.check(invariants: [:"a_#{name}"]).status, name
+      assert_equal canonical_expr(EXPECTED.fetch(name), constants), canonical_expr(by_name.fetch("a_#{name}"), constants), name
     end
 
     # 型の決まらないリテラルは、左に書いてもよい。
@@ -1138,23 +1104,14 @@ class InvariantAstTest < Minitest::Test
 
   def test_iterations_over_process_instances_are_expanded
     model = composite do
-      invariant(:t_all) { |s| all(*[0, 1].map { |i| s.worker[i].holding.not_ }) }
       invariant_ast(:a_all) { |s| s.worker.all? { |w| !w.holding } }
-      invariant(:t_any) { |s| any(*[0, 1].map { |i| s.worker[i].pc.eq(:take) | (s.n >= i) }) }
       invariant_ast(:a_any) { |s| s.worker.any? { |w, i| w.pc == :take || s.n >= i } }
-      invariant(:t_count) { |s| [0, 1].map { |i| ite(s.worker[i].holding, 1, 0) }.reduce(:+) <= 2 }
       invariant_ast(:a_count) { |s| s.worker.count { |w| w.holding } <= 2 }
-      invariant(:t_nested) do |s|
-        all(*[0, 1].map { |i| any(*[0, 1].map { |j| Fmspec.all(Fmspec::Expr.lift(i).ne(j), s.worker[j].done.eq(s.worker[i].done)) }) })
-      end
       invariant_ast(:a_nested) { |s| s.worker.all? { |w, i| s.worker.any? { |o, j| i != j && o.done == w.done } } }
     end
 
     by_name = model.to_ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
-    %w[all any count nested].each do |name|
-      assert_equal by_name.fetch("t_#{name}"), by_name.fetch("a_#{name}"), name
-      assert_equal model.check(invariants: [:"t_#{name}"]).status, model.check(invariants: [:"a_#{name}"]).status, name
-    end
+    %w[all any count nested].each { |name| assert_equal EXPECTED.fetch(name), by_name.fetch("a_#{name}"), name }
     holding = [{ "var" => 8 }, { "var" => 10 }]
     assert_equal({ "all" => holding.map { |var| { "not" => [var] } } }, by_name.fetch("a_all"))
     assert_equal({ "le" => [{ "add" => holding.map { |var| { "ite" => [var, { "int" => 1 }, { "int" => 0 }] } } }, { "int" => 2 }] },

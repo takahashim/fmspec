@@ -1,0 +1,189 @@
+{
+  "actions": [
+    {
+      "name": "backfill",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "gt": [
+          {
+            "var": 2
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "var": 0
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "int": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "rename.dual_write",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 3
+          },
+          {
+            "enum": {
+              "type": "rename.phase",
+              "variant": "initial"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "enum": {
+              "type": "rename.phase",
+              "variant": "dual_write"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rename.backfilled",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 3
+              },
+              {
+                "enum": {
+                  "type": "rename.phase",
+                  "variant": "dual_write"
+                }
+              }
+            ]
+          },
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "var": 0
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "enum": {
+              "type": "rename.phase",
+              "variant": "backfilled"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rename.contracted",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 3
+          },
+          {
+            "enum": {
+              "type": "rename.phase",
+              "variant": "backfilled"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "enum": {
+              "type": "rename.phase",
+              "variant": "contracted"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "name": "rename.copied",
+      "expr": {
+        "implies": [
+          {
+            "any": [
+              {
+                "eq": [
+                  {
+                    "var": 3
+                  },
+                  {
+                    "enum": {
+                      "type": "rename.phase",
+                      "variant": "backfilled"
+                    }
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 3
+                  },
+                  {
+                    "enum": {
+                      "type": "rename.phase",
+                      "variant": "contracted"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "eq": [
+              {
+                "var": 1
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

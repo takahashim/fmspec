@@ -1,0 +1,122 @@
+{
+  "actions": [
+    {
+      "name": "inc",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "le": [
+          {
+            "add": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "int": 3
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "add": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add2",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "le": [
+          {
+            "add": [
+              {
+                "var": 0
+              },
+              {
+                "int": 2
+              }
+            ]
+          },
+          {
+            "int": 3
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "add": [
+              {
+                "var": 0
+              },
+              {
+                "int": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "paint",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "ne": [
+          {
+            "var": 1
+          },
+          {
+            "enum": {
+              "type": "color",
+              "variant": "green"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "enum": {
+              "type": "color",
+              "variant": "green"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "name": "bounded",
+      "expr": {
+        "le": [
+          {
+            "var": 0
+          },
+          {
+            "int": 3
+          }
+        ]
+      }
+    }
+  ]
+}

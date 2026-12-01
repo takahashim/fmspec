@@ -1,0 +1,74 @@
+[
+  {
+    "name": "swap",
+    "params": [
+      {
+        "name": "out",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "var": 0
+        }
+      },
+      {
+        "name": "inn",
+        "type": {
+          "enum": "item"
+        },
+        "in": {
+          "insert": [
+            {
+              "insert": [
+                {
+                  "var": 1
+                },
+                {
+                  "param": 0
+                }
+              ]
+            },
+            {
+              "enum": {
+                "type": "item",
+                "variant": "c"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "choices": [],
+    "guard": {
+      "bool": true
+    },
+    "updates": [
+      {
+        "target": 0,
+        "expr": {
+          "remove": [
+            {
+              "var": 0
+            },
+            {
+              "param": 0
+            }
+          ]
+        }
+      },
+      {
+        "target": 1,
+        "expr": {
+          "insert": [
+            {
+              "var": 1
+            },
+            {
+              "param": 1
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

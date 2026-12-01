@@ -11,26 +11,42 @@ module Bench
   # 小規模カウンタ。3つの整数を独立に増減する。状態は 80^3 = 512000。
   MODELS[:counters] = Fmspec.define(:counters) do
     %i[a b c].each { |v| state v, int(0..79), initial: 0 }
-    %i[a b c].each do |v|
-      action(:"inc_#{v}") do |s|
-        guard s.__send__(v) < 79
-        update v => s.__send__(v) + 1
-      end
-      action(:"dec_#{v}") do |s|
-        guard s.__send__(v) > 0
-        update v => s.__send__(v) - 1
-      end
+    action(:inc_a) do |s|
+      guard_ast { s.a < 79 }
+      update_ast(:a) { s.a + 1 }
     end
-    invariant(:bounded) { |s| s.a + s.b + s.c <= 237 }
+    action(:dec_a) do |s|
+      guard_ast { s.a > 0 }
+      update_ast(:a) { s.a - 1 }
+    end
+    action(:inc_b) do |s|
+      guard_ast { s.b < 79 }
+      update_ast(:b) { s.b + 1 }
+    end
+    action(:dec_b) do |s|
+      guard_ast { s.b > 0 }
+      update_ast(:b) { s.b - 1 }
+    end
+    action(:inc_c) do |s|
+      guard_ast { s.c < 79 }
+      update_ast(:c) { s.c + 1 }
+    end
+    action(:dec_c) do |s|
+      guard_ast { s.c > 0 }
+      update_ast(:c) { s.c - 1 }
+    end
+    invariant_ast(:bounded) { |s| s.a + s.b + s.c <= 237 }
   end
 
   # 引数のある操作。5つの整数に、0..9 の値を直接書く。状態は 10^5 = 100000、各状態から50の遷移。
   MODELS[:registers] = Fmspec.define(:registers) do
     %i[r0 r1 r2 r3 r4].each { |v| state v, int(0..9), initial: 0 }
-    %i[r0 r1 r2 r3 r4].each do |v|
-      action(:"set_#{v}", x: 0..9) { |_s, x| update v => x }
-    end
-    invariant(:sum) { |s| s.r0 + s.r1 + s.r2 + s.r3 + s.r4 <= 45 }
+    action(:set_r0, x: 0..9) { |_s, x| update_ast(:r0) { x } }
+    action(:set_r1, x: 0..9) { |_s, x| update_ast(:r1) { x } }
+    action(:set_r2, x: 0..9) { |_s, x| update_ast(:r2) { x } }
+    action(:set_r3, x: 0..9) { |_s, x| update_ast(:r3) { x } }
+    action(:set_r4, x: 0..9) { |_s, x| update_ast(:r4) { x } }
+    invariant_ast(:sum) { |s| s.r0 + s.r1 + s.r2 + s.r3 + s.r4 <= 45 }
   end
 
   # 複数レコード。注文ごとの状態を Map に持つ。
@@ -41,23 +57,24 @@ module Bench
     state :paid, int(0..7), initial: 0
 
     action :place, o: order do |s, o|
-      guard s.orders.key?(o).not_
-      update orders: s.orders.put(o, :new)
+      guard_ast { !s.orders.key?(o) }
+      update_ast(:orders) { s.orders.put(o, :new) }
     end
     action :pay, o: order do |s, o|
-      guard s.orders.key?(o) & s.orders[o].eq(:new)
-      update orders: s.orders.put(o, :paid), paid: s.paid + 1
+      guard_ast { s.orders.key?(o) && s.orders[o] == :new }
+      update_ast(:orders) { s.orders.put(o, :paid) }
+      update_ast(:paid) { s.paid + 1 }
     end
     action :ship, o: order do |s, o|
-      guard s.orders.key?(o) & s.orders[o].eq(:paid)
-      update orders: s.orders.put(o, :shipped)
+      guard_ast { s.orders.key?(o) && s.orders[o] == :paid }
+      update_ast(:orders) { s.orders.put(o, :shipped) }
     end
     action :cancel, o: order do |s, o|
-      guard s.orders.key?(o) & s.orders[o].eq(:new)
-      update orders: s.orders.put(o, :cancelled)
+      guard_ast { s.orders.key?(o) && s.orders[o] == :new }
+      update_ast(:orders) { s.orders.put(o, :cancelled) }
     end
-    invariant(:paid_count) { |s| s.paid <= s.orders.size }
-    invariant(:shipped_were_paid) { |s| s.orders.keys.all? { |o| s.orders[o].ne(:shipped) | (s.paid > 0) } }
+    invariant_ast(:paid_count) { |s| s.paid <= s.orders.size }
+    invariant_ast(:shipped_were_paid) { |s| forall(s.orders) { |o| s.orders[o] != :shipped || s.paid > 0 } }
   end
 
   # 集合。部分集合を作り、要素を出し入れする。
@@ -66,18 +83,19 @@ module Bench
     state :left, set_of(item), initial: Set[]
     state :right, set_of(item), initial: Set[]
     action :add_left, x: item do |s, x|
-      guard s.right.include?(x).not_
-      update left: s.left.add(x)
+      guard_ast { !s.right.include?(x) }
+      update_ast(:left) { s.left.add(x) }
     end
     action :move, x: item do |s, x|
-      guard s.left.include?(x)
-      update left: s.left.delete(x), right: s.right.add(x)
+      guard_ast { s.left.include?(x) }
+      update_ast(:left) { s.left.delete(x) }
+      update_ast(:right) { s.right.add(x) }
     end
     action :drop, x: item do |s, x|
-      guard s.right.include?(x)
-      update right: s.right.delete(x)
+      guard_ast { s.right.include?(x) }
+      update_ast(:right) { s.right.delete(x) }
     end
-    invariant(:disjoint) { |s| (s.left & s.right).empty? }
+    invariant_ast(:disjoint) { |s| s.left.intersection(s.right).empty? }
   end
 
   # 並行するプロセス。4つのプロセスがロックなしで読み書きする。
@@ -85,10 +103,10 @@ module Bench
     state :count, int(0..9), initial: 0
     process :incr, count: 4 do
       local :seen, int(0..9), initial: 0
-      step(:load) { |s| update seen: s.count }
-      step(:store) { |s| update count: ite(s.seen < 9, s.seen + 1, s.seen) }
+      step(:load) { |s| update_ast(:seen) { s.count } }
+      step(:store) { |s| update_ast(:count) { ite(s.seen < 9, s.seen + 1, s.seen) } }
     end
-    invariant(:bounded) { |s| s.count <= 9 }
+    invariant_ast(:bounded) { |s| s.count <= 9 }
   end
 end
 

@@ -18,7 +18,7 @@ module Fmspec
 
     # 仕様の定義の `process` のブロックの中の語彙。インスタンスごとに、インスタンスの番号を渡して実行する。
     class Body
-      include Functions
+      include TypeFunctions
 
       attr_reader :locals, :steps, :crash, :durable
 
@@ -47,19 +47,18 @@ module Fmspec
         nil
       end
 
-      # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは記号的な状態を受け取り、
-      # `update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
+      # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは状態を受け取り、
+      # `update_ast`、`unchanged`、`choose`、`guard_ast`、`ensures_ast`、`preserves` で、クラッシュで環境に起きることを書く。
       def on_crash(&block)
         raise BuildError, "プロセス #{@name} の on_crash にはブロックが必要です" unless block
         raise BuildError, "プロセス #{@name}: on_crash は1つだけ書けます" if @crash
 
-        Lint.check!(block, "プロセス #{@name} の on_crash")
         @crash = [block, caller_locations(1, 1)&.first]
         nil
       end
 
-      # atomic なステップ。ブロックは記号的な状態を受け取り、`action` のブロックと同じ語彙（guard、update、choose、
-      # returns、accept_if、ensures など）に加えて、`goto` を使える。公開引数は持たない。
+      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じ語彙（guard_ast、update_ast、choose、
+      # returns_ast、accept_if_ast、ensures_ast など）に加えて、`goto` と `goto_ast` を使える。公開引数は持たない。
       def step(name, &block)
         raise BuildError, "プロセス #{@name} のステップ #{name} にはブロックが必要です" unless block
 
@@ -67,7 +66,6 @@ module Fmspec
         raise BuildError, "プロセス #{@name}: ステップの名前 #{name} は予約されています" if RESERVED_STEPS.include?(name)
         raise BuildError, "プロセス #{@name}: ステップ #{name} は定義済みです" if @steps.any? { |s| s[0] == name }
 
-        Lint.check!(block, "プロセス #{@name} のステップ #{name}", statements: :effect)
         @steps << [name, block, caller_locations(1, 1)&.first]
         nil
       end
@@ -95,12 +93,6 @@ module Fmspec
       def states = @model.states
       def declared_enums = @model.declared_enums
       def enum(name, *labels) = @model.enum(name, *labels)
-
-      def reference(name, ref)
-        return @model.reference(:"#{@prefix}.#{name}", ref) if local?(name)
-
-        @model.reference(name, ref)
-      end
 
       def state_index(name)
         raise BuildError, "プログラムカウンタは update では変えられません。goto を使います" if name.to_sym == :pc
@@ -154,28 +146,20 @@ module Fmspec
         @ast_gotos = []
       end
 
-      # 次に実行するステップを変える。条件を渡すと、条件が真のときだけ変える。
-      # 複数書くと、書いた順に条件を調べ、最初に真になった goto の行き先に進む。どれも偽なら次のステップに進む。
-      # 条件のない goto は「それ以外」で、そのあとには goto を書けない。条件は遷移前の状態で評価する。
-      # `goto :done` で、プロセスを終える。
-      def goto(step, condition = nil)
+      # 次に実行するステップを変える。`goto :done` で、プロセスを終える。条件付きの goto は goto_ast で書く。
+      # goto と goto_ast を複数書くと、書いた順に条件を調べ、最初に真になった goto の行き先に進む。どれも偽なら
+      # 次のステップに進む。goto は「それ以外」で、そのあとには goto も goto_ast も書けない。条件は遷移前の状態で評価する。
+      def goto(step)
         top_level!("goto")
         if @gotos.any? { |_, c| c.nil? }
           raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
         end
 
-        unless condition.nil? || @ast_gotos.empty?
-          raise BuildError, "操作 #{@name}: 条件のある goto と goto_ast は一緒に書けません"
-        end
-
-        target = label(step)
-        @gotos << [target, condition.nil? ? nil : lift(condition).expect(:bool, "操作 #{@name} の goto の条件")]
+        @gotos << [label(step), nil]
         nil
       end
 
-      # Prism の構文木から作る、試行版の条件付きの goto。`goto_ast(:e2) { !empty }` は `goto :e2, empty.not_` と同じ。
-      # ブロックの書き方は guard_ast と同じ。条件のない goto は、これまでどおり `goto :行き先` と書く。
-      # 同じステップの中で、条件のある goto とは一緒に書けない。
+      # 条件付きの goto。`goto_ast(:e2) { !empty }`。ブロックの書き方は guard_ast と同じ。
       def goto_ast(step = nil, *rest, **options, &block)
         location = caller_locations(1, 1)&.first
         head = "操作 #{@name} の goto: #{location && "#{location.path}:#{location.lineno}"}"
@@ -188,7 +172,6 @@ module Fmspec
         if @gotos.any? { |_, c| c.nil? }
           raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
         end
-        raise BuildError, "操作 #{@name}: 条件のある goto と goto_ast は一緒に書けません" unless @gotos.empty? || !@ast_gotos.empty?
 
         target = label(step)
         expr, projection = convert_ast(block, location, :goto_ast, "操作 #{@name} の goto の条件", name: step)
@@ -223,7 +206,7 @@ module Fmspec
       # 次のプログラムカウンタの式。goto を書いた順に条件式で重ね、最後は次のステップにする。
       def next_step
         @gotos.reverse.reduce(@following) do |rest, (target, condition)|
-          condition.nil? ? target : ite(condition, target, rest)
+          condition.nil? ? target : Functions.ite(condition, target, rest)
         end
       end
 
@@ -236,8 +219,8 @@ module Fmspec
       end
     end
 
-    # クラッシュの遷移の語彙。`on_crash` のブロックを、`action` の語彙のうち update、unchanged、choose、guard、
-    # ensures、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
+    # クラッシュの遷移の語彙。`on_crash` のブロックを、`action` の語彙のうち update_ast、unchanged、choose、guard_ast、
+    # ensures_ast、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
     #
     # - `:abort` なら、プログラムカウンタを `:crashed` にする。
     # - `:restart` なら、プログラムカウンタを最初のステップに、`durable: true` でないローカル変数を初期値に戻し、
@@ -254,7 +237,7 @@ module Fmspec
         @plan = plan
       end
 
-      %i[returns accept_if on_accept on_reject goto returns_ast accept_if_ast goto_ast].each do |word|
+      %i[on_accept on_reject goto returns_ast accept_if_ast goto_ast].each do |word|
         define_method(word) { |*| raise BuildError, "操作 #{@name}: on_crash では #{word} を使えません" }
       end
 
@@ -313,7 +296,7 @@ module Fmspec
 
         # retries: なら、再試行が残っているときだけやり直し、尽きていれば :crashed で終える。
         retry_left = plan[:discard] ? counter < plan[:max_crashes] : nil
-        pick = ->(restart, &discard) { retry_left ? ite(retry_left, restart, discard.call) : restart }
+        pick = ->(restart, &discard) { retry_left ? Functions.ite(retry_left, restart, discard.call) : restart }
         updates[plan[:pc][:index]] = pick.call(plan[:pc][:type][plan[:first]]) { plan[:pc][:type][:crashed] }
         plan[:locals].each do |name, index, durable|
           next if durable
@@ -331,13 +314,13 @@ module Fmspec
         candidates = entry[:initial_in].map { |node| Expr.new(node, kind) }
         return candidates[0] if candidates.length == 1
 
-        value = choose(name, entry[:type])
-        guard Expr.new({ "any" => candidates.map { |c| value.eq(c).node } }, :bool)
+        value = choose!(name, entry[:type])
+        @guards << Expr.new({ "any" => candidates.map { |c| value.eq(c).node } }, :bool)
         value
       end
     end
 
-    # 記号的な状態の `s.プロセス`。`s.プロセス[i]` でインスタンスの状態を参照する。
+    # プロセスの状態の参照。`instance` で、インスタンスの状態を参照する。
     class Ref
       # info は、Builder が記録したプロセスの情報（:count、:crash、:retries）。
       def initialize(model, name, info, ref)
@@ -348,8 +331,6 @@ module Fmspec
         @crash = info[:crash] == :abort || info.key?(:retries) ? :abort : info[:crash]
         @counted = info[:crash] == :restart
       end
-
-      def [](id) = StateRef.new(instance(id), @ref)
 
       # 番号 `id` のインスタンス。
       def instance(id)

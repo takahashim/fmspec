@@ -17,18 +17,6 @@ module Fmspec
   # 各モデルの検査が成功しても、合成全体の安全性は推論しない。合成したモデルを改めて検査する。
   # モデルをまたぐ性質は、ブロックの `invariant` に書く。
   class Composer
-    include Functions
-
-    # 1つのモデルの状態を、名前空間の中の名前で参照する。
-    class Scope
-      def initialize(composer, prefix)
-        @composer = composer
-        @prefix = prefix
-      end
-
-      def reference(name, ref) = @composer.state_reference("#{@prefix}.#{name}", ref)
-    end
-
     # 合成に加えるモデル。`offset` は、合成したモデルでの最初の状態変数の添字。
     Part = Struct.new(:prefix, :ir, :offset, :ghosts, :processes)
 
@@ -87,39 +75,6 @@ module Fmspec
         [part, found]
       end
       @syncs << { name: name, members: members, source: source_of(caller_locations(1, 1)) }
-      nil
-    end
-
-    # モデルをまたぐ状態不変条件。ブロックは記号的な状態を受け取る。`s.cart.items` のように、接頭辞で各モデルの状態を参照する。
-    def invariant(name, &block)
-      raise BuildError, "不変条件 #{name} にはブロックが必要です" unless block
-
-      name = unqualified!(name, "不変条件")
-      raise BuildError, "不変条件 #{name} は定義済みです" if @invariants.any? { |i| i["name"] == name }
-
-      Lint.check!(block, "不変条件 #{name}")
-      expr = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "不変条件 #{name}")
-      @invariants << { "name" => name, "expr" => expr.node, "source" => source_of(caller_locations(1, 1)) }
-      nil
-    end
-
-    # 合成したモデルの終端条件。各モデルの終端条件の連言の代わりに使う。
-    def terminal(&block)
-      raise BuildError, "terminal にはブロックが必要です" unless block
-      raise BuildError, "terminal は1つだけ書けます" if @terminal
-
-      Lint.check!(block, "terminal")
-      @terminal = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "terminal").node
-      nil
-    end
-
-    # モデルをまたぐ初期条件。各モデルの初期条件に加えて、真になる組み合わせだけを初期状態にする。
-    def initially(&block)
-      raise BuildError, "initially にはブロックが必要です" unless block
-      raise BuildError, "initially は1つだけ書けます" if @initially
-
-      Lint.check!(block, "initially")
-      @initially = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "initially").node
       nil
     end
 
@@ -191,11 +146,6 @@ module Fmspec
     def ast_definition(_name) = nil
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
-
-    # 記号的な状態の、接頭辞の参照。
-    def reference(name, ref)
-      StateRef.new(Scope.new(self, part!(name).prefix), ref)
-    end
 
     # 合成したモデルの状態変数の式。
     def state_reference(name, ref)

@@ -912,7 +912,7 @@ module ConcreteDsl
       nil
     end
 
-    %i[guard update returns accept_if goto].each do |m|
+    %i[goto].each do |m|
       define_method(m) { |*| raise Unsupported, m.to_s }
     end
   end

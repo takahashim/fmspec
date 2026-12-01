@@ -898,7 +898,7 @@ module Fmspec
         if value.is_a?(Conditional)
           on_true = elaborate(value.on_true, kind)
           on_false = elaborate(value.on_false, kind)
-          return checked(value.node) { Fmspec.ite(value.condition, on_true, on_false) }
+          return checked(value.node) { Functions.ite(value.condition, on_true, on_false) }
         end
 
         if value.is_a?(Label) && !kind.is_a?(Types::Enum)
@@ -1059,6 +1059,10 @@ module Fmspec
         end
 
         value = constant ? @build_time.constant_value(name) : @build_time.value(name)
+        if Placeholder === value # rubocop:disable Style/CaseEquality
+          fail_at(node, "#{what} には、操作のブロックの状態、引数、内部選択が入っています。" \
+                        "式ブロックからは、ブロックの引数と、choose の名前と同じ局所変数の名前で参照します")
+        end
         if value.is_a?(Types::Enum)
           # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は、トレーシング版の書き方）。
           fail_at(node, "#{what} には列挙型 #{value.name} が入っています。量化の範囲は " \
@@ -1346,9 +1350,9 @@ module Fmspec
         end
 
         case node.name
-        when :all? then Fmspec.all(*bodies)
-        when :any? then Fmspec.any(*bodies)
-        when :count then bodies.map { |body| Fmspec.ite(body, 1, 0) }.reduce(:+)
+        when :all? then Functions.all(*bodies)
+        when :any? then Functions.any(*bodies)
+        when :count then bodies.map { |body| Functions.ite(body, 1, 0) }.reduce(:+)
         end
       end
 
@@ -1369,7 +1373,7 @@ module Fmspec
 
         a = elaborate(a, b.kind) unless a.is_a?(Expr)
         b = elaborate(b, a.kind) unless b.is_a?(Expr)
-        checked(node) { Fmspec.ite(c, a, b) }
+        checked(node) { Functions.ite(c, a, b) }
       end
 
       # n項の論理演算 all(a, b, c, ...) と any(...)。1つの演算の書き方を1つにするため、引数は3個以上にする。
@@ -1385,7 +1389,7 @@ module Fmspec
           fail_at(node, "#{node.name} の引数は3個以上です（#{list.length}個あります）。2個なら #{pair} で、1個なら式そのものを書きます")
         end
         operands = list.map { |argument| operand(argument, :bool, node.name.to_s) }
-        node.name == :all ? Fmspec.all(*operands) : Fmspec.any(*operands)
+        node.name == :all ? Functions.all(*operands) : Functions.any(*operands)
       end
 
       def implication(node)
@@ -1394,7 +1398,7 @@ module Fmspec
       end
 
       def some(node)
-        Fmspec.some(expression(arguments(node, 1).first))
+        Functions.some(expression(arguments(node, 1).first))
       end
 
       # `forall(範囲) { |x| 式 }` と `exists(範囲) { |x| 式 }`。ブロックは実行せず、本体を束縛変数の式とともに変換する。
@@ -1603,7 +1607,7 @@ module Fmspec
         left, right = arguments(node, 2)
         a = operand(left, :int, node.name)
         b = operand(right, :int, node.name)
-        checked(node) { node.name == :min ? Fmspec.min(a, b) : Fmspec.max(a, b) }
+        checked(node) { node.name == :min ? Functions.min(a, b) : Functions.max(a, b) }
       end
 
       def inclusion(node)

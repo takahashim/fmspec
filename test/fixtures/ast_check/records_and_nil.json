@@ -1,0 +1,90 @@
+[
+  {
+    "name": "reset",
+    "params": [],
+    "choices": [],
+    "guard": {
+      "ne": [
+        {
+          "var": 0
+        },
+        {
+          "record": [
+            {
+              "name": "op",
+              "expr": {
+                "enum": {
+                  "type": "kind",
+                  "variant": "idle"
+                }
+              }
+            },
+            {
+              "name": "n",
+              "expr": {
+                "int": 0
+              }
+            },
+            {
+              "name": "adr",
+              "expr": {
+                "none": {
+                  "int": {
+                    "min": -9223372036854775808,
+                    "max": 9223372036854775807
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "updates": [
+      {
+        "target": 0,
+        "expr": {
+          "record": [
+            {
+              "name": "op",
+              "expr": {
+                "enum": {
+                  "type": "kind",
+                  "variant": "idle"
+                }
+              }
+            },
+            {
+              "name": "n",
+              "expr": {
+                "int": 0
+              }
+            },
+            {
+              "name": "adr",
+              "expr": {
+                "none": {
+                  "int": {
+                    "min": -9223372036854775808,
+                    "max": 9223372036854775807
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "target": 1,
+        "expr": {
+          "none": {
+            "int": {
+              "min": -9223372036854775808,
+              "max": 9223372036854775807
+            }
+          }
+        }
+      }
+    ]
+  }
+]

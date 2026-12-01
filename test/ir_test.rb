@@ -59,36 +59,6 @@ class IrTest < Minitest::Test
                  ir["contracts"]
   end
 
-  def test_operators_build_the_matching_ir_nodes
-    model = Fmspec.define(:ops) do
-      color = enum(:color, :red, :green)
-      state :n, int(-5..5), initial: 0
-      state :on, bool, initial: false
-      state :c, color, initial: :green
-      invariant(:arith) { |s| (1 + s.n * 2 - -s.n) >= 0 }
-      invariant(:logic) { |s| ((s.n < 1) & s.on) | s.on.not_ }
-      invariant(:equal) { |s| s.c.eq(:red).implies(s.n.ne(3)) }
-      invariant(:nary) { |s| all(s.on, any(s.on, s.n > 0), true) }
-      invariant(:cond) { |s| ite(s.on, s.c, color[:red]).eq(s.c) }
-    end
-    n = { "var" => 0 }
-    on = { "var" => 1 }
-    c = { "var" => 2 }
-    red = { "enum" => { "type" => "color", "variant" => "red" } }
-    expected = [
-      { "ge" => [{ "sub" => [{ "add" => [{ "int" => 1 }, { "mul" => [n, { "int" => 2 }] }] },
-                             { "sub" => [{ "int" => 0 }, n] }] }, { "int" => 0 }] },
-      { "any" => [{ "all" => [{ "lt" => [n, { "int" => 1 }] }, on] }, { "not" => [on] }] },
-      { "implies" => [{ "eq" => [c, red] }, { "ne" => [n, { "int" => 3 }] }] },
-      { "all" => [on, { "any" => [on, { "gt" => [n, { "int" => 0 }] }] }, { "bool" => true }] },
-      { "eq" => [{ "ite" => [on, c, red] }, c] }
-    ]
-    assert_equal expected, model.to_ir["invariants"].map { |i| i["expr"] }
-    assert_equal [{ "int" => 0 }, { "bool" => false }, { "enum" => { "type" => "color", "variant" => "green" } }],
-                 model.to_ir["states"].map { |s| s["initial"] }
-  end
-
-  # 拒否を、同じ操作の条件分岐する更新と出力で表す（仕様書 §12.1）。
   def orders
     Fmspec.define(:orders) do
       status = enum(:status, :open, :cancelled)

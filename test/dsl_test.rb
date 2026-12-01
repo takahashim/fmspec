@@ -152,10 +152,19 @@ class DslTest < Minitest::Test
     ], types
   end
 
-  def test_constants_and_functions_outside_a_definition
-    assert_equal({ "ite" => [{ "bool" => true }, { "int" => 1 }, { "int" => 2 }] }, Fmspec.ite(true, 1, 2).node)
-    assert_equal({ "all" => [] }, Fmspec.all.node)
-    model = base { invariant(:i) { |s| s.n <= s.limit } }
-    assert_equal({ "le" => [{ "var" => 0 }, { "int" => 3 }] }, model.to_ir["invariants"][0]["expr"])
+  # 操作のブロックが受け取る状態、引数、内部選択は値を持たず、式ブロックの外で式に使うと拒否する。
+  def test_block_arguments_are_names_for_expression_blocks
+    uses = {
+      "s.n + 1" => proc { |s, _x| s.n + 1 },
+      "x == 1" => proc { |_s, x| x == 1 },
+      "!x" => proc { |_s, x| !x },
+      "choose" => proc { |_s, _x| choose(:c, bool).to_s }
+    }
+    uses.each do |name, block|
+      error = assert_raises(Fmspec::BuildError, name) do
+        base { action(:a, x: int(0..1), &block) }
+      end
+      assert_match(/値を持ちません/, error.message, name)
+    end
   end
 end

@@ -9,6 +9,17 @@ require "tmpdir"
 # 確かめる経路（docs/plans/ast_unification.md の段階2）。
 class InvariantAstCheckTest < Minitest::Test
   Compiler = Fmspec::InvariantAST::Compiler
+  FIXTURES = File.expand_path("fixtures/ast_check", __dir__)
+
+  # 期待するIR。削除したトレーシング版の DSL で同じモデルを書いて作ったIRを、ソース位置を除いて固定したもの。
+  def fixture(name) = JSON.parse(File.read(File.join(FIXTURES, "#{name}.json")))
+
+  # IRの `keys` の要素から、要素ごとのソース位置を除く。
+  def without_source(built, *keys)
+    built.to_ir.slice(*keys).transform_values { |v| v.is_a?(Array) ? v.map { |x| x.except("source") } : v }
+  end
+
+  def actions_of(built) = built.to_ir["actions"].map { |x| x.except("source") }
 
   def model(&block)
     Fmspec.define(:checked) do
@@ -50,7 +61,6 @@ class InvariantAstCheckTest < Minitest::Test
       invariant_ast(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
       invariant_ast(:label) { |s| s.c == :red && :green != s.c }
       invariant_ast(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
-      invariant(:traced) { |s| s.n <= 3 }
     end
     assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "verified",
                    "conditional" => "verified" }, checked.ast_checks)
@@ -171,12 +181,12 @@ class InvariantAstCheckTest < Minitest::Test
       state :x, int(0..3), initial: 0
       process :worker, count: count do |_id|
         local :holding, bool, initial: false
-        step(:take) { |_s| update holding: true }
-        step(:drop) { |_s| update holding: false }
+        step(:take) { |_s| update_ast(:holding) { true } }
+        step(:drop) { |_s| update_ast(:holding) { false } }
       end
       process :aborter, count: 1, crash: :abort do |_id|
-        step(:run) { |_s| update x: 1 }
-        step(:finish) { |_s| update x: 2 }
+        step(:run) { |_s| update_ast(:x) { 1 } }
+        step(:finish) { |_s| update_ast(:x) { 2 } }
       end
       invariant_ast(:reference) { |s| s.worker[1].done || s.worker[0].pc == :take || !s.aborter[0].crashed }
       invariant_ast(:all) { |s| s.worker.all? { |w, i| implies(w.pc == :take, s.x != i) } }
@@ -189,7 +199,7 @@ class InvariantAstCheckTest < Minitest::Test
   def test_process_state_is_verified_for_any_instance_count
     [2, 3].each do |count|
       checks = processes(count).ast_checks
-      assert_equal %w[all any count nested reference].to_h { |name| [name, "verified"] }, checks.sort.to_h, count
+      assert_equal %w[all any count nested reference].to_h { |name| [name, "verified"] }, checks.select { |key, _| key.is_a?(String) }.sort.to_h, count
     end
     # インスタンスが1つのときは worker[1] を参照できない。
     error = assert_raises(Fmspec::BuildError) { processes(1) }
@@ -238,7 +248,7 @@ class InvariantAstCheckTest < Minitest::Test
     Compiler.define_method(:convert, original)
   end
 
-  # 終端条件。定数は名前で参照する（トレーシング版では値が埋め込まれる）。
+  # 終端条件。定数は値を埋め込まず、名前で参照する。
   def test_terminal_ast_is_verified
     ast = model { terminal_ast { |s| s.n == s.limit || s.c == :green } }
     assert_equal({ terminal: "verified" }, ast.ast_checks)
@@ -257,30 +267,28 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 初期条件。有界応答性は、初期条件をモニタの初期条件との all で包む。
-  def initials(ast: true, monitors: 0)
+  def initials(monitors: 0)
     Fmspec.define(:initials) do
       state :n, int(0..3), initial_in: 0..3
       state :on, bool, initial_in: [false, true]
-      if ast
-        initially_ast { |s| s.n < 2 && (s.on || s.n == 0) }
-      else
-        initially { |s| (s.n < 2) & (s.on | s.n.eq(0)) }
-      end
-      action(:step) { |s| update n: ite(s.n < 3, s.n + 1, 0) }
+      initially_ast { |s| s.n < 2 && (s.on || s.n == 0) }
+      action(:step) { |s| update_ast(:n) { ite(s.n < 3, s.n + 1, 0) } }
       monitors.times do |i|
         responds(:"done#{i}", within: 3) do
-          trigger { |s| s.on }
-          response { |s| s.n.eq(3) }
+          trigger_ast { |s| s.on }
+          response_ast { |s| s.n == 3 }
         end
       end
     end
   end
 
-  def test_initially_ast_is_verified_and_matches_the_tracing_form
+  def test_initially_ast_is_verified_and_matches_the_expected_ir
+    expected = fixture(:initials)
     [0, 1, 2].each do |monitors|
       ast = initials(monitors: monitors)
-      assert_equal({ initial: "verified" }, ast.ast_checks, monitors)
-      assert_equal initials(ast: false, monitors: monitors).to_ir["initial_constraint"], ast.to_ir["initial_constraint"]
+      assert_equal "verified", ast.ast_checks[:initial], monitors
+      assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+      assert_equal expected.fetch(monitors.to_s), without_source(ast, "actions", "initial_constraint"), monitors
     end
   end
 
@@ -308,7 +316,7 @@ class InvariantAstCheckTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { model { initially_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do
       model do
-        initially { |s| s.on }
+        initially_ast { |s| s.on }
         initially_ast { |s| s.on }
       end
     end
@@ -316,29 +324,24 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 公開引数の動的ドメイン。ブロックの2つ目以降の引数は、前の公開引数を指す。
-  def domains(ast: true)
+  def domains
     Fmspec.define(:domains) do
       item = enum(:item, :a, :b, :c)
       state :items, set_of(item), initial: Set[:a, :b]
       state :seen, set_of(item), initial: Set[]
       extra = :c
-      if ast
-        action :swap, out: domain_ast { |s| s.items }, inn: domain_ast { |s, out| s.seen.add(out).add(extra) } do |s, out, inn|
-          update items: s.items.delete(out), seen: s.seen.add(inn)
-        end
-      else
-        action :swap, out: ->(s) { s.items }, inn: ->(s, out) { s.seen.add(out).add(extra) } do |s, out, inn|
-          update items: s.items.delete(out), seen: s.seen.add(inn)
-        end
+      action :swap, out: domain_ast { |s| s.items }, inn: domain_ast { |s, out| s.seen.add(out).add(extra) } do |s, out, inn|
+        update_ast(:items) { s.items.delete(out) }
+        update_ast(:seen) { s.seen.add(inn) }
       end
     end
   end
 
-  def test_domain_ast_is_verified_and_matches_the_tracing_form
+  def test_domain_ast_is_verified_and_matches_the_expected_ir
     ast = domains
-    assert_equal({ [:domain, "swap", 0] => "verified", [:domain, "swap", 1] => "verified" }, ast.ast_checks)
-    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
-    assert_equal without_source.(domains(ast: false)), without_source.(ast)
+    assert_equal({ [:domain, "swap", 0] => "verified", [:domain, "swap", 1] => "verified",
+                   [:update, "swap", "items"] => "verified", [:update, "swap", "seen"] => "verified" }, ast.ast_checks)
+    assert_equal fixture(:domains), actions_of(ast)
   end
 
   # 中核は、記録の番号の公開引数のドメインと照らし、ブロックの2つ目以降の引数を前の公開引数の参照と照らす。
@@ -377,26 +380,26 @@ class InvariantAstCheckTest < Minitest::Test
       /ドメインのブロックは、状態と前の公開引数を受け取ります/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
-          action(:drop, x: domain_ast { |s, y| s.items }) { |s, x| update items: s.items.delete(x) }
+          action(:drop, x: domain_ast { |s, y| s.items }) { |s, x| update_ast(:items) { s.items.delete(x) } }
         end
       end,
       /ドメインは set_of か list_of の式です/ => lambda do
         Fmspec.define(:domains) do
           state :n, int(0..2), initial: 0
-          action(:drop, x: domain_ast { |s| s.n }) { |s, x| update n: x }
+          action(:drop, x: domain_ast { |s| s.n }) { |_s, x| update_ast(:n) { x } }
         end
       end,
       /domain_ast は引数を取りません/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
-          action(:drop, x: domain_ast(:x) { |s| s.items }) { |s, x| update items: s.items.delete(x) }
+          action(:drop, x: domain_ast(:x) { |s| s.items }) { |s, x| update_ast(:items) { s.items.delete(x) } }
         end
       end,
       /ブロックは宣言のメソッドに直接付けます/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
           body = proc { |s| s.items }
-          action(:drop, x: domain_ast(&body)) { |s, x| update items: s.items.delete(x) }
+          action(:drop, x: domain_ast(&body)) { |s, x| update_ast(:items) { s.items.delete(x) } }
         end
       end
     }
@@ -407,7 +410,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # クラッシュの遷移。guard は、クラッシュの位置（と回数の上限）の条件と、on_crash の guard の連言になる。
-  def crashes(mode, ast: true)
+  def crashes(mode)
     Fmspec.define(:crashes) do
       state :queue, int(0..3), initial: 2
       state :faults, int(0..2), initial: 0
@@ -415,38 +418,31 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 2, **options do |id|
         local :holding, bool, initial: false
         step(:fetch) do |s|
-          guard s.queue > 0
-          update queue: s.queue - 1, holding: true
+          guard_ast { s.queue > 0 }
+          update_ast(:queue) { s.queue - 1 }
+          update_ast(:holding) { true }
         end
         step(:ack) do |_s|
-          update holding: false
+          update_ast(:holding) { false }
           goto :fetch
         end
-        if ast
-          on_crash do |s|
-            guard_ast { s.faults < 2 }
-            guard_ast { s.queue < 3 || id == 0 }
-            update_ast(:queue) { ite(s.holding, s.queue + 1, s.queue) }
-            update_ast(:faults) { s.faults + 1 }
-          end
-        else
-          on_crash do |s|
-            guard s.faults < 2
-            guard (s.queue < 3) | Fmspec::Expr.lift(id).eq(0)
-            update queue: ite(s.holding, s.queue + 1, s.queue), faults: s.faults + 1
-          end
+        on_crash do |s|
+          guard_ast { s.faults < 2 }
+          guard_ast { s.queue < 3 || id == 0 }
+          update_ast(:queue) { ite(s.holding, s.queue + 1, s.queue) }
+          update_ast(:faults) { s.faults + 1 }
         end
       end
     end
   end
 
-  def test_on_crash_blocks_are_verified_and_match_the_tracing_form
-    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
+  def test_on_crash_blocks_are_verified_and_match_the_expected_ir
+    expected = fixture(:crashes)
     %i[abort restart retries].each do |mode|
       ast = crashes(mode)
-      assert_equal 6, ast.ast_checks.length, mode
+      assert_equal 6, ast.ast_checks.count { |key, _| key[1].end_with?(".crash") }, mode
       assert(ast.ast_checks.values.all?("verified"), "#{mode}: #{ast.ast_checks}")
-      assert_equal without_source.(crashes(mode, ast: false)), without_source.(ast), mode
+      assert_equal expected.fetch(mode.to_s), actions_of(ast), mode
     end
   end
 
@@ -466,41 +462,36 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 有界応答性のトリガーと応答。モニタの初期条件は、宣言した順に、それまでの初期条件と all でまとめられる。
-  def monitors(ast: true, initially: false)
+  def monitors(initially: false)
     Fmspec.define(:monitors) do
       state :n, int(0..3), initial_in: 0..3
       state :on, bool, initial_in: [false, true]
-      initially { |s| s.n < 3 } if initially
-      action(:step) { |s| update n: ite(s.n < 3, s.n + 1, 0), on: s.on.not_ }
-      if ast
-        responds(:first, within: 3) do
-          trigger_ast { |s| s.on && s.n > 0 }
-          response_ast { |s| s.n == 3 }
-        end
-        responds(:second, within: 3) do
-          trigger_ast(:step) { |s| s.n > 1 }
-          response(:step)
-        end
-      else
-        responds(:first, within: 3) do
-          trigger { |s| s.on & (s.n > 0) }
-          response { |s| s.n.eq(3) }
-        end
-        responds(:second, within: 3) do
-          trigger(:step) { |s| s.n > 1 }
-          response(:step)
-        end
+      initially_ast { |s| s.n < 3 } if initially
+      action :step do |s|
+        update_ast(:n) { ite(s.n < 3, s.n + 1, 0) }
+        update_ast(:on) { !s.on }
+      end
+      responds(:first, within: 3) do
+        trigger_ast { |s| s.on && s.n > 0 }
+        response_ast { |s| s.n == 3 }
+      end
+      responds(:second, within: 3) do
+        trigger_ast(:step) { |s| s.n > 1 }
+        response_ast(:step)
       end
     end
   end
 
-  def test_trigger_and_response_ast_are_verified_and_match_the_tracing_form
-    without_source = ->(built) { built.to_ir.slice("actions", "initial_constraint", "invariants").transform_values { |v| v.is_a?(Array) ? v.map { |x| x.except("source") } : v } }
+  def test_trigger_and_response_ast_are_verified_and_match_the_expected_ir
+    expected = fixture(:monitors)
     [false, true].each do |initially|
       ast = monitors(initially: initially)
+      monitor_checks = ast.ast_checks.select { |key, _| key.is_a?(Array) && %i[trigger response].include?(key[0]) }
       assert_equal({ %i[trigger first] => "verified", %i[response first] => "verified", %i[trigger second] => "verified" },
-                   ast.ast_checks.transform_keys { |kind, name| [kind, name.to_sym] })
-      assert_equal without_source.(monitors(ast: false, initially: initially)), without_source.(ast)
+                   monitor_checks.transform_keys { |kind, name| [kind, name.to_sym] })
+      assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+      assert_equal expected.fetch(initially ? "with_initially" : "without_initially"),
+                   without_source(ast, "actions", "initial_constraint", "invariants")
     end
   end
 
@@ -529,52 +520,44 @@ class InvariantAstCheckTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.define(:monitors) do
         state :on, bool, initial: false
-        action(:step) { |s| update on: s.on.not_ }
+        action(:step) { |s| update_ast(:on) { !s.on } }
         responds(:first, within: 3) do
-          trigger_ast(:step)
-          response(:step)
+          trigger_ast
+          response_ast(:step)
         end
       end
     end
-    assert_match(/trigger_ast にはブロックが必要です/, error.message)
+    assert_match(/有界応答性 first: trigger_ast には、操作の名前かブロックを渡します/, error.message)
   end
 
   # 移行。advance の guard は段階の条件との連言で、holds は段階の条件を前提にした含意になる。
-  def migrations(ast: true)
+  def migrations
     Fmspec.define(:migrations) do
       state :old_name, int(0..2), initial: 1
       state :new_name, int(0..2), initial: 0
       state :unmigrated, int(0..1), initial: 1
       action :backfill do |s|
-        guard s.unmigrated > 0
-        update new_name: s.old_name, unmigrated: 0
+        guard_ast { s.unmigrated > 0 }
+        update_ast(:new_name) { s.old_name }
+        update_ast(:unmigrated) { 0 }
       end
-      if ast
-        migration :rename, phases: %i[initial dual_write backfilled contracted] do
-          advance(:backfilled) do |s|
-            guard_ast { s.unmigrated == 0 }
-            update_ast(:new_name) { s.old_name }
-          end
-          holds_ast(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
+      migration :rename, phases: %i[initial dual_write backfilled contracted] do
+        advance(:backfilled) do |s|
+          guard_ast { s.unmigrated == 0 }
+          update_ast(:new_name) { s.old_name }
         end
-      else
-        migration :rename, phases: %i[initial dual_write backfilled contracted] do
-          advance(:backfilled) do |s|
-            guard s.unmigrated.eq(0)
-            update new_name: s.old_name
-          end
-          holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name.eq(s.old_name) }
-        end
+        holds_ast(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
       end
     end
   end
 
-  def test_migration_blocks_are_verified_and_match_the_tracing_form
+  def test_migration_blocks_are_verified_and_match_the_expected_ir
     ast = migrations
-    assert_equal({ [:guard, "rename.backfilled"] => "verified", [:update, "rename.backfilled", "new_name"] => "verified",
+    assert_equal({ [:guard, "backfill"] => "verified", [:update, "backfill", "new_name"] => "verified",
+                   [:update, "backfill", "unmigrated"] => "verified",
+                   [:guard, "rename.backfilled"] => "verified", [:update, "rename.backfilled", "new_name"] => "verified",
                    "rename.copied" => "verified" }, ast.ast_checks)
-    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
-    assert_equal without_source.(migrations(ast: false)), without_source.(ast)
+    assert_equal fixture(:migrations), without_source(ast, "actions", "invariants")
   end
 
   def test_a_wrong_migration_block_is_detected
@@ -597,38 +580,25 @@ class InvariantAstCheckTest < Minitest::Test
 
   # 移行の段階の参照。phase は段階の状態変数、during は書いた段階との比較の any、reached は段階の列のその段階から
   # 後の段階との比較の any になる。
-  def phases(ast: true)
+  def phases
     Fmspec.define(:phases) do
       state :x, int(0..1), initial: 0
       migration :flag, phases: %i[off half on] do
-        if ast
-          holds_ast(:only_when_on, during: %i[on]) { |s| implies(s.x == 1, s.flag.phase == :on) }
-        else
-          holds(:only_when_on, during: %i[on]) { |s| implies(s.x.eq(1), s.flag.phase.eq(:on)) }
-        end
+        holds_ast(:only_when_on, during: %i[on]) { |s| implies(s.x == 1, s.flag.phase == :on) }
       end
-      if ast
-        action(:set) do |s|
-          guard_ast { s.flag.reached(:half) && s.x == 0 }
-          update_ast(:x) { ite(s.flag.during(:on, :half), 1, 0) }
-        end
-        invariant_ast(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
-      else
-        action(:set) do |s|
-          guard s.flag.reached(:half) & s.x.eq(0)
-          update x: ite(s.flag.during(:on, :half), 1, 0)
-        end
-        invariant(:settled) { |s| implies(s.x.eq(1), s.flag.reached(:half)) }
+      action(:set) do |s|
+        guard_ast { s.flag.reached(:half) && s.x == 0 }
+        update_ast(:x) { ite(s.flag.during(:on, :half), 1, 0) }
       end
+      invariant_ast(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
     end
   end
 
-  def test_phases_are_verified_and_match_the_tracing_form
+  def test_phases_are_verified_and_match_the_expected_ir
     ast = phases
     assert_equal 4, ast.ast_checks.size
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
-    assert_equal without_source.(phases(ast: false)), without_source.(ast)
+    assert_equal fixture(:phases), without_source(ast, "actions", "invariants")
   end
 
   def test_a_wrong_phase_is_detected
@@ -684,9 +654,9 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-# 合成のブロックの不変条件、終端条件、初期条件。s.接頭辞.名前 は合成したIRの状態変数 接頭辞.名前 になる。
+  # 合成のブロックの不変条件、終端条件、初期条件。s.接頭辞.名前 は合成したIRの状態変数 接頭辞.名前 になる。
   # 合成の初期条件は、合成のブロックの初期条件と、部品のモデルの初期条件との all である。
-  def shop(ast: true)
+  def shop
     stock = Fmspec.define(:stock) do
       state :reserved, int(0..3), initial: 0
       action(:reserve) do |s|
@@ -704,26 +674,16 @@ class InvariantAstCheckTest < Minitest::Test
     end
     Fmspec.compose(:shop, stock: stock, payment: payment) do
       sync :buy, stock: :reserve, payment: :charge
-      if ast
-        invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
-        terminal_ast { |s| s.stock.reserved == 3 }
-        initially_ast { |s| s.payment.charged <= s.stock.reserved }
-      else
-        invariant(:charged_for_reserved) { |s| s.payment.charged.eq(s.stock.reserved) }
-        terminal { |s| s.stock.reserved.eq(3) }
-        initially { |s| s.payment.charged <= s.stock.reserved }
-      end
+      invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+      terminal_ast { |s| s.stock.reserved == 3 }
+      initially_ast { |s| s.payment.charged <= s.stock.reserved }
     end
   end
 
-  def test_compose_blocks_are_verified_and_match_the_tracing_form
+  def test_compose_blocks_are_verified_and_match_the_expected_ir
     ast = shop
     assert_equal({ "charged_for_reserved" => "verified", terminal: "verified", initial: "verified" }, ast.ast_checks)
-    without_source = lambda do |built|
-      ir = built.to_ir
-      { "invariants" => ir["invariants"].map { |x| x.except("source") } }.merge(ir.slice("terminal", "initial_constraint"))
-    end
-    assert_equal without_source.(shop(ast: false)), without_source.(ast)
+    assert_equal fixture(:shop), without_source(ast, "invariants", "terminal", "initial_constraint")
     assert ast.check.verified?
   end
 
@@ -833,46 +793,31 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 内部選択の動的ドメイン。ブロックは、操作のブロックの引数と、それより前の内部選択を参照する。
-  def choices(ast: true)
+  def choices
     Fmspec.define(:choices) do
       item = enum(:item, :a, :b, :c)
       state :items, set_of(item), initial: Set[:a, :b]
       state :seen, set_of(item), initial: Set[]
-      if ast
-        action :swap do |s|
-          x = choose(:x, domain_ast { s.items })
-          y = choose(:y, domain_ast { s.seen.add(x) })
-          update_ast(:items) { s.items.delete(x) }
-          update_ast(:seen) { s.seen.add(y) }
-        end
-        process :worker, count: 2 do |id|
-          step(:pick) do |s|
-            z = choose(:z, domain_ast { ite(id == 0, s.items, s.seen) })
-            update_ast(:seen) { s.seen.add(z) }
-          end
-        end
-      else
-        action :swap do |s|
-          x = choose(:x, s.items)
-          y = choose(:y, s.seen.add(x))
-          update items: s.items.delete(x), seen: s.seen.add(y)
-        end
-        process :worker, count: 2 do |id|
-          step(:pick) do |s|
-            z = choose(:z, ite(Fmspec::Expr.lift(id).eq(0), s.items, s.seen))
-            update seen: s.seen.add(z)
-          end
+      action :swap do |s|
+        x = choose(:x, domain_ast { s.items })
+        y = choose(:y, domain_ast { s.seen.add(x) })
+        update_ast(:items) { s.items.delete(x) }
+        update_ast(:seen) { s.seen.add(y) }
+      end
+      process :worker, count: 2 do |id|
+        step(:pick) do |s|
+          z = choose(:z, domain_ast { ite(id == 0, s.items, s.seen) })
+          update_ast(:seen) { s.seen.add(z) }
         end
       end
     end
   end
 
-  def test_choice_domains_are_verified_and_match_the_tracing_form
+  def test_choice_domains_are_verified_and_match_the_expected_ir
     ast = choices
     assert_equal 8, ast.ast_checks.length
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
-    assert_equal without_source.(choices(ast: false)), without_source.(ast)
+    assert_equal fixture(:choices), actions_of(ast)
   end
 
   def test_a_wrong_choice_domain_is_detected
@@ -919,7 +864,7 @@ class InvariantAstCheckTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do
       model do
-        terminal { |s| s.on }
+        terminal_ast { |s| s.on }
         terminal_ast { |s| s.on }
       end
     end
@@ -937,26 +882,15 @@ class InvariantAstCheckTest < Minitest::Test
         allowed = choose(:allowed, bool)
         guard_ast { s.sold + quantity <= 4 && (gift || allowed) }
         guard_ast { s.open }
-        update sold: s.sold + quantity
+        update_ast(:sold) { s.sold + quantity }
       end
     end
   end
 
-  def test_guard_ast_is_verified_and_matches_the_tracing_form
-    tracing = Fmspec.define(:shop) do
-      state :sold, int(0..4), initial: 0
-      state :open, bool, initial: true
-      action :purchase, quantity: 1..2, gift: bool do |s, quantity, gift|
-        allowed = choose(:allowed, bool)
-        guard (s.sold + quantity <= 4) & (gift | allowed)
-        guard s.open
-        update sold: s.sold + quantity
-      end
-    end
+  def test_guard_ast_is_verified_and_matches_the_expected_ir
     ast = shop_ast
-    assert_equal({ [:guard, "purchase"] => "verified" }, ast.ast_checks)
-    without_source = ->(built) { built.to_ir["actions"].map { |act| act.except("source") } }
-    assert_equal without_source.(tracing), without_source.(ast)
+    assert_equal({ [:guard, "purchase"] => "verified", [:update, "purchase", "sold"] => "verified" }, ast.ast_checks)
+    assert_equal fixture(:guards), actions_of(ast)
   end
 
   def test_a_wrong_guard_is_detected
@@ -972,23 +906,12 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_guard_ast_is_written_directly_in_the_action_block
-    error = assert_raises(Fmspec::BuildError) do
-      Fmspec.define(:mixed) do
-        state :open, bool, initial: true
-        action :close do |s|
-          guard s.open
-          guard_ast { s.open }
-          update open: false
-        end
-      end
-    end
-    assert_match(/guard と guard_ast/, error.message)
     assert_raises(Fmspec::BuildError) do
       Fmspec.define(:nested) do
         state :open, bool, initial: true
         action :close do |s|
           [1].each { guard_ast { s.open } }
-          update open: false
+          update_ast(:open) { false }
         end
       end
     end
@@ -998,7 +921,7 @@ class InvariantAstCheckTest < Minitest::Test
         action :purchase, quantity: 1..2 do |s, quantity|
           quantity += 0
           guard_ast { s.sold + quantity <= 4 }
-          update sold: s.sold + quantity
+          update_ast(:sold) { s.sold + quantity }
         end
       end
     end
@@ -1009,35 +932,12 @@ class InvariantAstCheckTest < Minitest::Test
         action :purchase do |s|
           limit = s.sold + 1
           guard_ast { limit <= 4 }
-          update sold: s.sold + 1
+          update_ast(:sold) { s.sold + 1 }
         end
       end
     end
-    assert_match(/limit/, error.message)
-  end
-
-  # guard_ast のブロックは構文木から変換するので、Ruby の演算子をそのまま書ける。
-  # 同じ操作のブロックのほかの部分は、これまでどおり記号的条件の誤用を検査する。
-  def test_lint_skips_only_guard_ast_blocks
-    built = Fmspec.define(:m) do
-      state :n, int(0..3), initial: 0
-      state :on, bool, initial: false
-      action :x do |s|
-        guard_ast { s.n < 3 && !s.on }
-        update n: s.n + 1
-      end
-    end
-    assert_equal({ [:guard, "x"] => "verified" }, built.ast_checks)
-    error = assert_raises(Fmspec::BuildError) do
-      Fmspec.define(:m) do
-        state :on, bool, initial: false
-        action :x do |s|
-          guard_ast { !s.on }
-          update on: s.on && s.on
-        end
-      end
-    end
-    assert_match(/&& と and は使えません/, error.message)
+    # 操作のブロックの引数は、式ブロックの外では値を持たない。
+    assert_match(/操作 purchase の状態 は値を持ちません（sold を呼びました）/, error.message)
   end
 
   # 更新式、出力、受理条件。受理と拒否の枝の update_ast と returns_ast は、accept_if_ast の条件式と合わせて ite に対応する。
@@ -1071,33 +971,14 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  def test_updates_and_outputs_are_verified_and_match_the_tracing_form
-    tracing = store do
-      action :purchase, quantity: 1..2 do |s, quantity|
-        allowed = choose(:allowed, bool)
-        accept_if (s.sold + quantity <= 4) & allowed
-        on_accept do
-          update sold: s.sold + quantity
-          returns true
-        end
-        on_reject do
-          update rejected: ite(s.rejected < 9, s.rejected + 1, s.rejected)
-          returns false
-        end
-      end
-      action :close do |s|
-        update phase: :closed
-        returns s.sold, int(0..4)
-      end
-    end
+  def test_updates_and_outputs_are_verified_and_match_the_expected_ir
     ast = store_ast
     expected = {
       [:update, "purchase", "sold"] => "verified", [:update, "purchase", "rejected"] => "verified",
       [:output, "purchase"] => "verified", [:update, "close", "phase"] => "verified", [:output, "close"] => "verified"
     }
     assert_equal expected, ast.ast_checks
-    without_source = ->(built) { built.to_ir["actions"].map { |act| act.except("source") } }
-    assert_equal without_source.(tracing), without_source.(ast)
+    assert_equal fixture(:store), actions_of(ast)
   end
 
   def test_a_wrong_update_or_output_is_detected
@@ -1125,24 +1006,8 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::ActionBuilder.define_method(:merge, original) if original
   end
 
-  def test_branches_are_written_entirely_with_ast_or_with_tracing
+  def test_update_ast_errors_are_reported
     cases = {
-      /on_accept と on_reject の中の update_ast には、受理条件を accept_if_ast で書きます/ => lambda do
-        store do
-          action :x do |s|
-            accept_if s.sold < 4
-            on_accept { update_ast(:sold) { s.sold + 1 } }
-          end
-        end
-      end,
-      /update ではなく update_ast を使います/ => lambda do
-        store do
-          action :x do |s|
-            accept_if_ast { s.sold < 4 }
-            on_accept { update sold: s.sold + 1 }
-          end
-        end
-      end,
       /シンボルリテラル/ => lambda do
         store do
           action :x do |s|
@@ -1166,42 +1031,26 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 遷移契約。ブロックの引数は遷移後の状態と出力で、遷移前の状態と引数は操作のブロックの名前で参照する。
-  def counter(&body)
-    Fmspec.define(:counter) do
-      state :sold, int(0..4), initial: 0
-      action :purchase, quantity: 1..2 do |s, quantity|
-        allowed = choose(:allowed, bool)
-        guard s.sold + quantity <= 4
-        update sold: ite(allowed, s.sold + quantity, s.sold)
-        returns allowed
-        instance_exec(s, quantity, allowed, &body)
-      end
-    end
-  end
-
   def counter_ast
     Fmspec.define(:counter) do
       state :sold, int(0..4), initial: 0
       action :purchase, quantity: 1..2 do |s, quantity|
         allowed = choose(:allowed, bool)
-        guard s.sold + quantity <= 4
-        update sold: ite(allowed, s.sold + quantity, s.sold)
-        returns allowed
+        guard_ast { s.sold + quantity <= 4 }
+        update_ast(:sold) { ite(allowed, s.sold + quantity, s.sold) }
+        returns_ast(bool) { allowed }
         ensures_ast(:grows) { |t, ok| t.sold >= s.sold && implies(ok, t.sold == s.sold + quantity) }
         ensures_ast(:bounded) { |t| t.sold <= 4 || !allowed }
       end
     end
   end
 
-  def test_contracts_are_verified_and_match_the_tracing_form
-    tracing = counter do |s, quantity, allowed|
-      ensures(:grows) { |t, ok| (t.sold >= s.sold) & ok.implies(t.sold.eq(s.sold + quantity)) }
-      ensures(:bounded) { |t| (t.sold <= 4) | allowed.not_ }
-    end
+  def test_contracts_are_verified_and_match_the_expected_ir
     ast = counter_ast
-    assert_equal({ [:contract, "grows"] => "verified", [:contract, "bounded"] => "verified" }, ast.ast_checks)
-    without_source = ->(built) { built.to_ir["contracts"].map { |contract| contract.except("source") } }
-    assert_equal without_source.(tracing), without_source.(ast)
+    contracts = ast.ast_checks.select { |key, _| key[0] == :contract }
+    assert_equal({ [:contract, "grows"] => "verified", [:contract, "bounded"] => "verified" }, contracts)
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    assert_equal fixture(:counter), without_source(ast, "actions", "contracts")
     assert_equal :verified, ast.check.status
   end
 
@@ -1269,7 +1118,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 構築時の値。式ブロックを作った時点の Ruby の局所変数を、リテラルとして埋め込み、宣言の記録に添える。
-  def test_build_time_values_are_verified_and_match_the_tracing_form
+  def test_build_time_values_are_verified_and_match_the_expected_ir
     ast = Fmspec.define(:built) do
       color = enum(:color, :red, :green)
       state :n, int(0..5), initial: 0
@@ -1289,31 +1138,14 @@ class InvariantAstCheckTest < Minitest::Test
       end
       invariant_ast(:bounded) { |s| s.n <= ceiling }
     end
-    tracing = Fmspec.define(:built) do
-      color = enum(:color, :red, :green)
-      state :n, int(0..5), initial: 0
-      state :c, color, initial: :red
-      [[:inc, 1], [:add2, 2]].each do |label, step_by|
-        action label do |s|
-          guard s.n + step_by <= 3
-          update n: s.n + step_by
-        end
-      end
-      action :paint do |s|
-        guard s.c.ne(:green)
-        update c: :green
-      end
-      invariant(:bounded) { |s| s.n <= 3 }
-    end
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
     assert_equal 7, ast.ast_checks.size
-    without_source = ->(built) { built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } } }
-    # トレーシング版には enabled && がないので、guard の all の分だけ違う。それ以外は一致する。
-    ast_ir = without_source.(ast)
+    # 期待するIRは、enabled && を書かずに作ったものなので、guard の all の分だけ違う。それ以外は一致する。
+    ast_ir = without_source(ast, "actions", "invariants")
     paint = ast_ir["actions"].find { |act| act["name"] == "paint" }
     assert_equal({ "bool" => true }, paint["guard"]["all"][0])
     paint["guard"] = paint["guard"]["all"][1]
-    assert_equal without_source.(tracing), ast_ir
+    assert_equal fixture(:build_time_values), ast_ir
   end
 
   # 構築時の値には、Ruby の定数と、要素がリテラルの Set も使える。
@@ -1380,26 +1212,11 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  def test_definitions_are_verified_and_match_the_tracing_form
+  # 量化の束縛変数の名前は作り方で違うので、出現順の名前に付け替えて比べる。
+  def test_definitions_are_verified_and_match_the_expected_ir
     built = definitions
     assert_equal 5, built.ast_checks.size
     assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
-    tracing = Fmspec.define(:definitions) do
-      node = enum(:node, :a, :b)
-      state :inp, record(val: int(0..2), rdy: int(0..1), ack: int(0..1)), initial: { val: 0, rdy: 0, ack: 0 }
-      state :owner, map_of(node, node), initial: { a: :a, b: :b }
-      ready = ->(c) { c[:rdy].eq(c[:ack]) }
-      owned = ->(m, i) { ready.(m) & exists(node) { |k| k.eq(i) } }
-      action :send, msg: int(0..2) do |s, msg|
-        guard ready.(s.inp)
-        update inp: { val: msg, rdy: 1 - s.inp[:rdy], ack: s.inp[:ack] }
-      end
-      action :take, i: node do |s, i|
-        guard owned.(s.inp, s.owner[i])
-        update owner: s.owner.put(i, ite(ready.(s.inp), node[:a], node[:b]))
-      end
-      invariant(:sane) { |s| forall(node) { |j| owned.(s.inp, j) | ready.(s.inp).not_ } }
-    end
     canonical = lambda do |model|
       names = {}
       rename = lambda do |node|
@@ -1415,7 +1232,7 @@ class InvariantAstCheckTest < Minitest::Test
       end
       model.to_ir.slice("actions", "invariants").transform_values { |items| items.map { |item| rename.(item.except("source")) } }
     end
-    assert_equal canonical.(tracing), canonical.(built)
+    assert_equal fixture(:definitions), canonical.(built)
   end
 
   # 中核は、定義の記録で展開した木をIRと照らす。定義の本体を書き換えれば対応せず、展開できない定義
@@ -1464,33 +1281,25 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 構築時の値の nil（値のない Option）と、キーがシンボルで値がリテラルか nil の Hash（Record の値）。
-  def records_and_nil(ast: true)
+  def records_and_nil
     Fmspec.define(:built) do
       kind = enum(:kind, :idle, :busy)
       state :item, record(op: kind, n: int(0..2), adr: option(int(0..2))), initial: { op: :idle, n: 0, adr: nil }
       state :last, option(int(0..2)), initial: 0
       idle = { op: :idle, adr: nil, n: 0 }
       nothing = nil
-      if ast
-        action :reset do |s|
-          guard_ast { s.item != idle }
-          update_ast(:item) { idle }
-          update_ast(:last) { nothing }
-        end
-      else
-        action :reset do |s|
-          guard s.item.ne(idle)
-          update item: idle, last: nothing
-        end
+      action :reset do |s|
+        guard_ast { s.item != idle }
+        update_ast(:item) { idle }
+        update_ast(:last) { nothing }
       end
     end
   end
 
-  def test_build_time_records_and_nil_are_verified_and_match_the_tracing_form
+  def test_build_time_records_and_nil_are_verified_and_match_the_expected_ir
     built = records_and_nil
     assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
-    without_source = ->(model) { model.to_ir["actions"].map { |x| x.except("source") } }
-    assert_equal without_source.(records_and_nil(ast: false)), without_source.(built)
+    assert_equal fixture(:records_and_nil), actions_of(built)
 
     # 記録の値だけを変えると、IRのリテラルと合わないので検出する。値は JSON の文字列にして書き換える
     # （Hash#inspect の書式は Ruby の版で違う）。
@@ -1549,7 +1358,7 @@ class InvariantAstCheckTest < Minitest::Test
           invariant_ast(:bounded) { |s| s.r != keyed }
         end
       end,
-      /ローカル変数 poured の値（Fmspec::Expr）は埋め込めません/ => lambda do
+      /操作 inc の状態 は値を持ちません（n を呼びました）。式ブロック（guard_ast \{ ... \} など）の中で参照します/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           action :inc do |s|
@@ -1627,35 +1436,12 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  def test_steps_are_verified_and_match_the_tracing_form
-    tracing = Fmspec.define(:peterson) do
-      me = int(1..2)
-      state :c, map_of(me, bool), initial: { 1 => false, 2 => false }
-      state :turn, me, initial: 1
-      process :worker, count: 2 do |id|
-        local :seen, int(0..3), initial: 0
-        mine = id + 1
-        theirs = mine == 1 ? 2 : 1
-        step(:a1) { |s| update c: s.c.put(mine, true) }
-        step(:a2) { |_s| update turn: theirs }
-        step(:a3) do |s|
-          guard s.c[theirs].not_ | s.turn.eq(mine)
-          update seen: ite(s.seen < 3, s.seen + 1, s.seen)
-        end
-        step(:a4) do |s|
-          guard s.seen >= 0
-          update c: s.c.put(Fmspec::Expr.lift(id) + 1, false)
-          ensures(:reset) { |t| t.seen.eq(s.seen) }
-          goto :a1
-        end
-      end
-    end
+  def test_steps_are_verified_and_match_the_expected_ir
     ast = peterson_ast
     assert_equal 14, ast.ast_checks.size
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
     assert_equal "verified", ast.ast_checks.fetch([:contract, "worker[1].reset"])
-    without_source = ->(built) { built.to_ir.slice("actions", "contracts").transform_values { |xs| xs.map { |x| x.except("source") } } }
-    assert_equal without_source.(tracing), without_source.(ast)
+    assert_equal fixture(:peterson), without_source(ast, "actions", "contracts")
   end
 
   def test_a_wrong_instance_is_detected_in_steps
@@ -1682,36 +1468,25 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # インスタンスの番号を、プロセスのブロックの引数と整数の構築時の値で書く。
-  def instance_numbers(ast: true)
+  def instance_numbers
     Fmspec.define(:instance_numbers) do
       state :total, int(0..4), initial: 0
       process :worker, count: 2 do |id|
         local :counted, bool, initial: false
-        if ast
-          step(:work) do |s|
-            update_ast(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
-            update_ast(:counted) { true }
-          end
-        else
-          step(:work) { |s| update total: ite(s.worker[id].counted, s.total, min(s.total + 1, 4)), counted: true }
+        step(:work) do |s|
+          update_ast(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
+          update_ast(:counted) { true }
         end
       end
       first = 0
-      if ast
-        invariant_ast(:first_counts) { |s| implies(s.worker[first].done, s.total >= 1) }
-      else
-        invariant(:first_counts) { |s| s.worker[first].done.implies(s.total >= 1) }
-      end
+      invariant_ast(:first_counts) { |s| implies(s.worker[first].done, s.total >= 1) }
     end
   end
 
-  def test_instance_numbers_are_verified_and_match_the_tracing_form
+  def test_instance_numbers_are_verified_and_match_the_expected_ir
     ast = instance_numbers
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    without_source = lambda do |built|
-      built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } }
-    end
-    assert_equal without_source.(instance_numbers(ast: false)), without_source.(ast)
+    assert_equal fixture(:instance_numbers), without_source(ast, "actions", "invariants")
   end
 
   def test_a_wrong_instance_number_is_detected
@@ -1768,27 +1543,18 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 条件のある goto。goto_ast の条件と行き先は、IRのプログラムカウンタの更新の、書いた順の ite の連なりに対応する。
-  def gotos(ast: true)
+  def gotos
     Fmspec.define(:gotos) do
       state :n, int(0..3), initial: 0
       process :worker, count: 2 do |_id|
         local :seen, bool, initial: false
-        if ast
-          step(:a) do |s|
-            again = choose(:again, bool)
-            goto_ast(:a) { again && s.n < 2 }
-            goto_ast(:c) { s.seen }
-            update_ast(:n) { ite(s.n < 3, s.n + 1, s.n) }
-          end
-        else
-          step(:a) do |s|
-            again = choose(:again, bool)
-            goto :a, again & (s.n < 2)
-            goto :c, s.seen
-            update n: ite(s.n < 3, s.n + 1, s.n)
-          end
+        step(:a) do |s|
+          again = choose(:again, bool)
+          goto_ast(:a) { again && s.n < 2 }
+          goto_ast(:c) { s.seen }
+          update_ast(:n) { ite(s.n < 3, s.n + 1, s.n) }
         end
-        step(:b) { |_s| update seen: true }
+        step(:b) { |_s| update_ast(:seen) { true } }
         step(:c) do |s|
           goto_ast(:b) { !s.seen }
           goto :done
@@ -1797,14 +1563,12 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  def test_gotos_are_verified_and_match_the_tracing_form
+  def test_gotos_are_verified_and_match_the_expected_ir
     ast = gotos
     checks = ast.ast_checks.select { |key, _| key.is_a?(Array) && key.first == :goto }
     assert_equal %w[worker[0].a worker[0].c worker[1].a worker[1].c], checks.keys.map(&:last).sort
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    tracing = gotos(ast: false)
-    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") }.reject { |x| x["name"].end_with?(".c") } }
-    assert_equal without_source.(tracing), without_source.(ast)
+    assert_equal fixture(:gotos), actions_of(ast)
   end
 
   def test_a_wrong_goto_is_detected
@@ -1841,12 +1605,6 @@ class InvariantAstCheckTest < Minitest::Test
       end
     end
     cases = {
-      /条件のある goto と goto_ast は一緒に書けません/ => lambda do
-        build.() do |s|
-          goto :b, s.seen
-          goto_ast(:a) { s.seen }
-        end
-      end,
       /条件のない goto のあとに goto は書けません/ => lambda do
         build.() do |s|
           goto :b
@@ -1870,50 +1628,32 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 名前付きの式（let_ast）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
-  def lets(ast: true)
+  def lets
     Fmspec.define(:lets) do
       state :n, int(0..5), initial: 0
-      if ast
-        action :add, k: 1..2 do |s, k|
-          extra = choose(:extra, int(0..1))
-          total = let_ast { s.n + k }
-          more = let_ast { total + extra }
-          guard_ast { more <= 5 }
-          update_ast(:n) { more }
-          ensures_ast(:grows) { |t| t.n == more }
-        end
-        process :worker, count: 1 do |_id|
-          step(:a) do |s|
-            half = let_ast { s.n / 2 }
-            update_ast(:n) { ite(half > 0, half, s.n) }
-          end
-        end
-      else
-        action :add, k: 1..2 do |s, k|
-          extra = choose(:extra, int(0..1))
-          total = s.n + k
-          more = total + extra
-          guard more <= 5
-          update n: more
-          ensures(:grows) { |t| t.n.eq(more) }
-        end
-        process :worker, count: 1 do |_id|
-          step(:a) do |s|
-            half = s.n / 2
-            update n: ite(half > 0, half, s.n)
-          end
+      action :add, k: 1..2 do |s, k|
+        extra = choose(:extra, int(0..1))
+        total = let_ast { s.n + k }
+        more = let_ast { total + extra }
+        guard_ast { more <= 5 }
+        update_ast(:n) { more }
+        ensures_ast(:grows) { |t| t.n == more }
+      end
+      process :worker, count: 1 do |_id|
+        step(:a) do |s|
+          half = let_ast { s.n / 2 }
+          update_ast(:n) { ite(half > 0, half, s.n) }
         end
       end
     end
   end
 
-  def test_lets_are_verified_and_match_the_tracing_form
+  def test_lets_are_verified_and_match_the_expected_ir
     ast = lets
     assert_equal [[:contract, "grows"], [:guard, "add"], [:update, "add", "n"], [:update, "worker[0].a", "n"]],
                  ast.ast_checks.keys.sort_by(&:inspect)
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    without_source = ->(built) { built.to_ir.slice("actions", "contracts").transform_values { |xs| xs.map { |x| x.except("source") } } }
-    assert_equal without_source.(lets(ast: false)), without_source.(ast)
+    assert_equal fixture(:lets), without_source(ast, "actions", "contracts")
   end
 
   # 中核は、let の記録の式を代入した記録をIRと照らす。式を書き換えれば対応せず、名前が外側の名前や
@@ -2011,29 +1751,21 @@ class InvariantAstCheckTest < Minitest::Test
   # rubocop:enable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
 
   # 引数が3個以上の all と any。
-  def junctions(ast: true)
+  def junctions
     Fmspec.define(:junctions) do
       state :n, int(0..5), initial: 0
       state :on, bool, initial: false
-      if ast
-        action :step do |s|
-          guard_ast { all(s.n > 0, s.n < 5, s.n != 2) }
-          update_ast(:on) { any(s.on, s.n == 1, s.n == 4, all(s.on, s.n > 1, !s.on)) }
-        end
-      else
-        action :step do |s|
-          guard Fmspec.all(s.n > 0, s.n < 5, s.n.ne(2))
-          update on: Fmspec.any(s.on, s.n.eq(1), s.n.eq(4), Fmspec.all(s.on, s.n > 1, s.on.not_))
-        end
+      action :step do |s|
+        guard_ast { all(s.n > 0, s.n < 5, s.n != 2) }
+        update_ast(:on) { any(s.on, s.n == 1, s.n == 4, all(s.on, s.n > 1, !s.on)) }
       end
     end
   end
 
-  def test_junctions_are_verified_and_match_the_tracing_form
+  def test_junctions_are_verified_and_match_the_expected_ir
     ast = junctions
     assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
-    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
-    assert_equal without_source.(junctions(ast: false)), without_source.(ast)
+    assert_equal fixture(:junctions), actions_of(ast)
   end
 
   # 中核は、all と any の名前と、引数の並びをIRと照らし、引数が2個以下の呼び出しは対応を定めていない構文として扱う。
@@ -2127,7 +1859,7 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
-  def test_models_without_invariant_ast_have_no_checks
-    assert_equal({}, model { invariant(:i) { |s| s.n <= 3 } }.ast_checks)
+  def test_models_without_expression_blocks_have_no_checks
+    assert_equal({}, model { action(:idle) { |_s| unchanged } }.ast_checks)
   end
 end
