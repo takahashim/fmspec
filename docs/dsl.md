@@ -958,8 +958,8 @@ Atomic = Fmspec.define(:atomic) do
 end
 
 R = Fmspec.refinement(:counter_refines_atomic, concrete: Counter, abstract: Atomic) do
-  map(:count) { |s| s.count }
-  map(:finished) { |s| ite(s.pc_a.eq(:done), 1, 0) + ite(s.pc_b.eq(:done), 1, 0) }
+  map_ast(:count) { |s| s.count }
+  map_ast(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
 end
 
 R.check.refines?
@@ -969,6 +969,8 @@ R.check.refines?
 |---|---|
 | `Fmspec.refinement(名前, concrete:, abstract:) { ... }` | 詳細化の検査を定義する。抽象モデルのすべての状態変数に写像が要る |
 | `map(状態変数) { \|s\| 式 }` | 抽象モデルの状態変数の写像。`s` は具体モデルの記号的な状態で、式の型はその状態変数の型である |
+| `map_ast(状態変数) { \|s\| 式 }` | `map` のAST版。状態変数の名前はシンボルリテラルで書く |
+| `#ast_checks` | `map_ast` の写像の、構文木とIRの対応の検査の結果。抽象モデルの状態変数の名前から `"verified"` へ |
 | `#check(max_states:, max_depth:, max_time_ms:, actions:)` | 検査する。上限は `Model#check` と同じ。`actions` は具体モデルの対象の操作 |
 | `#to_ir` | 詳細化の文書（[ir.md](ir.md) の「詳細化」） |
 
@@ -982,6 +984,11 @@ R.check.refines?
 具体モデルの不変条件と遷移契約は、この検査では評価しない。それぞれ `check` で検査する。
 活性と公平性の保存は扱わない。具体モデルが抽象モデルの操作をいつまでも先延ばしにしても、検出しない。
 出力と操作名の対応も照合しない（状態だけを照合する）。
+
+`map_ast` の式では、`s.名前` は具体モデルの状態変数を指す。
+具体モデルの定数、プロセスの状態、`define_ast` の定義は参照できない（`map` と同じ）。
+中核は、具体モデルのIRの不変条件を写像の式に置き換えたIRと、写像の構文木とを照らす。
+写像の式は具体モデルの状態の上の式なので、状態変数の添字は具体モデルのIRで決まる。
 
 結果（`Fmspec::RefinementResult`）の `status` は次のどれかである。
 

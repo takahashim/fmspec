@@ -24,11 +24,21 @@ module Fmspec
 
       # 抽象モデルの状態変数 `name` の写像。ブロックは具体モデルの記号的な状態を受け取る。
       def map(name, &block) = @refinement.add_map(name, caller_locations(1, 1), &block)
+
+      # 写像の、構文木から作る版。`s.名前` は具体モデルの状態変数を指す。
+      #
+      #   map_ast(:count) { |s| s.low + s.high }
+      def map_ast(name, *rest, **options, &block)
+        @refinement.add_map_ast(name, rest, options, caller_locations(1, 1)&.first, &block)
+      end
     end
 
     attr_reader :name, :concrete, :abstract
 
-    def initialize(name, concrete, abstract)
+    # 構文木から作った写像の、構文木とIRの対応の検査の結果。抽象モデルの状態変数の名前から "verified" へ。
+    attr_reader :ast_checks
+
+    def initialize(name, concrete, abstract, ast_snapshot: nil)
       { concrete: concrete, abstract: abstract }.each do |key, model|
         unless model.is_a?(Model)
           raise BuildError, "Fmspec.refinement の #{key} は Fmspec::Model ではありません: #{model.inspect}"
@@ -42,6 +52,9 @@ module Fmspec
       @concrete_types = concrete.to_ir["states"].to_h { |s| [s["name"], Types.from_ir(s["type"], @enums)] }
       @abstract_types = abstract.to_ir["states"].to_h { |s| [s["name"], Types.from_ir(s["type"], @enums)] }
       @maps = {}
+      @ast_snapshot = ast_snapshot
+      @ast_records = []
+      @ast_checks = {}
     end
 
     def add_map(name, locations, &block)
@@ -59,6 +72,24 @@ module Fmspec
       nil
     end
 
+    def add_map_ast(name, rest, options, location, &block)
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "写像 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, "写像 #{name}: #{where}: map_ast の引数は状態変数の名前だけです" unless rest.empty? && options.empty?
+
+      state = name.to_s
+      type = @abstract_types[state]
+      raise BuildError, "抽象モデル #{@abstract.name} に状態変数 #{state} はありません" unless type
+      raise BuildError, "状態変数 #{state} の写像は定義済みです" if @maps.key?(state)
+
+      expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :map_ast,
+                                                      what: "写像 #{state}", kind: type.kind)
+      @maps[state] = { "state" => state, "expr" => expr, "source" => source_of([location]) }
+      @ast_records << [{ "kind" => "map", "name" => state }, projection, values]
+      nil
+    end
+
     # 写像を書き終えたことを確かめる。
     def finish!
       missing = @abstract_types.keys - @maps.keys
@@ -73,8 +104,26 @@ module Fmspec
           "mapping" => @abstract_types.keys.map { |n| @maps[n].except("source") }
         }
       )
+      @ast_checks = check_ast(@ir).freeze
       self
     end
+
+    # ---- 構文木から作る式の変換器（InvariantAST::Compiler）が使う問い合わせ ----
+
+    # 写像の式の `s.名前` は、具体モデルの状態変数を指す。
+    def ast_reference(name, ref = "var")
+      index = @concrete.to_ir["states"].index { |s| s["name"] == name.to_s }
+      raise BuildError, "具体モデル #{@concrete.name} に状態変数 #{name} はありません" unless index && ref == "var"
+
+      reference(name, ref)
+    end
+
+    def ast_part?(_name) = false
+    def ast_process?(_name) = false
+    def ast_migration?(_name) = false
+    def ast_definition(_name) = nil
+    def ast_definitions = []
+    def enums = @enums.values.to_h { |e| [e.name, e] }
 
     # 具体モデルの状態変数の式。
     def reference(name, ref)
@@ -114,6 +163,21 @@ module Fmspec
     private
 
     def declared_enums = @enums.values
+
+    # 構文木から作った写像を、中核の検査で照らす。照らすIRは、具体モデルのIRの不変条件を、詳細化の文書の写像の式に
+    # 置き換えたものである（不変条件の名前は、抽象モデルの状態変数の名前）。写像の式は具体モデルの状態の上の式なので、
+    # 状態変数の添字は具体モデルのIRで決まる。
+    def check_ast(ir)
+      return {} if @ast_records.empty?
+
+      records = @ast_records.map do |entry, projection, values|
+        record = entry.merge("block" => projection)
+        record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
+        record
+      end
+      invariants = ir["mapping"].map { |m| { "name" => m["state"], "expr" => m["expr"] } }
+      InvariantAST.verify!(records, ir["concrete"].merge("invariants" => invariants))
+    end
 
     def merge_enums(ir)
       Array(ir["enums"]).each do |e|

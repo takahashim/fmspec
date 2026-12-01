@@ -48,7 +48,10 @@ module Fmspec
     # 対応しない記録や、中核が対応を定めていない構文として扱った記録があれば、内部エラーにする。
     # `instances` はプロセスごとのインスタンスの数の記録、`definitions` は展開した define_ast の定義の射影。
     def verify!(records, ir, instances: [], definitions: [])
-      document = { "declarations" => records, "instances" => instances, "definitions" => definitions }
+      # 詳細化の写像は、写像の式を不変条件として並べた具体モデルのIR（Refinement#check_ast）と照らすので、
+      # 不変条件の記録として渡す。
+      declarations = records.map { |record| record["kind"] == "map" ? record.merge("kind" => "invariant") : record }
+      document = { "declarations" => declarations, "instances" => instances, "definitions" => definitions }
       # AST版の宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
       Fmspec.require_native("AST版の宣言（invariant_ast など）の対応の検査")
       body = JSON.parse(Fmspec::Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
@@ -71,6 +74,7 @@ module Fmspec
                     when "choice" then [[:choice, record["name"], record["index"]],
                                         "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
                     when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
+                    when "map" then [record["name"], "写像 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
         if status == "mismatch"
@@ -90,14 +94,15 @@ module Fmspec
     # [式, ブロックの射影] を返す。射影は、変換した BlockNode そのものを写したもので、変換と対応の検査
     # （中核の ast_check）に渡す。`location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
     # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant_ast、:terminal_ast、:initially_ast、:trigger_ast、
-    # :response_ast）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
-    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast, what: nil)
+    # :response_ast、:map_ast）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
+    # `kind` は式の型で、詳細化の写像では抽象モデルの状態変数の型にする。
+    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast, what: nil, kind: :bool)
       what ||= { terminal_ast: "終端条件", initially_ast: "初期条件" }.fetch(method, "不変条件 #{name}")
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       chain = Locator.enclosing_block(snapshot.program, node)
       compiler = Compiler.new(builder, block.source_location.first, what, build_time: BuildTime.new(block, chain))
-      expr = compiler.convert(node)
+      expr = kind == :bool ? compiler.convert(node) : compiler.convert_value(node, kind).node
       [expr, Projection.node(node), compiler.values]
     end
 
@@ -495,7 +500,7 @@ module Fmspec
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
       NAMED = { invariant_ast: "不変条件の名前", update_ast: "更新する状態変数の名前", ensures_ast: "遷移契約の名前",
-                define_ast: "定義の名前", goto_ast: "行き先のステップの名前" }.freeze
+                define_ast: "定義の名前", goto_ast: "行き先のステップの名前", map_ast: "抽象モデルの状態変数の名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update_ast returns_ast].freeze
 

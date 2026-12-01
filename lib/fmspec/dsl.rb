@@ -89,7 +89,9 @@ module Fmspec
   def self.refinement(name, concrete:, abstract:, &block)
     raise BuildError, "Fmspec.refinement にはブロックが必要です" unless block
 
-    refinement = Refinement.new(name, concrete, abstract)
+    # map_ast が変換するソースの写し。
+    snapshot = InvariantAST::Snapshot.take(block.source_location&.first)
+    refinement = Refinement.new(name, concrete, abstract, ast_snapshot: snapshot)
     Refinement::Builder.new(refinement).instance_eval(&block)
     refinement.finish!
   end

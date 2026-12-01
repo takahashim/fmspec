@@ -227,6 +227,57 @@ class RefinementTest < Minitest::Test
     end.message)
   end
 
+  # 写像の、構文木から作る版（map_ast）。中核は、写像の式を具体モデルの状態の上の式として、構文木と照らす。
+  def ast_refinement(concrete)
+    Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) do
+      map_ast(:count) { |s| s.count }
+      map_ast(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
+    end
+  end
+
+  def test_map_ast_is_verified_and_matches_the_tracing_form
+    ast = ast_refinement(counter(locked: true))
+    assert_equal({ "count" => "verified", "finished" => "verified" }, ast.ast_checks)
+    assert_equal refinement(counter(locked: true)).to_ir, ast.to_ir
+    assert_predicate ast.check, :refines?
+    refute_predicate ast_refinement(counter(locked: false)).check, :refines?
+  end
+
+  def test_a_wrong_map_ast_is_detected
+    compiler = Fmspec::InvariantAST::Compiler
+    original = compiler.instance_method(:convert_value)
+    # 具体モデルの状態変数の添字を取り違えると、検出する。
+    compiler.define_method(:convert_value) do |block, kind = :bool|
+      value = original.bind(self).call(block, kind)
+      value.node == { "var" => 0 } ? Fmspec::Expr.new({ "var" => 1 }, value.kind) : value
+    end
+    error = assert_raises(Fmspec::InternalError) { ast_refinement(counter(locked: true)) }
+    assert_match(/写像 count: 構文木から作ったIRが、構文木と対応しません/, error.message)
+  ensure
+    compiler.define_method(:convert_value, original) if original
+  end
+
+  def test_map_ast_errors_are_reported
+    concrete = counter(locked: true)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map_ast(:count) { |s| s.missing } }
+    end
+    assert_match(/具体モデル counter に状態変数 missing はありません/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map_ast(:count) { |s| s.lock } }
+    end
+    assert_match(/写像 count/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map_ast(:nope) { |s| s.count } }
+    end
+    assert_match(/抽象モデル atomic に状態変数 nope はありません/, error.message)
+    name = :count
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map_ast(name) { |s| s.count } }
+    end
+    assert_match(/map_ast の引数は、抽象モデルの状態変数の名前のシンボルリテラル1つです/, error.message)
+  end
+
   def test_the_document_has_both_models_and_the_mapping
     ir = refinement(counter(locked: true)).to_ir
     assert_equal %w[abstract concrete ir_version mapping name], ir.keys.sort
