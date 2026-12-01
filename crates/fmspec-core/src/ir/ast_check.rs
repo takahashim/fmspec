@@ -1411,6 +1411,8 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("array");
         reveal_strlit("tuple");
         reveal_strlit("hash");
+        reveal_strlit("nil");
+        reveal_strlit("none");
         reveal_strlit("parentheses");
         reveal_strlit("and");
         reveal_strlit("or");
@@ -1429,6 +1431,15 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
                     assert(ys@.skip(0) =~= ys@);
                 }
                 r
+            },
+            None => AstCheck::Mismatch,
+        }
+    } else if eqk(k, "nil") {
+        match one_exec(e) {
+            Some((key, _)) => if eqk(key, "none") {
+                AstCheck::Verified
+            } else {
+                AstCheck::Mismatch
             },
             None => AstCheck::Mismatch,
         }

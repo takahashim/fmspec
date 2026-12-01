@@ -67,7 +67,7 @@ class InvariantAstMatrixTest < Minitest::Test
     bool: ["s.on", { state: "s.up", constant: "s.enabled", literal: "true" }],
     enum: ["s.c", { state: "s.d", constant: "s.default", literal: ":red" }],
     tuple: ["s.t", { state: "s.u", constant: "s.origin", literal: "[1, :red]", expressions: "[s.r[:x], s.c]" }],
-    option: ["s.o", { state: "s.p", expression: "some(s.c)" }],
+    option: ["s.o", { state: "s.p", expression: "some(s.c)", empty: "nil" }],
     record: ["s.r", { state: "s.q", literal: "{ tag: :green, x: 1 }", expressions: "{ x: s.n - 1, tag: s.c }" }],
     set: ["s.set", { state: "s.set2", empty: "Set[]", literal: "Set[:red, :green]", expressions: "Set[s.c, s.d]" }],
     map: ["s.m", { state: "s.m2" }],

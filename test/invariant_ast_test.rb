@@ -986,6 +986,9 @@ class InvariantAstTest < Minitest::Test
     rejected(/Ruby の定数は参照できません/, :composite) do
       invariant_ast(:i) { |s| s.set == ::Set[:red] }
     end
+    rejected(/nil は、int の式とは比べられません/, :composite) do
+      invariant_ast(:i) { |s| s.n == nil } # rubocop:disable Style/NilComparison
+    end
     rejected(/Enum のラベル :red は、相手から型が決まる場所/, :composite) do
       invariant_ast(:i) { |s| some(:red) == s.o }
     end

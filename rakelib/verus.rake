@@ -479,7 +479,8 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        Some(x) => check_ast(&kv[1], x, cx),", "        Some(x) => check_ast(&kv[0], x, cx),", "Hash の組のキーをフィールドの値と照らす"],
   ["ir/ast_check.rs", "                Some(n) => eqk(n, \"Set\"),", "                Some(_) => true,", "Set[...] の受け手の定数の名前を確かめない"],
   ["ir/ast_check.rs", "    if !eqk(k, \"set\") || get_exec(o, \"of\").is_none() {", "    if get_exec(o, \"of\").is_none() {", "Set[...] を Set 以外の式と照らす"],
-  ["ir/ast_check.rs", "        if !eqk(name, \"[]\") {\n            return AstCheck::Unsupported;\n        }\n        check_set", "        check_set", "Set の [] 以外の呼び出しを Set の値と照らす"]
+  ["ir/ast_check.rs", "        if !eqk(name, \"[]\") {\n            return AstCheck::Unsupported;\n        }\n        check_set", "        check_set", "Set の [] 以外の呼び出しを Set の値と照らす"],
+  ["ir/ast_check.rs", "            Some((key, _)) => if eqk(key, \"none\") {", "            Some((_, _)) => if true {", "nil を none 以外の式と照らす"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。

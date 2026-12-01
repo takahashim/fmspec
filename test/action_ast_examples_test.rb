@@ -42,13 +42,6 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/german_data.rb", "send_inv"] => LAMBDA,
     # Ruby の定数。
     ["crash/queue_worker.rb", "handle"] => /Ruby の定数は参照できません/,
-    # 型[:ラベル]（型を入れたローカル変数）。
-    ["tlaplus/models/german_control.rb", "send_req"] => /ローカル変数 req の値（Fmspec::Types::Enum）は埋め込めません/,
-    ["tlaplus/models/german_control.rb", "send_gnt"] => /ローカル変数 msg2 の値（Fmspec::Types::Enum）は埋め込めません/,
-    ["tlaplus/models/german_control.rb", "recv_gnt"] => /ローカル変数 cache_state の値（Fmspec::Types::Enum）は埋め込めません/,
-    # forall(型) は、AST版では forall(:型の名前) と書く。
-    ["tlaplus/models/t_commit.rb", "decide_commit"] => /ローカル変数 rm の値（Fmspec::Types::Enum）は埋め込めません/,
-    ["tlaplus/models/t_commit.rb", "decide_abort"] => /ローカル変数 rm の値（Fmspec::Types::Enum）は埋め込めません/,
     # Set を入れたローカル変数。
     ["tlaplus/models/bakery.rb", "e1"] => /ローカル変数 others の値（Set）は埋め込めません/,
     ["tlaplus/models/bakery.rb", "e4"] => /ローカル変数 others の値（Set）は埋め込めません/,

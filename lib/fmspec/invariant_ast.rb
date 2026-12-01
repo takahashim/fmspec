@@ -145,6 +145,7 @@ module Fmspec
         when Prism::IntegerNode then { "integer" => node.value }
         when Prism::TrueNode then { "true" => {} }
         when Prism::FalseNode then { "false" => {} }
+        when Prism::NilNode then { "nil" => {} }
         when Prism::SymbolNode then { "symbol" => node.unescaped }
         when Prism::ArrayNode then { "array" => node.elements.map { |element| node(element) } }
         when Prism::HashNode then { "hash" => node.elements.map { |element| assoc(element) } }
@@ -425,9 +426,10 @@ module Fmspec
     # | s.プロセス.all? { \|w, i\| 式 }、any?、count | all、any、ite の和 | インスタンスの数だけ本体を並べる。下の説明を参照 |
     # | { a: x, ... } | record | フィールドの名前と数が型と同じ。IR のフィールドは型の順に並ぶ |
     # | Set[a, ...] | set | 受け手は定数 Set だけ。要素は書いた順に並ぶ |
+    # | nil | none | 値のない Option |
     #
-    # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）は、
-    # それだけでは型が決まらない。
+    # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）、
+    # nil（値のない Option）は、それだけでは型が決まらない。
     # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝、更新式と出力）にだけ書ける。
     #
     # プロセスのインスタンスは、IR では別々の状態変数なので、束縛変数を添字にして引けない。
@@ -441,6 +443,8 @@ module Fmspec
       # Hash で書いた Record の値（フィールドの名前から値へ）と、Set[...] で書いた Set の値。
       RecordLiteral = Struct.new(:fields, :node)
       SetLiteral = Struct.new(:items, :node)
+      # nil で書いた、値のない Option。
+      Nothing = Struct.new(:node)
       # 両方の枝が型の決まらないリテラルの ite。型が決まる場所で、枝をその型で読む。
       Conditional = Struct.new(:condition, :on_true, :on_false, :node)
 
@@ -611,6 +615,9 @@ module Fmspec
         if value.is_a?(RecordLiteral) && !kind.is_a?(Types::RecordKind)
           fail_at(value.node, "Hash で書いた Record の値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
+        if value.is_a?(Nothing) && !kind.is_a?(Types::OptionKind)
+          fail_at(value.node, "nil は、#{Types.kind_name(kind)} の式とは比べられません")
+        end
         if value.is_a?(SetLiteral) && !kind.is_a?(Types::SetOf)
           fail_at(value.node, "Set[...] で書いた Set の値は、#{Types.kind_name(kind)} の式とは比べられません")
         end
@@ -625,6 +632,7 @@ module Fmspec
         when Label then value.value
         when TupleLiteral, SetLiteral then value.items.map { |item| raw(item) }
         when RecordLiteral then value.fields.transform_values { |item| raw(item) }
+        when Nothing then nil
         else value
         end
       end
@@ -635,6 +643,7 @@ module Fmspec
         when Conditional then "両方の枝が型の決まらないリテラルの ite"
         when RecordLiteral then "Hash で書いた Record の値"
         when SetLiteral then "Set[...] で書いた Set の値"
+        when Nothing then "nil"
         else "配列で書いた Tuple の値"
         end
       end
@@ -645,6 +654,7 @@ module Fmspec
         when Prism::IntegerNode then checked(node) { Expr.lift(node.value) }
         when Prism::TrueNode then Expr.lift(true)
         when Prism::FalseNode then Expr.lift(false)
+        when Prism::NilNode then Nothing.new(node)
         when Prism::SymbolNode then label(node)
         when Prism::ArrayNode then tuple(node)
         when Prism::HashNode then record(node)
@@ -740,6 +750,11 @@ module Fmspec
           when true then [Expr.lift(true), { "true" => {} }]
           when false then [Expr.lift(false), { "false" => {} }]
           when Symbol then [Label.new(value, node), { "symbol" => value.to_s }]
+          when Types::Enum
+            # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は、トレーシング版の書き方）。
+            fail_at(node, "ローカル変数 #{name} には列挙型 #{value.name} が入っています。量化の範囲は " \
+                          "forall(:#{value.name}) のように型の名前のシンボルで、ラベルは :#{value.labels.first} " \
+                          "のようにシンボルだけで書きます（型は相手から決まります）")
           else
             fail_at(node, "ローカル変数 #{name} の値（#{value.class}）は埋め込めません。" \
                           "埋め込めるのは、整数、シンボル、true、false です")
@@ -1021,12 +1036,29 @@ module Fmspec
           fail_at(node, "#{node.name} は 受け手.#{node.name}(引数) の形で書きます")
         end
 
-        values = arguments(node, COLLECTION_METHODS.fetch(node.name)).map do |argument|
-          value = convert_node(argument)
-          value.is_a?(Expr) ? value : raw(value)
-        end
         receiver = expression(node.receiver)
+        kinds = argument_kinds(node.name, receiver.kind)
+        values = arguments(node, COLLECTION_METHODS.fetch(node.name)).each_with_index.map do |argument, i|
+          value = convert_node(argument)
+          next value if value.is_a?(Expr)
+
+          kinds && kinds[i] ? elaborate(value, kinds[i]) : raw(value)
+        end
         checked(node) { receiver.public_send(node.name, *values) }
+      end
+
+      # 複合型のメソッドの引数の型。型の決まらないリテラル（ite も含む）は、この型で読む。
+      # 受け手の型にないメソッドは nil にし、式の API の誤りの報告に任せる。
+      def argument_kinds(name, kind)
+        case kind
+        when Types::MapOf
+          { put: [kind.key.kind, kind.value.kind], key?: [kind.key.kind], delete: [kind.key.kind] }[name]
+        when Types::SetOf
+          return [kind] if %i[union intersection difference subset?].include?(name)
+
+          [kind.elem.kind] if %i[add delete].include?(name)
+        when Types::ListOf then [kind.elem.kind] if name == :push
+        end
       end
 
       # `min(a, b)` と `max(a, b)`。トレーシング版と同じく、ite と比較の式になる。

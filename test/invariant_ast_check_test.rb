@@ -78,13 +78,15 @@ class InvariantAstCheckTest < Minitest::Test
       color = enum(:color, :red, :green)
       state :r, record(x: int(0..2), y: int(0..2)), initial: { x: 0, y: 1 }
       state :set, set_of(color), initial: Set[:red]
+      state :o, option(color), initial: nil
       invariant_ast(:record) { |s| s.r != { y: 1, x: 2 } }
       invariant_ast(:set) { |s| s.set != Set[:red, :green] || s.set == Set[] }
+      invariant_ast(:none) { |s| s.o == nil || s.o.some? } # rubocop:disable Style/NilComparison
     end
   end
 
   def test_record_and_set_literals_are_verified
-    assert_equal({ "record" => "verified", "set" => "verified" }, literals.ast_checks)
+    assert_equal({ "record" => "verified", "set" => "verified", "none" => "verified" }, literals.ast_checks)
   end
 
   def test_a_wrong_record_or_set_literal_is_detected
@@ -100,7 +102,8 @@ class InvariantAstCheckTest < Minitest::Test
       end,
       "Set の要素の数" => lambda do |node|
         node.key?("set") ? { "set" => node["set"].merge("items" => node["set"]["items"].take(1)) } : node
-      end
+      end,
+      "nil" => ->(node) { node.key?("none") ? { "some" => [{ "enum" => { "type" => "color", "variant" => "red" } }] } : node }
     }
     tampers.each do |what, tamper|
       assert_raises(Fmspec::InternalError, what) { with_converter(tamper) { literals } }
@@ -701,6 +704,20 @@ class InvariantAstCheckTest < Minitest::Test
             guard_ast { poured <= 5 }
             update_ast(:n) { s.n + 1 }
           end
+        end
+      end,
+      /ローカル変数 rm には列挙型 rm が入っています。量化の範囲は forall\(:rm\) のように型の名前のシンボルで、ラベルは :r1 のようにシンボルだけで書きます/ => lambda do
+        Fmspec.define(:built) do
+          rm = enum(:rm, :r1, :r2)
+          state :m, map_of(rm, bool), initial: { r1: false, r2: false }
+          invariant_ast(:some) { |s| exists(rm) { |r| s.m[r] } }
+        end
+      end,
+      /ローカル変数 rm には列挙型 rm が入っています/ => lambda do
+        Fmspec.define(:built) do
+          rm = enum(:rm, :r1, :r2)
+          state :r, rm, initial: :r1
+          invariant_ast(:first) { |s| s.r == rm[:r1] }
         end
       end
     }

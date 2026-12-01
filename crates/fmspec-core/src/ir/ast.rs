@@ -19,9 +19,10 @@
 //!   演算子（`a + b`、`!a`、`a == b`）も、受け手と引数を持つ呼び出しである。`receiver` と `block` は無ければ `null`。
 //!
 //! - `{"symbol": 名前}`：シンボルリテラル、`{"array": [...]}`：配列リテラル
+//! - `{"nil": {}}`：nil
 //! - `{"hash": [[キー, 値], ...]}`：Hash リテラル（キーと値の組だけを持つもの）、`{"constant": 名前}`：定数の参照
 //!
-//! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、Record の値、`Set[...]`、状態変数と定数の参照、括弧、
+//! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、Record の値、`Set[...]`、`nil`、状態変数と定数の参照、括弧、
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
 //! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
@@ -555,6 +556,9 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "array"@ {
         // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}
         ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)
+    } else if k == "nil"@ {
+        // nil は値のない Option {"none": 型}。型は制約しない（相手の型と合わなければ、中核の型付けが拒否する）
+        one(e) matches Some((key, _)) && key == "none"@
     } else if k == "hash"@ {
         // Record の値 { a: x, ... } は {"record": [{"name": "a", "expr": x}, ...]}（[`record_rel`]）
         record_rel(b, e, cx)
