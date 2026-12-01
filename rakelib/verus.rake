@@ -545,7 +545,12 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    if n == 0 {\n        return Some(e);", "    if n <= 1 {\n        return Some(e);", "初期条件の包みを1回少なくたどる"],
   ["ir/ast_check.rs", "        let n: usize = match get_exec(d, \"wrapped\") {\n            None => 0,", "        let n: usize = match get_exec(d, \"wrapped\") {\n            None => 1,",
    "wrapped がなければ1回たどる"],
-  ["ir/ast_check.rs", "            Some(t) => match conj_left_exec(t, n) {", "            Some(t) => match conj_left_exec(t, 0) {", "初期条件の包みをたどらない"]
+  ["ir/ast_check.rs", "            Some(t) => match conj_left_exec(t, n) {", "            Some(t) => match conj_left_exec(t, 0) {", "初期条件の包みをたどらない"],
+  ["ir/ast_check.rs", "    if ps.len() < 1 || ps.len() > i + 1 {", "    if ps.len() < 1 || ps.len() > i + 2 {", "ドメインのブロックの引数が多くても受け付ける"],
+  ["ir/ast_check.rs", "    let e = match get_exec(&params[i], \"in\") {", "    let e = match get_exec(&params[0], \"in\") {", "最初の公開引数のドメインと照らす"],
+  ["ir/ast_check.rs", "        params: &rest,\n", "        params: &none,\n", "ドメインのブロックの前の公開引数を文脈に置かない"],
+  ["ir/ast_check.rs", "        } else if eqk(kind, \"domain\") {\n            check_domain(", "        } else if eqk(kind, \"domain\") {\n            check_guard(",
+   "ドメインの記録を guard として確かめる"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -736,7 +741,8 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "                    let r = check_declaration(&x,", "check_declarations の let と定義の展開"],
   ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の引数の照合"],
   ["ir/ast_check.rs", "            conj_left_exec(&ys[0], n - 1)", "conj_left_exec の再帰"],
-  ["ir/ast_check.rs", "        return match initial {\n            Some(t) => match conj_left_exec(t, n) {", "check_declaration の初期条件"]
+  ["ir/ast_check.rs", "        return match initial {\n            Some(t) => match conj_left_exec(t, n) {", "check_declaration の初期条件"],
+  ["ir/ast_check.rs", "    check_ast(&body[0], e, &cx)\n}\n\n/// 遷移契約のブロックが", "check_domain"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

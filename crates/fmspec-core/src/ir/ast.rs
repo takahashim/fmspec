@@ -1508,6 +1508,73 @@ pub open spec fn goto_rel(
 }
 
 /// 操作の式の記録は、IRの操作 `act` に対応する。
+/// 動的ドメインのブロックの文脈。1つ目の引数は状態を指し、残りの引数は、前の公開引数の参照 `{"param": 番号}` を表す。
+pub open spec fn domain_cx(
+    d: Json,
+    ps: Seq<Seq<char>>,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> AstCtx {
+    AstCtx {
+        param: ps[0],
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Seq::empty(),
+        params: ps.drop_first(),
+        locals: Seq::empty(),
+        choices: Seq::empty(),
+        post: Seq::empty(),
+        vnames: names_in(d, "values"@),
+        vals: values_of(d),
+        pname: Seq::empty(),
+        pid: 0,
+        pparam: Seq::empty(),
+        plocals: Seq::empty(),
+    }
+}
+
+/// 動的ドメインの記録 `{"kind": "domain", "name", "index": i, "block"}` は、IRの操作の `i` 番目の公開引数の
+/// ドメインの式 `"in"` に対応する。ブロックは `|状態, 前の公開引数...|` を受け取り（引数は `i + 1` 個まで）、
+/// 本体の式1つが、そのドメインの式を表す。
+pub open spec fn domain_rel(
+    d: Json,
+    act: Json,
+    states: Seq<Seq<char>>,
+    consts: Seq<Seq<char>>,
+    procs: Seq<Seq<char>>,
+    counts: Seq<nat>,
+) -> bool {
+    match (get(d, "index"@), get(d, "block"@), get(act, "params"@)) {
+        (Some(ij), Some(blk), Some(pj)) => match (nat_of(ij), arr(pj), one(blk)) {
+            (Some(i), Some(params), Some((k, b))) => {
+                &&& i < params.len()
+                &&& get(params[i as int], "in"@) is Some
+                &&& k == "block"@
+                &&& get(b, "parameters"@) is Some
+                &&& get(b, "body"@) is Some
+                &&& match (str_list(at(b, "parameters"@)), arr(at(b, "body"@))) {
+                    (Some(ps), Some(xs)) => {
+                        &&& 1 <= ps.len() <= i + 1
+                        &&& xs.len() == 1
+                        &&& ast_rel(
+                            xs[0],
+                            at(params[i as int], "in"@),
+                            domain_cx(d, ps, states, consts, procs, counts),
+                        )
+                    },
+                    _ => false,
+                }
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn act_rel(
     k: Seq<char>,
     d: Json,
@@ -1523,6 +1590,8 @@ pub open spec fn act_rel(
         update_rel(d, act, states, consts, procs, counts)
     } else if k == "goto"@ {
         goto_rel(d, act, states, consts, procs, counts)
+    } else if k == "domain"@ {
+        domain_rel(d, act, states, consts, procs, counts)
     } else {
         k == "output"@ && output_rel(d, act, states, consts, procs, counts)
     }
@@ -1530,7 +1599,7 @@ pub open spec fn act_rel(
 
 /// 操作の式の記録の種類か。
 pub open spec fn action_kind(k: Seq<char>) -> bool {
-    k == "guard"@ || k == "update"@ || k == "output"@ || k == "goto"@
+    k == "guard"@ || k == "update"@ || k == "output"@ || k == "goto"@ || k == "domain"@
 }
 
 /// 文脈に、遷移契約のブロックの引数の名前を置く。

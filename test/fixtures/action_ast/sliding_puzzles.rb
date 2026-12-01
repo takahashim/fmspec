@@ -55,7 +55,7 @@ Fmspec.define(:sliding_puzzles) do
   directions.each do |dx, dy|
     tag = { [1, 0] => :right, [0, 1] => :down, [-1, 0] => :left, [0, -1] => :up }.fetch([dx, dy])
 
-    action :"move_tall_#{tag}", a: ->(s) { s.tall } do |s, a|
+    action :"move_tall_#{tag}", a: domain_ast { |s| s.tall } do |s, a|
       guard_ast do
         open_tall(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 0 + dy, w, h) &&
           open_tall(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 1 + dy, w, h)
@@ -63,7 +63,7 @@ Fmspec.define(:sliding_puzzles) do
       update_ast(:tall) { s.tall.delete(a).add([a[0] + dx, a[1] + dy]) }
     end
 
-    action :"move_unit_#{tag}", a: ->(s) { s.unit } do |s, a|
+    action :"move_unit_#{tag}", a: domain_ast { |s| s.unit } do |s, a|
       guard_ast { open_unit(s.tall, s.unit, s.square, s.wide, a, a[0] + 0 + dx, a[1] + 0 + dy, w, h) }
       update_ast(:unit) { s.unit.delete(a).add([a[0] + dx, a[1] + dy]) }
     end

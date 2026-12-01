@@ -313,6 +313,97 @@ class InvariantAstCheckTest < Minitest::Test
     assert_match(/initially は1つだけ書けます/, error.message)
   end
 
+  # 公開引数の動的ドメイン。ブロックの2つ目以降の引数は、前の公開引数を指す。
+  def domains(ast: true)
+    Fmspec.define(:domains) do
+      item = enum(:item, :a, :b, :c)
+      state :items, set_of(item), initial: Set[:a, :b]
+      state :seen, set_of(item), initial: Set[]
+      extra = :c
+      if ast
+        action :swap, out: domain_ast { |s| s.items }, inn: domain_ast { |s, out| s.seen.add(out).add(extra) } do |s, out, inn|
+          update items: s.items.delete(out), seen: s.seen.add(inn)
+        end
+      else
+        action :swap, out: ->(s) { s.items }, inn: ->(s, out) { s.seen.add(out).add(extra) } do |s, out, inn|
+          update items: s.items.delete(out), seen: s.seen.add(inn)
+        end
+      end
+    end
+  end
+
+  def test_domain_ast_is_verified_and_matches_the_tracing_form
+    ast = domains
+    assert_equal({ [:domain, "swap", 0] => "verified", [:domain, "swap", 1] => "verified" }, ast.ast_checks)
+    without_source = ->(built) { built.to_ir["actions"].map { |x| x.except("source") } }
+    assert_equal without_source.(domains(ast: false)), without_source.(ast)
+  end
+
+  # 中核は、記録の番号の公開引数のドメインと照らし、ブロックの2つ目以降の引数を前の公開引数の参照と照らす。
+  def test_a_wrong_domain_is_detected
+    original = Fmspec::Native.method(:check_invariant_ast)
+    # IRの側のドメインで、前の公開引数の参照を状態変数の参照にする。
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      original.(document, ir.sub('{"param":0}', '{"var":0}'))
+    end
+    error = assert_raises(Fmspec::InternalError) { domains }
+    assert_match(/操作 swap の 1 番目の引数のドメイン: 構文木から作ったIRが、構文木と対応しません/, error.message)
+
+    tampers = {
+      "番号" => [->(d) { d.merge("index" => 1 - d["index"]) }, :mismatch],
+      "範囲外の番号" => [->(d) { d.merge("index" => 2) }, :mismatch],
+      "引数の数" => [->(d) { d["index"].zero? ? d.merge("block" => { "block" => d["block"]["block"].merge("parameters" => %w[s x]) }) : d }, :unsupported]
+    }
+    tampers.each do |what, (tamper, outcome)|
+      Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+        records = JSON.parse(document)
+        records["declarations"] = records["declarations"].map { |d| d["kind"] == "domain" ? tamper.(d) : d }
+        original.(JSON.generate(records), ir)
+      end
+      if outcome == :mismatch
+        assert_raises(Fmspec::InternalError, what) { domains }
+      else
+        assert_equal "unsupported", domains.ast_checks[[:domain, "swap", 0]], what
+      end
+    end
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_domain_ast_errors_are_reported
+    cases = {
+      /ドメインのブロックは、状態と前の公開引数を受け取ります/ => lambda do
+        Fmspec.define(:domains) do
+          state :items, set_of(int(0..2)), initial: Set[0]
+          action(:drop, x: domain_ast { |s, y| s.items }) { |s, x| update items: s.items.delete(x) }
+        end
+      end,
+      /ドメインは set_of か list_of の式です/ => lambda do
+        Fmspec.define(:domains) do
+          state :n, int(0..2), initial: 0
+          action(:drop, x: domain_ast { |s| s.n }) { |s, x| update n: x }
+        end
+      end,
+      /domain_ast は引数を取りません/ => lambda do
+        Fmspec.define(:domains) do
+          state :items, set_of(int(0..2)), initial: Set[0]
+          action(:drop, x: domain_ast(:x) { |s| s.items }) { |s, x| update items: s.items.delete(x) }
+        end
+      end,
+      /ブロックは宣言のメソッドに直接付けます/ => lambda do
+        Fmspec.define(:domains) do
+          state :items, set_of(int(0..2)), initial: Set[0]
+          body = proc { |s| s.items }
+          action(:drop, x: domain_ast(&body)) { |s, x| update items: s.items.delete(x) }
+        end
+      end
+    }
+    cases.each do |pattern, run|
+      error = assert_raises(Fmspec::BuildError, pattern.source) { run.call }
+      assert_match pattern, error.message
+    end
+  end
+
   def test_terminal_ast_is_declared_once_with_a_direct_block
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do

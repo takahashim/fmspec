@@ -104,6 +104,21 @@ module Fmspec
       [value, Projection.node(node), scope.merge("choices" => locals), compiler.values, defined]
     end
 
+    # `Builder#domain_ast` が返す、動的ドメインのブロックと呼び出し位置。ブロックは、操作を組み立てるときに変換する。
+    Domain = Struct.new(:block, :location)
+
+    # `ActionBuilder` が domain_ast のブロックを変換する。ブロックは |状態, 前の公開引数...| を受け取る。
+    # `args` は前の公開引数の式（位置の順）。[式, ブロックの射影, 構築時の値] を返す。
+    def convert_domain(builder:, block:, location:, snapshot:, args:, what:)
+      where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
+      node = Locator.block_node(block, nil, snapshot, "#{what}: #{where}", method: :domain_ast)
+      chain = Locator.enclosing_block(snapshot.program, node)
+      compiler = Compiler.new(builder, block.source_location.first, what, domain: args,
+                                                                          build_time: BuildTime.new(block, chain))
+      value = compiler.convert_value(node, nil)
+      [value, Projection.node(node), compiler.values]
+    end
+
     # 構築時の値（docs/plans/action_ast_rewrite.md）。式ブロックを作った時点の Ruby の局所変数を読む。
     #
     # 値はリテラルとして式に埋め込み、宣言の記録に添える。中核は、IRがそのリテラルであることを確かめる。
@@ -684,8 +699,10 @@ module Fmspec
       # 出力があれば出力を引数に取る。
       # `build_time` は構築時の値（[`BuildTime`]）。読んだ値は `values` に残す。
       # `lets` は、let_ast で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
-      def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil, lets: {})
+      def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil, lets: {}, domain: nil)
         @builder = builder
+        # domain_ast のときの、前の公開引数の式（位置の順）。ブロックの2つ目以降の引数が指す。
+        @domain = domain
         @lets = lets
         @build_time = build_time
         # 読んだ構築時の値。名前から、リテラルの射影へ。
@@ -695,7 +712,7 @@ module Fmspec
         @what = what
         @state = state
         # 外側の名前（操作の公開引数と内部選択）。名前から式へ。
-        @outer = outer
+        @outer = outer.dup
         # 量化の束縛変数と、インスタンスの番号。名前から式へ。
         @bound = {}
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
@@ -743,6 +760,12 @@ module Fmspec
           end
           fresh!(block, names)
           @next, @out = names
+        elsif @domain
+          names = parameters(block, 1..(@domain.length + 1)) do
+            "ドメインのブロックは、状態と前の公開引数を受け取ります（例: |s| か |s, a|）"
+          end
+          @parameter = names.first
+          names.drop(1).each_with_index { |name, i| @outer[name] = @domain.fetch(i) }
         elsif @state
           unless block.parameters.nil?
             fail_at(block, "#{@what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します")

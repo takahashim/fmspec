@@ -21,7 +21,7 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{conj_left, wrapped_of};
+use crate::ir::ast::{conj_left, domain_cx, domain_rel, wrapped_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
@@ -3631,6 +3631,116 @@ fn check_guard(
     AstCheck::Verified
 }
 
+/// 動的ドメインの記録が、IRの操作の公開引数のドメインの式に対応するかを確かめる（[`domain_rel`]）。
+fn check_domain(
+    d: &Json,
+    act: &Json,
+    states: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+    procs: &Vec<Vec<char>>,
+    counts: &Vec<usize>,
+) -> (r: AstCheck)
+    ensures
+        r is Verified ==> domain_rel(*d, *act, strs(states@), strs(consts@), strs(procs@), nats(counts@)),
+{
+    proof {
+        reveal_strlit("index");
+        reveal_strlit("block");
+        reveal_strlit("params");
+        reveal_strlit("in");
+        reveal_strlit("parameters");
+        reveal_strlit("body");
+        reveal_strlit("values");
+    }
+    let i: usize = match get_exec(d, "index") {
+        Some(Json::Int(n)) => if 0 <= *n && *n <= 1000000 {
+            *n as usize
+        } else {
+            return AstCheck::Mismatch;
+        },
+        _ => return AstCheck::Mismatch,
+    };
+    let params = match get_exec(act, "params") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    if i >= params.len() {
+        return AstCheck::Mismatch;
+    }
+    let e = match get_exec(&params[i], "in") {
+        Some(e) => e,
+        None => return AstCheck::Mismatch,
+    };
+    let blk = match get_exec(d, "block") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let (k, b) = match one_exec(blk) {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    if !eqk(k, "block") {
+        return AstCheck::Unsupported;
+    }
+    let ps = match get_exec(b, "parameters") {
+        Some(x) => match str_list_exec(x) {
+            Some(ps) => ps,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if ps.len() < 1 || ps.len() > i + 1 {
+        return AstCheck::Unsupported;
+    }
+    let body = match get_exec(b, "body") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    if body.len() != 1 {
+        return AstCheck::Unsupported;
+    }
+    let vn = names_in_exec(d, "values");
+    let empty: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &empty) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
+    let rest = tail_names(&ps);
+    let none: Vec<Vec<char>> = Vec::new();
+    let nothing: Vec<char> = Vec::new();
+    let cx = Cx {
+        p: &ps[0],
+        states,
+        consts,
+        procs,
+        counts,
+        binds: Vec::new(),
+        params: &rest,
+        locals: &none,
+        choices: &none,
+        post: &none,
+        vnames: &vn,
+        vals,
+        pname: &nothing,
+        pid: 0,
+        pparam: &nothing,
+        plocals: &none,
+    };
+    proof {
+        assert(bounds(cx.binds@) =~= Seq::<Bound>::empty());
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
+        assert(strs(ps@)[0] == ps@[0]@);
+        assert(actx(cx) == domain_cx(*d, strs(ps@), strs(states@), strs(consts@), strs(procs@), nats(counts@)));
+    }
+    check_ast(&body[0], e, &cx)
+}
+
 /// 遷移契約のブロックが、IRの式 `e` を表すかを確かめる（[`cblock_rel`]）。
 fn check_cblock<'a>(a: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     requires
@@ -3893,6 +4003,7 @@ fn check_declaration(
         reveal_strlit("update");
         reveal_strlit("output");
         reveal_strlit("goto");
+        reveal_strlit("domain");
         reveal_strlit("contract");
         reveal_strlit("actions");
     }
@@ -3903,7 +4014,7 @@ fn check_declaration(
         },
         None => return AstCheck::Mismatch,
     };
-    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") || eqk(kind, "goto") {
+    if eqk(kind, "guard") || eqk(kind, "update") || eqk(kind, "output") || eqk(kind, "goto") || eqk(kind, "domain") {
         let name = name_of_exec(d);
         let k = match index_of_exec(act_names, &name) {
             Some(k) => k,
@@ -3920,6 +4031,8 @@ fn check_declaration(
             check_update(d, &acts[k], states, consts, procs, counts)
         } else if eqk(kind, "goto") {
             check_goto(d, &acts[k], states, consts, procs, counts)
+        } else if eqk(kind, "domain") {
+            check_domain(d, &acts[k], states, consts, procs, counts)
         } else {
             check_output(d, &acts[k], states, consts, procs, counts)
         };

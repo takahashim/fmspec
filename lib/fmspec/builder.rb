@@ -110,6 +110,19 @@ module Fmspec
       nil
     end
 
+    # 操作の公開引数の動的ドメインの、構文木から作る版。action の引数に、Proc の代わりに渡す。
+    # ブロックは、状態と前の公開引数を受け取り、Set か List の式を返す（invariant_ast と同じ構文）。
+    #
+    #   action :drop, x: domain_ast { |s| s.items } do |s, x| ... end
+    def domain_ast(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "ドメイン: #{where}: ブロックが必要です" unless block
+      raise BuildError, "ドメイン: #{where}: domain_ast は引数を取りません" unless rest.empty? && options.empty?
+
+      InvariantAST::Domain.new(block, location)
+    end
+
     # 初期条件の、構文木から作る版（invariant_ast と同じ書き方）。initially とどちらか1つだけ書ける。
     #
     #   initially_ast { |s| s.ack == s.rdy }
@@ -483,7 +496,7 @@ module Fmspec
         # 有界応答性の展開は、初期条件をモニタの初期条件との all で1つずつ包む（Response.constrain）。
         record["wrapped"] = @responses.length if record["kind"] == "initial"
         record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
-                                 "lets"))
+                                 "lets", "index"))
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
@@ -504,6 +517,8 @@ module Fmspec
                                         "操作 #{record['name']} の #{record['target']} の更新"]
                     when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
                     when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
+                    when "domain" then [[:domain, record["name"], record["index"]],
+                                        "操作 #{record['name']} の #{record['index']} 番目の引数のドメイン"]
                     when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
@@ -694,9 +709,10 @@ module Fmspec
       @model = model
       @name = name
       @source = source
-      # 型、または動的ドメイン（記号的な状態と前の引数を受け取って Set か List の式を返す Proc）。
+      # 型、または動的ドメイン（記号的な状態と前の引数を受け取って Set か List の式を返す Proc か、domain_ast）。
       @params = params.map do |param, domain|
-        [param.to_sym, domain.is_a?(Proc) ? domain : Types.coerce(domain, "操作 #{name} の引数 #{param}")]
+        dynamic = domain.is_a?(Proc) || domain.is_a?(InvariantAST::Domain)
+        [param.to_sym, dynamic ? domain : Types.coerce(domain, "操作 #{name} の引数 #{param}")]
       end
       @choices = []
       # 引数と内部選択の、動的ドメインの式。
@@ -719,6 +735,8 @@ module Fmspec
       # let_ast の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
       @ast_lets = []
       @let_bodies = {}
+      # domain_ast の記録の列。
+      @ast_domains = []
     end
 
     # 操作の式ブロック（guard_ast、update_ast、returns_ast、ensures_ast）の、構文木とIRの対応の記録の列。
@@ -741,6 +759,7 @@ module Fmspec
       record.("output", "value" => @always.ast_output) if @always.ast_output
       branch_records(record) if @ast_condition
       step_records(record)
+      records.concat(@ast_domains)
       @ast_contracts.each do |name, block|
         records << { "kind" => "contract", "name" => name.to_s, "action" => @name.to_s, "scope" => scope,
                      "block" => block }.merge(values)
@@ -774,7 +793,11 @@ module Fmspec
       state = StateRef.new(@model, "var")
       args = []
       @params = @params.each_with_index.map do |(param, spec), i|
-        type = spec.is_a?(Proc) ? dynamic_domain([:param, i], "引数 #{param}", spec, [state, *args]) : spec
+        type = case spec
+               when Proc then dynamic_domain([:param, i], "引数 #{param}", spec, [state, *args])
+               when InvariantAST::Domain then ast_domain(i, param, spec, args)
+               else spec
+               end
         args << Expr.new({ "param" => i }, type.kind)
         [param, type]
       end
@@ -1112,6 +1135,18 @@ module Fmspec
       inputs = inputs.first(spec.arity) unless spec.arity.negative?
       domain = lift(instance_exec(*inputs, &spec))
       domain_type(domain, what).tap { @domains[key] = domain.node }
+    end
+
+    # domain_ast のブロックを、状態と前の引数の名前のもとで変換し、ドメインの式から引数の型を決める。
+    def ast_domain(index, param, spec, args)
+      domain, projection, values = InvariantAST.convert_domain(
+        builder: @model, block: spec.block, location: spec.location, snapshot: @model.ast_snapshot, args: args,
+        what: "操作 #{@name} の引数 #{param} のドメイン"
+      )
+      record = { "kind" => "domain", "name" => @name.to_s, "index" => index, "block" => projection }
+      record["values"] = InvariantAST.value_records(values) unless values.empty?
+      @ast_domains << record
+      domain_type(domain, "引数 #{param}").tap { @domains[[:param, index]] = domain.node }
     end
 
     def domain_type(domain, what)

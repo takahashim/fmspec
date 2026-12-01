@@ -388,7 +388,7 @@ Rubyのヘルパーや lambda の呼び出し、`if`、条件演算子、代入�
 プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことも確かめる。
 宣言ごとの結果は `Model#ast_checks` で読める（`"verified"` は確かめた、`"unsupported"` は対応を定めていない構文を含む）。
 変換器が受け付ける構文を足したのに対応を足し忘れると、`"unsupported"` になる。
-キーは不変条件の名前で、終端条件はシンボル `:terminal`、初期条件は `:initial`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、プロセスのステップの `goto_ast` は `[:goto, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
+キーは不変条件の名前で、終端条件はシンボル `:terminal`、初期条件は `:initial`、公開引数の動的ドメインは `[:domain, "操作の名前", 引数の番号]`、操作の guard は `[:guard, "操作の名前"]`、更新式は `[:update, "操作の名前", "状態変数の名前"]`、出力は `[:output, "操作の名前"]`、プロセスのステップの `goto_ast` は `[:goto, "操作の名前"]`、遷移契約は `[:contract, "遷移契約の名前"]` である。
 
 終端条件も、同じ書き方の `terminal_ast` で書ける。
 ブロックの書き方と受け付ける構文は `invariant_ast` と同じで、`terminal` と合わせて1つだけ書ける。
@@ -402,6 +402,15 @@ terminal_ast { |s| s.sold == s.capacity }
 
 ```ruby
 initially_ast { |s| s.ack == s.rdy }
+```
+
+公開引数の動的ドメインは、lambda の代わりに `domain_ast` のブロックで書ける。
+ブロックは状態と、それより前の公開引数を受け取り、Set か List の式を返す。
+
+```ruby
+action :swap, out: domain_ast { |s| s.seated }, inn: domain_ast { |s, out| s.waiting.delete(out) } do |s, out, inn|
+  # ...
+end
 ```
 
 操作の guard は、`guard_ast` で書ける。
