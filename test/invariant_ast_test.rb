@@ -200,7 +200,7 @@ class InvariantAstTest < Minitest::Test
   # それ以外の値は取り込めない。引数で値を渡す書き方もない。
   def test_outer_values_are_not_captured
     empty = "0"
-    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です/) do
+    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/) do
       invariant_ast(:i) { |s| s.n == empty }
     end
     refused(/invariant_ast の引数は名前だけです/) do

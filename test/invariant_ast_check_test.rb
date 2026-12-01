@@ -802,6 +802,53 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
   end
 
+  # 構築時の値の nil（値のない Option）と、キーがシンボルで値がリテラルか nil の Hash（Record の値）。
+  def records_and_nil(ast: true)
+    Fmspec.define(:built) do
+      kind = enum(:kind, :idle, :busy)
+      state :item, record(op: kind, n: int(0..2), adr: option(int(0..2))), initial: { op: :idle, n: 0, adr: nil }
+      state :last, option(int(0..2)), initial: 0
+      idle = { op: :idle, adr: nil, n: 0 }
+      nothing = nil
+      if ast
+        action :reset do |s|
+          guard_ast { s.item != idle }
+          update_ast(:item) { idle }
+          update_ast(:last) { nothing }
+        end
+      else
+        action :reset do |s|
+          guard s.item.ne(idle)
+          update item: idle, last: nothing
+        end
+      end
+    end
+  end
+
+  def test_build_time_records_and_nil_are_verified_and_match_the_tracing_form
+    built = records_and_nil
+    assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
+    without_source = ->(model) { model.to_ir["actions"].map { |x| x.except("source") } }
+    assert_equal without_source.(records_and_nil(ast: false)), without_source.(built)
+
+    # 記録の値だけを変えると、IRのリテラルと合わないので検出する。
+    original = Fmspec::InvariantAST.method(:value_records)
+    tampers = {
+      "フィールドのラベル" => ->(v) { v.to_s.sub('"idle"', '"busy"') },
+      "フィールドの nil" => ->(v) { v.to_s.sub('{"nil" => {}}]', '{"integer" => 1}]') },
+      "フィールドの名前" => ->(v) { v.to_s.sub('{"symbol" => "n"}', '{"symbol" => "m"}') },
+      "nil" => ->(v) { v.to_s == '{"nil" => {}}' ? '{"integer" => 0}' : v.to_s }
+    }
+    tampers.each do |what, tamper|
+      Fmspec::InvariantAST.define_singleton_method(:value_records) do |values|
+        original.(values).map { |record| record.merge("value" => eval(tamper.(record["value"]))) } # rubocop:disable Security/Eval
+      end
+      assert_raises(Fmspec::InternalError, what) { records_and_nil }
+    end
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
+  end
+
   def test_build_time_values_are_literals_assigned_once
     cases = {
       /ローカル変数 twice は2回以上代入されているので、値を埋め込めません/ => lambda do
@@ -812,11 +859,25 @@ class InvariantAstCheckTest < Minitest::Test
           invariant_ast(:bounded) { |s| s.n <= twice }
         end
       end,
-      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です/ => lambda do
+      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           word = "3"
           invariant_ast(:bounded) { |s| s.n <= word }
+        end
+      end,
+      /ローカル変数 nested の値（Hash）は埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :r, record(a: record(b: int(0..2))), initial: { a: { b: 0 } }
+          nested = { a: { b: 1 } }
+          invariant_ast(:bounded) { |s| s.r != nested }
+        end
+      end,
+      /ローカル変数 keyed の値（Hash）は埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :r, record(a: int(0..2)), initial: { a: 0 }
+          keyed = { "a" => 1 }
+          invariant_ast(:bounded) { |s| s.r != keyed }
         end
       end,
       /ローカル変数 poured の値（Fmspec::Expr）は埋め込めません/ => lambda do

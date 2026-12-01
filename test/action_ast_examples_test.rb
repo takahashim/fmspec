@@ -36,9 +36,7 @@ class ActionAstExamplesTest < Minitest::Test
     ["tlaplus/models/sliding_puzzles.rb", ':"move_wide_#{tag}"'] => LAMBDA,
     # 集合の和と差と包含を、トレーシング版の演算子（| と - と <=）で書いている。
     ["tlaplus/models/dining_philosophers.rb", "release"] => /bool の式が必要ですが、set_of/,
-    ["tlaplus/models/missionaries_and_cannibals.rb", "move"] => /int の式が必要ですが、set_of/,
-    # 構築時の値が Hash（Record の値）。
-    ["tlaplus/models/internal_memory.rb", "do"] => /ローカル変数 no_val の値（Hash）は埋め込めません/
+    ["tlaplus/models/missionaries_and_cannibals.rb", "move"] => /int の式が必要ですが、set_of/
   }.freeze
 
   @namespaces = 0

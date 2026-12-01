@@ -985,24 +985,37 @@ module Fmspec
         literal, projection = built_literal(value, node)
         if literal.nil?
           fail_at(node, "#{what} の値（#{value.class}）は埋め込めません。" \
-                        "埋め込めるのは、整数、シンボル、true、false と、それらを要素とする Set です")
+                        "埋め込めるのは、整数、シンボル、true、false、nil と、nil 以外のそれらを要素とする Set、" \
+                        "キーがシンボルで値がそれらの Hash です")
         end
         @values[name.to_s] = projection
         literal
       end
 
       # 構築時の値のリテラルと、その射影。埋め込めない値なら nil。Set の要素は、Set の順に並べる。
+      # Hash は、キーがシンボルで、値が Set と Hash 以外の埋め込める値の Record の値である。
       def built_literal(value, node)
         case value
         when Integer then [checked(node) { Expr.lift(value) }, { "integer" => value }]
         when true then [Expr.lift(true), { "true" => {} }]
         when false then [Expr.lift(false), { "false" => {} }]
+        when nil then [Nothing.new(node), { "nil" => {} }]
         when Symbol then [Label.new(value, node), { "symbol" => value.to_s }]
         when ::Set
-          items = value.to_a.map { |item| item.is_a?(::Set) ? nil : built_literal(item, node) }
+          items = value.to_a.map { |item| item.nil? || item.is_a?(::Set) || item.is_a?(Hash) ? nil : built_literal(item, node) }
           return if items.any?(&:nil?)
 
           [SetLiteral.new(items.map(&:first), node), { "set" => items.map(&:last) }]
+        when Hash
+          fields = value.map do |key, item|
+            next if !key.is_a?(Symbol) || item.is_a?(::Set) || item.is_a?(Hash)
+
+            [key, built_literal(item, node)]
+          end
+          return if fields.any? { |field| field.nil? || field.last.nil? }
+
+          [RecordLiteral.new(fields.to_h { |key, (literal, _)| [key, literal] }, node),
+           { "hash" => fields.map { |key, (_, projection)| [{ "symbol" => key.to_s }, projection] } }]
         end
       end
 

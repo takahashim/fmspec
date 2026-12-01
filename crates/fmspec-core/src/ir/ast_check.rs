@@ -15,7 +15,7 @@ use crate::ir::ast::{assoc_rel, field_name, key_index, pair_key, record_rel, set
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{bound_names, count_of, count_terms, dec, digit};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{built_rel, built_value_rel, lit_kind, lit_rel, values_of};
+use crate::ir::ast::{built_field_rel, built_rel, built_scalar_rel, built_value_rel, lit_kind, lit_rel, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
@@ -443,9 +443,14 @@ fn check_built_value(k: &Vec<char>, b: &Json, e: &Json) -> (r: AstCheck)
         reveal_strlit("set");
         reveal_strlit("of");
         reveal_strlit("items");
+        reveal_strlit("nil");
+        reveal_strlit("hash");
     }
-    if is_lit_kind(k) {
-        return check_lit(k, b, e);
+    if is_lit_kind(k) || eqk(k, "nil") {
+        return check_built_scalar(k, b, e);
+    }
+    if eqk(k, "hash") {
+        return check_built_record(b, e);
     }
     if !eqk(k, "set") {
         return AstCheck::Mismatch;
@@ -490,6 +495,112 @@ fn check_built_value(k: &Vec<char>, b: &Json, e: &Json) -> (r: AstCheck)
         match check_lit(k2, b2, &ys[i]) {
             AstCheck::Verified => {},
             other => return other,
+        }
+        i += 1;
+    }
+    AstCheck::Verified
+}
+
+/// 構築時の値の、リテラルか nil が、IRの式 `e` を表すかを確かめる（[`built_scalar_rel`]）。
+fn check_built_scalar(k: &Vec<char>, b: &Json, e: &Json) -> (r: AstCheck)
+    ensures
+        r is Verified ==> built_scalar_rel(k@, *b, *e),
+{
+    proof {
+        reveal_strlit("nil");
+        reveal_strlit("none");
+    }
+    if is_lit_kind(k) {
+        return check_lit(k, b, e);
+    }
+    if !eqk(k, "nil") {
+        return AstCheck::Mismatch;
+    }
+    match one_exec(e) {
+        Some((key, _)) => if eqk(key, "none") {
+            AstCheck::Verified
+        } else {
+            AstCheck::Mismatch
+        },
+        None => AstCheck::Mismatch,
+    }
+}
+
+/// 構築時の値の Hash が、IRの Record の値 `e` を表すかを確かめる（[`built_value_rel`] の `hash`）。
+fn check_built_record(b: &Json, e: &Json) -> (r: AstCheck)
+    ensures
+        r is Verified ==> built_value_rel("hash"@, *b, *e),
+{
+    proof {
+        reveal_strlit("record");
+        reveal_strlit("expr");
+        reveal_strlit("hash");
+        reveal_strlit("nil");
+    }
+    let ps = match arr_exec(b) {
+        Some(ps) => ps,
+        None => return AstCheck::Mismatch,
+    };
+    let (k, f) = match one_exec(e) {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let fs = match (eqk(k, "record"), arr_exec(f)) {
+        (true, Some(fs)) => fs,
+        _ => return AstCheck::Mismatch,
+    };
+    if ps.len() != fs.len() {
+        return AstCheck::Mismatch;
+    }
+    let mut i = 0;
+    while i < fs.len()
+        invariant
+            i <= fs@.len(),
+            fs@.len() == ps@.len(),
+            arr(*b) == Some(ps@),
+            one(*e) == Some((k@, *f)),
+            k@ == "record"@,
+            arr(*f) == Some(fs@),
+            forall|q: int, t: int| 0 <= q < t < i ==> #[trigger] field_name(fs@[q]) != #[trigger] field_name(fs@[t]),
+            forall|q: int|
+                0 <= q < i ==> (#[trigger] field_name(fs@[q]) matches Some(l) && (key_index(ps@, l, 0) matches Some(j)
+                    && j < ps@.len() && built_field_rel(ps@[j as int], fs@[q]))),
+        decreases fs.len() - i,
+    {
+        let j = match field_pair(ps, fs, i) {
+            Some(j) => j,
+            None => return AstCheck::Mismatch,
+        };
+        let kv = match arr_exec(&ps[j]) {
+            Some(kv) => kv,
+            None => return AstCheck::Mismatch,
+        };
+        if kv.len() != 2 {
+            return AstCheck::Mismatch;
+        }
+        proof {
+            reveal_strlit("expr");
+        }
+        let x = match get_exec(&fs[i], "expr") {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        match one_exec(&kv[1]) {
+            Some((k2, b2)) => match check_built_scalar(k2, b2, x) {
+                AstCheck::Verified => {},
+                other => return other,
+            },
+            None => return AstCheck::Mismatch,
+        }
+        proof {
+            assert(built_field_rel(ps@[j as int], fs@[i as int]));
+            assert forall|q: int, t: int| 0 <= q < t < i + 1 implies #[trigger] field_name(fs@[q]) != #[trigger] field_name(
+                fs@[t],
+            ) by {
+                if t == i {
+                    assert(field_name(fs@[q]) != field_name(fs@[i as int]));
+                }
+            }
         }
         i += 1;
     }
@@ -1631,6 +1742,39 @@ fn key_index_exec(ps: &Vec<Json>, l: &Vec<char>) -> (r: Option<usize>)
     None
 }
 
+/// IRの Record のフィールド `fs[i]` の名前が、それより前のフィールドの名前と重ならなければ、キーがその名前の
+/// 最初の Hash の組の位置（[`key_index`]）。
+fn field_pair(ps: &Vec<Json>, fs: &Vec<Json>, i: usize) -> (r: Option<usize>)
+    requires
+        i < fs@.len(),
+    ensures
+        r matches Some(j) ==> (field_name(fs@[i as int]) matches Some(l) && key_index(ps@, l, 0) == Some(j as nat)
+            && j < ps@.len()) && forall|t: int| 0 <= t < i ==> field_name(#[trigger] fs@[t]) != field_name(fs@[i as int]),
+{
+    let name = match field_name_exec(&fs[i]) {
+        Some(n) => n,
+        None => return None,
+    };
+    let mut q = 0;
+    while q < i
+        invariant
+            q <= i,
+            i < fs@.len(),
+            field_name(fs@[i as int]) == Some(name@),
+            forall|t: int| 0 <= t < q ==> field_name(#[trigger] fs@[t]) != field_name(fs@[i as int]),
+        decreases i - q,
+    {
+        match field_name_exec(&fs[q]) {
+            Some(m) => if chars_eq(m, name) {
+                return None;
+            },
+            None => {},
+        }
+        q += 1;
+    }
+    key_index_exec(ps, name)
+}
+
 /// Hash の値が、IRの Record の値 `e` を表すかを確かめる（[`record_rel`]）。
 fn check_record<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
@@ -1675,29 +1819,7 @@ fn check_record<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
                     && j < ps@.len() && assoc_rel(ps@[j as int], fs@[q], actx(*cx)))),
         decreases fs.len() - i,
     {
-        let name = match field_name_exec(&fs[i]) {
-            Some(n) => n,
-            None => return AstCheck::Mismatch,
-        };
-        let mut q = 0;
-        while q < i
-            invariant
-                q <= i,
-                i < fs@.len(),
-                arr(*f) == Some(fs@),
-                field_name(fs@[i as int]) == Some(name@),
-                forall|t: int| 0 <= t < q ==> field_name(#[trigger] fs@[t]) != field_name(fs@[i as int]),
-            decreases i - q,
-        {
-            match field_name_exec(&fs[q]) {
-                Some(m) => if chars_eq(m, name) {
-                    return AstCheck::Mismatch;
-                },
-                None => {},
-            }
-            q += 1;
-        }
-        let j = match key_index_exec(ps, name) {
+        let j = match field_pair(ps, fs, i) {
             Some(j) => j,
             None => return AstCheck::Mismatch,
         };

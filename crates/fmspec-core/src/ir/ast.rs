@@ -738,14 +738,40 @@ pub open spec fn built_rel(w: Seq<char>, e: Json, cx: AstCtx) -> bool {
     }
 }
 
+/// 構築時の値の、Record のフィールドの値（種類 `k`、中身 `b`）は、IRの式 `e` を表す。リテラルは [`lit_rel`] で、
+/// `{"nil": {}}`（値のない Option）は `{"none": 型}` である。
+pub open spec fn built_scalar_rel(k: Seq<char>, b: Json, e: Json) -> bool {
+    if lit_kind(k) {
+        lit_rel(k, b, e)
+    } else {
+        k == "nil"@ && (one(e) matches Some((key, _)) && key == "none"@)
+    }
+}
+
+/// 構築時の値の Hash の組 `p`（`[キー, 値]`）の値は、IRの Record のフィールド `f` の `expr` を表す
+/// （[`built_scalar_rel`]）。
+pub open spec fn built_field_rel(p: Json, f: Json) -> bool {
+    arr(p) matches Some(kv) && kv.len() == 2 && get(f, "expr"@) is Some && (one(kv[1]) matches Some((k, b))
+        && built_scalar_rel(k, b, at(f, "expr"@)))
+}
+
 /// 構築時の値（種類 `k`、中身 `b`）は、IRの式 `e` を表す。
 ///
 /// - リテラル（整数、true、false、シンボル）は、構文木のリテラルと同じ規則（[`lit_rel`]）
+/// - `{"nil": {}}`（値のない Option）は、構文木の nil と同じく `{"none": 型}`。型は制約しない
 /// - `{"set": [リテラル, ...]}`（要素がリテラルの Set）は、IRの `{"set": {"of": 型, "items": [...]}}` で、
 ///   要素は記録の順にリテラルの規則で対応する。要素の型は制約しない（中核の型付けに任せる）
+/// - `{"hash": [[キー, 値], ...]}`（キーがシンボルで、値がリテラルか nil の Hash）は、IRの Record の値で、
+///   構文木の Hash と同じく、フィールドの名前で組と対応する（[`record_rel`]）。値は [`built_scalar_rel`] で対応する
 pub open spec fn built_value_rel(k: Seq<char>, b: Json, e: Json) -> bool {
-    if lit_kind(k) {
-        lit_rel(k, b, e)
+    if lit_kind(k) || k == "nil"@ {
+        built_scalar_rel(k, b, e)
+    } else if k == "hash"@ {
+        arr(b) matches Some(ps) && (one(e) matches Some((key, f)) && key == "record"@ && (arr(f) matches Some(fs)
+            && fs.len() == ps.len() && (forall|i: int, j: int|
+            0 <= i < j < fs.len() ==> #[trigger] field_name(fs[i]) != #[trigger] field_name(fs[j])) && forall|i: int|
+            0 <= i < fs.len() ==> (#[trigger] field_name(fs[i]) matches Some(l) && (key_index(ps, l, 0) matches Some(j)
+                && j < ps.len() && built_field_rel(ps[j as int], fs[i])))))
     } else if k == "set"@ {
         arr(b) matches Some(vs) && (one(e) matches Some((key, o)) && key == "set"@ && get(o, "of"@) is Some && (get(
             o,

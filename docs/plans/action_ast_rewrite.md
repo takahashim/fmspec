@@ -130,14 +130,13 @@ Ruby の側の信頼をなくすには、中核がソースを自分で解析し
 比べる前に、量化の束縛変数の名前と、整数のリテラルどうしの演算をそろえる。
 トレーシング版は `n - 1` を Ruby が計算してリテラルにするが、AST版は演算のまま残すからである（意味は同じである）。
 
-結果、85個（`action` 55個、`step` 30個）でIRが一致した。
-残る7個がAST版でまだ書けない理由は、次のとおりである。
+結果、86個（`action` 56個、`step` 30個）でIRが一致した。
+残る6個がAST版でまだ書けない理由は、次のとおりである。
 
 | 理由 | ブロック数 | 例 |
 |---|---|---|
 | Ruby の側で式を組み立てる lambda | 4 | `free.(s, :tall, a, dx, dy)` |
 | 集合の演算をトレーシング版の演算子で書いている | 2 | `s.forks \| Set[p, right]` |
-| 構築時の値が Hash（Record の値） | 1 | internal_memory の `no_val` |
 
 書けなかった理由の多くは、語彙と型付けを足せば書けるものだった。
 当初は `ite(c, :black, s.tcolor)` のような `ite` の枝の Enum のラベルにも型が付かず、2個が書けなかった。
@@ -182,4 +181,6 @@ dining_philosophers_pcal の loop は、操作のブロックの中で lambda �
 `poured = let_ast { min(s.big + s.small, 5) }` と書くと、後に書く式ブロックの中の `poured` は、その式を表す。
 中核は、記録に添えた let の式を参照に代入してから、IRと照らす（[ast_unification.md](ast_unification.md) の「let の結果」）。
 中間の局所変数を持つブロック13個が書き直しの対象に加わり、10個でIRが一致した。
-残る3個は、表の集合の演算子の2個と Hash の構築時の値の1個で、let とは別の理由で書けない。
+残る3個は、let とは別の理由で書けなかった。
+2個は表の集合の演算子で、1個は internal_memory の `no_val = { op: :no_val, adr: nil, val: nil }` の、Hash の構築時の値である。
+構築時の値に `nil` と Hash を足し、internal_memory の do も書けるようになった。
