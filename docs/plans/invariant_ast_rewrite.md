@@ -7,7 +7,7 @@
 書き直しは、はじめ紙の上で行い、語彙を実装したあとで機械で確かめた。
 確かめ方は次のとおりである。
 
-- `examples/` の22件（1番から23番のうち、6番を除く）は、例のソースの写しにAST版の宣言を足して読み込み、元のモデルの上でトレーシング版と比べた（`test/invariant_ast_examples_test.rb`）。15件はIRが一致した。IRの形が違う7件は、到達可能なすべての状態で値が一致した。
+- `examples/` の22件（1番から23番のうち、6番を除く）は、例のソースの写しにAST版の宣言を足して読み込み、元のモデルの上でトレーシング版と比べた（`test/invariant_ast_examples_test.rb`）。15件はIRが一致した。IRの形が違う7件は、到達可能なすべての状態で値が一致した（のちに `examples/` をAST版に書き換え、このテストは `test/examples_ir_test.rb` に置き換えた。[ast_unification.md](ast_unification.md) の段階5）。
 - 6番と、`fmspec-rails/` と `test/models.rb` の7件（24番から30番）は、同じ型の状態変数を持つモデルを作って、トレーシング版とIRを比べた（`test/invariant_ast_test.rb`）。
 - 31番は、8通りの式を宣言ごとに書いて検査し、元のテストと同じ判定になることを確かめた（同じテスト）。
 

@@ -121,7 +121,7 @@ Ruby の側の信頼をなくすには、中核がソースを自分で解析し
 ## 例の書き直しと比較
 
 構文の調査は上限しか与えないので、例の操作を実際にAST版に書き直し、元のモデルとIRを比べた（`test/action_ast_examples_test.rb`）。
-書き直しは手ではなく、Prism で例のソースを読んで機械的に行う（`test/support/action_rewrite.rb`）。
+書き直しは手ではなく、Prism で例のソースを読んで機械的に行う（`test/support/action_rewrite.rb`）（のちに `examples/` をAST版に書き換え、このテストは `test/examples_ir_test.rb` に置き換えた。[ast_unification.md](ast_unification.md) の段階5）。
 対象は、文が `guard`、`update`、内部選択の代入、ブロックを含まない式のローカル変数への代入、`unchanged`、`goto` だけからなるブロックで、92個（`action` 62個、`step` 30個）ある。
 `guard 式` を `guard_ast { 式 }` に、`update a: 式` を `update_ast(:a) { 式 }` に、`名前 = 式` を `名前 = let_ast { 式 }` にし、式の中の `&`、`eq`、`not_` などをAST版の書き方に置き換える。
 書き直しはソースの文字列の上で行い、AST版の変換器とは独立している。

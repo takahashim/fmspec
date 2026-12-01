@@ -9,18 +9,20 @@ Fmspec.define(:lock) do
   process :worker, count: 2 do |_id|
     step(:l0) { |_s| unchanged }
     step(:l1) do |s|
-      guard s.lock.eq(1)
-      update lock: 0
+      guard_ast { s.lock == 1 }
+      update_ast(:lock) { 0 }
     end
     step(:cs) { |_s| unchanged }
     step(:l2) do |_s|
-      update lock: 1
+      update_ast(:lock) { 1 }
       goto :l0
     end
   end
 
-  invariant(:lock_inv) do |s|
-    lockcs = ->(i) { s.worker[i].pc.eq(:cs) | s.worker[i].pc.eq(:l2) }
-    (lockcs.(0) & lockcs.(1)).not_ & (lockcs.(0) | lockcs.(1)).implies(s.lock.eq(0))
+  define_ast(:lockcs) { |pc| pc == :cs || pc == :l2 }
+
+  invariant_ast(:lock_inv) do |s|
+    !(lockcs(s.worker[0].pc) && lockcs(s.worker[1].pc)) &&
+      implies(lockcs(s.worker[0].pc) || lockcs(s.worker[1].pc), s.lock == 0)
   end
 end

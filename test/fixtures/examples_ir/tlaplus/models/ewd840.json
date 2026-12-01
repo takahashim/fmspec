@@ -14,8 +14,8 @@
     ],
     "contracts": [],
     "invariants": [
-      {"name":"termination_detection","expr":{"implies":[{"all":[{"all":[{"all":[{"eq":[{"var":2},{"int":0}]},{"eq":[{"var":3},{"enum":{"type":"color","variant":"white"}}]}]},{"eq":[{"get":[{"var":1},{"int":0}]},{"enum":{"type":"color","variant":"white"}}]}]},{"not":[{"get":[{"var":0},{"int":0}]}]}]},{"forall":{"name":"q0","type":{"int":{"min":0,"max":2}},"body":{"not":[{"get":[{"var":0},{"local":"q0"}]}]}}}]}},
-      {"name":"inv","expr":{"any":[{"any":[{"forall":{"name":"q0","type":{"int":{"min":0,"max":2}},"body":{"implies":[{"lt":[{"var":2},{"local":"q0"}]},{"not":[{"get":[{"var":0},{"local":"q0"}]}]}]}}},{"exists":{"name":"q1","type":{"int":{"min":0,"max":2}},"body":{"all":[{"le":[{"local":"q1"},{"var":2}]},{"eq":[{"get":[{"var":1},{"local":"q1"}]},{"enum":{"type":"color","variant":"black"}}]}]}}}]},{"eq":[{"var":3},{"enum":{"type":"color","variant":"black"}}]}]}}
+      {"name":"termination_detection","expr":{"implies":[{"all":[{"all":[{"all":[{"eq":[{"var":2},{"int":0}]},{"eq":[{"var":3},{"enum":{"type":"color","variant":"white"}}]}]},{"eq":[{"get":[{"var":1},{"int":0}]},{"enum":{"type":"color","variant":"white"}}]}]},{"not":[{"get":[{"var":0},{"int":0}]}]}]},{"forall":{"name":"q0","in":{"var":0},"body":{"not":[{"get":[{"var":0},{"local":"q0"}]}]}}}]}},
+      {"name":"inv","expr":{"any":[{"any":[{"forall":{"name":"q0","in":{"var":0},"body":{"implies":[{"lt":[{"var":2},{"local":"q0"}]},{"not":[{"get":[{"var":0},{"local":"q0"}]}]}]}}},{"exists":{"name":"q1","in":{"var":1},"body":{"all":[{"le":[{"local":"q1"},{"var":2}]},{"eq":[{"get":[{"var":1},{"local":"q1"}]},{"enum":{"type":"color","variant":"black"}}]}]}}}]},{"eq":[{"var":3},{"enum":{"type":"color","variant":"black"}}]}]}}
     ]
   }
 ]

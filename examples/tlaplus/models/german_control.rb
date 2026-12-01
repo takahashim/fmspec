@@ -22,50 +22,62 @@ Fmspec.define(:german_control) do
   state :cur_ptr, option(node), initial: nil
 
   action :send_req, i: node, exclusive: bool do |s, i, exclusive|
-    guard s.chan1[i].eq(:empty)
-    guard ite(exclusive, s.cache[i].ne(:e), s.cache[i].eq(:i))
-    update chan1: s.chan1.put(i, ite(exclusive, req[:req_e], req[:req_s]))
+    guard_ast { s.chan1[i] == :empty }
+    guard_ast { ite(exclusive, s.cache[i] != :e, s.cache[i] == :i) }
+    update_ast(:chan1) { s.chan1.put(i, ite(exclusive, :req_e, :req_s)) }
   end
 
   action :recv_req, i: node do |s, i|
-    guard s.cur_cmd.eq(:empty) & s.chan1[i].ne(:empty)
-    update cur_cmd: s.chan1[i], cur_ptr: some(i), chan1: s.chan1.put(i, :empty), inv_set: s.shr_set
+    guard_ast { s.cur_cmd == :empty && s.chan1[i] != :empty }
+    update_ast(:cur_cmd) { s.chan1[i] }
+    update_ast(:cur_ptr) { some(i) }
+    update_ast(:chan1) { s.chan1.put(i, :empty) }
+    update_ast(:inv_set) { s.shr_set }
   end
 
   action :send_inv, i: node do |s, i|
-    guard s.chan2[i].eq(:empty) & s.inv_set.include?(i)
-    guard s.cur_cmd.eq(:req_e) | (s.cur_cmd.eq(:req_s) & s.ex_gntd)
-    update chan2: s.chan2.put(i, :inv), inv_set: s.inv_set.delete(i)
+    guard_ast { s.chan2[i] == :empty && s.inv_set.include?(i) }
+    guard_ast { s.cur_cmd == :req_e || (s.cur_cmd == :req_s && s.ex_gntd) }
+    update_ast(:chan2) { s.chan2.put(i, :inv) }
+    update_ast(:inv_set) { s.inv_set.delete(i) }
   end
 
   action :send_inv_ack, i: node do |s, i|
-    guard s.chan2[i].eq(:inv) & s.chan3[i].eq(:empty)
-    update chan2: s.chan2.put(i, :empty), chan3: s.chan3.put(i, :inv_ack), cache: s.cache.put(i, :i)
+    guard_ast { s.chan2[i] == :inv && s.chan3[i] == :empty }
+    update_ast(:chan2) { s.chan2.put(i, :empty) }
+    update_ast(:chan3) { s.chan3.put(i, :inv_ack) }
+    update_ast(:cache) { s.cache.put(i, :i) }
   end
 
   action :recv_inv_ack, i: node do |s, i|
-    guard s.chan3[i].eq(:inv_ack) & s.cur_cmd.ne(:empty)
-    update chan3: s.chan3.put(i, :empty), shr_set: s.shr_set.delete(i), ex_gntd: false
+    guard_ast { s.chan3[i] == :inv_ack && s.cur_cmd != :empty }
+    update_ast(:chan3) { s.chan3.put(i, :empty) }
+    update_ast(:shr_set) { s.shr_set.delete(i) }
+    update_ast(:ex_gntd) { false }
   end
 
   action :send_gnt, i: node do |s, i|
-    guard s.cur_cmd.ne(:empty) & s.cur_ptr.eq(some(i)) & s.chan2[i].eq(:empty) & s.ex_gntd.not_
-    guard s.cur_cmd.eq(:req_e).implies(s.shr_set.empty?)
-    update chan2: s.chan2.put(i, ite(s.cur_cmd.eq(:req_s), msg2[:gnt_s], msg2[:gnt_e])),
-           shr_set: s.shr_set.add(i), ex_gntd: s.cur_cmd.eq(:req_e), cur_cmd: :empty, cur_ptr: none(node)
+    guard_ast { s.cur_cmd != :empty && s.cur_ptr == some(i) && s.chan2[i] == :empty && !s.ex_gntd }
+    guard_ast { implies(s.cur_cmd == :req_e, s.shr_set.empty?) }
+    update_ast(:chan2) { s.chan2.put(i, ite(s.cur_cmd == :req_s, :gnt_s, :gnt_e)) }
+    update_ast(:shr_set) { s.shr_set.add(i) }
+    update_ast(:ex_gntd) { s.cur_cmd == :req_e }
+    update_ast(:cur_cmd) { :empty }
+    update_ast(:cur_ptr) { nil }
   end
 
   action :recv_gnt, i: node do |s, i|
-    guard s.chan2[i].eq(:gnt_s) | s.chan2[i].eq(:gnt_e)
-    update cache: s.cache.put(i, ite(s.chan2[i].eq(:gnt_s), cache_state[:s], cache_state[:e])),
-           chan2: s.chan2.put(i, :empty)
+    guard_ast { s.chan2[i] == :gnt_s || s.chan2[i] == :gnt_e }
+    update_ast(:cache) { s.cache.put(i, ite(s.chan2[i] == :gnt_s, :s, :e)) }
+    update_ast(:chan2) { s.chan2.put(i, :empty) }
   end
 
-  invariant(:coherence) do |s|
-    forall(node) do |i|
-      forall(node) do |j|
-        i.ne(j).implies(s.cache[i].eq(:e).implies(s.cache[j].eq(:i)) &
-                        s.cache[i].eq(:s).implies(s.cache[j].eq(:i) | s.cache[j].eq(:s)))
+  invariant_ast(:coherence) do |s|
+    forall(:node) do |i|
+      forall(:node) do |j|
+        implies(i != j,
+                implies(s.cache[i] == :e, s.cache[j] == :i) &&
+                implies(s.cache[i] == :s, s.cache[j] == :i || s.cache[j] == :s))
       end
     end
   end

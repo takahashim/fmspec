@@ -14,33 +14,39 @@ Fmspec.define(:ewd840) do
   state :tcolor, color, initial: :black
 
   action :initiate_probe do |s|
-    guard s.tpos.eq(0) & (s.tcolor.eq(:black) | s.color[0].eq(:black))
-    update tpos: n - 1, tcolor: :white, color: s.color.put(0, :white)
+    guard_ast { s.tpos == 0 && (s.tcolor == :black || s.color[0] == :black) }
+    update_ast(:tpos) { n - 1 }
+    update_ast(:tcolor) { :white }
+    update_ast(:color) { s.color.put(0, :white) }
   end
 
   action :pass_token, i: 1..(n - 1) do |s, i|
-    guard s.tpos.eq(i) & (s.active[i].not_ | s.color[i].eq(:black) | s.tcolor.eq(:black))
-    update tpos: i - 1, tcolor: ite(s.color[i].eq(:black), :black, s.tcolor), color: s.color.put(i, :white)
+    guard_ast { s.tpos == i && (!s.active[i] || s.color[i] == :black || s.tcolor == :black) }
+    update_ast(:tpos) { i - 1 }
+    update_ast(:tcolor) { ite(s.color[i] == :black, :black, s.tcolor) }
+    update_ast(:color) { s.color.put(i, :white) }
   end
 
   action :send_msg, i: node, j: node do |s, i, j|
-    guard s.active[i] & i.ne(j)
-    update active: s.active.put(j, true), color: s.color.put(i, ite(j > i, :black, s.color[i]))
+    guard_ast { s.active[i] && i != j }
+    update_ast(:active) { s.active.put(j, true) }
+    update_ast(:color) { s.color.put(i, ite(j > i, :black, s.color[i])) }
   end
 
   action :deactivate, i: node do |s, i|
-    guard s.active[i]
-    update active: s.active.put(i, false)
+    guard_ast { s.active[i] }
+    update_ast(:active) { s.active.put(i, false) }
   end
 
-  invariant(:termination_detection) do |s|
-    detected = s.tpos.eq(0) & s.tcolor.eq(:white) & s.color[0].eq(:white) & s.active[0].not_
-    detected.implies(forall(node) { |i| s.active[i].not_ })
+  # node は名前のない範囲の型なので、Map のキーをたどる。
+  invariant_ast(:termination_detection) do |s|
+    implies(s.tpos == 0 && s.tcolor == :white && s.color[0] == :white && !s.active[0],
+            forall(s.active) { |i| !s.active[i] })
   end
 
-  invariant(:inv) do |s|
-    forall(node) { |i| (s.tpos < i).implies(s.active[i].not_) } |
-      exists(node) { |j| (j <= s.tpos) & s.color[j].eq(:black) } |
-      s.tcolor.eq(:black)
+  invariant_ast(:inv) do |s|
+    forall(s.active) { |i| implies(s.tpos < i, !s.active[i]) } ||
+      exists(s.color) { |j| j <= s.tpos && s.color[j] == :black } ||
+      s.tcolor == :black
   end
 end

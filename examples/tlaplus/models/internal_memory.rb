@@ -21,22 +21,25 @@ Fmspec.define(:internal_memory) do
   state :mem_int, tuple(proc_t, item), initial: [:p1, no_val]
 
   action :req, p: proc_t, write: bool, a: adr, v: val do |s, p, write, a, v|
-    guard s.ctl[p].eq(:rdy)
-    request = { op: ite(write, kind[:wr], kind[:rd]), adr: some(a), val: ite(write, some(v), none(val)) }
-    update mem_int: [p, request], buf: s.buf.put(p, request), ctl: s.ctl.put(p, :busy)
+    guard_ast { s.ctl[p] == :rdy }
+    request = let_ast { { op: ite(write, :wr, :rd), adr: some(a), val: ite(write, some(v), nil) } }
+    update_ast(:mem_int) { [p, request] }
+    update_ast(:buf) { s.buf.put(p, request) }
+    update_ast(:ctl) { s.ctl.put(p, :busy) }
   end
 
   action :do, p: proc_t do |s, p|
-    guard s.ctl[p].eq(:busy)
-    b = s.buf[p]
-    wr = b[:op].eq(:wr)
-    update mem: ite(wr, s.mem.put(b[:adr].unwrap, b[:val].unwrap), s.mem),
-           buf: s.buf.put(p, ite(wr, item.value(no_val), { op: :value, adr: nil, val: some(s.mem[b[:adr].unwrap]) })),
-           ctl: s.ctl.put(p, :done)
+    guard_ast { s.ctl[p] == :busy }
+    b = let_ast { s.buf[p] }
+    wr = let_ast { b[:op] == :wr }
+    update_ast(:mem) { ite(wr, s.mem.put(b[:adr].unwrap, b[:val].unwrap), s.mem) }
+    update_ast(:buf) { s.buf.put(p, ite(wr, no_val, { op: :value, adr: nil, val: some(s.mem[b[:adr].unwrap]) })) }
+    update_ast(:ctl) { s.ctl.put(p, :done) }
   end
 
   action :rsp, p: proc_t do |s, p|
-    guard s.ctl[p].eq(:done)
-    update mem_int: [p, s.buf[p]], ctl: s.ctl.put(p, :rdy)
+    guard_ast { s.ctl[p] == :done }
+    update_ast(:mem_int) { [p, s.buf[p]] }
+    update_ast(:ctl) { s.ctl.put(p, :rdy) }
   end
 end
