@@ -71,7 +71,7 @@ class CheckTest < Minitest::Test
     assert_equal :violated, stuck.check(deadlock: true).status
     done = Fmspec.define(:done) do
       state :x, int(0..0), initial: 0
-      terminal { |s| s.x.eq(0) }
+      terminal_ast { |s| s.x == 0 }
     end
     assert_equal :verified, done.check(deadlock: true).status
   end
@@ -101,18 +101,19 @@ class CheckTest < Minitest::Test
     assert_equal :verified, model.check(max_time_ms: 60_000).status
   end
 
+  # 不変条件の名前は、big + 1 の桁あふれを評価するかどうかを決める演算と、期待する結果を表す。
   def test_expression_boundaries
-    overflow = ->(big) { (big + 1) > 0 }
-    status = ->(&invariant) { TestModels.big(&invariant).check.status }
-    assert_equal :verified, status.call { |big| Fmspec.ite(false, overflow.(big), true) }
-    assert_equal :error, status.call { |big| Fmspec.ite(true, overflow.(big), true) }
-    assert_equal :violated, status.call { |big| Fmspec.all(false, overflow.(big)) }
-    assert_equal :verified, status.call { |big| Fmspec.any(true, overflow.(big)) }
-    assert_equal :verified, status.call { |big| Fmspec.implies(false, overflow.(big)) }
-    assert_equal :error, status.call { |big| Fmspec.all(true, overflow.(big)) }
-    assert_equal :error, status.call { |big| Fmspec.any(false, overflow.(big)) }
-    assert_equal :error, status.call { |big| Fmspec.implies(true, overflow.(big)) }
-    result = TestModels.big { |big| Fmspec.all(true, overflow.(big)) }.check
+    model = TestModels.big
+    status = ->(name) { model.check(invariants: [name]).status }
+    assert_equal :verified, status.call(:ite_false_verified)
+    assert_equal :error, status.call(:ite_true_error)
+    assert_equal :violated, status.call(:and_false_violated)
+    assert_equal :verified, status.call(:or_true_verified)
+    assert_equal :verified, status.call(:implies_false_verified)
+    assert_equal :error, status.call(:and_true_error)
+    assert_equal :error, status.call(:or_false_error)
+    assert_equal :error, status.call(:implies_true_error)
+    result = model.check(invariants: [:and_true_error])
     assert_equal({ "kind" => "overflow" }, result.property["error"])
   end
 
@@ -188,13 +189,13 @@ class CheckTest < Minitest::Test
     # 不変条件を1つ加えた、別のモデル。トレースの検査条件は加えた不変条件を含まない。
     new = Fmspec.define(:tickets) do
       state :sold, int(0..4), initial: 0
-      action(:purchase, quantity: 1..2) { |s, quantity| update sold: s.sold + quantity }
+      action(:purchase, quantity: 1..2) { |s, quantity| update_ast(:sold) { s.sold + quantity } }
       action :cancel do |s|
-        guard s.sold > 0
-        update sold: s.sold - 1
+        guard_ast { s.sold > 0 }
+        update_ast(:sold) { s.sold - 1 }
       end
-      invariant(:capacity_respected) { |s| s.sold <= 3 }
-      invariant(:nonnegative) { |s| s.sold >= 0 }
+      invariant_ast(:capacity_respected) { |s| s.sold <= 3 }
+      invariant_ast(:nonnegative) { |s| s.sold >= 0 }
     end
     refute_equal old.digest, new.digest
 

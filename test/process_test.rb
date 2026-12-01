@@ -16,10 +16,10 @@ class ProcessTest < Minitest::Test
       state :count, int(0..2), initial: 0
       process :incr, count: 2 do
         local :seen, int(0..2), initial: 0
-        step(:load) { |s| update seen: s.count }
-        step(:store) { |s| update count: s.seen + 1 }
+        step(:load) { |s| update_ast(:seen) { s.count } }
+        step(:store) { |s| update_ast(:count) { s.seen + 1 } }
       end
-      invariant(:no_lost_update) { |s| implies(s.incr[0].done & s.incr[1].done, s.count.eq(2)) } if invariant
+      invariant_ast(:no_lost_update) { |s| implies(s.incr[0].done && s.incr[1].done, s.count == 2) } if invariant
     end
   end
 
@@ -33,15 +33,15 @@ class ProcessTest < Minitest::Test
       process :incr, count: 2 do |id|
         local :seen, int(0..2), initial: 0
         step(:acquire) do |s|
-          guard s.holder.eq(-1)
-          update holder: id
+          guard_ast { s.holder == -1 }
+          update_ast(:holder) { id }
         end
-        step(:load) { |s| update seen: s.count }
-        step(:store) { |s| update count: s.seen + 1 }
-        step(:release) { |_s| update holder: -1 }
+        step(:load) { |s| update_ast(:seen) { s.count } }
+        step(:store) { |s| update_ast(:count) { s.seen + 1 } }
+        step(:release) { |_s| update_ast(:holder) { -1 } }
       end
-      invariant(:no_lost_update) { |s| implies(s.incr[0].done & s.incr[1].done, s.count.eq(2)) }
-      invariant(:mutual_exclusion) { |s| not_(s.incr[0].pc.eq(:store) & s.incr[1].pc.eq(:store)) }
+      invariant_ast(:no_lost_update) { |s| implies(s.incr[0].done && s.incr[1].done, s.count == 2) }
+      invariant_ast(:mutual_exclusion) { |s| !(s.incr[0].pc == :store && s.incr[1].pc == :store) }
     end
   end
 
@@ -74,15 +74,15 @@ class ProcessTest < Minitest::Test
       state :version, int(0..3), initial: 0
       process :writer, count: 2 do
         local :read, int(0..3), initial: 0
-        step(:load) { |s| update read: s.version }
+        step(:load) { |s| update_ast(:read) { s.version } }
         # 読んだ後に版が変わっていれば、読み直す（楽観的ロック）。
         step(:write) do |s|
-          accept_if s.version.eq(s.read)
-          on_accept { update version: s.version + 1 }
-          goto :load, s.version.ne(s.read)
+          accept_if_ast { s.version == s.read }
+          on_accept { update_ast(:version) { s.version + 1 } }
+          goto_ast(:load) { s.version != s.read }
         end
       end
-      invariant(:both_written) { |s| implies(s.writer[0].done & s.writer[1].done, s.version.eq(2)) }
+      invariant_ast(:both_written) { |s| implies(s.writer[0].done && s.writer[1].done, s.version == 2) }
     end
     assert retry_model.check(deadlock: true).verified?
 
@@ -100,16 +100,16 @@ class ProcessTest < Minitest::Test
       state :n, int(0..3), initial: 0
       process :p do
         step(:pick) do |s|
-          update n: s.n + 1
+          update_ast(:n) { s.n + 1 }
           # n = 0 では2つの条件がどちらも真になるので、先に書いた :a に進む。
-          goto :a, s.n.eq(0)
-          goto :b, s.n <= 1
+          goto_ast(:a) { s.n == 0 }
+          goto_ast(:b) { s.n <= 1 }
           goto :pick
         end
         step(:a) { |_s| goto :pick }
         step(:b) { |_s| goto :done }
       end
-      invariant(:b_after_a) { |s| s.p[0].pc.ne(:b) | s.n.eq(2) }
+      invariant_ast(:b_after_a) { |s| s.p[0].pc != :b || s.n == 2 }
     end
     ir = router.to_ir
     index = ->(name) { ir["states"].index { |st| st["name"] == name } }
@@ -127,12 +127,12 @@ class ProcessTest < Minitest::Test
       state :n, int(0..2), initial: 2
       process :p do
         step(:a) do |s|
-          goto :done, s.n.eq(0)
-          goto :a, s.n.eq(1)
+          goto_ast(:done) { s.n == 0 }
+          goto_ast(:a) { s.n == 1 }
         end
-        step(:b) { |s| update n: s.n - 1 }
+        step(:b) { |s| update_ast(:n) { s.n - 1 } }
       end
-      invariant(:not_b) { |s| s.p[0].pc.ne(:b) }
+      invariant_ast(:not_b) { |s| s.p[0].pc != :b }
     end
     assert_equal :violated, fallthrough.check.status
 
@@ -142,7 +142,7 @@ class ProcessTest < Minitest::Test
         process(:p) do
           step(:a) do |s|
             goto :done
-            goto :a, s.n.eq(0)
+            goto_ast(:a) { s.n == 0 }
           end
         end
       end
@@ -159,10 +159,10 @@ class ProcessTest < Minitest::Test
         process(:p) { local :x, int(0..1), initial: 0 }
       },
       /インスタンスごとに同じ/ => proc { process(:p, count: 2) { |id| step(:"s#{id}") { |_s| unchanged } } },
-      /update では変えられません/ => proc { process(:p) { step(:a) { |_s| update pc: :done } } },
+      /update では変えられません/ => proc { process(:p) { step(:a) { |_s| update_ast(:pc) { :done } } } },
       /インスタンスの番号は 0..0/ => proc {
         process(:p) { step(:a) { |_s| unchanged } }
-        invariant(:x) { |s| s.p[1].done }
+        invariant_ast(:x) { |s| s.p[1].done }
       }
     }
     errors.each do |message, block|

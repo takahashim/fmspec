@@ -37,11 +37,13 @@ class SchemaTest < Minitest::Test
   end
 
   # DSL の語彙をひととおり使う仕様。
+  # AST版の量化は整数の型を範囲にとれないので、0..1 の集合の定数 bits を範囲にする。
   def everything
     Fmspec.define(:everything) do
       user = enum(:user, :ann, :bob)
       constant :limit, 2
       constant :staff, set_of(user), Set[:ann]
+      constant :bits, set_of(int(0..1)), Set[0, 1]
       state :n, int(0..3), initial_in: 0..1
       state :who, option(user), initial: nil
       state :seen, set_of(user), initial_in: [Set[], Set[:bob]]
@@ -49,26 +51,33 @@ class SchemaTest < Minitest::Test
       state :tally, map_of(user, int(0..2)), initial: {}
       state :pos, record(x: int(0..1), y: int(0..1)), initial: { x: 0, y: 0 }
       ghost :calls, int(0..3), initial: 0
-      initially { |s| (s.n < 1) | s.seen.empty?.not_ }
+      initially_ast { |s| s.n < 1 || !s.seen.empty? }
 
       action :visit, u: user, d: tuple(0..1, bool) do |s, u, d|
-        guard (s.n < s.limit) & (s.log.size < 2)
-        update n: s.n + d[0], who: some(u), seen: s.seen.add(u), log: s.log.push(u),
-               tally: s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)), calls: ite(d[1], s.calls, s.calls)
-        returns s.n, int(0..3)
-        ensures(:grows) { |after, out| after.n >= out }
+        guard_ast { s.n < s.limit && s.log.size < 2 }
+        update_ast(:n) { s.n + d[0] }
+        update_ast(:who) { some(u) }
+        update_ast(:seen) { s.seen.add(u) }
+        update_ast(:log) { s.log.push(u) }
+        update_ast(:tally) { s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)) }
+        update_ast(:calls) { ite(d[1], s.calls, s.calls) }
+        returns_ast(int(0..3)) { s.n }
+        ensures_ast(:grows) { |after, out| after.n >= out }
       end
 
-      action :leave, u: ->(s) { s.seen } do |s, u|
-        victim = choose(:victim, s.seen)
-        guard s.staff.include?(u).not_ & s.who.some?
-        update seen: s.seen.delete(victim), who: nil, log: ite(s.log.empty?, s.log, s.log.shift),
-               tally: s.tally.delete(u), pos: { x: s.pos[:y], y: s.pos[:x] }
+      action :leave, u: domain_ast { |s| s.seen } do |s, u|
+        victim = choose(:victim, domain_ast { s.seen })
+        guard_ast { !s.staff.include?(u) && s.who.some? }
+        update_ast(:seen) { s.seen.delete(victim) }
+        update_ast(:who) { nil }
+        update_ast(:log) { ite(s.log.empty?, s.log, s.log.shift) }
+        update_ast(:tally) { s.tally.delete(u) }
+        update_ast(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
       end
 
-      invariant(:bounded) { |s| forall(user) { |x| exists(int(0..1)) { |k| let(k + s.n) { |m| m >= 0 } } | x.eq(:ann) } }
-      invariant(:arith) { |s| (((s.n / 2) + (s.n % 2)) <= 3) & (s.seen.size <= 2) }
-      terminal { |s| s.n.eq(3) }
+      invariant_ast(:bounded) { |s| forall(:user) { |x| exists(s.bits) { |k| k + s.n >= 0 } || x == :ann } }
+      invariant_ast(:arith) { |s| s.n / 2 + s.n % 2 <= 3 && s.seen.size <= 2 }
+      terminal_ast { |s| s.n == 3 }
     end
   end
 

@@ -11,16 +11,16 @@ class ConstantsTest < Minitest::Test
     state :sold, int(0..capacity + 1), initial: 0
 
     action :purchase, quantity: 1..2 do |s, quantity|
-      guard s.sold + quantity <= s.capacity
-      update sold: s.sold + quantity
+      guard_ast { s.sold + quantity <= s.capacity }
+      update_ast(:sold) { s.sold + quantity }
     end
 
     action :cancel do |s|
-      guard s.sold > 0
-      update sold: s.sold - 1
+      guard_ast { s.sold > 0 }
+      update_ast(:sold) { s.sold - 1 }
     end
 
-    invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+    invariant_ast(:capacity_respected) { |s| s.sold <= s.capacity }
   end
 
   def counter(&block)
@@ -30,8 +30,8 @@ class ConstantsTest < Minitest::Test
 
       process :incr, count: workers do
         local :seen, int(0..workers), initial: 0
-        step(:load) { |s| update seen: s.count }
-        step(:store) { |s| update count: s.seen + 1 }
+        step(:load) { |s| update_ast(:seen) { s.count } }
+        step(:store) { |s| update_ast(:count) { s.seen + 1 } }
       end
 
       instance_eval(&block) if block
@@ -54,16 +54,16 @@ class ConstantsTest < Minitest::Test
       state :sold, int(0..capacity + 1), initial: 0
 
       action :purchase, quantity: 1..2 do |s, quantity|
-        guard s.sold + quantity <= s.capacity
-        update sold: s.sold + quantity
+        guard_ast { s.sold + quantity <= s.capacity }
+        update_ast(:sold) { s.sold + quantity }
       end
 
       action :cancel do |s|
-        guard s.sold > 0
-        update sold: s.sold - 1
+        guard_ast { s.sold > 0 }
+        update_ast(:sold) { s.sold - 1 }
       end
 
-      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant_ast(:capacity_respected) { |s| s.sold <= s.capacity }
     end
     overridden = Tickets.with(capacity: 4)
     assert_equal without_sources(direct.to_ir), without_sources(overridden.to_ir)
@@ -96,11 +96,12 @@ class ConstantsTest < Minitest::Test
       constant :menu, set_of(item), Set[:apple]
       constant :favorite, :apple
       state :x, bool, initial: false
-      invariant(:listed) { |s| s.menu.include?(s.favorite) | s.x }
+      invariant_ast(:listed) { |s| s.menu.include?(s.favorite) || s.x }
     end
-    assert_includes JSON.generate(menu.to_ir["invariants"]), '"variant":"apple"'
-    refute_includes JSON.generate(menu.to_ir["invariants"]), '"variant":"bread"'
-    assert_includes JSON.generate(menu.with(menu: Set[:bread]).to_ir["invariants"]), '"variant":"bread"'
+    # 不変条件は定数を名前で参照するので、上書きした値はIRの定数の宣言に現れる。
+    assert_includes JSON.generate(menu.to_ir["constants"]), '"variant":"apple"'
+    refute_includes JSON.generate(menu.to_ir["constants"]), '"variant":"bread"'
+    assert_includes JSON.generate(menu.with(menu: Set[:bread]).to_ir["constants"]), '"variant":"bread"'
     error = assert_raises(Fmspec::BuildError) { menu.with(menu: Set[:milk]) }
     assert_match(/定数 menu の上書きの値/, error.message)
     error = assert_raises(Fmspec::BuildError) { menu.with(favorite: :milk) }
@@ -121,7 +122,7 @@ class ConstantsTest < Minitest::Test
 
   def test_sweep_finds_the_values_where_a_property_fails
     racy = counter do
-      invariant(:no_lost_update) { |s| implies(s.incr[0].done & s.incr[1].done, s.count >= 2) }
+      invariant_ast(:no_lost_update) { |s| implies(s.incr[0].done && s.incr[1].done, s.count >= 2) }
     end
     results = racy.sweep(workers: [2, 3]) { |m| m.check(deadlock: true) }
     assert_equal [:violated, :violated], results.map { |_, r| r.status }
@@ -132,7 +133,7 @@ class ConstantsTest < Minitest::Test
       a = constant :a, 1
       b = constant :b, false
       state :x, int(0..a), initial: 0
-      invariant(:fine) { |s| s.b | s.x.eq(s.x) }
+      invariant_ast(:fine) { |s| s.b || s.x == s.x }
     end
     results = model.sweep(a: [1, 2], b: [false, true]) { |m| m.overrides }
     assert_equal [[{ a: 1, b: false }, { a: 1, b: false }], [{ a: 1, b: true }, { a: 1, b: true }],

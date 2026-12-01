@@ -18,13 +18,18 @@ class IrTest < Minitest::Test
     expected["enums"] = []
     expected["contracts"] = []
     expected["actions"][1].merge!("params" => [], "choices" => [])
+    # 例のIRは定数の値を埋め込んでいる。AST版の式は定数を名前で参照し、値を定数の宣言に置く。
+    capacity = { "const" => "capacity" }
+    expected["constants"] = [{ "name" => "capacity", "type" => { "int" => { "min" => Fmspec::I64_MIN, "max" => Fmspec::I64_MAX } },
+                               "value" => { "int" => 3 } }]
+    expected["invariants"][0]["expr"]["le"][1] = capacity
     assert_equal expected["states"], actual["states"]
     assert_equal expected["actions"].map { |a| a.except("guard", "updates") }, actual["actions"].map { |a| a.except("guard", "updates") }
     assert_equal expected["invariants"], actual["invariants"]
     assert_equal expected.keys.sort, actual.keys.sort
     purchase = actual["actions"][0]
-    # 定数は、参照した位置でリテラルになる。
-    assert_equal({ "le" => [{ "add" => [{ "var" => 0 }, { "param" => 0 }] }, { "int" => 3 }] }, purchase["guard"])
+    # 定数は、参照した位置で名前の参照になる。
+    assert_equal({ "le" => [{ "add" => [{ "var" => 0 }, { "param" => 0 }] }, capacity] }, purchase["guard"])
     assert_equal [{ "target" => 0, "expr" => { "add" => [{ "var" => 0 }, { "param" => 0 }] } }], purchase["updates"]
     assert_equal expected["actions"][1]["guard"], actual["actions"][1]["guard"]
   end
@@ -87,25 +92,25 @@ class IrTest < Minitest::Test
   def orders
     Fmspec.define(:orders) do
       status = enum(:status, :open, :cancelled)
-      enum(:result, :success, :forbidden)
+      result = enum(:result, :success, :forbidden)
       state :owner, int(0..1), initial: 0
       state :order, status, initial: :open
       state :attempts, int(0..2), initial: 0
 
       action :cancel, user: 0..1 do |s, user|
-        guard s.attempts < 2
-        update attempts: s.attempts + 1
-        accept_if s.owner.eq(user) & s.order.eq(:open)
+        guard_ast { s.attempts < 2 }
+        update_ast(:attempts) { s.attempts + 1 }
+        accept_if_ast { s.owner == user && s.order == :open }
         on_accept do
-          update order: :cancelled
-          returns :success
+          update_ast(:order) { :cancelled }
+          returns_ast(result) { :success }
         end
         on_reject do
           unchanged
-          returns :forbidden
+          returns_ast(result) { :forbidden }
         end
         preserves :owner
-        ensures(:forbidden_changes_nothing) { |after, result| result.eq(:forbidden).implies(after.order.eq(s.order)) }
+        ensures_ast(:forbidden_changes_nothing) { |after, out| implies(out == :forbidden, after.order == s.order) }
       end
     end
   end
