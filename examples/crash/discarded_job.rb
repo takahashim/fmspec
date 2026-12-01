@@ -21,13 +21,13 @@ module CrashExamples
         status = enum(:status, :pending, :paid, :failed)
         state :order, status, initial: :pending
 
-        process :job, crash: :restart, crash_at: %i[pay], **options do |_id|
+        process :job, crash: :restart, crash_at: %i[pay], **options do |id|
           # 決済サービスへの問い合わせ。ここで落ちうる（タイムアウトで例外になる）。
           step(:pay) { |_s| unchanged }
           step(:save) { |_s| update_ast(:order) { :paid } }
           if variant == :after_discard
-            # 再試行が尽きたあとのクラッシュ（ジョブを捨てるとき）にだけ、注文を failed にする。インスタンスは1つである。
-            on_crash { |s| update_ast(:order) { ite(s.job[0].crashes == 2, :failed, s.order) } }
+            # 再試行が尽きたあとのクラッシュ（ジョブを捨てるとき）にだけ、注文を failed にする。
+            on_crash { |s| update_ast(:order) { ite(s.job[id].crashes == 2, :failed, s.order) } }
           end
         end
 

@@ -1108,7 +1108,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
       invariant_ast(:i) { |s| s.worker[0] == 0 }
     end
-    rejected(/プロセス worker のインスタンスの番号は、整数リテラルで書きます/, :composite) do
+    rejected(/プロセス worker のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/, :composite) do
       invariant_ast(:i) { |s| s.worker[s.n].holding }
     end
     rejected(/プロセス worker のインスタンスの番号は 0\.\.1 です/, :composite) do

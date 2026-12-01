@@ -27,7 +27,7 @@ use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{ir_fresh, quant_rel};
+use crate::ir::ast::{instance_number, ir_fresh, quant_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
 #[cfg(verus_keep_ghost)]
@@ -927,6 +927,55 @@ fn process_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>,
     }
 }
 
+/// インスタンスの番号の位置の構文木が表す整数（[`instance_number`] の実行版）。
+fn instance_number_exec<'a>(a: &'a Json, cx: &Cx<'a>) -> (r: Option<i128>)
+    ensures
+        match r {
+            Some(m) => instance_number(*a, actx(*cx)) == Some(m as int),
+            None => instance_number(*a, actx(*cx)) is None,
+        },
+{
+    proof {
+        reveal_strlit("local");
+        reveal_strlit("value");
+    }
+    if let Some(n) = integer_of_exec(a) {
+        return Some(n as i128);
+    }
+    let (k, x) = match one_exec(a) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if !eqk(k, "local") {
+        return None;
+    }
+    let w = match str_exec(x) {
+        Some(w) => w,
+        None => return None,
+    };
+    if lookup_exec(cx, w).is_some() || index_of_exec(cx.params, w).is_some() || index_of_exec(cx.locals, w).is_some()
+        || chars_eq(w, cx.p) {
+        return None;
+    }
+    if cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {
+        return Some(cx.pid as i128);
+    }
+    let vi = match index_of_exec(cx.vnames, w) {
+        Some(vi) => vi,
+        None => return None,
+    };
+    if vi >= cx.vals.len() {
+        return None;
+    }
+    match get_exec(&cx.vals[vi], "value") {
+        Some(v) => match integer_of_exec(v) {
+            Some(n) => Some(n as i128),
+            None => None,
+        },
+        None => None,
+    }
+}
+
 /// 受け手が指すインスタンス（[`instance_of`] の実行版）。
 fn instance_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>, usize)>)
     ensures
@@ -972,8 +1021,8 @@ fn instance_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<(&'a Vec<char>
         Some(rc) => rc,
         None => return None,
     };
-    match (integer_of_exec(&args[0]), process_of_exec(rc, cx)) {
-        (Some(n), Some((pn, count))) => if 0 <= n && (n as i128) < (count as i128) {
+    match (instance_number_exec(&args[0], cx), process_of_exec(rc, cx)) {
+        (Some(n), Some((pn, count))) => if 0 <= n && n < (count as i128) {
             Some((pn, n as usize))
         } else {
             None

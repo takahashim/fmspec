@@ -616,7 +616,7 @@ module Fmspec
     # |---|---|---|
     # | 整数リテラル、true、false | int、bool | 整数は符号付き64ビットの範囲内 |
     # | s.name | 状態変数なら var、定数なら const | 宣言の型 |
-    # | s.プロセス[番号].name | var、または pc との比較 | 番号は整数リテラル。name は pc、done、crashed、crashes、ローカル変数 |
+    # | s.プロセス[番号].name | var、または pc との比較 | 番号は整数リテラル、プロセスのブロックの引数、整数の構築時の値。name は pc、done、crashed、crashes、ローカル変数 |
     # | 量化の束縛変数 | local | たどる値の型 |
     # | (式) | 内側の式 | 内側と同じ |
     # | a + b、a - b、a * b、a / b、a % b | add、sub、mul、div、mod | Int × Int → Int |
@@ -1175,7 +1175,7 @@ module Fmspec
         checked(node) { @builder.ast_reference(node.name) }
       end
 
-      # `s.プロセス[番号].name` の形。番号は整数リテラルで書く。
+      # `s.プロセス[番号].name` の形。番号は、整数リテラル、プロセスのブロックの引数（自分の番号）、整数の構築時の値で書く。
       def instance_reference?(node)
         receiver = node.receiver
         plain_call?(node) && receiver.is_a?(Prism::CallNode) && receiver.name == :[] &&
@@ -1188,11 +1188,23 @@ module Fmspec
         process = subscript.receiver.name
         bracket!(subscript)
         number = arguments(subscript, 1).first
-        unless number.is_a?(Prism::IntegerNode)
-          fail_at(number, "プロセス #{process} のインスタンスの番号は、整数リテラルで書きます")
-        end
+        checked(node) { @builder.ast_instance_reference(process, instance_number(number, process), node.name) }
+      end
 
-        checked(node) { @builder.ast_instance_reference(process, number.value, node.name) }
+      # インスタンスの番号。ローカル変数は、ブロックの引数と let_ast の名前を除き、値が整数に決まるものに限る。
+      def instance_number(number, process)
+        return number.value if number.is_a?(Prism::IntegerNode)
+
+        message = "プロセス #{process} のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、" \
+                  "整数の構築時の値で書きます"
+        symbolic = [@arguments, @bound, @lets].any? { |names| names&.key?(number.name) }
+        fail_at(number, message) if !number.is_a?(Prism::LocalVariableReadNode) || symbolic
+
+        value = local(number)
+        literal = value.is_a?(Expr) ? value.node : nil
+        fail_at(number, message) unless literal.is_a?(Hash) && literal.keys == ["int"]
+
+        literal.fetch("int")
       end
 
       # `w.name` の形。`w` は、インスタンスをたどるブロックの引数。

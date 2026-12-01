@@ -1443,6 +1443,92 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::Process::Scope.define_method(:ast_reference, reference) if reference
   end
 
+  # インスタンスの番号を、プロセスのブロックの引数と整数の構築時の値で書く。
+  def instance_numbers(ast: true)
+    Fmspec.define(:instance_numbers) do
+      state :total, int(0..4), initial: 0
+      process :worker, count: 2 do |id|
+        local :counted, bool, initial: false
+        if ast
+          step(:work) do |s|
+            update_ast(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
+            update_ast(:counted) { true }
+          end
+        else
+          step(:work) { |s| update total: ite(s.worker[id].counted, s.total, min(s.total + 1, 4)), counted: true }
+        end
+      end
+      first = 0
+      if ast
+        invariant_ast(:first_counts) { |s| implies(s.worker[first].done, s.total >= 1) }
+      else
+        invariant(:first_counts) { |s| s.worker[first].done.implies(s.total >= 1) }
+      end
+    end
+  end
+
+  def test_instance_numbers_are_verified_and_match_the_tracing_form
+    ast = instance_numbers
+    assert(ast.ast_checks.values.all?("verified"), ast.ast_checks.inspect)
+    without_source = lambda do |built|
+      built.to_ir.slice("actions", "invariants").transform_values { |xs| xs.map { |x| x.except("source") } }
+    end
+    assert_equal without_source.(instance_numbers(ast: false)), without_source.(ast)
+  end
+
+  def test_a_wrong_instance_number_is_detected
+    # 構築時の値の記録を別の番号にすると、IRの状態変数（worker[番号].done）と合わないので検出する。
+    original = Fmspec::InvariantAST.method(:value_records)
+    Fmspec::InvariantAST.define_singleton_method(:value_records) do |values|
+      original.(values).map do |record|
+        record["name"] == "first" ? record.merge("value" => { "integer" => 1 }) : record
+      end
+    end
+    assert_raises(Fmspec::InternalError) { instance_numbers }
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:value_records, original) if original
+  end
+
+  def test_instance_numbers_must_be_fixed_integers
+    message = /インスタンスの番号は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/
+    models = {
+      "公開引数" => lambda do
+        Fmspec.define(:numbers) do
+          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          action(:look, i: 0..1) { |s, i| guard_ast { s.worker[i].done } }
+        end
+      end,
+      "let_ast の名前" => lambda do
+        Fmspec.define(:numbers) do
+          state :k, int(0..1), initial: 0
+          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          action(:look) do |s|
+            k = let_ast { s.k }
+            guard_ast { s.worker[k].done }
+          end
+        end
+      end,
+      "整数でない構築時の値" => lambda do
+        Fmspec.define(:numbers) do
+          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          which = :first
+          invariant_ast(:x) { |s| s.worker[which].done }
+        end
+      end,
+      "量化の束縛変数" => lambda do
+        Fmspec.define(:numbers) do
+          state :m, map_of(int(0..1), bool), initial: { 0 => false, 1 => false }
+          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          invariant_ast(:x) { |s| forall(s.m) { |i| s.worker[i].done } }
+        end
+      end
+    }
+    models.each do |what, build|
+      error = assert_raises(Fmspec::BuildError, what) { build.() }
+      assert_match message, error.message, what
+    end
+  end
+
   # 条件のある goto。goto_ast の条件と行き先は、IRのプログラムカウンタの更新の、書いた順の ite の連なりに対応する。
   def gotos(ast: true)
     Fmspec.define(:gotos) do

@@ -407,7 +407,51 @@ pub open spec fn process_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
     }
 }
 
-/// 受け手 `r` が指すインスタンス（プロセスの名前と番号）。`s.プロセス[番号]`（番号は整数リテラル）か、
+/// インスタンスの番号の位置の構文木 `a` が表す整数。
+///
+/// - 整数リテラル
+/// - プロセスのステップで、プロセスのブロックの引数の名前：インスタンスの番号（[`outer_rel`] と同じ）
+/// - 整数の構築時の値の名前：記録の値（[`built_rel`] と同じく、状態を指す引数の名前は除く）
+///
+/// ブロックの引数、操作の公開引数、内部選択を代入した局所変数の名前は、記号的な値なので番号にしない。
+pub open spec fn instance_number(a: Json, cx: AstCtx) -> Option<int> {
+    match integer_of(a) {
+        Some(n) => Some(n as int),
+        None => match one(a) {
+            Some((k, x)) => if k == "local"@ {
+                match str_of(x) {
+                    Some(w) => if lookup(cx, w) is Some || index_of(cx.params, w) is Some || index_of(cx.locals, w) is Some
+                        || w == cx.param {
+                        None
+                    } else if cx.pparam.len() > 0 && w == cx.pparam {
+                        Some(cx.pid as int)
+                    } else {
+                        match index_of(cx.vnames, w) {
+                            Some(i) => if i < cx.vals.len() {
+                                match get(cx.vals[i], "value"@) {
+                                    Some(v) => match integer_of(v) {
+                                        Some(n) => Some(n as int),
+                                        None => None,
+                                    },
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        },
+    }
+}
+
+/// 受け手 `r` が指すインスタンス（プロセスの名前と番号）。`s.プロセス[番号]`（番号は [`instance_number`]）か、
 /// インスタンスをたどるブロックの引数。
 pub open spec fn instance_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
     match one(r) {
@@ -424,7 +468,7 @@ pub open spec fn instance_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
                 None => None,
             }
         } else if k == "call"@ && plain_call(x) && call_name(x) == "[]"@ && call_args(x).len() == 1 && get(x, "receiver"@) is Some {
-            match (integer_of(call_args(x)[0]), process_of(at(x, "receiver"@), cx)) {
+            match (instance_number(call_args(x)[0], cx), process_of(at(x, "receiver"@), cx)) {
                 (Some(n), Some((pn, count))) => if 0 <= n < count {
                     Some((pn, n as nat))
                 } else {
