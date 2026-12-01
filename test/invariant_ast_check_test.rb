@@ -361,9 +361,9 @@ class InvariantAstCheckTest < Minitest::Test
         original.(JSON.generate(records), ir)
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { domains }
+        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/構文木と対応しません/, e.message) }
       else
-        assert_equal "unsupported", domains.ast_checks[[:domain, "swap", 0]], what
+        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
       end
     end
   ensure
@@ -1108,9 +1108,9 @@ class InvariantAstCheckTest < Minitest::Test
     tampers.each do |what, (tamper, outcome)|
       Fmspec::InvariantAST::Definition.define_method(:projection) { tamper.(original.bind(self).call) }
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { definitions }
+        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/構文木と対応しません/, e.message) }
       else
-        assert_includes definitions.ast_checks.values, "unsupported", what
+        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
       end
     end
   ensure
@@ -1516,9 +1516,9 @@ class InvariantAstCheckTest < Minitest::Test
         original.bind(self).call.map { |r| r.key?("lets") ? r.merge("lets" => tamper.(r["lets"])) : r }
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { lets }
+        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/構文木と対応しません/, e.message) }
       else
-        assert_includes lets.ast_checks.values, "unsupported", what
+        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
       end
     end
   ensure
@@ -1639,9 +1639,9 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { junctions }
+        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/構文木と対応しません/, e.message) }
       else
-        assert_equal "unsupported", junctions.ast_checks[[:guard, "step"]], what
+        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
       end
     end
   ensure

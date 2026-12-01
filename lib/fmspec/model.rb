@@ -25,7 +25,7 @@ module Fmspec
     end
 
     # invariant_ast の宣言ごとの、構文木とIRの対応の検査の結果。不変条件の名前から "verified"（中核の検証済みの検査で
-    # 対応を確かめた）か "unsupported"（対応を定めていない構文を含むので、確かめていない）への Hash。
+    # 対応を確かめた）への Hash。対応を確かめられない宣言があれば、モデルを組み立てずに InternalError にする。
     attr_reader :ast_checks
 
     # 生成したIR（Hash）。エンジンに渡すものと同じ内容である。

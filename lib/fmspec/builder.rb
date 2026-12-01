@@ -493,8 +493,8 @@ module Fmspec
     # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
     # シンボル :terminal、初期条件は :initial、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
     # 出力は [:output, 操作の名前]、遷移契約は [:contract, 遷移契約の名前]）から、
-    # "verified"（対応を確かめた）か "unsupported"（対応を定めていない構文を含む）への Hash を返す。
-    # 対応しなければ、変換器の誤りなので InternalError にする。
+    # "verified"（対応を確かめた）への Hash を返す。対応しないか、対応を定めていない構文を含むなら、変換器の誤りか
+    # 変換器と中核の受理文法のずれなので InternalError にする。
     def check_invariant_ast(ir)
       return {} if @ast_records.empty?
 
@@ -547,6 +547,11 @@ module Fmspec
                     end
         if status == "mismatch"
           raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
+        end
+        # 変換器が受け付けた構文は、すべて中核が対応を定めている。対応を定めていない構文として扱われたなら、変換器と
+        # 中核の受理文法がずれているので、確かめていない式をモデルに入れずに止める。
+        if status == "unsupported"
+          raise InternalError, "#{what}: 中核が対応を定めていない構文として扱いました（変換器と中核の受理文法のずれ）"
         end
 
         [key, status]
