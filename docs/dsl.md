@@ -233,6 +233,7 @@ terminal { |s| s.sold.eq(s.capacity) }
 `invariant` のブロックは構築時に実行するので、ブロックから呼んだヘルパーの中で `if` や `&&` を記号式に使うと、Rubyが構築時の値で分岐して、書いたつもりの条件が式に残らないおそれがある。
 `invariant_ast` はブロックを実行しないので、このおそれがない。
 外側の `Fmspec.define` のブロックは、これまでどおりRubyとして実行する。
+トレーシング版で書いた仕様をAST版に書き直す手順は、[ast_migration.md](ast_migration.md) にまとめた。
 
 ```ruby
 Tickets = Fmspec.define(:tickets) do
