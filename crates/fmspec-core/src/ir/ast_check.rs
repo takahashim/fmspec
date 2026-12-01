@@ -21,7 +21,7 @@ use crate::ir::ast::{call_args, call_name, unary_key, AstCtx, Bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, with_post};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{conj_left, domain_cx, domain_rel, guard_prefix, wrapped_of};
+use crate::ir::ast::{conj_left, domain_cx, domain_rel, guard_prefix, monitor_init, monitor_parts, wrapped_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
@@ -1245,6 +1245,105 @@ fn conj_left_exec<'a>(e: &'a Json, n: usize) -> (r: Option<&'a Json>)
     match ir_op_exec(e, "all") {
         Some(ys) => if ys.len() == 2 {
             conj_left_exec(&ys[0], n - 1)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 有界応答性のモニタの初期条件の、応答とトリガーの式（[`monitor_parts`] の実行版）。
+fn monitor_parts_exec<'a>(c: &'a Json, name: &Vec<char>, states: &Vec<Vec<char>>) -> (r: Option<(&'a Json, &'a Json)>)
+    ensures
+        r matches Some((x, y)) ==> monitor_parts(*c, name@, strs(states@)) == Some((*x, *y)),
+{
+    proof {
+        reveal_strlit("eq");
+        reveal_strlit("var");
+        reveal_strlit("ite");
+        reveal_strlit(".elapsed");
+    }
+    let ys = match ir_op_exec(c, "eq") {
+        Some(ys) => ys,
+        None => return None,
+    };
+    let mut target = copy_chars(name);
+    target.push('.');
+    target.push('e');
+    target.push('l');
+    target.push('a');
+    target.push('p');
+    target.push('s');
+    target.push('e');
+    target.push('d');
+    proof {
+        assert(target@ =~= name@ + ".elapsed"@);
+    }
+    let k = match index_of_exec(states, &target) {
+        Some(k) => k,
+        None => return None,
+    };
+    if ys.len() != 2 || !is_index_ref(&ys[0], "var", k) {
+        return None;
+    }
+    let xs = match ir_op_exec(&ys[1], "ite") {
+        Some(xs) => xs,
+        None => return None,
+    };
+    if xs.len() != 3 {
+        return None;
+    }
+    let zs = match ir_op_exec(&xs[2], "ite") {
+        Some(zs) => zs,
+        None => return None,
+    };
+    if zs.len() != 3 {
+        return None;
+    }
+    Some((&xs[0], &zs[0]))
+}
+
+/// 有界応答性の記録の、モニタの初期条件（[`monitor_init`] の実行版）。`initial` はIRの初期条件。
+fn monitor_init_exec<'a>(d: &Json, initial: Option<&'a Json>, Ghost(ir): Ghost<Json>) -> (r: Option<&'a Json>)
+    requires
+        match initial {
+            Some(t) => !absent(ir, "initial_constraint"@) && at(ir, "initial_constraint"@) == *t,
+            None => absent(ir, "initial_constraint"@),
+        },
+    ensures
+        r matches Some(c) ==> monitor_init(*d, ir) == Some(*c),
+{
+    proof {
+        reveal_strlit("depth");
+        reveal_strlit("leaf");
+        reveal_strlit("all");
+    }
+    let t = match initial {
+        Some(t) => t,
+        None => return None,
+    };
+    let n: usize = match get_exec(d, "depth") {
+        Some(Json::Int(m)) => if 0 <= *m && *m <= 1000000 {
+            *m as usize
+        } else {
+            return None;
+        },
+        _ => return None,
+    };
+    let leaf = match get_exec(d, "leaf") {
+        Some(Json::Bool(b)) => *b,
+        _ => return None,
+    };
+    let x = match conj_left_exec(t, n) {
+        Some(x) => x,
+        None => return None,
+    };
+    if leaf {
+        return Some(x);
+    }
+    match ir_op_exec(x, "all") {
+        Some(ys) => if ys.len() == 2 {
+            Some(&ys[1])
         } else {
             None
         },
@@ -4010,6 +4109,8 @@ fn check_declaration(
         reveal_strlit("terminal");
         reveal_strlit("initial");
         reveal_strlit("wrapped");
+        reveal_strlit("trigger");
+        reveal_strlit("response");
         reveal_strlit("block");
         reveal_strlit("expr");
         reveal_strlit("guard");
@@ -4092,6 +4193,23 @@ fn check_declaration(
             },
             None => AstCheck::Mismatch,
         };
+    }
+    if eqk(kind, "trigger") || eqk(kind, "response") {
+        let c = match monitor_init_exec(d, initial, Ghost(ir)) {
+            Some(c) => c,
+            None => return AstCheck::Mismatch,
+        };
+        let name = name_of_exec(d);
+        let (r, t) = match monitor_parts_exec(c, &name, states) {
+            Some(x) => x,
+            None => return AstCheck::Mismatch,
+        };
+        let e = if eqk(kind, "trigger") {
+            t
+        } else {
+            r
+        };
+        return check_block(block, e, states, consts, procs, counts, &vn, vals);
     }
     if !eqk(kind, "invariant") {
         return AstCheck::Unsupported;

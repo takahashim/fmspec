@@ -401,6 +401,7 @@ module Fmspec
 
       @responses << Response::Spec.new(name: name.to_s, trigger: body.triggers, response: body.responses, within: within,
                                        counting: counting && Array(counting).map(&:to_s), on_terminal: on_terminal)
+      @ast_records.concat(body.ast_records)
       nil
     end
 
@@ -495,6 +496,14 @@ module Fmspec
         record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
         # 有界応答性の展開は、初期条件をモニタの初期条件との all で1つずつ包む（Response.constrain）。
         record["wrapped"] = @responses.length if record["kind"] == "initial"
+        # trigger_ast と response_ast は、その有界応答性のモニタの初期条件を指す。モニタの初期条件は、宣言した順に
+        # それまでの初期条件と all でまとめるので、外側から数えた深さは後に宣言した数で、最初のモニタは initially が
+        # なければ all で包まれない（Response.constrain）。
+        if %w[trigger response].include?(record["kind"])
+          position = @responses.index { |spec| spec.name == record["name"] }
+          record["depth"] = @responses.length - 1 - position
+          record["leaf"] = position.zero? && @initially.nil?
+        end
         record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process", "gotos",
                                  "lets", "index", "crash"))
       end
@@ -512,6 +521,8 @@ module Fmspec
         key, what = case record["kind"]
                     when "terminal" then [:terminal, "終端条件"]
                     when "initial" then [:initial, "初期条件"]
+                    when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
+                                                     "有界応答性 #{record['name']} の #{record['kind']}"]
                     when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
                     when "update" then [[:update, record["name"], record["target"]],
                                         "操作 #{record['name']} の #{record['target']} の更新"]

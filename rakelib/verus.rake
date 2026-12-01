@@ -553,7 +553,12 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "        } else if eqk(kind, \"domain\") {\n            check_domain(", "        } else if eqk(kind, \"domain\") {\n            check_guard(",
    "ドメインの記録を guard として確かめる"],
   ["ir/ast_check.rs", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 1,", "    let k: usize = match get_exec(d, \"crash\") {\n        None => 2,",
-   "ステップの guard の前の要素を2つとする"]
+   "ステップの guard の前の要素を2つとする"],
+  ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "    Some((&zs[0], &xs[0]))", "モニタの応答とトリガーを入れ替える"],
+  ["ir/ast_check.rs", "    target.push('d');\n", "", "モニタの状態変数の名前を作り損ねる"],
+  ["ir/ast_check.rs", "    if ys.len() != 2 || !is_index_ref(&ys[0], \"var\", k) {", "    if ys.len() != 2 {", "モニタの状態変数を確かめない"],
+  ["ir/ast_check.rs", "    if leaf {\n        return Some(x);", "    if true {\n        return Some(x);", "モニタの初期条件の leaf を見ない"],
+  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {\n            t\n", "        let e = if eqk(kind, \"trigger\") {\n            r\n", "トリガーを応答と照らす"]
 ].freeze
 
 # 到達点に置く assert(false)。[ファイル, 直前に挿入する位置の文字列, 説明]。
@@ -745,7 +750,9 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "            let r = check_list(argj, ys, 0, cx);\n            proof {\n                assert(ys@.skip(0) =~= ys@);\n            }\n            return r;\n        }\n        let (key, n)", "all と any の引数の照合"],
   ["ir/ast_check.rs", "            conj_left_exec(&ys[0], n - 1)", "conj_left_exec の再帰"],
   ["ir/ast_check.rs", "        return match initial {\n            Some(t) => match conj_left_exec(t, n) {", "check_declaration の初期条件"],
-  ["ir/ast_check.rs", "    check_ast(&body[0], e, &cx)\n}\n\n/// 遷移契約のブロックが", "check_domain"]
+  ["ir/ast_check.rs", "    check_ast(&body[0], e, &cx)\n}\n\n/// 遷移契約のブロックが", "check_domain"],
+  ["ir/ast_check.rs", "    Some((&xs[0], &zs[0]))", "monitor_parts_exec"],
+  ["ir/ast_check.rs", "        let e = if eqk(kind, \"trigger\") {", "check_declaration の有界応答性"]
 ].freeze
 
 def verus_replace_once(text, from, to, what)

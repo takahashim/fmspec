@@ -463,6 +463,80 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
 
+  # 有界応答性のトリガーと応答。モニタの初期条件は、宣言した順に、それまでの初期条件と all でまとめられる。
+  def monitors(ast: true, initially: false)
+    Fmspec.define(:monitors) do
+      state :n, int(0..3), initial_in: 0..3
+      state :on, bool, initial_in: [false, true]
+      initially { |s| s.n < 3 } if initially
+      action(:step) { |s| update n: ite(s.n < 3, s.n + 1, 0), on: s.on.not_ }
+      if ast
+        responds(:first, within: 3) do
+          trigger_ast { |s| s.on && s.n > 0 }
+          response_ast { |s| s.n == 3 }
+        end
+        responds(:second, within: 3) do
+          trigger_ast(:step) { |s| s.n > 1 }
+          response(:step)
+        end
+      else
+        responds(:first, within: 3) do
+          trigger { |s| s.on & (s.n > 0) }
+          response { |s| s.n.eq(3) }
+        end
+        responds(:second, within: 3) do
+          trigger(:step) { |s| s.n > 1 }
+          response(:step)
+        end
+      end
+    end
+  end
+
+  def test_trigger_and_response_ast_are_verified_and_match_the_tracing_form
+    without_source = ->(built) { built.to_ir.slice("actions", "initial_constraint", "invariants").transform_values { |v| v.is_a?(Array) ? v.map { |x| x.except("source") } : v } }
+    [false, true].each do |initially|
+      ast = monitors(initially: initially)
+      assert_equal({ %i[trigger first] => "verified", %i[response first] => "verified", %i[trigger second] => "verified" },
+                   ast.ast_checks.transform_keys { |kind, name| [kind, name.to_sym] })
+      assert_equal without_source.(monitors(ast: false, initially: initially)), without_source.(ast)
+    end
+  end
+
+  # 中核は、記録の深さと leaf で指したモニタの初期条件の、状態変数が `名前.elapsed` であることを確かめて照らす。
+  def test_a_wrong_trigger_or_response_is_detected
+    original = Fmspec::Native.method(:check_invariant_ast)
+    tampers = {
+      "深さ" => ->(d) { d.merge("depth" => 1 - d["depth"]) },
+      "leaf" => ->(d) { d.merge("leaf" => !d["leaf"]) },
+      "名前" => ->(d) { d.merge("name" => d["name"] == "first" ? "second" : "first") },
+      "種類" => ->(d) { d["name"] == "first" ? d.merge("kind" => d["kind"] == "trigger" ? "response" : "trigger") : d }
+    }
+    tampers.each do |what, tamper|
+      Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+        records = JSON.parse(document)
+        records["declarations"] = records["declarations"].map { |d| %w[trigger response].include?(d["kind"]) ? tamper.(d) : d }
+        original.(JSON.generate(records), ir)
+      end
+      assert_raises(Fmspec::InternalError, what) { monitors }
+    end
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_trigger_ast_errors_are_reported
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:monitors) do
+        state :on, bool, initial: false
+        action(:step) { |s| update on: s.on.not_ }
+        responds(:first, within: 3) do
+          trigger_ast(:step)
+          response(:step)
+        end
+      end
+    end
+    assert_match(/trigger_ast にはブロックが必要です/, error.message)
+  end
+
   def test_terminal_ast_is_declared_once_with_a_direct_block
     assert_raises(Fmspec::BuildError) { model { terminal_ast(:x) { |s| s.on } } }
     error = assert_raises(Fmspec::BuildError) do

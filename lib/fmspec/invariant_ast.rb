@@ -47,9 +47,10 @@ module Fmspec
     # `Builder#invariant_ast`、`Builder#terminal_ast`、`Builder#initially_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、
     # [式, ブロックの射影] を返す。射影は、変換した BlockNode そのものを写したもので、変換と対応の検査
     # （中核の ast_check）に渡す。`location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
-    # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant_ast、:terminal_ast、:initially_ast）。
-    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast)
-      what = { terminal_ast: "終端条件", initially_ast: "初期条件" }.fetch(method, "不変条件 #{name}")
+    # `method` は、ブロックを直接持つ呼び出しのメソッド名（:invariant_ast、:terminal_ast、:initially_ast、:trigger_ast、
+    # :response_ast）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
+    def convert(builder:, name:, block:, location:, snapshot:, method: :invariant_ast, what: nil)
+      what ||= { terminal_ast: "終端条件", initially_ast: "初期条件" }.fetch(method, "不変条件 #{name}")
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       chain = Locator.enclosing_block(snapshot.program, node)
@@ -573,7 +574,8 @@ module Fmspec
       end
 
       # BlockNode を直接持つ呼び出しが、受け手のない `method` の呼び出しであること。invariant_ast と update_ast は
-      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を引数に取れる。ほかは引数を取らない。
+      # 名前のシンボルリテラル1つを引数に取り、returns_ast は型を、trigger_ast と response_ast は操作の名前を引数に取れる。
+      # ほかは引数を取らない。
       def direct!(call, name, head, method)
         unless call.is_a?(Prism::CallNode) && call.name == method && call.block.is_a?(Prism::BlockNode)
           through = call.is_a?(Prism::CallNode) ? "（#{call.name} に付いています）" : ""
@@ -582,8 +584,9 @@ module Fmspec
         if call.receiver || call.safe_navigation?
           raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
         end
-        # returns_ast の引数は出力の型で、Ruby の式として評価する（構文木の変換の対象ではない）。
-        return if method == :returns_ast
+        # returns_ast の引数は出力の型で、trigger_ast と response_ast の引数は操作の名前で、Ruby の式として評価する
+        # （構文木の変換の対象ではない）。
+        return if %i[returns_ast trigger_ast response_ast].include?(method)
 
         unless NAMED.key?(method)
           raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments

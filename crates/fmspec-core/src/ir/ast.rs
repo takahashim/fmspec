@@ -1241,11 +1241,85 @@ pub open spec fn wrapped_of(d: Json) -> Option<nat> {
     }
 }
 
+/// 有界応答性のモニタの初期条件 `{"eq": [{"var": k}, {"ite": [応答, 値, {"ite": [トリガー, 値, 値]}]}]}` の、
+/// 応答とトリガーの式（`lib/fmspec/response.rb`）。`k` は状態変数 `名前.elapsed` の番号。
+pub open spec fn monitor_parts(c: Json, name: Seq<char>, states: Seq<Seq<char>>) -> Option<(Json, Json)> {
+    match (ir_op(c, "eq"@), index_of(states, name + ".elapsed"@)) {
+        (Some(ys), Some(k)) => if ys.len() == 2 && index_ref(ys[0], "var"@) == Some(k as nat) {
+            match ir_op(ys[1], "ite"@) {
+                Some(xs) => if xs.len() == 3 {
+                    match ir_op(xs[2], "ite"@) {
+                        Some(zs) => if zs.len() == 3 {
+                            Some((xs[0], zs[0]))
+                        } else {
+                            None
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// 有界応答性の記録 `{"kind": "trigger" か "response", "name", "depth": n, "leaf": 真偽値}` の、モニタの初期条件。
+/// 展開は、モニタの初期条件 `c` を、それまでの初期条件 `p` と `{"all": [p, c]}` にまとめる（`p` がなければ `c` だけ）。
+/// IRの初期条件から2要素の `all` の1つ目を `n` 回たどった式が、`leaf` なら `c` で、でなければ `{"all": [p, c]}` である。
+pub open spec fn monitor_init(d: Json, ir: Json) -> Option<Json> {
+    if absent(ir, "initial_constraint"@) {
+        None
+    } else {
+        match (get(d, "depth"@), get(d, "leaf"@)) {
+            (Some(nj), Some(Json::Bool(leaf))) => match nat_of(nj) {
+                Some(n) => match conj_left(at(ir, "initial_constraint"@), n) {
+                    Some(x) => if leaf {
+                        Some(x)
+                    } else {
+                        match ir_op(x, "all"@) {
+                            Some(ys) => if ys.len() == 2 {
+                                Some(ys[1])
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    },
+                    None => None,
+                },
+                None => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// 有界応答性の記録が指す、トリガー（`trigger` なら）か応答の式。
+pub open spec fn monitor_target(d: Json, ir: Json, trigger: bool) -> Option<Json> {
+    match monitor_init(d, ir) {
+        Some(c) => match monitor_parts(c, name_of(d), names_in(ir, "states"@)) {
+            Some((r, t)) => if trigger {
+                Some(t)
+            } else {
+                Some(r)
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
 /// 宣言の記録が指すIRの式。
 ///
 /// - `{"kind": "invariant", "name"}`：IRの同じ名前の不変条件（最初に見つかったもの）の式
 /// - `{"kind": "terminal"}`：IRの終端条件の式
 /// - `{"kind": "initial", "wrapped": n}`：IRの初期条件から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`]）
+/// - `{"kind": "trigger"}` と `{"kind": "response"}`：有界応答性のモニタの初期条件の、トリガーと応答の式（[`monitor_target`]）
 pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     match get(d, "kind"@) {
         Some(x) => if str_of(x) == Some("invariant"@) {
@@ -1260,6 +1334,10 @@ pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
                 Some(n) => conj_left(at(ir, "initial_constraint"@), n),
                 None => None,
             }
+        } else if str_of(x) == Some("trigger"@) {
+            monitor_target(d, ir, true)
+        } else if str_of(x) == Some("response"@) {
+            monitor_target(d, ir, false)
         } else {
             None
         },
