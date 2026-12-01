@@ -1,0 +1,13 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"chan","type":{"record":[{"name":"val","type":{"enum":"data"}},{"name":"rdy","type":{"int":{"min":0,"max":1}}},{"name":"ack","type":{"int":{"min":0,"max":1}}}]},"initial_in":[{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d1"}}},{"name":"rdy","expr":{"int":0}},{"name":"ack","expr":{"int":0}}]},{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d1"}}},{"name":"rdy","expr":{"int":1}},{"name":"ack","expr":{"int":1}}]},{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d2"}}},{"name":"rdy","expr":{"int":0}},{"name":"ack","expr":{"int":0}}]},{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d2"}}},{"name":"rdy","expr":{"int":1}},{"name":"ack","expr":{"int":1}}]},{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d3"}}},{"name":"rdy","expr":{"int":0}},{"name":"ack","expr":{"int":0}}]},{"record":[{"name":"val","expr":{"enum":{"type":"data","variant":"d3"}}},{"name":"rdy","expr":{"int":1}},{"name":"ack","expr":{"int":1}}]}]}
+    ],
+    "actions": [
+      {"name":"send","params":[{"name":"d","type":{"enum":"data"}}],"choices":[],"guard":{"eq":[{"field":{"of":{"var":0},"name":"rdy"}},{"field":{"of":{"var":0},"name":"ack"}}]},"updates":[{"target":0,"expr":{"record":[{"name":"val","expr":{"param":0}},{"name":"rdy","expr":{"sub":[{"int":1},{"field":{"of":{"var":0},"name":"rdy"}}]}},{"name":"ack","expr":{"field":{"of":{"var":0},"name":"ack"}}}]}}]},
+      {"name":"rcv","params":[],"choices":[],"guard":{"ne":[{"field":{"of":{"var":0},"name":"rdy"}},{"field":{"of":{"var":0},"name":"ack"}}]},"updates":[{"target":0,"expr":{"record":[{"name":"val","expr":{"field":{"of":{"var":0},"name":"val"}}},{"name":"rdy","expr":{"field":{"of":{"var":0},"name":"rdy"}}},{"name":"ack","expr":{"sub":[{"int":1},{"field":{"of":{"var":0},"name":"ack"}}]}}]}}]}
+    ],
+    "contracts": [],
+    "invariants": []
+  }
+]

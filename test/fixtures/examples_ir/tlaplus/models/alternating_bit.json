@@ -1,0 +1,25 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"msg_q","type":{"list":{"of":{"tuple":[{"int":{"min":0,"max":1}},{"enum":"data"}]},"max":2}},"initial":{"list":{"of":{"tuple":[{"int":{"min":0,"max":1}},{"enum":"data"}]},"max":2,"items":[]}}},
+      {"id":1,"name":"ack_q","type":{"list":{"of":{"int":{"min":0,"max":1}},"max":2}},"initial":{"list":{"of":{"int":{"min":0,"max":1}},"max":2,"items":[]}}},
+      {"id":2,"name":"s_bit","type":{"int":{"min":0,"max":1}},"initial_in":[{"int":0},{"int":1}]},
+      {"id":3,"name":"s_ack","type":{"int":{"min":0,"max":1}},"initial_in":[{"int":0},{"int":1}]},
+      {"id":4,"name":"r_bit","type":{"int":{"min":0,"max":1}},"initial_in":[{"int":0},{"int":1}]},
+      {"id":5,"name":"sent","type":{"enum":"data"},"initial_in":[{"enum":{"type":"data","variant":"d1"}},{"enum":{"type":"data","variant":"d2"}}]},
+      {"id":6,"name":"rcvd","type":{"enum":"data"},"initial_in":[{"enum":{"type":"data","variant":"d1"}},{"enum":{"type":"data","variant":"d2"}}]}
+    ],
+    "actions": [
+      {"name":"snd_new_value","params":[{"name":"d","type":{"enum":"data"}}],"choices":[],"guard":{"all":[{"eq":[{"var":3},{"var":2}]},{"lt":[{"size":[{"var":0}]},{"int":2}]}]},"updates":[{"target":5,"expr":{"param":0}},{"target":2,"expr":{"sub":[{"int":1},{"var":2}]}},{"target":0,"expr":{"push":[{"var":0},{"tuple":[{"sub":[{"int":1},{"var":2}]},{"param":0}]}]}}]},
+      {"name":"re_snd_msg","params":[],"choices":[],"guard":{"all":[{"ne":[{"var":3},{"var":2}]},{"lt":[{"size":[{"var":0}]},{"int":2}]}]},"updates":[{"target":0,"expr":{"push":[{"var":0},{"tuple":[{"var":2},{"var":5}]}]}}]},
+      {"name":"rcv_msg","params":[],"choices":[],"guard":{"not":[{"is_empty":[{"var":0}]}]},"updates":[{"target":0,"expr":{"shift":[{"var":0}]}},{"target":4,"expr":{"nth":{"of":{"first":[{"var":0}]},"index":0}}},{"target":6,"expr":{"nth":{"of":{"first":[{"var":0}]},"index":1}}}]},
+      {"name":"snd_ack","params":[],"choices":[],"guard":{"lt":[{"size":[{"var":1}]},{"int":2}]},"updates":[{"target":1,"expr":{"push":[{"var":1},{"var":4}]}}]},
+      {"name":"rcv_ack","params":[],"choices":[],"guard":{"not":[{"is_empty":[{"var":1}]}]},"updates":[{"target":1,"expr":{"shift":[{"var":1}]}},{"target":3,"expr":{"first":[{"var":1}]}}]},
+      {"name":"lose_msg","params":[],"choices":[{"name":"first","type":{"bool":{}}}],"guard":{"not":[{"is_empty":[{"var":0}]}]},"updates":[{"target":0,"expr":{"ite":[{"choice":0},{"shift":[{"var":0}]},{"pop":[{"var":0}]}]}}]},
+      {"name":"lose_ack","params":[],"choices":[{"name":"first","type":{"bool":{}}}],"guard":{"not":[{"is_empty":[{"var":1}]}]},"updates":[{"target":1,"expr":{"ite":[{"choice":0},{"shift":[{"var":1}]},{"pop":[{"var":1}]}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [],
+    "initial_constraint": {"all":[{"eq":[{"var":3},{"var":2}]},{"eq":[{"var":4},{"var":2}]}]}
+  }
+]

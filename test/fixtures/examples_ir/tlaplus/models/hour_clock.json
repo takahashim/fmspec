@@ -1,0 +1,12 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"hr","type":{"int":{"min":1,"max":12}},"initial_in":[{"int":1},{"int":2},{"int":3},{"int":4},{"int":5},{"int":6},{"int":7},{"int":8},{"int":9},{"int":10},{"int":11},{"int":12}]}
+    ],
+    "actions": [
+      {"name":"tick","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":0,"expr":{"ite":[{"ne":[{"var":0},{"int":12}]},{"add":[{"var":0},{"int":1}]},{"int":1}]}}]}
+    ],
+    "contracts": [],
+    "invariants": []
+  }
+]

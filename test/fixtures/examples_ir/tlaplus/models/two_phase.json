@@ -1,0 +1,23 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"rm_state","type":{"map":{"key":{"enum":"rm"},"value":{"enum":"rm_state"}}},"initial":{"map":{"key":{"enum":"rm"},"value":{"enum":"rm_state"},"items":[[{"enum":{"type":"rm","variant":"r1"}},{"enum":{"type":"rm_state","variant":"working"}}],[{"enum":{"type":"rm","variant":"r2"}},{"enum":{"type":"rm_state","variant":"working"}}],[{"enum":{"type":"rm","variant":"r3"}},{"enum":{"type":"rm_state","variant":"working"}}]]}}},
+      {"id":1,"name":"tm_state","type":{"enum":"tm_state"},"initial":{"enum":{"type":"tm_state","variant":"init"}}},
+      {"id":2,"name":"tm_prepared","type":{"set":{"enum":"rm"}},"initial":{"set":{"of":{"enum":"rm"},"items":[]}}},
+      {"id":3,"name":"prepared_msgs","type":{"set":{"enum":"rm"}},"initial":{"set":{"of":{"enum":"rm"},"items":[]}}},
+      {"id":4,"name":"commit_msg","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":5,"name":"abort_msg","type":{"bool":{}},"initial":{"bool":false}}
+    ],
+    "actions": [
+      {"name":"tm_rcv_prepared","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"all":[{"eq":[{"var":1},{"enum":{"type":"tm_state","variant":"init"}}]},{"contains":[{"var":3},{"param":0}]}]},"updates":[{"target":2,"expr":{"insert":[{"var":2},{"param":0}]}}]},
+      {"name":"tm_commit","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":1},{"enum":{"type":"tm_state","variant":"init"}}]},{"eq":[{"var":2},{"set":{"of":{"enum":"rm"},"items":[{"enum":{"type":"rm","variant":"r1"}},{"enum":{"type":"rm","variant":"r2"}},{"enum":{"type":"rm","variant":"r3"}}]}}]}]},"updates":[{"target":1,"expr":{"enum":{"type":"tm_state","variant":"committed"}}},{"target":4,"expr":{"bool":true}}]},
+      {"name":"tm_abort","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"tm_state","variant":"init"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"tm_state","variant":"aborted"}}},{"target":5,"expr":{"bool":true}}]},
+      {"name":"rm_prepare","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"working"}}]},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"prepared"}}]}},{"target":3,"expr":{"insert":[{"var":3},{"param":0}]}}]},
+      {"name":"rm_choose_to_abort","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"working"}}]},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"aborted"}}]}}]},
+      {"name":"rm_rcv_commit_msg","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"var":4},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"committed"}}]}}]},
+      {"name":"rm_rcv_abort_msg","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"var":5},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"aborted"}}]}}]}
+    ],
+    "contracts": [],
+    "invariants": []
+  }
+]

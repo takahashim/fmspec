@@ -4,6 +4,8 @@ require_relative "test_helper"
 require_relative "support/action_rewrite"
 require "fmspec"
 require "tmpdir"
+require "json"
+require "fileutils"
 
 # examples/ の action と step の guard と update を、AST版（guard_ast、update_ast）に機械的に書き直し、
 # 元のトレーシング版と比べる（docs/plans/action_ast_rewrite.md の「例の書き直しと比較」）。
@@ -67,6 +69,15 @@ class ActionAstExamplesTest < Minitest::Test
     end
   end
 
+  # 例のIRの写し（test/fixtures/examples_ir/）。例をAST版に書き換える前のトレーシング版から作り、書き換えた例のIRと
+  # 比べる。UPDATE_EXAMPLES_IR=1 なら、写しを今の例のIRで作り直す。
+  SNAPSHOTS = File.expand_path("fixtures/examples_ir", __dir__)
+
+  Dir[File.join(EXAMPLES, "**/*.rb")].sort.each do |path|
+    file = path.delete_prefix("#{EXAMPLES}/")
+    define_method(:"test_ir_of_#{file.delete_suffix('.rb').tr('/', '_')}") { compare_snapshot(file) }
+  end
+
   def test_every_gap_is_a_rewritable_block
     keys = Dir[File.join(EXAMPLES, "**/*.rb")].flat_map do |path|
       file = path.delete_prefix("#{EXAMPLES}/")
@@ -93,6 +104,46 @@ class ActionAstExamplesTest < Minitest::Test
       after.each { |model| assert(model.ast_checks.values.all?("verified"), "#{file} #{key}: #{model.ast_checks}") }
       assert_equal before, after.map { |model| canonical(model) }, "#{file} #{key}"
     end
+  end
+
+  def compare_snapshot(file)
+    source = File.read(File.join(EXAMPLES, file), encoding: Encoding::UTF_8)
+    models = load_models(file, source)
+    models.each { |model| assert(model.ast_checks.values.all?("verified"), "#{file}: #{model.ast_checks}") }
+    actual = models.map { |model| snapshot(model) }
+    path = File.join(SNAPSHOTS, file.sub(/\.rb\z/, ".json"))
+    if ENV["UPDATE_EXAMPLES_IR"] == "1"
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, dump(actual))
+    end
+    assert_equal JSON.parse(File.read(path)), actual, file
+  end
+
+  # 写しのJSON。差分を宣言ごとに読めるように、状態変数、操作などの要素を1行に1つ書く。
+  def dump(models)
+    body = models.map do |parts|
+      fields = parts.map do |key, value|
+        inner = if value.is_a?(Array)
+                  value.empty? ? "[]" : "[\n#{value.map { |item| "      #{JSON.generate(item)}" }.join(",\n")}\n    ]"
+                else
+                  JSON.generate(value)
+                end
+        "    #{JSON.generate(key)}: #{inner}"
+      end
+      "  {\n#{fields.join(",\n")}\n  }"
+    end
+    "[\n#{body.join(",\n")}\n]\n"
+  end
+
+  # 写しに残すIR。宣言の式（操作、遷移契約、不変条件、初期条件、終端条件）と、状態変数を、canonical と同じくそろえる。
+  def snapshot(model)
+    ir = model.to_ir
+    constants = Array(ir["constants"]).to_h { |constant| [constant["name"], constant["value"]] }
+    parts = ir.slice("states", "actions", "contracts", "invariants", "initial_constraint", "terminal")
+    JSON.parse(JSON.generate(parts.transform_values do |value|
+      items = value.is_a?(Array) ? value.map { |item| item.is_a?(Hash) ? item.except("source") : item } : value
+      items.is_a?(Array) ? items.map { |item| normalize(inline(item, constants), {}) } : normalize(inline(items, constants), {})
+    end))
   end
 
   # ブロックの名前。同じファイルに同じ名前のブロックが複数あれば、2つ目から "名前#番号" にする。

@@ -1,0 +1,53 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"order","type":{"enum":"status"},"initial":{"enum":{"type":"status","variant":"pending"}}},
+      {"id":1,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"pay"}}},
+      {"id":2,"name":"job[0].crashes","type":{"int":{"min":0,"max":2}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"job[0].pay","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"job.pc","variant":"save"}}}]},
+      {"name":"job[0].save","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"save"}}]},"updates":[{"target":0,"expr":{"enum":{"type":"status","variant":"paid"}}},{"target":1,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]},
+      {"name":"job[0].crash","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},{"lt":[{"var":2},{"int":2}]}]},"updates":[{"target":1,"expr":{"enum":{"type":"job.pc","variant":"pay"}}},{"target":2,"expr":{"add":[{"var":2},{"int":1}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"settled","expr":{"implies":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]},{"ne":[{"var":0},{"enum":{"type":"status","variant":"pending"}}]}]}}
+    ],
+    "terminal": {"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]}
+  },
+  {
+    "states": [
+      {"id":0,"name":"order","type":{"enum":"status"},"initial":{"enum":{"type":"status","variant":"pending"}}},
+      {"id":1,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"pay"}}},
+      {"id":2,"name":"job[0].crashes","type":{"int":{"min":0,"max":2}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"job[0].pay","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"job.pc","variant":"save"}}}]},
+      {"name":"job[0].save","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"save"}}]},"updates":[{"target":0,"expr":{"enum":{"type":"status","variant":"paid"}}},{"target":1,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]},
+      {"name":"job[0].crash","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},"updates":[{"target":1,"expr":{"ite":[{"lt":[{"var":2},{"int":2}]},{"enum":{"type":"job.pc","variant":"pay"}},{"enum":{"type":"job.pc","variant":"crashed"}}]}},{"target":2,"expr":{"ite":[{"lt":[{"var":2},{"int":2}]},{"add":[{"var":2},{"int":1}]},{"var":2}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"settled","expr":{"implies":[{"any":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]},{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"crashed"}}]}]},{"ne":[{"var":0},{"enum":{"type":"status","variant":"pending"}}]}]}}
+    ],
+    "terminal": {"any":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]},{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"crashed"}}]}]}
+  },
+  {
+    "states": [
+      {"id":0,"name":"order","type":{"enum":"status"},"initial":{"enum":{"type":"status","variant":"pending"}}},
+      {"id":1,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"pay"}}},
+      {"id":2,"name":"job[0].crashes","type":{"int":{"min":0,"max":2}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"job[0].pay","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"job.pc","variant":"save"}}}]},
+      {"name":"job[0].save","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"save"}}]},"updates":[{"target":0,"expr":{"enum":{"type":"status","variant":"paid"}}},{"target":1,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]},
+      {"name":"job[0].crash","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"pay"}}]},"updates":[{"target":0,"expr":{"ite":[{"eq":[{"var":2},{"int":2}]},{"enum":{"type":"status","variant":"failed"}},{"var":0}]}},{"target":1,"expr":{"ite":[{"lt":[{"var":2},{"int":2}]},{"enum":{"type":"job.pc","variant":"pay"}},{"enum":{"type":"job.pc","variant":"crashed"}}]}},{"target":2,"expr":{"ite":[{"lt":[{"var":2},{"int":2}]},{"add":[{"var":2},{"int":1}]},{"var":2}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"settled","expr":{"implies":[{"any":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]},{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"crashed"}}]}]},{"ne":[{"var":0},{"enum":{"type":"status","variant":"pending"}}]}]}}
+    ],
+    "terminal": {"any":[{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"done"}}]},{"eq":[{"var":1},{"enum":{"type":"job.pc","variant":"crashed"}}]}]}
+  }
+]
