@@ -8,8 +8,8 @@ class ContextTest < Minitest::Test
   Orders = Fmspec.define(:orders) do
     state :count, int(0..3), initial: 0
     action :create do |s|
-      guard s.count < 3
-      update count: s.count + 1
+      guard_ast { s.count < 3 }
+      update_ast(:count) { s.count + 1 }
     end
   end
 
