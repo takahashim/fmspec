@@ -425,6 +425,29 @@ pub open spec fn migration_of(r: Json, cx: AstCtx) -> Option<Seq<char>> {
     }
 }
 
+/// 接頭辞 `q` の付いた名前 `q.n`。
+pub open spec fn qualified_name(q: Seq<char>, n: Seq<char>) -> Seq<char> {
+    q + "."@ + n
+}
+
+/// 受け手 `r` が `s.接頭辞`（状態変数、定数、プロセス、プロセスのローカル変数のどの名前でもない）なら、接頭辞。
+pub open spec fn qualifier_of(r: Json, cx: AstCtx) -> Option<Seq<char>> {
+    match one(r) {
+        Some((k, x)) => if k == "call"@ && plain_call(x) && on_state(x, cx) && call_args(x).len() == 0 && index_of(
+            cx.states,
+            call_name(x),
+        ) is None && index_of(cx.consts, call_name(x)) is None && index_of(cx.procs, call_name(x)) is None && index_of(
+            cx.plocals,
+            call_name(x),
+        ) is None {
+            Some(call_name(x))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// IRの式 `y` は、段階の状態変数（添字 `i`）が段階 `l` に等しいこと `{"eq": [{"var": i}, ラベル l]}` である。
 pub open spec fn phase_eq(y: Json, i: nat, l: Seq<char>) -> bool {
     ir_op(y, "eq"@) matches Some(zs) && zs.len() == 2 && var_of(zs[0]) == Some(i) && enum_variant(zs[1]) == Some(l)
@@ -1011,9 +1034,14 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                 match get(b, "receiver"@) {
                     Some(r) => match migration_of(r, cx) {
                         Some(m) => phase_rel(m, name, args, e, cx),
-                        None => match instance_of(r, cx) {
-                            Some((pn, id)) => args.len() == 0 && member_rel(pn, id, name, e, cx),
-                            None => method_rel(b, name, args, e, cx),
+                        None => match qualifier_of(r, cx) {
+                            // `s.接頭辞.名前` は、状態変数 `接頭辞.名前`（合成したモデルの、各モデルの状態変数）
+                            Some(q) => args.len() == 0 && (index_of(cx.states, qualified_name(q, name)) matches Some(i)
+                                && var_of(e) == Some(i as nat)),
+                            None => match instance_of(r, cx) {
+                                Some((pn, id)) => args.len() == 0 && member_rel(pn, id, name, e, cx),
+                                None => method_rel(b, name, args, e, cx),
+                            },
                         },
                     },
                     None => method_rel(b, name, args, e, cx),

@@ -123,6 +123,7 @@ module Fmspec
       # 移行の名前か。プロセスのローカル変数の名前なら、ローカル変数を指す（`s.名前` の読み方と同じ）。
       def ast_migration?(name) = !local?(name) && @model.ast_migration?(name)
       def ast_migration(name) = @model.ast_migration(name)
+      def ast_part?(_name) = false
       def ast_definition(name) = @model.ast_definition(name)
       def ast_definitions = @model.ast_definitions
       def ast_process_count(name) = @model.ast_process_count(name)

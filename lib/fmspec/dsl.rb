@@ -66,14 +66,16 @@ module Fmspec
   end
 
   # モデルを合成する（仕様書 §12.5）。キーワードの名前が、各モデルの名前空間の接頭辞になる。
-  # ブロックの中の語彙（sync、invariant、terminal、initially）は Fmspec::Composer にある。
+  # ブロックの中の語彙（sync、invariant_ast、terminal_ast、initially_ast など）は Fmspec::Composer にある。
   #
   #   Shop = Fmspec.compose(:shop, cart: Cart, stock: Stock) do
   #     sync :checkout, cart: :pay, stock: :ship
   #     invariant(:paid_items_shipped) { |s| s.cart.paid <= s.stock.shipped }
   #   end
   def self.compose(name, **components, &block)
-    composer = Composer.new(name, components)
+    # invariant_ast などが変換するソースの写し。
+    snapshot = block && InvariantAST::Snapshot.take(block.source_location&.first)
+    composer = Composer.new(name, components, ast_snapshot: snapshot)
     composer.instance_eval(&block) if block
     composer.build
   end

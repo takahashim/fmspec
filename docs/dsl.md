@@ -515,7 +515,7 @@ end
 `min`、`max` と、複合型のメソッド（`size`、`first`、`last`、`pop`、`shift`、`unwrap`、`keys`、`add`、`push`、`delete`、`key?`、`put`、`union`、`intersection`、`difference`、`subset?`）は書ける。
 集合の演算は、演算子（`|`、`&`、`-`、`<=`）ではなくメソッドの名前で書く。
 不変条件の中の `let`、複合型の量化（`c.all? { |x| ... }` など）には、まだ対応していない。
-合成時の不変条件も対象外である。
+合成のブロックの書き方は「モデル合成」の節にある。
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
 ## 式
@@ -651,7 +651,7 @@ Rubyの真偽値の演算になり、記号式は式に残らない。
 Shop = Fmspec.compose(:shop, stock: Stock, payment: Payment) do
   sync :checkout, stock: :reserve, payment: :charge
   sync :cancel, stock: :release, payment: :refund
-  invariant(:charged_for_reserved) { |s| s.payment.charged.eq(s.stock.reserved) }
+  invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
 end
 
 Shop.check(deadlock: true).verified?
@@ -677,8 +677,12 @@ Shop.check(deadlock: true).verified?
 | `invariant(名前) { \|s\| ... }` | 仕様をまたぐ状態不変条件 |
 | `initially { \|s\| ... }` | 仕様をまたぐ初期条件 |
 | `terminal { \|s\| ... }` | 終端条件の既定を置き換える |
+| `invariant_ast(名前) { \|s\| ... }`、`initially_ast { \|s\| ... }`、`terminal_ast { \|s\| ... }` | 上の3つのAST版 |
 
 記号的な状態 `s` からは、`s.stock.reserved` のように接頭辞で各仕様の状態変数を参照する。
+AST版では、`s.stock.reserved` は合成したIRの状態変数 `stock.reserved` の参照になり、中核は構文木とIRの対応を確かめる。
+接頭辞だけ（`s.stock`）や、引数を付けた参照（`s.stock.reserved(1)`）は `Fmspec::BuildError` になる。
+AST版のブロックでは、各仕様の `define_ast` の定義は使えない。
 ブロックで定義する名前に `.` は使えない。
 
 `sync` で同期した操作は、すべての仕様で同時に有効なときだけ有効になり、すべての仕様の状態を一度に更新する。

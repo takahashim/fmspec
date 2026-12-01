@@ -461,6 +461,8 @@ module Fmspec
 
     def ast_process?(name) = @processes.key?(name)
     def ast_migration?(name) = @migrations.key?(name)
+    # 合成の接頭辞か（Composer だけが真を返す）。
+    def ast_part?(_name) = false
 
     # 構文木から作る式の、移行の段階の参照（`s.移行.phase` など）。遷移前の状態だけを参照する。
     def ast_migration(name) = Migration::Ref.new(self, name, @migrations.fetch(name), "var")
@@ -531,42 +533,7 @@ module Fmspec
       # 式ブロックの中で展開した define_ast の定義。展開した定義の本体から呼ぶ定義も展開しているので、
       # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。
       definitions = @ast_definitions.select(&:used).map(&:projection)
-      document = { "declarations" => records, "instances" => instances, "definitions" => definitions }
-      # AST版の宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
-      Fmspec.require_native("AST版の宣言（invariant_ast など）の対応の検査")
-      body = JSON.parse(Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
-      raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
-
-      records.zip(body.fetch("results")).to_h do |record, status|
-        key, what = case record["kind"]
-                    when "terminal" then [:terminal, "終端条件"]
-                    when "initial" then [:initial, "初期条件"]
-                    when "holds" then [record["name"], "不変条件 #{record['name']}"]
-                    when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
-                                                     "有界応答性 #{record['name']} の #{record['kind']}"]
-                    when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
-                    when "update" then [[:update, record["name"], record["target"]],
-                                        "操作 #{record['name']} の #{record['target']} の更新"]
-                    when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
-                    when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
-                    when "domain" then [[:domain, record["name"], record["index"]],
-                                        "操作 #{record['name']} の #{record['index']} 番目の引数のドメイン"]
-                    when "choice" then [[:choice, record["name"], record["index"]],
-                                        "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
-                    when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
-                    else [record.fetch("name"), "不変条件 #{record['name']}"]
-                    end
-        if status == "mismatch"
-          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
-        end
-        # 変換器が受け付けた構文は、すべて中核が対応を定めている。対応を定めていない構文として扱われたなら、変換器と
-        # 中核の受理文法がずれているので、確かめていない式をモデルに入れずに止める。
-        if status == "unsupported"
-          raise InternalError, "#{what}: 中核が対応を定めていない構文として扱いました（変換器と中核の受理文法のずれ）"
-        end
-
-        [key, status]
-      end
+      InvariantAST.verify!(records, ir, instances: instances, definitions: definitions)
     end
 
     def declared_enums = @enums.values

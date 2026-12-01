@@ -44,6 +44,8 @@ use crate::ir::ast::{monitor_init, monitor_parts, wrapped_of};
 use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, var_of, with_bound};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{proc_scope, user_guard};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{qualified_name, qualifier_of};
 use crate::ir::ast_expand::{expand_all, expand_lets};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast_expand::{expands, let_expands};
@@ -950,6 +952,55 @@ fn phase_names_exec(ps: &Vec<Json>) -> (r: Vec<Vec<char>>)
         assert(ps@.take(ps@.len() as int) =~= ps@);
     }
     out
+}
+
+/// 接頭辞の付いた名前（[`qualified_name`] の実行版）。
+fn qualified_name_exec(q: &Vec<char>, n: &Vec<char>) -> (r: Vec<char>)
+    ensures
+        r@ == qualified_name(q@, n@),
+{
+    proof {
+        reveal_strlit(".");
+    }
+    let mut out = copy_chars(q);
+    out.push('.');
+    append(&mut out, n);
+    proof {
+        assert(out@ =~= q@ + "."@ + n@);
+    }
+    out
+}
+
+/// 受け手が `s.接頭辞` なら、接頭辞（[`qualifier_of`] の実行版）。
+fn qualifier_of_exec<'a>(r: &'a Json, cx: &Cx<'a>) -> (res: Option<&'a Vec<char>>)
+    ensures
+        match res {
+            Some(q) => qualifier_of(*r, actx(*cx)) == Some(q@),
+            None => qualifier_of(*r, actx(*cx)) is None,
+        },
+{
+    proof {
+        reveal_strlit("call");
+    }
+    let (k, x) = match one_exec(r) {
+        Some(kx) => kx,
+        None => return None,
+    };
+    if !eqk(k, "call") {
+        return None;
+    }
+    let (name, args) = match plain_parts(x) {
+        Some(na) => na,
+        None => return None,
+    };
+    if !is_on_state(x, cx) || args.len() != 0 {
+        return None;
+    }
+    if index_of_exec(cx.states, name).is_some() || index_of_exec(cx.consts, name).is_some()
+        || index_of_exec(cx.procs, name).is_some() || index_of_exec(cx.plocals, name).is_some() {
+        return None;
+    }
+    Some(name)
 }
 
 /// 受け手が `s.移行` なら、移行の名前（[`migration_of`] の実行版）。
@@ -2701,13 +2752,27 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         match get_exec(b, "receiver") {
             Some(r) => match migration_of_exec(r, cx) {
                 Some(m) => check_phase(m, name, args, e, cx),
-                None => match instance_of_exec(r, cx) {
-                    Some((pn, id)) => if args.len() != 0 {
+                None => match qualifier_of_exec(r, cx) {
+                    Some(q) => if args.len() != 0 {
                         AstCheck::Unsupported
                     } else {
-                        check_member(pn, id, name, e, cx)
+                        match index_of_exec(cx.states, &qualified_name_exec(q, name)) {
+                            Some(i) => if is_var(e, i) {
+                                AstCheck::Verified
+                            } else {
+                                AstCheck::Mismatch
+                            },
+                            None => AstCheck::Unsupported,
+                        }
                     },
-                    None => check_method(b, name, args, e, cx),
+                    None => match instance_of_exec(r, cx) {
+                        Some((pn, id)) => if args.len() != 0 {
+                            AstCheck::Unsupported
+                        } else {
+                            check_member(pn, id, name, e, cx)
+                        },
+                        None => check_method(b, name, args, e, cx),
+                    },
                 },
             },
             None => check_method(b, name, args, e, cx),

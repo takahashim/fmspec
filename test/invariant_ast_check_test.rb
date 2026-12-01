@@ -684,6 +684,88 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+# 合成のブロックの不変条件、終端条件、初期条件。s.接頭辞.名前 は合成したIRの状態変数 接頭辞.名前 になる。
+  # 合成の初期条件は、合成のブロックの初期条件と、部品のモデルの初期条件との all である。
+  def shop(ast: true)
+    stock = Fmspec.define(:stock) do
+      state :reserved, int(0..3), initial: 0
+      action(:reserve) do |s|
+        guard_ast { s.reserved < 3 }
+        update_ast(:reserved) { s.reserved + 1 }
+      end
+      initially_ast { |s| s.reserved == 0 }
+    end
+    payment = Fmspec.define(:payment) do
+      state :charged, int(0..3), initial: 0
+      action(:charge) do |s|
+        guard_ast { s.charged < 3 }
+        update_ast(:charged) { s.charged + 1 }
+      end
+    end
+    Fmspec.compose(:shop, stock: stock, payment: payment) do
+      sync :buy, stock: :reserve, payment: :charge
+      if ast
+        invariant_ast(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+        terminal_ast { |s| s.stock.reserved == 3 }
+        initially_ast { |s| s.payment.charged <= s.stock.reserved }
+      else
+        invariant(:charged_for_reserved) { |s| s.payment.charged.eq(s.stock.reserved) }
+        terminal { |s| s.stock.reserved.eq(3) }
+        initially { |s| s.payment.charged <= s.stock.reserved }
+      end
+    end
+  end
+
+  def test_compose_blocks_are_verified_and_match_the_tracing_form
+    ast = shop
+    assert_equal({ "charged_for_reserved" => "verified", terminal: "verified", initial: "verified" }, ast.ast_checks)
+    without_source = lambda do |built|
+      ir = built.to_ir
+      { "invariants" => ir["invariants"].map { |x| x.except("source") } }.merge(ir.slice("terminal", "initial_constraint"))
+    end
+    assert_equal without_source.(shop(ast: false)), without_source.(ast)
+    assert ast.check.verified?
+  end
+
+  def test_a_wrong_compose_block_is_detected
+    # 部品の状態変数を取り違えると、検出する。
+    tamper = ->(node) { node == { "var" => 0 } ? { "var" => 1 } : node }
+    error = assert_raises(Fmspec::InternalError) { with_converter(tamper) { shop } }
+    assert_match(/構文木から作ったIRが、構文木と対応しません/, error.message)
+    # 記録の wrapped を変えると、合成の初期条件の形と合わないので検出する。
+    original = Fmspec::Native.method(:check_invariant_ast)
+    Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
+      records = JSON.parse(document)
+      records["declarations"].each { |d| d["wrapped"] = 0 if d.key?("wrapped") }
+      original.(JSON.generate(records), ir)
+    end
+    error = assert_raises(Fmspec::InternalError) { shop }
+    assert_match(/初期条件/, error.message)
+  ensure
+    Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
+  end
+
+  def test_compose_errors_are_reported
+    cases = {
+      "接頭辞だけ" => [/合成したモデルの状態は、stock.名前 の形で参照します/, "s.stock == 0"],
+      "ない状態変数" => [/未定義の状態変数です: stock.nope/, "s.stock.nope == 0"],
+      "引数付き" => [/合成したモデルの状態 stock.reserved には、引数もブロックも付けられません/, "s.stock.reserved(1) == 0"],
+      "ないモデル" => [/合成したモデルの状態は、接頭辞.名前 の形で参照します: nope/, "s.nope == 0"]
+    }
+    cases.each do |what, (message, body)|
+      source = <<~RUBY
+        part = Fmspec.define(:part) { state :reserved, int(0..3), initial: 0 }
+        Fmspec.compose(:errors, stock: part) { invariant_ast(:i) { |s| #{body} } }
+      RUBY
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "compose_errors.rb")
+        File.write(path, source)
+        error = assert_raises(Fmspec::BuildError, what) { load path }
+        assert_match message, error.message, what
+      end
+    end
+  end
+
   # 内部選択の動的ドメイン。ブロックは、操作のブロックの引数と、それより前の内部選択を参照する。
   def choices(ast: true)
     Fmspec.define(:choices) do

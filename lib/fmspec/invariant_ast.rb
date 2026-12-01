@@ -44,6 +44,48 @@ module Fmspec
 
     module_function
 
+    # 宣言の記録を、中核の検査でIRと照らす。宣言の記録から、その結果（"verified"）への Hash を返す。
+    # 対応しない記録や、中核が対応を定めていない構文として扱った記録があれば、内部エラーにする。
+    # `instances` はプロセスごとのインスタンスの数の記録、`definitions` は展開した define_ast の定義の射影。
+    def verify!(records, ir, instances: [], definitions: [])
+      document = { "declarations" => records, "instances" => instances, "definitions" => definitions }
+      # AST版の宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
+      Fmspec.require_native("AST版の宣言（invariant_ast など）の対応の検査")
+      body = JSON.parse(Fmspec::Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
+      raise InternalError, "invariant_ast の対応を検査できません: #{body['error']}" if body.key?("error")
+
+      records.zip(body.fetch("results")).to_h do |record, status|
+        key, what = case record["kind"]
+                    when "terminal" then [:terminal, "終端条件"]
+                    when "initial" then [:initial, "初期条件"]
+                    when "holds" then [record["name"], "不変条件 #{record['name']}"]
+                    when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
+                                                     "有界応答性 #{record['name']} の #{record['kind']}"]
+                    when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
+                    when "update" then [[:update, record["name"], record["target"]],
+                                        "操作 #{record['name']} の #{record['target']} の更新"]
+                    when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
+                    when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
+                    when "domain" then [[:domain, record["name"], record["index"]],
+                                        "操作 #{record['name']} の #{record['index']} 番目の引数のドメイン"]
+                    when "choice" then [[:choice, record["name"], record["index"]],
+                                        "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
+                    when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
+                    else [record.fetch("name"), "不変条件 #{record['name']}"]
+                    end
+        if status == "mismatch"
+          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant_ast の変換器の誤り）"
+        end
+        # 変換器が受け付けた構文は、すべて中核が対応を定めている。対応を定めていない構文として扱われたなら、変換器と
+        # 中核の受理文法がずれているので、確かめていない式をモデルに入れずに止める。
+        if status == "unsupported"
+          raise InternalError, "#{what}: 中核が対応を定めていない構文として扱いました（変換器と中核の受理文法のずれ）"
+        end
+
+        [key, status]
+      end
+    end
+
     # `Builder#invariant_ast`、`Builder#terminal_ast`、`Builder#initially_ast` から呼ぶ。ブロックの本体を Bool の式に変換し、
     # [式, ブロックの射影] を返す。射影は、変換した BlockNode そのものを写したもので、変換と対応の検査
     # （中核の ast_check）に渡す。`location` は宣言の呼び出し位置で、エラーの表示にだけ使う。
@@ -1074,6 +1116,7 @@ module Fmspec
         name = node.name
         return set_literal(node) if set_literal?(node)
         return migration_reference(node) if migration_reference?(node)
+        return part_reference(node) if part_reference?(node)
         return reference(node) if state_reference?(node)
         return checked(node) { @builder.ast_reference(name, "next") } if next_reference?(node)
         return instance_reference(node) if instance_reference?(node)
@@ -1174,6 +1217,22 @@ module Fmspec
 
       def reference(node)
         checked(node) { @builder.ast_reference(node.name) }
+      end
+
+      # 合成したモデルの `s.接頭辞.名前` の形。各モデルの状態変数 `接頭辞.名前` を指す。
+      def part_reference?(node)
+        receiver = node.receiver
+        receiver.is_a?(Prism::CallNode) && state_reference?(receiver) && @builder.ast_part?(receiver.name) &&
+          node.name.match?(/\A[a-z_]\w*\z/)
+      end
+
+      def part_reference(node)
+        prefix = node.receiver.name
+        unless plain_call?(node)
+          fail_at(node, "合成したモデルの状態 #{prefix}.#{node.name} には、引数もブロックも付けられません")
+        end
+
+        checked(node) { @builder.ast_part_reference(prefix, node.name) }
       end
 
       # `s.移行.phase`、`s.移行.during(:段階, ...)`、`s.移行.reached(:段階)` の形。
