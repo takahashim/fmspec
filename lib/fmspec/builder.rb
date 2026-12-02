@@ -72,9 +72,29 @@ module Fmspec
     # 初期値の候補を `initial_in:` に並べると（`initial_in: 0..2`、`initial_in: [Set[], Set[:apple]]`）、
     # 状態変数ごとの候補の組み合わせがすべて初期状態になる。bool、int、enum の型を書くと、その型の値すべてが候補になる。
     def state(name, type, initial: NONE, initial_in: NONE)
+      Builder.identifier!(name, "状態変数")
+      add_state(name, type, caller_locations(1, 1), initial: initial, initial_in: initial_in)
+    end
+
+    # 利用者が宣言する名前は、式ブロックで `s.名前` と書けるもの（引数のないメソッド呼び出し1つになるもの）に限る。
+    # `job[0].pc` や `migration.phase` のような名前は、プロセスと移行の展開だけが作る。
+    def self.identifier!(name, what)
+      return unless name.is_a?(Symbol) || name.is_a?(String)
+
+      parsed = Prism.parse("s.#{name}")
+      node = parsed.value.statements.body
+      call = parsed.success? && node.length == 1 && node.first
+      return if call.is_a?(Prism::CallNode) && call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :s &&
+                call.name.to_s == name.to_s && call.arguments.nil? && call.block.nil?
+
+      raise BuildError, "#{what}の名前 #{name.to_s.inspect} は、式ブロックで s.#{name} と書けません。英数字と _ の名前にします"
+    end
+
+    # 状態変数を加える。プロセスと移行の展開は、識別子でない名前でここを呼ぶ。
+    def add_state(name, type, locations, initial: NONE, initial_in: NONE)
       claim(name, "状態変数")
       type = Types.coerce(type, "状態変数 #{name}")
-      entry = { name: name.to_sym, type: type, source: source_of(caller_locations(1, 1)) }
+      entry = { name: name.to_sym, type: type, source: source_of(locations) }
       if initial_in.equal?(NONE) == initial.equal?(NONE)
         raise BuildError, "状態変数 #{name} には initial と initial_in のどちらか一方を書きます"
       end
@@ -90,11 +110,13 @@ module Fmspec
       @states << entry
       nil
     end
+    private :add_state
 
     # Ghost State（仕様書 §12.3）。履歴を記録する有限の補助状態で、モデルの上では普通の状態変数である。
     # 実装との照合では、実際の外部イベント（fake が記録した呼び出しなど）から観測する。
     def ghost(name, type, initial:)
-      state(name, type, initial: initial)
+      Builder.identifier!(name, "状態変数")
+      add_state(name, type, caller_locations(1, 1), initial: initial)
       @states.last[:ghost] = true
       nil
     end
@@ -135,6 +157,7 @@ module Fmspec
     # 定数の値（`Model#with` で上書きしたなら、上書きした値）を Ruby の値で返す。
     # 状態の型やプロセスの数を定数で決めるのに使える（`cap = constant :capacity, 3`、`int(0..cap + 1)`）。
     def constant(name, *args)
+      Builder.identifier!(name, "定数")
       claim(name, "定数")
       raise BuildError, "constant は constant(名前, 値) か constant(名前, 型, 値) と書きます" unless [1, 2].include?(args.length)
 
@@ -192,6 +215,8 @@ module Fmspec
     def process(name, count: 1, crash: nil, crash_at: nil, max_crashes: nil, retries: nil, symmetric: false, &body)
       raise BuildError, "プロセス #{name} にはブロックが必要です" unless body
 
+      declared = caller_locations(1, 1)
+
       claim(name, "プロセス")
       raise BuildError, "プロセス #{name} の count: は1以上の整数です: #{count.inspect}" unless count.is_a?(Integer) && count >= 1
 
@@ -206,9 +231,9 @@ module Fmspec
       crash = crash_options(name, labels, bodies, crash, crash_at, max_crashes, retries)
       pc = enum(:"#{name}.pc", *labels, :done, *(crash && crash[:crashed] ? [:crashed] : []))
       bodies.each_with_index do |b, id|
-        state(:"#{name}[#{id}].pc", pc, initial: labels.first)
-        b.locals.each { |local, type, initial, _| state(:"#{name}[#{id}].#{local}", type, **initial) }
-        state(:"#{name}[#{id}].crashes", int(0..crash[:max_crashes]), initial: 0) if crash && crash[:mode] == :restart
+        add_state(:"#{name}[#{id}].pc", pc, declared, initial: labels.first)
+        b.locals.each { |local, type, initial, _| add_state(:"#{name}[#{id}].#{local}", type, declared, **initial) }
+        add_state(:"#{name}[#{id}].crashes", int(0..crash[:max_crashes]), declared, initial: 0) if crash && crash[:mode] == :restart
       end
       @processes[name] = { count: count, steps: labels }
       @processes[name][:crash] = crash[:mode] if crash
@@ -320,6 +345,7 @@ module Fmspec
     # 式ブロックからは、`s.rename.phase`、`s.rename.reached(:backfilled)`、`s.rename.during(:a, :b)` で段階を参照する。
     def migration(name, phases:, &block)
       claim(name, "移行")
+      declared = caller_locations(1, 1)
       name = name.to_sym
       phases = Array(phases).map(&:to_sym)
       raise BuildError, "移行 #{name} の phases: には2つ以上の段階を書きます" if phases.length < 2
@@ -328,7 +354,7 @@ module Fmspec
       body = Migration::Body.new(name, phases)
       # ブロックは普通の Ruby で、中の advance と holds のブロックが式ブロックである。
       body.instance_eval(&block) if block
-      state(:"#{name}.phase", enum(:"#{name}.phase", *phases), initial: phases.first)
+      add_state(:"#{name}.phase", enum(:"#{name}.phase", *phases), declared, initial: phases.first)
       @migrations[name] = phases
       phase = reference(:"#{name}.phase", "var")
       phases.each_cons(2) do |from, to|

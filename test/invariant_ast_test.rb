@@ -143,6 +143,33 @@ class InvariantAstTest < Minitest::Test
     assert_equal({ "name" => "+", "value" => { "int" => 1 } }, model.to_ir["constants"][0].slice("name", "value"))
   end
 
+  def test_declared_names_must_be_written_as_state_references
+    [
+      -> { state :"job[0].pc", int(0..1), initial: 0 },
+      -> { ghost :"a.b", bool, initial: false },
+      -> { constant :"a b", 1 },
+      -> { state :"x=", bool, initial: false }
+    ].each do |declare|
+      error = assert_raises(Fmspec::BuildError) do
+        Fmspec.define(:bad_names) do
+          instance_exec(&declare)
+          state :n, int(0..1), initial: 0
+        end
+      end
+      assert_match(/は、式ブロックで s\..* と書けません/, error.message)
+    end
+
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.define(:bad_local) do
+        process(:job, count: 1) do |_id|
+          local :"a.b", bool, initial: false
+          step(:run) { |s| update(:"a.b") { true } }
+        end
+      end
+    end
+    assert_match(/ローカル変数の名前 "a.b" は、式ブロックで/, error.message)
+  end
+
   def test_constants_are_named_ir_references
     model = base do
       invariant(:constants) { |s| s.n <= s.limit && s.enabled && s.c == s.default }

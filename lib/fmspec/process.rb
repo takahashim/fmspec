@@ -34,6 +34,7 @@ module Fmspec
       # ローカル変数。`state` と同じく、initial か initial_in のどちらか一方を書く。
       # `durable: true` のローカル変数は、`crash: :restart` のクラッシュで初期値に戻らない。
       def local(name, type, durable: false, **initial)
+        Builder.identifier!(name, "プロセス #{@name}: ローカル変数")
         name = name.to_sym
         raise BuildError, "プロセス #{@name}: ローカル変数の名前 #{name} は予約されています" if RESERVED_LOCALS.include?(name)
         raise BuildError, "プロセス #{@name}: ローカル変数 #{name} の durable: は true か false です" unless [true, false].include?(durable)
