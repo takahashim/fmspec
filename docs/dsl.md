@@ -1325,3 +1325,53 @@ Tickets.test(binding, paths: true, steps: 20).assert_passed!
 入力は、公開引数と、binding が注入する内部選択の値である。
 注入しない内部選択がある操作では、仕様が最初に列挙した遷移をたどる前提で操作列を作る。
 実装が別の遷移を選んで操作列をたどれなくなったケースは、実装に適用せずに未完了（`:inconclusive`、理由は `:invalid_input`）とし、残りの操作列の実行を続ける。
+
+### 純粋な遷移関数の実装
+
+実装が、状態と入力から次の状態を返す純粋な関数として書かれていれば、`bind_function` と `test_function` で、実装の到達可能な状態をすべてたどって照合できる。
+`test` が操作列を無作為に選ぶのに対し、`test_function` は、実装の各状態で、仕様が全候補で有効とする入力をすべて試す。
+
+```ruby
+Reader = Data.define(:phase, :remaining, :body) do
+  def feed(byte) = ...  # [次の状態, 出力] を返す
+end
+
+binding = Frame.bind_function do
+  initial { Reader.new(phase: :length, remaining: 0, body: [].freeze) }
+  command(:feed) { |reader, byte:| reader.feed(byte) }
+  observe(:phase) { |reader| reader.phase }
+  observe(:remaining) { |reader| reader.remaining }
+end
+Frame.test_function(binding).assert_passed!
+```
+
+`bind_function` の語彙は `bind` と同じで、`setup` の代わりに `initial` を書く。
+`initial` は実装の初期状態を返す。
+`command` は状態と操作の引数を受け取り、遷移後の状態を返す。
+操作が出力を宣言していれば、`[遷移後の状態, 出力]` を返す。
+`observe` は、状態から仕様上の値を返す。
+`teardown` と `process` は書けない。
+
+実装の状態は、変更できない値（`Data` や、freeze した Struct など）で、`==` と `hash` で比べられるものにする。
+`command` は渡された状態を書き換えず、新しい状態を返す。
+freeze されていない状態を返すと、実行の誤り（`:execution_error`）になる。
+入れ子の配列などの中身まで freeze されているかは確かめない。
+
+同じ実装の状態と同じ候補集合の組は、1度だけたどる。
+実装の状態が仕様にない情報（読みかけのバイト列など）を持っていれば、その情報で分かれた状態をすべてたどる。
+仕様の状態を覆う `test_paths` と違い、仕様からは見えない実装の状態の不具合も見つかる。
+
+オプションは次のとおりである。
+
+| オプション | 意味 |
+|---|---|
+| `max_states:` | たどる状態（実装の状態と候補集合の組）の数の上限。既定は10000。超えると `:inconclusive`（理由は `:max_states`） |
+| `max_depth:` | 初期状態からの操作の数の上限。超えると `:inconclusive`（理由は `:max_depth`） |
+| `actions:` | 対象の操作の名前の配列 |
+| `max_candidates:` | 候補状態の数の上限 |
+
+結果は `test` と同じ `Fmspec::TestResult` である。
+`cases` はたどった状態の数、`matched_steps` は照合した遷移の数で、失敗したときの `inputs` は、初期状態から失敗に至る最短の操作列である。
+部分観測で、候補ごとに有効な入力が違い、全候補に共通する入力がない状態があれば、その先はたどらず、`:inconclusive`（理由は `:no_common_input`）になる。
+照合の判定は `test` と同じく検証済みの中核が下す。
+各状態から試す入力の列挙は、列挙した入力が全候補で有効であることは証明済みだが、有効な入力をすべて列挙することは証明の対象外である。

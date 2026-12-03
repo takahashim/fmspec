@@ -12,7 +12,7 @@ use fmspec_core::kernel::evidence::Claim;
 use fmspec_ir::{
     claim_to_json, output_to_json, output_value_from_json, state_to_json, value_from_json, value_to_json, Model,
 };
-use fmspec_search::{InputCheck, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput};
+use fmspec_search::{InputCheck, Inputs, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -384,6 +384,25 @@ impl Session {
                 (body, Flow::Finish)
             }
             NextInput::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+        };
+        Ok(self.answer(reply))
+    }
+
+    /// 全候補で有効な入力のすべてを問い合わせる。候補集合は変えない。
+    /// 応答は `{"status": "inputs", "inputs": [...]}` で、有効な入力を持つ候補があるのに共通の入力がなければ
+    /// `no_common_input`（照合は続く）、モデルの評価エラーなら `model_error`（照合を終える）である。
+    pub fn inputs(&mut self) -> Result<Value, String> {
+        self.going_on("初期観測を渡す前に、入力は列挙できません")?;
+        let reply = match self.inner.inputs() {
+            Inputs::Listed(common) => {
+                let inputs: Vec<Value> = common.iter().map(|(a, p)| self.wire.input_json(*a, p)).collect();
+                (json!({"status": "inputs", "inputs": inputs}), Flow::Continue)
+            }
+            Inputs::NoCommonInput => (
+                json!({"status": "no_common_input", "candidates": self.inner.candidates()}),
+                Flow::Continue,
+            ),
+            Inputs::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
         };
         Ok(self.answer(reply))
     }

@@ -27,7 +27,7 @@ pub use graph::{explore, input_of, test_paths, Edge, Graph, Paths, TestPath};
 pub use inconsistency::Inconsistency;
 pub use refine::{ref_status, refine, RefOutcome, RefStatus};
 pub use session::{
-    Covered, InputCheck, ModelError, NextInput, Observed, Outcome as PossibleOutcome, Seen, SeenOutput, Session,
+    Covered, InputCheck, Inputs, ModelError, NextInput, Observed, Outcome as PossibleOutcome, Seen, SeenOutput, Session,
 };
 pub use shrink::{shrink, ShrinkOptions, ShrinkStop, Shrunk};
 pub use simulate::{simulate, SimOptions, SimResult, SimStats, PRNG_NAME};

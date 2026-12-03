@@ -139,6 +139,9 @@ module Fmspec
     # 実装との結合を宣言する（仕様書 §11.1）。ブロックの中の語彙は Fmspec::Binding にある。
     def bind(&block) = Binding.new(self, &block)
 
+    # 純粋な遷移関数の実装との結合（Fmspec::FunctionBinding）。`test_function` で検査する。
+    def bind_function(&block) = FunctionBinding.new(self, &block)
+
     # Model-Based Testing（仕様書 §11）。仕様から操作列を生成して実装に適用し、戻り値と観測を照合する。
     #
     #   cases    テストケースの数
@@ -164,6 +167,28 @@ module Fmspec
       return run.run_paths(paths == true ? run.paths(max_steps: steps, max_states: nil) : paths) if paths
 
       run.run
+    end
+
+    # 純粋な遷移関数の実装を、実装の到達可能な状態を幅優先でたどって照合する。各状態で、モデルが全候補で
+    # 有効とする入力をすべて試す。操作列を無作為に選ぶ `test` と違い、実装の状態を網羅する。
+    #
+    #   max_states      たどる状態（実装の状態と候補集合の組）の数の上限。超える場合は :inconclusive（理由は :max_states）
+    #   max_depth       初期状態からの操作の数の上限。超える場合は :inconclusive（理由は :max_depth）
+    #   actions         対象の操作の名前の配列。省略時はすべて
+    #   max_candidates  候補状態の数の上限。超える場合は :inconclusive
+    #
+    # 結果の `cases` はたどった状態の数、`matched_steps` は照合した遷移の数である。
+    def test_function(binding, max_states: 10_000, max_depth: nil, actions: nil, max_candidates: nil)
+      unless binding.is_a?(FunctionBinding) && binding.model.equal?(self)
+        raise ArgumentError, "この仕様の bind_function の binding ではありません"
+      end
+      raise ArgumentError, "max_states は1以上の整数です" unless max_states.is_a?(Integer) && max_states >= 1
+      raise ArgumentError, "max_depth は1以上の整数です" unless max_depth.nil? || (max_depth.is_a?(Integer) && max_depth >= 1)
+
+      options = {}
+      options["actions"] = Array(actions).map(&:to_s) if actions
+      options["max_candidates"] = max_candidates if max_candidates
+      FunctionTest.new(self, native, binding, options).run(max_states: max_states, max_depth: max_depth)
     end
 
     # テスト経路を作る（仕様書 §11.3）。到達可能な状態と入力の組を覆う操作列の配列（`TestPaths`）を返す。
@@ -226,6 +251,7 @@ module Fmspec
 
     def test_run(binding, cases: 0, steps: 0, seed: nil, shrink: true, shrink_runs: 200, actions: nil, max_candidates: nil)
       raise ArgumentError, "この仕様の binding ではありません" unless binding.is_a?(Binding) && binding.model.equal?(self)
+      raise ArgumentError, "bind_function の binding は test_function で検査します" if binding.is_a?(FunctionBinding)
       raise ArgumentError, "cases と steps は0以上の整数です" unless [cases, steps].all? { |n| n.is_a?(Integer) && n >= 0 }
 
       options = {}

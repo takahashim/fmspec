@@ -72,6 +72,15 @@ pub enum NextInput {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Inputs {
+    /// 全候補で有効な公開入力。空なら、どの候補にも有効な入力がない。
+    Listed(Vec<(usize, Vec<i64>)>),
+    /// 有効な入力を持つ候補があるが、全候補に共通する入力がない。
+    NoCommonInput,
+    ModelError(ModelError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputCheck {
     /// 全候補で有効。
     Valid,
@@ -285,6 +294,19 @@ impl Session {
         let pick = self.rng.below(common.len() as u64) as usize;
         let (action, params) = common.into_iter().nth(pick).unwrap_or_default();
         NextInput::Input { action, params }
+    }
+
+    /// 全候補で有効な公開入力のすべて。
+    /// 実装の状態を網羅してたどる検査（`Model#test_function`）が、各状態から試す入力に使う。
+    pub fn inputs(&self) -> Inputs {
+        let Some(core) = &self.core else {
+            return Inputs::Listed(Vec::new());
+        };
+        match core.common_inputs() {
+            Ok((common, any)) if common.is_empty() && any => Inputs::NoCommonInput,
+            Ok((common, _)) => Inputs::Listed(common),
+            Err(e) => Inputs::ModelError(e.into()),
+        }
     }
 
     /// 入力が全候補で有効かどうか。記録した操作列を再実行するときに、実装へ適用する前に確かめる。

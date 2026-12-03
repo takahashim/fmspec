@@ -251,6 +251,13 @@ fn session_next_input(ruby: &Ruby, this: Value) -> Result<Value, Error> {
     text(ruby, &fmspec_api::to_text(result))
 }
 
+/// `#inputs`: 全候補で有効な入力のすべてを問い合わせる。
+fn session_inputs(ruby: &Ruby, this: Value) -> Result<Value, Error> {
+    let handle = SESSION.check(this)?;
+    let result = handle.data().lock().inputs();
+    text(ruby, &fmspec_api::to_text(result))
+}
+
 /// `#check_input(input_json)`: 入力が全候補で有効かを確かめる。
 fn session_check_input(ruby: &Ruby, this: Value, input: Value) -> Result<Value, Error> {
     let handle = SESSION.check(this)?;
@@ -351,6 +358,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     session.define_method("initial", method!(session_initial, 1))?;
     session.define_method("next_input", method!(session_next_input, 0))?;
     session.define_method("check_input", method!(session_check_input, 1))?;
+    session.define_method("inputs", method!(session_inputs, 0))?;
     session.define_method("observe", method!(session_observe, 1))?;
     session.define_method("candidates", method!(session_candidates, 0))?;
     Ok(())
