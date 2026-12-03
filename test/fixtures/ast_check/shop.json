@@ -1,0 +1,51 @@
+{
+  "invariants": [
+    {
+      "name": "charged_for_reserved",
+      "expr": {
+        "eq": [
+          {
+            "var": 1
+          },
+          {
+            "var": 0
+          }
+        ]
+      }
+    }
+  ],
+  "terminal": {
+    "eq": [
+      {
+        "var": 0
+      },
+      {
+        "int": 3
+      }
+    ]
+  },
+  "initial_constraint": {
+    "all": [
+      {
+        "le": [
+          {
+            "var": 1
+          },
+          {
+            "var": 0
+          }
+        ]
+      },
+      {
+        "eq": [
+          {
+            "var": 0
+          },
+          {
+            "int": 0
+          }
+        ]
+      }
+    ]
+  }
+}

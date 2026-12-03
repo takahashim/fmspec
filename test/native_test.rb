@@ -27,8 +27,8 @@ class NativeTest < Minitest::Test
     model = Fmspec.define(:heavy) do
       state :n, int(0..99), initial: 0
       action :inc do |s|
-        guard s.n < 99
-        update n: s.n + 1
+        guard { s.n < 99 }
+        update(:n) { s.n + 1 }
       end
       invariant(:slow) { |s| forall(int(0..1023)) { |x| forall(int(0..1023)) { |y| (x + y + s.n) >= 0 } } }
     end
@@ -55,8 +55,8 @@ class NativeTest < Minitest::Test
     model = Fmspec.define(:adder) do
       state :x, int(0..3003), initial: 0
       action :add, d: 0..3 do |s, d|
-        guard s.x < 3000
-        update x: s.x + d
+        guard { s.x < 3000 }
+        update(:x) { s.x + d }
       end
       invariant(:bound) { |s| s.x < 3000 }
     end

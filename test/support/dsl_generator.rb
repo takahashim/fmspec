@@ -2,18 +2,37 @@
 
 # DSL の仕様の Ruby のソースをランダムに生成する。test/dsl_concrete_test.rb が使う。
 #
-# 型に従って式を組み立てる。複合型の Ruby のリテラル（Array、Hash、Set、nil）は、
-# DSL で型が文脈から決まる位置（update の右辺、eq と ne の右辺、要素の位置、ite のもう一方の枝）にだけ書く。
-# 生成した仕様を DSL が拒否することもある（Option の位置に中身の式を書いた場合など）。比較テストはそれを数えて飛ばす。
+# 式は AST版の書き方（guard、update、invariant など）で書く。式ブロックは Prism がソースを読むので、
+# 比較テストは生成したソースをファイルに書いてから読み込む。
+#
+# 型に従って式を組み立てる。型の決まらないリテラル（ラベル、配列で書いた Tuple、Hash で書いた Record、Set[...]、nil）は、
+# AST版で型が文脈から決まる位置（更新式、== と != の片側、複合型のメソッドの引数、もう一方が式の ite の枝）にだけ書く。
+# AST版の受け付ける書き方だけを生成するので、DSL が拒否する仕様はないはずである。
+#
+# トレーシング版の生成器が書いていた次の書き方は、AST版に対応するものがないので生成しない。
+#
+# - 式の中の let（操作の let と、モデルの define で代える）
+# - Set の演算子（|、&、-、+、<=）。メソッド（union、intersection、difference、subset?）で書く
+# - 型.value(値)、型[:ラベル]、none(型)。List と Map の値のリテラル
+# - 入れ子の option の型の量化（option(option(bool)) など）
+# - 2個以下の all と any（&& と || で書く）
 class DslGenerator
   COLORS = %i[red green blue].freeze
 
   def initialize(seed)
     @rng = Random.new(seed)
     @locals = 0
+    # define の定義。[名前, 引数の型の列, 本体の型, 本体を展開すると量化を含むか] の列。
+    @definitions = []
+    # 定義の呼び出しを含む let の名前。
+    @calling_lets = []
+    # 定義を呼べるか。
+    @call = true
+    # 量化を書けるか（let の式には書けない）。
+    @quantify = true
   end
 
-  def pick(items) = items[@rng.rand(items.length)]
+  def pick(items) = items.empty? ? nil : items[@rng.rand(items.length)]
   def chance(probability) = @rng.rand < probability
 
   # ---- 型 ----
@@ -59,33 +78,37 @@ class DslGenerator
     end
   end
 
-  # 型の値の Ruby のリテラル。範囲の外の整数も、ときどき混ぜる。
-  def literal(t)
+  # 型の決まる位置に書く、型の値のリテラル。範囲の外の整数も、ときどき混ぜる。List と Map は書けないので nil。
+  def literal(t, scope)
     case t[0]
     when :int then (chance(0.1) ? t[2] + 1 : @rng.rand(t[1]..t[2])).to_s
     when :bool then chance(0.5).to_s
     when :enum then pick(COLORS).inspect
-    when :set then "Set[#{values(t[1]).select { chance(0.4) }.map { |v| v.inspect }.join(', ')}]"
-    when :map
-      pairs = values(t[1]).select { chance(0.4) }.map { |k| "#{k.inspect} => #{literal(t[2])}" }
-      "{ #{pairs.join(', ')} }"
-    when :list then "[#{Array.new(@rng.rand(0..t[2])) { literal(t[1]) }.join(', ')}]"
-    when :option then chance(0.4) ? "nil" : literal(t[1])
-    when :tuple then "[#{literal(t[1])}, #{literal(t[2])}]"
-    when :record then "{ a: #{literal(t[1])}, b: #{literal(t[2])} }"
+    when :set
+      items = values(t[1]).select { chance(0.4) }.map(&:inspect)
+      items << typed(t[1], scope, 0) if chance(0.3)
+      items << (t[1][2] + 1).to_s if t[1][0] == :int && chance(0.3)
+      "Set[#{items.join(', ')}]"
+    when :option
+      inner = t[1][0] == :int ? free(t[1], scope, 0) : expr(t[1], scope, 0)
+      chance(0.4) || inner.nil? ? "nil" : "some(#{inner})"
+    when :tuple then "[#{typed(t[1], scope, 0)}, #{typed(t[2], scope, 0)}]"
+    when :record then "{ a: #{typed(t[1], scope, 0)}, b: #{typed(t[2], scope, 0)} }"
     end
   end
 
-  # 初期値に使う、型に属するリテラル。
+  # 初期値に使う、型に属する Ruby の値。
   def initial(t)
     case t[0]
     when :int then @rng.rand(t[1]..t[2]).to_s
+    when :bool then chance(0.5).to_s
+    when :enum then pick(COLORS).inspect
+    when :set then "Set[#{values(t[1]).select { chance(0.4) }.map(&:inspect).join(', ')}]"
     when :list then "[#{Array.new(@rng.rand(0..t[2])) { initial(t[1]) }.join(', ')}]"
     when :map then "{ #{values(t[1]).select { chance(0.4) }.map { |k| "#{k.inspect} => #{initial(t[2])}" }.join(', ')} }"
     when :option then chance(0.4) ? "nil" : initial(t[1])
     when :tuple then "[#{initial(t[1])}, #{initial(t[2])}]"
     when :record then "{ a: #{initial(t[1])}, b: #{initial(t[2])} }"
-    else literal(t)
     end
   end
 
@@ -103,72 +126,57 @@ class DslGenerator
 
   def refs(t, scope) = scope.select { |_, rt| same?(rt, t) }.map(&:first)
 
-  # 型 t の記号式のソース（Ruby のリテラルではない）。見つからなければ nil。
-  def symbolic(t, scope, depth)
+  # 型 t の、型の決まった式のソース（型の決まらないリテラルではない）。書けなければ nil。
+  # 参照が1つでもあれば nil にはならない。
+  def expr(t, scope, depth)
     found = refs(t, scope)
     return pick(found) if !found.empty? && (depth.zero? || chance(0.4))
 
     case t[0]
-    when :int then depth.zero? ? sym_int_leaf(scope) : int_expr(scope, depth)
-    when :bool then sym_bool(scope, depth)
-    when :enum then chance(0.5) || depth.zero? ? "_color[#{pick(COLORS).inspect}]" : "ite(#{bool_expr(scope, depth - 1)}, #{typed(t, scope, depth - 1)}, #{symbolic(t, scope, depth - 1)})"
-    when :option
-      return "none(#{type_src(t[1])})" if depth.zero? || chance(0.3)
+    when :int then int_expr(scope, depth)
+    when :bool then bool_expr(scope, depth)
+    when :enum, :option
+      options = extract(t, scope, depth)
+      options << "some(#{(inner = expr(t[1], scope, depth - 1))})" if t[0] == :option && depth.positive? && inner
+      base = found.empty? ? pick(options) : pick(found + options)
+      return base if base.nil? || depth.zero? || chance(0.5)
 
-      chance(0.5) ? "some(#{free(t[1], scope, depth - 1)})" : "ite(#{bool_expr(scope, depth - 1)}, #{symbolic(t, scope, depth - 1)}, #{typed(t, scope, depth - 1)})"
+      chance(0.5) ? "ite(#{bool_expr(scope, depth - 1)}, #{typed(t, scope, depth - 1)}, #{base})" : "ite(#{bool_expr(scope, depth - 1)}, #{base}, #{typed(t, scope, depth - 1)})"
     else
       composite(t, scope, depth)
     end
   end
 
-  # 型の決まらない位置の式。整数、真偽値、ラベルは Ruby のリテラルでもよい。
+  # 型の決まらない位置の整数と真偽値の式。リテラルでもよい（整数と真偽値のリテラルは型が決まる）。
   def free(t, scope, depth)
-    return literal(t) if %i[int bool enum].include?(t[0]) && chance(0.25)
+    return literal(t, scope) if chance(0.25)
 
-    symbolic(t, scope, depth) || literal_value(t)
+    expr(t, scope, depth)
   end
 
-  # 型の決まる位置の式。複合型の Ruby のリテラルでもよい。
+  # 型の決まる位置の式。型の決まらないリテラルでもよい。書けなければ nil（List と Map の参照がないとき）。
   def typed(t, scope, depth)
-    chance(0.3) ? literal(t) : (symbolic(t, scope, depth) || literal(t))
+    lit = chance(0.3) ? literal(t, scope) : nil
+    lit || expr(t, scope, depth) || literal(t, scope)
   end
-
-  # 型の決まらない位置に書く、複合型のリテラル。
-  def literal_value(t) = "#{type_src(t)}.value(#{literal(t)})"
 
   def int_expr(scope, depth)
-    return free_int_leaf(scope) if depth.zero?
+    return int_leaf(scope) if depth.zero?
 
     sub = -> { free([:int, 0, 2], scope, depth - 1) }
-    sym = -> { symbolic([:int, 0, 2], scope, depth - 1) }
     case @rng.rand(12)
-    when 0, 1 then "(#{sym.()} #{pick(%w[+ - *])} #{sub.()})"
-    when 2 then "(#{pick(%w[1 2 -1])} #{pick(%w[+ - *])} #{sym.()})"
-    when 3 then "(#{sym.()} #{pick(%w[/ %])} #{sub.()})"
-    when 4 then "(-#{sym.()})"
+    when 0, 1 then "(#{sub.()} #{pick(%w[+ - *])} #{sub.()})"
+    when 2 then "(#{pick(%w[1 2 -1])} #{pick(%w[+ - *])} #{sub.()})"
+    when 3 then "(#{sub.()} #{pick(%w[/ %])} #{sub.()})"
+    when 4 then chance(0.5) ? "(0 - #{sub.()})" : "(-(#{sub.()}))"
     when 5 then "#{pick(%w[min max])}(#{sub.()}, #{sub.()})"
     when 6 then "ite(#{bool_expr(scope, depth - 1)}, #{sub.()}, #{sub.()})"
-    when 7 then "let(#{sub.()}) { |#{(v = local)}| (#{v} + #{sub.()}) }"
-    else collection_int(scope, depth) || "(#{sym.()} + 1)"
+    when 7 then call_definition([:int], scope, depth) || "(#{sub.()} + 1)"
+    else pick(extract([:int], scope, depth) + ["(#{sub.()} + 1)"])
     end
   end
 
-  # メソッドの受け手に使う、整数の記号式。
-  def sym_int_leaf(scope)
-    found = refs([:int, 0, 0], scope)
-    found.empty? ? "ite(true, #{@rng.rand(-2..3)}, 0)" : pick(found)
-  end
-
-  # メソッドの受け手に使う、真偽値の記号式。
-  def sym_bool(scope, depth)
-    found = refs([:bool], scope)
-    return pick(found) if !found.empty? && (depth.zero? || chance(0.3))
-    return "(#{sym_int_leaf(scope)} < #{@rng.rand(-1..3)})" if depth.zero?
-
-    bool_expr(scope, depth)
-  end
-
-  def free_int_leaf(scope)
+  def int_leaf(scope)
     found = refs([:int, 0, 0], scope)
     found.empty? || chance(0.3) ? @rng.rand(-2..3).to_s : pick(found)
   end
@@ -178,45 +186,97 @@ class DslGenerator
     "q#{@locals}"
   end
 
-  # 複合型の値から取り出す整数。
-  def collection_int(scope, depth)
+  # 複合型の値から取り出す、型 t の式の候補。
+  def extract(t, scope, depth)
     options = []
-    scope.each do |src, t|
-      case t[0]
-      when :set, :map then options << "#{src}.size"
+    d = [depth - 1, 0].max
+    scope.each do |src, st|
+      case st[0]
+      when :set then options << "#{src}.size" if t[0] == :int
+      when :map
+        options << "#{src}.size" if t[0] == :int
+        options << "#{src}[#{typed(st[1], scope, d)}]" if same?(st[2], t)
       when :list
-        options << "#{src}.size"
-        options << "#{src}[#{free([:int, 0, 0], scope, depth - 1)}]" if t[1][0] == :int
-        options << "#{src}.#{pick(%w[first last])}" if t[1][0] == :int
-      when :tuple then options << "#{src}[0]"
-      when :record then options << "#{src}[:a]"
-      when :option then options << "#{src}.unwrap" if t[1][0] == :int
+        options << "#{src}.size" if t[0] == :int
+        if same?(st[1], t)
+          options << "#{src}[#{free([:int, 0, 0], scope, d)}]"
+          options << "#{src}.#{pick(%w[first last])}"
+        end
+      when :tuple
+        options << "#{src}[0]" if same?(st[1], t)
+        options << "#{src}[1]" if same?(st[2], t)
+      when :record
+        options << "#{src}[:a]" if same?(st[1], t)
+        options << "#{src}[:b]" if same?(st[2], t)
+      when :option then options << "#{src}.unwrap" if same?(st[1], t)
       end
-      options << "#{src}[#{typed(t[1], scope, depth - 1)}]" if t[0] == :map && t[2][0] == :int
     end
-    options.empty? ? nil : pick(options)
+    options
+  end
+
+  # 量化の範囲に書く型と、束縛変数の型。
+  def quantified_type
+    base = lambda do
+      case @rng.rand(3)
+      when 0 then [":color", [:enum]]
+      when 1 then ["bool", [:bool]]
+      else
+        low = pick([-1, 0])
+        high = low + @rng.rand(3)
+        ["int(#{low}..#{high})", [:int, low, high]]
+      end
+    end
+    return base.() unless chance(0.25)
+
+    src, t = base.()
+    ["option(#{src})", [:option, t]]
+  end
+
+  # define の定義の呼び出し。本体の型が t の定義がなければ nil。
+  #
+  # 量化を含む定義の引数には、定義の呼び出し（それを含む let の参照も）を書かない。展開すると量化の中に
+  # 同じ名前の束縛変数の量化が入れ子になり、変換器が BuildError にするからである
+  # （例: define(:f) { |a| exists(:color) { |c| a } } と f(f(true))）。
+  def call_definition(t, scope, depth)
+    found = @definitions.select { |_, _, result| result == t }
+    return if found.empty? || !@call
+
+    name, params, _, quantified = pick(found)
+    saved = @call
+    @call = !quantified
+    scope = scope.reject { |src, _| @calling_lets.include?(src) } if quantified
+    "#{name}(#{params.map { |pt| free(pt, scope, depth - 1) }.join(', ')})"
+  ensure
+    @call = saved unless saved.nil?
   end
 
   def bool_expr(scope, depth)
-    return pick(refs([:bool], scope) + [chance(0.5).to_s, "(#{free_int_leaf(scope)} < #{free_int_leaf(scope)})"]) if depth.zero?
+    return pick(refs([:bool], scope) + [chance(0.5).to_s, "(#{int_leaf(scope)} < #{int_leaf(scope)})"]) if depth.zero?
 
     d = depth - 1
-    case @rng.rand(14)
-    when 0, 1 then "(#{symbolic([:int, 0, 0], scope, d)} #{pick(%w[< <= > >=])} #{free([:int, 0, 0], scope, d)})"
+    case @rng.rand(15)
+    when 0, 1 then "(#{free([:int, 0, 0], scope, d)} #{pick(%w[< <= > >=])} #{free([:int, 0, 0], scope, d)})"
     when 2, 3
-      t = pick(scope.map(&:last) + [[:int, 0, 0], [:enum]])
-      "#{symbolic(t, scope, d)}.#{pick(%w[eq ne])}(#{typed(t, scope, d)})"
-    when 4 then "(#{sym_bool(scope, d)} #{pick(%w[& |])} #{free([:bool], scope, d)})"
-    when 5 then "#{sym_bool(scope, d)}.not_"
-    when 6 then "#{pick(%w[all any])}(#{Array.new(@rng.rand(0..3)) { free([:bool], scope, d) }.join(', ')})"
-    when 7 then chance(0.5) ? "#{sym_bool(scope, d)}.implies(#{free([:bool], scope, d)})" : "implies(#{free([:bool], scope, d)}, #{free([:bool], scope, d)})"
+      t = pick(scope.map(&:last) + [[:int, 0, 0]])
+      left = expr(t, scope, d)
+      return "(#{free([:int, 0, 0], scope, d)} == #{free([:int, 0, 0], scope, d)})" unless left
+
+      right = typed(t, scope, d)
+      left, right = right, left if chance(0.2)
+      "(#{left} #{pick(%w[== !=])} #{right})"
+    when 4 then "(#{free([:bool], scope, d)} #{pick(%w[&& ||])} #{free([:bool], scope, d)})"
+    when 5 then "!(#{free([:bool], scope, d)})"
+    when 6 then "#{pick(%w[all any])}(#{Array.new(@rng.rand(3..4)) { free([:bool], scope, d) }.join(', ')})"
+    when 7 then "implies(#{free([:bool], scope, d)}, #{free([:bool], scope, d)})"
     when 8 then "ite(#{bool_expr(scope, d)}, #{free([:bool], scope, d)}, #{free([:bool], scope, d)})"
     when 9
-      t = key_type
+      return "(#{int_leaf(scope)} >= 0)" unless @quantify
+
       v = local
-      "#{pick(%w[forall exists])}(#{type_src(t)}) { |#{v}| #{bool_expr(scope + [[v, t]], d)} }"
-    when 10 then "let(#{free([:int, 0, 0], scope, d)}) { |#{(v = local)}| #{bool_expr(scope + [[v, [:int, 0, 0]]], d)} }"
-    else collection_bool(scope, d) || "(#{sym_int_leaf(scope)} >= 0)"
+      domain, t = quantified_type
+      "#{pick(%w[forall exists])}(#{domain}) { |#{v}| #{bool_expr(scope + [[v, t]], d)} }"
+    when 10 then call_definition([:bool], scope, depth) || "(#{int_leaf(scope)} != 1)"
+    else pick(collection_bool(scope, d) + ["(#{int_leaf(scope)} >= 0)"])
     end
   end
 
@@ -225,49 +285,74 @@ class DslGenerator
     scope.each do |src, t|
       case t[0]
       when :set
-        options << "#{src}.include?(#{typed(t[1], scope, d)})"
-        options << "#{src}.empty?"
-        options << "(#{src} <= #{typed(t, scope, d)})"
-        options << "#{src}.subset?(#{typed(t, scope, d)})"
-        v = local
-        options << "#{src}.#{pick(%w[all? any?])} { |#{v}| #{bool_expr(scope + [[v, t[1]]], d)} }"
-        v = local
-        options << "#{pick(%w[forall exists])}(#{src}) { |#{v}| #{bool_expr(scope + [[v, t[1]]], d)} }"
+        options << "#{receiver(src, t, scope, d)}.include?(#{typed(t[1], scope, d)})"
+        options << "#{receiver(src, t, scope, d)}.empty?"
+        options << "#{receiver(src, t, scope, d)}.subset?(#{typed(t, scope, d)})"
+        options << quantify(src, t, t[1], scope, d) if @quantify
       when :map
-        options << "#{src}.key?(#{typed(t[1], scope, d)})"
-        v = local
-        options << "#{src}.#{pick(%w[all? any?])} { |#{v}| #{bool_expr(scope + [[v, t[1]]], d)} }"
+        options << "#{receiver(src, t, scope, d)}.key?(#{typed(t[1], scope, d)})"
+        options << "#{receiver(src, t, scope, d)}.empty?"
+        options << quantify(src, t, t[1], scope, d) if @quantify
       when :list
-        options << "#{src}.include?(#{typed(t[1], scope, d)})"
-        v = local
-        options << "#{src}.#{pick(%w[all? any?])} { |#{v}| #{bool_expr(scope + [[v, t[1]]], d)} }"
-      when :option then options << "#{src}.#{pick(%w[some? none?])}"
+        options << "#{receiver(src, t, scope, d)}.include?(#{typed(t[1], scope, d)})"
+        options << "#{receiver(src, t, scope, d)}.empty?"
+        options << quantify(src, t, t[1], scope, d) if @quantify
+      when :option then options << "#{receiver(src, t, scope, d)}.#{pick(%w[some? none?])}"
       when :tuple then options << "#{src}[1]"
       end
     end
-    options.empty? ? nil : pick(options)
+    options
   end
 
+  # 複合型の式をたどる量化。整数の要素なら、ときどき、要素によって評価が失敗する本体にする（0 による除算）。
+  def quantify(src, t, elem, scope, d)
+    v = local
+    body = if elem[0] == :int && chance(0.4)
+             "((#{free([:int, 0, 0], scope, 0)} #{pick(%w[/ %])} #{v}) #{pick(%w[< <= > >=])} #{free([:int, 0, 0], scope, 0)})"
+           else
+             bool_expr(scope + [[v, elem]], d)
+           end
+    "#{pick(%w[forall exists])}(#{receiver(src, t, scope, d)}) { |#{v}| #{body} }"
+  end
+
+  # メソッドの受け手にする複合型の式。たいていは参照そのもので、ときどき組み立てた式にする。
+  def receiver(src, t, scope, d)
+    return src if d.zero? || chance(0.7)
+
+    built = expr(t, scope, d)
+    built.start_with?("ite(") || built.match?(/\A[\w.]+\z/) ? built : "(#{built})"
+  end
+
+  # 複合型の式。参照がなければ nil。
   def composite(t, scope, depth)
     found = refs(t, scope)
-    return pick(found) if !found.empty? && (depth.zero? || chance(0.3))
-    return literal_value(t) if depth.zero? || found.empty?
+    return if found.empty?
+    return pick(found) if depth.zero? || chance(0.3)
 
     base = pick(found)
     d = depth - 1
     case t[0]
     when :set
+      keys = scope.select { |_, st| st[0] == :map && st[1] == t[1] }.map { |src, _| "#{src}.keys" }
       case @rng.rand(5)
       when 0 then "#{base}.add(#{typed(t[1], scope, d)})"
       when 1 then "#{base}.delete(#{typed(t[1], scope, d)})"
-      when 2 then "(#{base} #{pick(%w[| & - +])} #{typed(t, scope, d)})"
-      when 3 then "#{base}.#{pick(%w[union intersection difference])}(#{typed(t, scope, d)})"
+      when 2 then "#{base}.#{pick(%w[union intersection difference])}(#{typed(t, scope, d)})"
+      when 3 then keys.empty? ? "#{base}.union(#{typed(t, scope, d)})" : pick(keys)
       else "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
       end
     when :map
-      chance(0.6) ? "#{base}.put(#{typed(t[1], scope, d)}, #{typed(t[2], scope, d)})" : "#{base}.delete(#{typed(t[1], scope, d)})"
+      case @rng.rand(3)
+      when 0 then "#{base}.put(#{typed(t[1], scope, d)}, #{typed(t[2], scope, d)})"
+      when 1 then "#{base}.delete(#{typed(t[1], scope, d)})"
+      else "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
+      end
     when :list
-      chance(0.5) ? "#{base}.push(#{typed(t[1], scope, d)})" : "#{base}.#{pick(%w[pop shift])}"
+      case @rng.rand(3)
+      when 0 then "#{base}.push(#{typed(t[1], scope, d)})"
+      when 1 then "#{base}.#{pick(%w[pop shift])}"
+      else "ite(#{bool_expr(scope, d)}, #{typed(t, scope, d)}, #{base})"
+      end
     else
       "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
     end
@@ -282,6 +367,16 @@ class DslGenerator
       lines << "state :#{name}, #{type_src(t)}, initial: #{initial(t)}"
     end
     state_scope = @states.map { |n, t| ["s.#{n}", t] }
+    # 構築時の値（外側のローカル変数）と、定数。
+    if chance(0.3)
+      lines << "k0 = #{@rng.rand(-1..2)}"
+      state_scope << ["k0", [:int, 0, 0]]
+    end
+    if chance(0.3)
+      lines << "constant :k1, #{@rng.rand(-1..2)}"
+      state_scope << ["s.k1", [:int, 0, 0]]
+    end
+    @rng.rand(0..2).times { |i| lines << definition("f#{i}") }
     Array.new(1 + @rng.rand(3)) { |i| lines.concat(action("a#{i}", state_scope)) }
     Array.new(@rng.rand(3)) do |i|
       lines << "invariant(:inv#{i}) { |s| #{bool_expr(state_scope, 2)} }"
@@ -290,16 +385,27 @@ class DslGenerator
     lines
   end
 
+  # define の定義。本体は閉じているので、参照できるのは定義の引数だけである。
+  def definition(name)
+    params = Array.new(1 + @rng.rand(2)) { [local, pick([[:int, 0, 0], [:bool]])] }
+    result = pick([[:int], [:bool]])
+    body = result == [:int] ? int_expr(params, 2) : bool_expr(params, 2)
+    quantified = body.include?("{ |") || @definitions.any? { |n, _, _, q| q && body.include?("#{n}(") }
+    @definitions << [name, params.map(&:last), result, quantified]
+    "define(:#{name}) { |#{params.map(&:first).join(', ')}| #{body} }"
+  end
+
   def param_type = pick([[:int, 0, 2], [:bool], [:enum], [:int, -1, 1]])
 
   def action(name, state_scope)
+    @calling_lets = []
     params = Array.new(@rng.rand(3)) { |i| ["p#{i}", param_type] }
-    collections = state_scope.select { |_, t| %i[set list].include?(t[0]) }
+    collections = state_scope.select { |src, t| src.start_with?("s.") && %i[set list].include?(t[0]) }
     domains = params.each_with_index.map do |(_, t), i|
       if i.zero? && !collections.empty? && chance(0.3)
         src, ct = pick(collections)
         params[i][1] = ct[1]
-        "->(s) { #{src} }"
+        "domain { |s| #{src} }"
       else
         t[0] == :int && chance(0.5) ? "#{t[1]}..#{t[2]}" : type_src(t)
       end
@@ -309,36 +415,77 @@ class DslGenerator
     scope = state_scope + params
     body = []
     if chance(0.3)
-      t = param_type
-      body << "_c0 = choose(:c0, #{type_src(t)})"
-      scope += [["_c0", t]]
+      if !collections.empty? && chance(0.3)
+        src, ct = pick(collections)
+        body << "c0 = choose(:c0, domain { #{src} })"
+        scope += [["c0", ct[1]]]
+      else
+        t = param_type
+        body << "c0 = choose(:c0, #{type_src(t)})"
+        scope += [["c0", t]]
+      end
     end
-    @rng.rand(0..2).times { body << "guard #{bool_expr(scope, 2)}" }
+    @rng.rand(0..2).times do |i|
+      next unless chance(0.4)
+
+      @quantify = false
+      t = pick([[:int, 0, 0], [:bool]])
+      value = t[0] == :int ? int_expr(scope, 2) : bool_expr(scope, 2)
+      @calling_lets << "l#{i}" if value.match?(/\bf\d+\(/) || @calling_lets.any? { |l| value.match?(/\b#{l}\b/) }
+      body << "l#{i} = let { #{value} }"
+      scope += [["l#{i}", t]]
+    ensure
+      @quantify = true
+    end
+    @rng.rand(0..2).times { body << "guard { #{bool_expr(scope, 2)} }" }
     targets = @states.select { chance(0.6) }
+    out = chance(0.3) ? pick([[:int, 0, 2], [:bool], [:enum]]) : nil
     if chance(0.25) && !targets.empty?
-      body << "accept_if #{bool_expr(scope, 2)}"
+      body << "accept_if { #{bool_expr(scope, 2)} }"
+      # 受理と拒否の枝の出力は、同じ型の書き方にする。
+      declared = out && output_type(out, branched: true)
       %w[on_accept on_reject].each do |branch|
         chosen = targets.select { chance(0.7) }
-        inner = chosen.map { |n, t| "#{n}: #{typed(t, scope, 2)}" }
+        inner = chosen.map { |n, t| "update(:#{n}) { #{typed(t, scope, 2)} }" }
+        inner << "unchanged" if inner.empty?
+        inner << returns(out, declared, scope) if out
         body << "#{branch} do"
-        body << (inner.empty? ? "  unchanged" : "  update #{inner.join(', ')}")
+        body.concat(inner.map { |l| "  #{l}" })
         body << "end"
       end
-    elsif !targets.empty?
-      body << "update #{targets.map { |n, t| "#{n}: #{typed(t, scope, 2)}" }.join(', ')}"
-    end
-    out = nil
-    if chance(0.3)
-      out = pick([[:int, 0, 2], [:bool], [:enum]])
-      ranged = out[0] == :int && chance(0.5) ? ", #{type_src(out)}" : ""
-      body << "returns #{free(out, scope, 2)}#{ranged}"
+    else
+      targets.each { |n, t| body << "update(:#{n}) { #{typed(t, scope, 2)} }" }
+      body << returns(out, output_type(out), scope) if out
     end
     if chance(0.3)
       after = @states.map { |n, t| ["after.#{n}", t] }
-      outs = out ? [["out", out]] : []
-      body << "ensures(:#{name}_e) { |after, out| #{bool_expr(scope + after + outs, 2)} }"
+      after << ["after.k1", [:int, 0, 0]] if state_scope.any? { |src, _| src == "s.k1" }
+      outs = out && chance(0.8) ? [["out", out]] : []
+      binders = (["after"] + outs.map(&:first)).join(", ")
+      body << "ensures(:#{name}_e) { |#{binders}| #{bool_expr(scope + after + outs, 2)} }"
     end
     body << "preserves :#{@states.first[0]}" if chance(0.1) && targets.none? { |n, _| n == @states.first[0] }
     ["action :#{name}#{head} do |#{args}|", *body.map { |l| "  #{l}" }, "end"]
+  end
+
+  # 出力の型の書き方。省略すると、式の型になる（整数は範囲なし）。Enum のラベルを書けるように、枝の出力では Enum の型を省略しない。
+  def output_type(out, branched: false)
+    case out[0]
+    when :int then chance(0.5) ? type_src(out) : nil
+    when :enum then branched || chance(0.5) ? "_color" : nil
+    end
+  end
+
+  # 出力の宣言。型を省略した Enum の出力は、型の決まった式にする（書けなければ型を書く）。
+  def returns(out, declared, scope)
+    value = if declared then typed(out, scope, 2)
+            elsif out[0] == :enum then expr(out, scope, 2)
+            else free(out, scope, 2)
+            end
+    if value.nil?
+      declared = "_color"
+      value = typed(out, scope, 2)
+    end
+    "returns#{declared ? "(#{declared})" : ''} { #{value} }"
   end
 end

@@ -16,37 +16,40 @@ Fmspec.define(:two_phase) do
   state :abort_msg, bool, initial: false
 
   action :tm_rcv_prepared, r: rm do |s, r|
-    guard s.tm_state.eq(:init) & s.prepared_msgs.include?(r)
-    update tm_prepared: s.tm_prepared.add(r)
+    guard { s.tm_state == :init && s.prepared_msgs.include?(r) }
+    update(:tm_prepared) { s.tm_prepared.add(r) }
   end
 
   action :tm_commit do |s|
-    guard s.tm_state.eq(:init) & s.tm_prepared.eq(Set[:r1, :r2, :r3])
-    update tm_state: :committed, commit_msg: true
+    guard { s.tm_state == :init && s.tm_prepared == Set[:r1, :r2, :r3] }
+    update(:tm_state) { :committed }
+    update(:commit_msg) { true }
   end
 
   action :tm_abort do |s|
-    guard s.tm_state.eq(:init)
-    update tm_state: :aborted, abort_msg: true
+    guard { s.tm_state == :init }
+    update(:tm_state) { :aborted }
+    update(:abort_msg) { true }
   end
 
   action :rm_prepare, r: rm do |s, r|
-    guard s.rm_state[r].eq(:working)
-    update rm_state: s.rm_state.put(r, :prepared), prepared_msgs: s.prepared_msgs.add(r)
+    guard { s.rm_state[r] == :working }
+    update(:rm_state) { s.rm_state.put(r, :prepared) }
+    update(:prepared_msgs) { s.prepared_msgs.add(r) }
   end
 
   action :rm_choose_to_abort, r: rm do |s, r|
-    guard s.rm_state[r].eq(:working)
-    update rm_state: s.rm_state.put(r, :aborted)
+    guard { s.rm_state[r] == :working }
+    update(:rm_state) { s.rm_state.put(r, :aborted) }
   end
 
   action :rm_rcv_commit_msg, r: rm do |s, r|
-    guard s.commit_msg
-    update rm_state: s.rm_state.put(r, :committed)
+    guard { s.commit_msg }
+    update(:rm_state) { s.rm_state.put(r, :committed) }
   end
 
   action :rm_rcv_abort_msg, r: rm do |s, r|
-    guard s.abort_msg
-    update rm_state: s.rm_state.put(r, :aborted)
+    guard { s.abort_msg }
+    update(:rm_state) { s.rm_state.put(r, :aborted) }
   end
 end

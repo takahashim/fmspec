@@ -55,6 +55,20 @@ pub fn load_error(e: &LoadError) -> Value {
     json!({"status": "invalid_model", "message": e.to_string()})
 }
 
+/// 式ブロックを持つ宣言の記録（`{"declarations": [...]}`）の各記録が、IRの同じ名前の宣言に対応するかを、
+/// 中核の検証済みの検査で確かめる。結果は `{"results": ["verified" | "unsupported" | "mismatch", ...]}`。
+/// 記録かIRが読めなければ `{"error": 理由}`。
+pub fn check_invariant_ast(records: &str, ir: &str) -> Value {
+    let parsed = serde_json::from_str::<Value>(records).and_then(|r| Ok((r, serde_json::from_str::<Value>(ir)?)));
+    let Ok((records, ir)) = parsed else {
+        return json!({"error": "the declaration records or the IR is not JSON"});
+    };
+    match fmspec_ir::check_invariant_ast(&records, &ir) {
+        Some(results) => json!({"results": results.iter().map(|r| r.as_str()).collect::<Vec<_>>()}),
+        None => json!({"error": "the declaration records or the invariants of the IR cannot be read"}),
+    }
+}
+
 /// 幅優先探索でモデルを検査する。
 ///
 /// オプションは、検査条件（`actions`、`invariants`、`contracts`、`deadlock`）、`max_states`、

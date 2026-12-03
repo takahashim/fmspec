@@ -1,0 +1,508 @@
+{
+  "actions": [
+    {
+      "name": "worker[0].a1",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 2
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a1"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "put": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              },
+              {
+                "bool": true
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].a2",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 2
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a2"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "int": 2
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].a3",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "a3"
+                }
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "not": [
+                  {
+                    "get": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 2
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 3
+                  },
+                  {
+                    "int": 3
+                  }
+                ]
+              },
+              {
+                "add": [
+                  {
+                    "var": 3
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 3
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].a4",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "a4"
+                }
+              }
+            ]
+          },
+          {
+            "ge": [
+              {
+                "var": 3
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "put": [
+              {
+                "var": 0
+              },
+              {
+                "add": [
+                  {
+                    "int": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "bool": false
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].a1",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 4
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a1"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "put": [
+              {
+                "var": 0
+              },
+              {
+                "int": 2
+              },
+              {
+                "bool": true
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].a2",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 4
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a2"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "int": 1
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].a3",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 4
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "a3"
+                }
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "not": [
+                  {
+                    "get": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 1
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 5,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 5
+                  },
+                  {
+                    "int": 3
+                  }
+                ]
+              },
+              {
+                "add": [
+                  {
+                    "var": 5
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 5
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].a4",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 4
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "a4"
+                }
+              }
+            ]
+          },
+          {
+            "ge": [
+              {
+                "var": 5
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "put": [
+              {
+                "var": 0
+              },
+              {
+                "add": [
+                  {
+                    "int": 1
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "bool": false
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "a1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "contracts": [
+    {
+      "name": "worker[0].reset",
+      "action": "worker[0].a4",
+      "expr": {
+        "eq": [
+          {
+            "next": 3
+          },
+          {
+            "var": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "worker[1].reset",
+      "action": "worker[1].a4",
+      "expr": {
+        "eq": [
+          {
+            "next": 5
+          },
+          {
+            "var": 5
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -123,25 +123,26 @@ class MbtTest < Minitest::Test
   def orders
     @orders ||= Fmspec.define(:orders) do
       status = enum(:status, :open, :cancelled)
-      enum(:result, :success, :forbidden)
+      result = enum(:result, :success, :forbidden)
       state :order, status, initial: :open
       state :cancellations, int(0..3), initial: 0
 
       action :cancel, user: 0..1 do |s, user|
-        accept_if user.eq(0) & s.order.eq(:open)
+        accept_if { user == 0 && s.order == :open }
         on_accept do
-          update order: :cancelled, cancellations: s.cancellations + 1
-          returns :success
+          update(:order) { :cancelled }
+          update(:cancellations) { s.cancellations + 1 }
+          returns(result) { :success }
         end
         on_reject do
           unchanged
-          returns :forbidden
+          returns(result) { :forbidden }
         end
       end
 
       action :reopen do |s|
-        guard s.order.eq(:cancelled) & (s.cancellations < 3)
-        update order: :open
+        guard { s.order == :cancelled && s.cancellations < 3 }
+        update(:order) { :open }
       end
     end
   end
@@ -206,11 +207,12 @@ class MbtTest < Minitest::Test
       ghost :charges, int(0..2), initial: 0
 
       action :pay do |s|
-        guard s.paid.not_
+        guard { !s.paid }
         response = choose(:response, enum(:response, :ok, :declined, :timeout_charged))
-        charged = response.ne(:declined)
+        charged = let { response != :declined }
         # 同じ注文への2回目の請求は、冪等キーによって新しい決済にならない。
-        update paid: response.eq(:ok), charges: ite(charged, max(s.charges, 1), s.charges)
+        update(:paid) { response == :ok }
+        update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
       end
 
       invariant(:no_double_charge) { |s| s.charges <= 1 }

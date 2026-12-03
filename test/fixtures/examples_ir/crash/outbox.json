@@ -1,0 +1,52 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"saved","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":1,"name":"outbox","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":2,"name":"mails","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":3,"name":"request[0].pc","type":{"enum":"request.pc"},"initial":{"enum":{"type":"request.pc","variant":"save"}}},
+      {"id":4,"name":"relay[0].pc","type":{"enum":"relay.pc"},"initial":{"enum":{"type":"relay.pc","variant":"poll"}}},
+      {"id":5,"name":"relay[0].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}},
+      {"id":6,"name":"mail_sent.elapsed","type":{"int":{"min":-1,"max":5}},"initial_in":[{"int":-1},{"int":0}]}
+    ],
+    "actions": [
+      {"name":"request[0].save","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"save"}}]},"updates":[{"target":0,"expr":{"bool":true}},{"target":1,"expr":{"bool":true}},{"target":3,"expr":{"enum":{"type":"request.pc","variant":"done"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"bool":true},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].poll","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"var":1}]},"updates":[{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"deliver"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].deliver","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"deliver"}}]},"updates":[{"target":2,"expr":{"ite":[{"le":[{"add":[{"var":2},{"int":1}]},{"int":2}]},{"add":[{"var":2},{"int":1}]},{"int":2}]}},{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"delete"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"ite":[{"le":[{"add":[{"var":2},{"int":1}]},{"int":2}]},{"add":[{"var":2},{"int":1}]},{"int":2}]},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"ite":[{"le":[{"add":[{"var":2},{"int":1}]},{"int":2}]},{"add":[{"var":2},{"int":1}]},{"int":2}]},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].delete","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"delete"}}]},"updates":[{"target":1,"expr":{"bool":false}},{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"done"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].crash","params":[],"choices":[],"guard":{"all":[{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"deliver"}}]},{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"delete"}}]}]},{"lt":[{"var":5},{"int":1}]}]},"updates":[{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"poll"}}},{"target":5,"expr":{"add":[{"var":5},{"int":1}]}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"at_most_one_mail","expr":{"le":[{"var":2},{"int":1}]}},
+      {"name":"mail_sent","expr":{"all":[{"le":[{"var":6},{"int":4}]},{"not":[{"all":[{"all":[{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"done"}}]},{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"done"}}]},{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"not":[{"var":1}]}]}]}]},{"ge":[{"var":6},{"int":0}]}]}]}]}}
+    ],
+    "initial_constraint": {"eq":[{"var":6},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]}]},
+    "terminal": {"all":[{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"done"}}]},{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"done"}}]},{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"not":[{"var":1}]}]}]}]}
+  },
+  {
+    "states": [
+      {"id":0,"name":"saved","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":1,"name":"outbox","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":2,"name":"mails","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":3,"name":"request[0].pc","type":{"enum":"request.pc"},"initial":{"enum":{"type":"request.pc","variant":"save"}}},
+      {"id":4,"name":"relay[0].pc","type":{"enum":"relay.pc"},"initial":{"enum":{"type":"relay.pc","variant":"poll"}}},
+      {"id":5,"name":"relay[0].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}},
+      {"id":6,"name":"mail_sent.elapsed","type":{"int":{"min":-1,"max":5}},"initial_in":[{"int":-1},{"int":0}]}
+    ],
+    "actions": [
+      {"name":"request[0].save","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"save"}}]},"updates":[{"target":0,"expr":{"bool":true}},{"target":1,"expr":{"bool":true}},{"target":3,"expr":{"enum":{"type":"request.pc","variant":"done"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"bool":true},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].poll","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"var":1}]},"updates":[{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"deliver"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].deliver","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"deliver"}}]},"updates":[{"target":2,"expr":{"ite":[{"ge":[{"var":2},{"int":1}]},{"var":2},{"int":1}]}},{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"delete"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"ite":[{"ge":[{"var":2},{"int":1}]},{"var":2},{"int":1}]},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"ite":[{"ge":[{"var":2},{"int":1}]},{"var":2},{"int":1}]},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].delete","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"delete"}}]},"updates":[{"target":1,"expr":{"bool":false}},{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"done"}}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]},
+      {"name":"relay[0].crash","params":[],"choices":[],"guard":{"all":[{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"deliver"}}]},{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"delete"}}]}]},{"lt":[{"var":5},{"int":1}]}]},"updates":[{"target":4,"expr":{"enum":{"type":"relay.pc","variant":"poll"}}},{"target":5,"expr":{"add":[{"var":5},{"int":1}]}},{"target":6,"expr":{"ite":[{"eq":[{"var":6},{"int":-1}]},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]},{"ite":[{"gt":[{"add":[{"var":6},{"int":1}]},{"int":4}]},{"int":5},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"add":[{"var":6},{"int":1}]}]}]}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"at_most_one_mail","expr":{"le":[{"var":2},{"int":1}]}},
+      {"name":"mail_sent","expr":{"all":[{"le":[{"var":6},{"int":4}]},{"not":[{"all":[{"all":[{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"done"}}]},{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"done"}}]},{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"not":[{"var":1}]}]}]}]},{"ge":[{"var":6},{"int":0}]}]}]}]}}
+    ],
+    "initial_constraint": {"eq":[{"var":6},{"ite":[{"ge":[{"var":2},{"int":1}]},{"int":-1},{"ite":[{"var":0},{"int":0},{"int":-1}]}]}]},
+    "terminal": {"all":[{"eq":[{"var":3},{"enum":{"type":"request.pc","variant":"done"}}]},{"any":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"done"}}]},{"all":[{"eq":[{"var":4},{"enum":{"type":"relay.pc","variant":"poll"}}]},{"not":[{"var":1}]}]}]}]}
+  }
+]

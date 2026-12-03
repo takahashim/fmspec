@@ -1,0 +1,20 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"big","type":{"int":{"min":0,"max":5}},"initial":{"int":0}},
+      {"id":1,"name":"small","type":{"int":{"min":0,"max":3}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"fill_small_jug","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":1,"expr":{"int":3}}]},
+      {"name":"fill_big_jug","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":0,"expr":{"int":5}}]},
+      {"name":"empty_small_jug","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":1,"expr":{"int":0}}]},
+      {"name":"empty_big_jug","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":0,"expr":{"int":0}}]},
+      {"name":"small_to_big","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":0,"expr":{"ite":[{"le":[{"add":[{"var":0},{"var":1}]},{"int":5}]},{"add":[{"var":0},{"var":1}]},{"int":5}]}},{"target":1,"expr":{"sub":[{"var":1},{"sub":[{"ite":[{"le":[{"add":[{"var":0},{"var":1}]},{"int":5}]},{"add":[{"var":0},{"var":1}]},{"int":5}]},{"var":0}]}]}}]},
+      {"name":"big_to_small","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":1,"expr":{"ite":[{"le":[{"add":[{"var":0},{"var":1}]},{"int":3}]},{"add":[{"var":0},{"var":1}]},{"int":3}]}},{"target":0,"expr":{"sub":[{"var":0},{"sub":[{"ite":[{"le":[{"add":[{"var":0},{"var":1}]},{"int":3}]},{"add":[{"var":0},{"var":1}]},{"int":3}]},{"var":1}]}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"not_solved","expr":{"ne":[{"var":0},{"int":4}]}}
+    ]
+  }
+]

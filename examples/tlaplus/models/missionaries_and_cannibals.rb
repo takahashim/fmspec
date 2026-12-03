@@ -11,19 +11,20 @@ Fmspec.define(:missionaries_and_cannibals) do
   state :bank_of_boat, side, initial: :e
   state :who_is_on_bank, map_of(side, set_of(person)), initial: { e: Set[:m1, :m2, :m3, :c1, :c2, :c3], w: Set[] }
 
-  # 宣教師がいないか、宣教師が人食い人種より少なくない。
-  safe = ->(s, group) { (group <= s.cannibals) | ((group & s.cannibals).size <= (group & s.missionaries).size) }
+  # 宣教師がいないか、宣教師が人食い人種より少なくない。c と m は人食い人種と宣教師の集合。
+  define(:safe) { |c, m, group| group.subset?(c) || group.intersection(c).size <= group.intersection(m).size }
 
   action :move, boat: set_of(person) do |s, boat|
-    here = s.bank_of_boat
-    there = ite(here.eq(:e), side[:w], side[:e])
-    left = s.who_is_on_bank[here] - boat
-    arrived = s.who_is_on_bank[there] | boat
-    guard boat <= s.who_is_on_bank[here]
-    guard (boat.size >= 1) & (boat.size <= 2)
-    guard safe.(s, left) & safe.(s, arrived)
-    update bank_of_boat: there, who_is_on_bank: s.who_is_on_bank.put(here, left).put(there, arrived)
+    here = let { s.bank_of_boat }
+    there = let { ite(here == :e, :w, :e) }
+    left = let { s.who_is_on_bank[here].difference(boat) }
+    arrived = let { s.who_is_on_bank[there].union(boat) }
+    guard { boat.subset?(s.who_is_on_bank[here]) }
+    guard { boat.size >= 1 && boat.size <= 2 }
+    guard { safe(s.cannibals, s.missionaries, left) && safe(s.cannibals, s.missionaries, arrived) }
+    update(:bank_of_boat) { there }
+    update(:who_is_on_bank) { s.who_is_on_bank.put(here, left).put(there, arrived) }
   end
 
-  invariant(:solution) { |s| s.who_is_on_bank[:e].empty?.not_ }
+  invariant(:solution) { |s| !s.who_is_on_bank[:e].empty? }
 end

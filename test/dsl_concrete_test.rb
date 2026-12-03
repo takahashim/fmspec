@@ -9,11 +9,11 @@ require_relative "support/concrete_dsl"
 require_relative "support/dsl_generator"
 require "tmpdir"
 
-# DSL が生成した IR が、仕様のブロックを Ruby の値で実行したときの意味と一致することを確かめる。
+# DSL が生成した IR が、仕様の式ブロックを具体的な値で評価したときの意味と一致することを確かめる。
 #
-# 同じブロックを、Fmspec.define（記号式で IR を組み立てる）と ConcreteDsl（具体的な値で実行し直す。
-# test/support/concrete_dsl.rb）の両方に渡す。IR は参照実装（reference/fmspec_reference.rb）で評価する。
-# どちらも Fmspec の Expr と Builder を使わない。
+# 同じブロックを、Fmspec.define（AST版の式ブロックの構文木から IR を組み立てる）と ConcreteDsl（式ブロックの構文木を
+# 具体的な値で評価し直す。test/support/concrete_dsl.rb）の両方に渡す。IR は参照実装（reference/fmspec_reference.rb）で評価する。
+# どちらも Fmspec の Expr と Builder を使わない。仕様は AST版で書き、式ブロックは Prism がソースを読むので、ファイルに書く。
 #
 # 初期状態と、ランダムな状態と引数のそれぞれで、次を比べる。
 #
@@ -85,7 +85,7 @@ class DslConcreteTest < Minitest::Test
     ir["actions"].zip(cm.actions).each do |a, ca|
       assert_equal a["params"].map { |p| p["name"] }, ca.params.keys.map(&:to_s), context.()
       a["params"].zip(ca.params.values).each do |p, spec|
-        assert_equal p["type"], T.coerce(spec).to_ir, context.() unless spec.is_a?(Proc)
+        assert_equal p["type"], T.coerce(spec).to_ir, context.() unless spec.is_a?(ConcreteDsl::DomainAst)
       end
     end
     assert_equal((ir["invariants"] || []).map { |i| i["name"] }, cm.invariants.map(&:first), context.())
@@ -168,13 +168,13 @@ class DslConcreteTest < Minitest::Test
       constant :capacity, 3
 
       action :purchase, quantity: 1..2 do |s, quantity|
-        guard s.sold + quantity <= s.capacity
-        update sold: s.sold + quantity
+        guard { s.sold + quantity <= s.capacity }
+        update(:sold) { s.sold + quantity }
       end
 
       action :cancel do |s|
-        guard s.sold > 0
-        update sold: s.sold - 1
+        guard { s.sold > 0 }
+        update(:sold) { s.sold - 1 }
       end
 
       invariant(:capacity_respected) { |s| s.sold <= s.capacity }
@@ -186,8 +186,8 @@ class DslConcreteTest < Minitest::Test
 
       action :request, id: 7..7 do |_s, _id|
         allowed = choose(:allowed, bool)
-        returns ite(allowed, :success, :forbidden), result
-        ensures(:succeeds) { |_after, out| out.eq(:success) }
+        returns(result) { ite(allowed, :success, :forbidden) }
+        ensures(:succeeds) { |_after, out| out == :success }
       end
     end,
 
@@ -198,16 +198,16 @@ class DslConcreteTest < Minitest::Test
       state :order, order, initial: :open
 
       action :cancel, user: 0..1 do |s, user|
-        accept_if s.owner.eq(user) & s.order.eq(:open)
+        accept_if { s.owner == user && s.order == :open }
         on_accept do
-          update order: :cancelled
-          returns :success
+          update(:order) { :cancelled }
+          returns(outcome) { :success }
         end
         on_reject do
           unchanged
-          returns :forbidden
+          returns(outcome) { :forbidden }
         end
-        ensures(:only_owner) { |after, out| out.eq(outcome[:success]).implies(after.order.eq(:cancelled)) }
+        ensures(:only_owner) { |after, out| implies(out == :success, after.order == :cancelled) }
       end
     end,
 
@@ -217,54 +217,68 @@ class DslConcreteTest < Minitest::Test
       state :other, set_of(item), initial_in: [Set[], Set[:milk]]
 
       action :add, x: item do |s, x|
-        guard s.items.include?(x).not_
-        update items: s.items.add(x)
+        guard { !s.items.include?(x) }
+        update(:items) { s.items.add(x) }
       end
 
-      action :drop, x: ->(s) { s.items } do |s, x|
-        update items: s.items.delete(x)
+      action :drop, x: domain { |s| s.items } do |s, x|
+        update(:items) { s.items.delete(x) }
       end
 
       action :merge do |s|
-        guard s.items.size < 3
-        guard (s.items & s.other).empty?
-        update items: s.items | s.other, other: s.items - s.other
+        guard { s.items.size < 3 }
+        guard { s.items.intersection(s.other).empty? }
+        update(:items) { s.items.union(s.other) }
+        update(:other) { s.items.difference(s.other) }
+      end
+
+      action :refill do |s|
+        update(:other) { ite(s.other.empty?, Set[:bread, :milk], s.other.delete(:milk)) }
       end
 
       invariant(:small) { |s| s.items.size <= 2 }
-      invariant(:no_milk_alone) { |s| s.items.include?(:milk).implies(s.items.any? { |y| y.ne(:milk) }) }
-      invariant(:other_within) { |s| s.other <= s.items }
+      invariant(:no_milk_alone) { |s| implies(s.items.include?(:milk), exists(s.items) { |y| y != :milk }) }
+      invariant(:other_within) { |s| s.other.subset?(s.items) }
       invariant(:items_within) { |s| s.items.subset?(s.other) }
-      invariant(:sum) { |s| (s.items + s.other).size.eq(s.items.union(s.other).size) }
+      invariant(:sum) { |s| s.items.difference(s.other).size + s.other.size == s.items.union(s.other).size }
+      invariant(:literal) { |s| Set[:milk] != s.other }
     end,
 
     seats: proc do
       user = enum(:user, :ann, :bob, :cat)
-      seats = list_of(user, max: 2)
       state :waiting, set_of(user), initial: Set[:ann, :bob, :cat]
-      state :seated, seats, initial: []
+      state :seated, list_of(user, max: 2), initial: []
 
-      action :seat, u: ->(s) { s.waiting } do |s, u|
-        update waiting: s.waiting.delete(u), seated: s.seated.push(u)
+      action :seat, u: domain { |s| s.waiting } do |s, u|
+        update(:waiting) { s.waiting.delete(u) }
+        update(:seated) { s.seated.push(u) }
       end
 
-      action :swap, out: ->(s) { s.seated }, inn: ->(s, out) { s.waiting.delete(out) } do |s, out, inn|
-        guard s.seated.size.eq(2)
-        update seated: ite(s.seated[0].eq(out), seats.value([inn, s.seated[1]]), [s.seated[0], inn]),
-               waiting: s.waiting.delete(inn).add(out)
+      action :swap, out: domain { |s| s.seated }, inn: domain { |s, out| s.waiting.delete(out) } do |s, out, inn|
+        guard { s.seated.size == 2 }
+        update(:seated) { ite(s.seated[0] == out, s.seated.pop.pop.push(inn).push(s.seated[1]), s.seated.pop.push(inn)) }
+        update(:waiting) { s.waiting.delete(inn).add(out) }
       end
 
       action :leave do |s|
-        update seated: s.seated.shift, waiting: s.waiting.add(s.seated.first)
+        update(:seated) { s.seated.shift }
+        update(:waiting) { s.waiting.add(s.seated.first) }
       end
 
       action :pop do |s|
-        guard s.seated.empty?.not_
-        update seated: s.seated.pop, waiting: s.waiting.add(s.seated.last)
+        guard { !s.seated.empty? }
+        update(:seated) { s.seated.pop }
+        update(:waiting) { s.waiting.add(s.seated.last) }
       end
 
-      invariant(:disjoint) { |s| s.seated.all? { |u| s.waiting.include?(u).not_ } }
-      invariant(:second) { |s| s.seated[1].ne(:cat) }
+      action :pick do |s|
+        u = choose(:u, domain { s.waiting })
+        update(:waiting) { s.waiting.delete(u) }
+        update(:seated) { s.seated.push(u) }
+      end
+
+      invariant(:disjoint) { |s| forall(s.seated) { |u| !s.waiting.include?(u) } }
+      invariant(:second) { |s| s.seated[1] != :cat }
     end,
 
     shapes: proc do
@@ -275,33 +289,36 @@ class DslConcreteTest < Minitest::Test
       state :credit, map_of(user, int(0..3)), initial: { ann: 1 }
 
       action :right do |s|
-        update pos: { x: s.pos[:x] + 1, y: s.pos[:y] }
+        update(:pos) { { x: s.pos[:x] + 1, y: s.pos[:y] } }
       end
 
       action :take, u: user do |s, u|
-        guard s.holder.eq(nil)
-        update holder: some(u), credit: s.credit.put(u, s.credit[u] + 1)
+        guard { s.holder == nil }
+        update(:holder) { some(u) }
+        update(:credit) { s.credit.put(u, s.credit[u] + 1) }
       end
 
       action :give do |s|
-        guard s.holder.some?
-        update holder: none(user), credit: s.credit.delete(s.holder.unwrap)
+        guard { s.holder.some? }
+        update(:holder) { nil }
+        update(:credit) { s.credit.delete(s.holder.unwrap) }
       end
 
       action :flip do |s|
-        update pair: [1 - s.pair[0], s.pair[1].not_]
-        returns s.pair[0] * 2, int(0..1)
+        update(:pair) { [1 - s.pair[0], !s.pair[1]] }
+        returns(int(0..1)) { s.pair[0] * 2 }
       end
 
       action :grab, u: user do |s, u|
-        update holder: some(u)
-        returns s.credit.key?(u)
-        ensures(:held) { |after, had| after.holder.eq(some(u)) & had.eq(s.credit.keys.include?(u)) }
+        update(:holder) { some(u) }
+        returns { s.credit.key?(u) }
+        ensures(:held) { |after, had| after.holder == some(u) && had == s.credit.keys.include?(u) }
       end
 
       invariant(:diag) { |s| s.pos[:x] >= s.pos[:y] }
-      invariant(:holder_has_credit) { |s| s.holder.none? | s.credit.key?(s.holder.unwrap) }
+      invariant(:holder_has_credit) { |s| s.holder.none? || s.credit.key?(s.holder.unwrap) }
       invariant(:credit_small) { |s| forall(s.credit) { |u| s.credit[u] < 3 } }
+      invariant(:origin) { |s| s.pos != { y: 0, x: 0 } || s.pair == [0, false] }
     end,
 
     arithmetic: proc do
@@ -311,32 +328,48 @@ class DslConcreteTest < Minitest::Test
       state :n, int(-3..3), initial_in: 0..1
       ghost :count, int(0..2), initial: 0
       constant :menu, set_of(color), Set[:red]
-      initially { |s| s.a.ne(s.b) }
+      limit = 2
+      initially { |s| s.a != s.b }
+      define(:inverse) { |x| 10 / x }
+      define(:positive) { |x| inverse(x) > 0 }
+      define(:either) { |x, y| ite(x > 0, x, y) }
 
       action :step, d: -2..2 do |s, d|
-        guard (s.n.ne(0)) & ((10 / s.n) > d)
-        update n: (s.n * d) % 4 - 1, count: min(s.count + 1, 2)
+        guard { s.n != 0 && inverse(s.n) > d }
+        update(:n) { (s.n * d) % 4 - 1 }
+        update(:count) { min(s.count + 1, limit) }
       end
 
       action :neg do |s|
-        update n: -s.n
+        update(:n) { 0 - s.n }
         preserves :a, :b
       end
 
       action :div, d: -2..2 do |s, d|
-        update n: let(s.n / d) { |q| max(q, -3) }
+        q = let { s.n / d }
+        update(:n) { max(q, -3) }
+      end
+
+      action :lazy, d: -1..1 do |s, d|
+        ratio = let { 1 / d }
+        twice = let { ite(d == 0, 0, ratio + d) }
+        guard { s.n == 0 || twice >= 0 }
+        update(:count) { ite(d == 0, s.count, 0) }
       end
 
       action :paint, c: color do |s, c|
-        guard exists(color) { |k| k.eq(c) & s.menu.include?(k) }
-        update a: c
+        guard { exists(:color) { |k| k == c && s.menu.include?(k) } }
+        update(:a) { c }
       end
 
-      invariant(:bounded) { |s| (s.n >= -3) & (s.n <= 3) }
-      invariant(:let_eager) { |s| let(10 / s.n) { |_| true } }
-      invariant(:forall_ints) { |s| forall(int(-1..1)) { |k| (s.n + k).ne(4) } }
-      invariant(:any_all) { |s| any(s.a.eq(:red), 1 / s.n > 0) & all(s.count >= 0, implies(s.n > 0, s.n < 4)) }
-      terminal { |s| s.count.eq(2) & (s.n % 2).eq(1) }
+      invariant(:bounded) { |s| s.n >= -3 && s.n <= 3 }
+      invariant(:definition_lazy) { |s| implies(s.n != 0, positive(s.n) || s.n < 0) }
+      invariant(:forall_colors) { |s| forall(:color) { |k| implies(k == s.a, s.n + 1 != 4) } }
+      invariant(:any_all) { |s| any(s.a == :red, 1 / s.n > 0, false) && all(s.count >= 0, implies(s.n > 0, s.n < 4), true) }
+      invariant(:pending) { |s| exists(s.menu) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
+      invariant(:arguments_lazy) { |s| either(s.n + 1, 1 / s.n) != 9 }
+      invariant(:deferred) { |s| forall(:color) { |k| ite(k == s.a, 1 / s.n > 0, s.n < 0) } }
+      terminal { |s| s.count == limit && s.n % 2 == 1 }
     end,
 
     failures: proc do
@@ -347,32 +380,42 @@ class DslConcreteTest < Minitest::Test
       state :t, tuple(bit, bit), initial: [0, 0]
 
       action :at, i: -1..2 do |s, i|
-        update t: [s.l[i], s.m[i]]
+        update(:t) { [s.l[i], s.m[i]] }
       end
 
       action :push, x: -1..2 do |s, x|
-        update l: s.l.push(x), m: s.m.put(x, x + 1)
+        update(:l) { s.l.push(x) }
+        update(:m) { s.m.put(x, x + 1) }
       end
 
       action :unwrap do |s|
-        update t: [s.o.unwrap, 0], o: some(2)
+        update(:t) { [s.o.unwrap, 0] }
+        update(:o) { some(2) }
       end
 
       action :empty do |s|
-        update l: s.l.pop.pop
-        returns s.l.first
+        update(:l) { s.l.pop.pop }
+        returns { s.l.first }
       end
 
       action :set_out, x: -1..2 do |s, x|
-        update m: s.m.put(0, x), t: [x, s.t[1] + 2]
+        update(:m) { s.m.put(0, x) }
+        update(:t) { [x, s.t[1] + 2] }
       end
 
-      invariant(:first) { |s| s.l.first.eq(1) }
-      invariant(:missing) { |s| s.m[1].eq(0) }
+      action :overflow, x: -1..1 do |s, x|
+        update(:o) { ite(x == 0, nil, some(x * 4_611_686_018_427_387_904 * 2)) }
+      end
+
+      invariant(:first) { |s| s.l.first == 1 }
+      invariant(:missing) { |s| s.m[1] == 0 }
+      invariant(:literal_left) { |s| Set[s.l.size + 1] != s.m.keys }
     end
   }.freeze
 
-  # DSL のソースをランダムに生成した仕様。記号ブロックは Lint がソースを読むので、ファイルに書いてから読み込む。
+  # DSL のソースをランダムに生成した仕様。AST版の式ブロックは Prism がソースを読むので、ファイルに書いてから読み込む。
+  # 生成器は AST版の受け付ける書き方だけを生成するので、DSL が拒否する仕様はないはずである。
+  # 拒否されたら、変換器が正しい仕様を拒否したか、生成器の誤りである。
   def test_random_specs
     rejected = Hash.new(0)
     checked = Hash.new(0)
@@ -386,16 +429,15 @@ class DslConcreteTest < Minitest::Test
         begin
           Fmspec.define(:"g#{seed}", &GENERATED.fetch(seed))
         rescue Fmspec::BuildError => e
-          rejected[e.message[0, 30]] += 1
+          rejected["#{e.message}\n#{File.read(path)}"] += 1
           next
         end
         result = compare(:"g#{seed}", GENERATED.fetch(seed), seed: seed) rescue raise($!.class, "#{$!.message}\n#{File.read(path)}")
         result.each { |k, v| checked[k] += v }
       end
     end
-    warn "DSL が拒否した仕様: #{rejected}\n結果の分布: #{checked}" if ENV["FMSPEC_DSL_VERBOSE"]
-    # DSL が拒否した仕様を除いても、比べる仕様が十分に残り、どの結果も試していること。
-    assert_operator rejected.values.sum, :<, FUZZ / 2, "DSL が拒否した仕様: #{rejected}"
+    warn "結果の分布: #{checked}" if ENV["FMSPEC_DSL_VERBOSE"]
+    assert_empty rejected.keys, "DSL が拒否した仕様: #{rejected.keys.first}"
     %i[ok invalid error].each { |k| assert_operator checked[k], :>, FUZZ, "結果の分布: #{checked}" }
   end
 

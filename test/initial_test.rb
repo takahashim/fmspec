@@ -11,14 +11,14 @@ class InitialTest < Minitest::Test
       state :a, color, initial_in: color
       state :b, color, initial_in: color
       state :n, int(0..2), initial_in: 0..1
-      initially { |s| s.a.ne(s.b) }
+      initially { |s| s.a != s.b }
 
       action :inc do |s|
-        guard s.n < 2
-        update n: s.n + 1
+        guard { s.n < 2 }
+        update(:n) { s.n + 1 }
       end
 
-      invariant(:red_or_small) { |s| (s.n < 2) | s.a.eq(:red) }
+      invariant(:red_or_small) { |s| s.n < 2 || s.a == :red }
     end
   end
 
@@ -58,8 +58,8 @@ class InitialTest < Minitest::Test
       state :n, int(0..3), initial_in: [0, 2]
 
       action :inc do |s|
-        guard s.n < 3
-        update n: s.n + 1
+        guard { s.n < 3 }
+        update(:n) { s.n + 1 }
       end
     end
   end
@@ -91,8 +91,8 @@ class InitialTest < Minitest::Test
     assert_match(/bool、int、enum だけ/, error.call { state :s, set_of(bool), initial_in: set_of(bool) })
     assert_match(/initially は1つだけ/, error.call do
       state :s, int(0..1), initial_in: 0..1
-      initially { |s| s.s.eq(0) }
-      initially { |s| s.s.eq(1) }
+      initially { |s| s.s == 0 }
+      initially { |s| s.s == 1 }
     end)
   end
 

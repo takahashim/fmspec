@@ -41,8 +41,8 @@ Checkout = Fmspec.define(:checkout) do
   state :paid, bool, initial: false     # DBの注文の支払い済みフラグ
 
   process :job, crash: :restart, max_crashes: 1 do
-    step(:charge) { |s| update charges: min(s.charges + 1, 2) }
-    step(:save) { |s| update paid: true }
+    step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
+    step(:save) { |_s| update(:paid) { true } }
   end
 
   invariant(:charged_at_most_once) { |s| s.charges <= 1 }
@@ -76,24 +76,27 @@ Checkout.check.trace.steps.map(&:action)
 | 語彙 | 内容 |
 |---|---|
 | `local(名前, 型, initial: 値, durable: true)` | `:restart` のとき、クラッシュしても初期値に戻さないローカル変数。ジョブの引数のように、永続化された値にあたる。既定は `false` |
-| `on_crash { \|s\| ... }` | クラッシュの遷移の中身。記号ブロックで、`update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` を使える。`returns`、`accept_if`、`goto` は使えない |
+| `on_crash { \|s\| ... }` | クラッシュの遷移の中身。`update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` を使える。`returns`、`accept_if`、`goto` は使えない |
 
 `on_crash` は、クラッシュで環境に起きることを書く。
 たとえば、接続が切れるとDBがadvisory lockを解放する。
 
 ```ruby
 process :worker, count: 2, crash: :abort do |id|
-  step(:lock) { |s| guard s.holder.eq(-1); update holder: id }
-  step(:work) { |s| update count: s.count + 1 }
-  step(:unlock) { |_s| update holder: -1 }
-  on_crash { |s| update holder: ite(s.holder.eq(id), -1, s.holder) }
+  step(:lock) do |s|
+    guard { s.holder == -1 }
+    update(:holder) { id }
+  end
+  step(:work) { |s| update(:count) { s.count + 1 } }
+  step(:unlock) { |_s| update(:holder) { -1 } }
+  on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } }
 end
 ```
 
 `on_crash` を書かなければ、クラッシュは共有の状態変数を変えない。
 `on_crash` の `guard` は、落ちうる状況をさらに絞る。
 
-### 3.3 記号的な状態からの参照
+### 3.3 式ブロックからの参照
 
 | 書き方 | 内容 |
 |---|---|
@@ -200,7 +203,7 @@ Railsでは、`fmspec-rails` の補助（`job`）が、Active Jobを途中で落
 | 結果の検査 | 検査器を信頼する | 判定ゲートが証明書とトレースを検査する（変わらない） |
 
 FizzBeeが既定で有効にしているのは、「起きうる障害を書き忘れる」ことを防ぐためである。
-fmspecで既定を無効にする代わりに、`process` に `crash:` がないことを警告する仕組み（`Fmspec::Lint` か、検査の報告）を検討する（§9）。
+fmspecで既定を無効にする代わりに、`process` に `crash:` がないことを警告する仕組み（検査の報告など）を検討する（§9）。
 
 ## 9. 例で決めたこと
 
@@ -232,8 +235,8 @@ state :faults, int(0..1), initial: 0
 process :worker, count: 2, crash: :restart, max_crashes: 2 do
   # ...
   on_crash do |s|
-    guard s.faults < 1
-    update faults: s.faults + 1
+    guard { s.faults < 1 }
+    update(:faults) { s.faults + 1 }
   end
 end
 ```
@@ -269,7 +272,7 @@ Active Jobの再試行も `perform` の最初からやり直すので、`restart
 ```ruby
 process :job, crash: :restart, retries: 2 do |id|
   # ...
-  on_crash { |s| update order: ite(s.job[id].crashes.eq(2), :failed, s.order) }
+  on_crash { |s| update(:order) { ite(s.job[id].crashes == 2, :failed, s.order) } }
 end
 ```
 

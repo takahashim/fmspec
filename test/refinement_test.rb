@@ -11,46 +11,67 @@ class RefinementTest < Minitest::Test
     state :finished, int(0..2), initial: 0
 
     action :incr do |s|
-      guard s.finished < 2
-      update count: s.count + 1, finished: s.finished + 1
+      guard { s.finished < 2 }
+      update(:count) { s.count + 1 }
+      update(:finished) { s.finished + 1 }
     end
 
-    invariant(:counted) { |s| s.count.eq(s.finished) }
+    invariant(:counted) { |s| s.count == s.finished }
   end
 
   # 具体モデル。2つの作業者が、読んでから書く。`locked` なら、読んでから書くまでをロックで守る。
+  # AST版の更新式は、更新する状態変数の名前をシンボルリテラルで書くので、作業者ごとに書き下す。
   def counter(locked:)
     Fmspec.define(:counter) do
       pc = enum(:pc, :load, :store, :done)
       constant :locked, locked
       state :count, int(0..2), initial: 0
       state :lock, bool, initial: false
-      %i[a b].each do |w|
-        state :"pc_#{w}", pc, initial: :load
-        state :"seen_#{w}", int(0..2), initial: 0
+      state :pc_a, pc, initial: :load
+      state :seen_a, int(0..2), initial: 0
+      state :pc_b, pc, initial: :load
+      state :seen_b, int(0..2), initial: 0
+
+      action :load_a do |s|
+        guard { s.pc_a == :load }
+        guard { !s.lock || !s.locked }
+        update(:seen_a) { s.count }
+        update(:pc_a) { :store }
+        update(:lock) { s.locked }
       end
 
-      %i[a b].each do |w|
-        action :"load_#{w}" do |s|
-          guard s.__send__(:"pc_#{w}").eq(:load)
-          guard s.lock.not_ | s.locked.not_
-          update :"seen_#{w}" => s.count, :"pc_#{w}" => :store, lock: s.locked
-        end
+      action :store_a do |s|
+        guard { s.pc_a == :store }
+        update(:count) { s.seen_a + 1 }
+        update(:pc_a) { :done }
+        update(:lock) { false }
+      end
 
-        action :"store_#{w}" do |s|
-          guard s.__send__(:"pc_#{w}").eq(:store)
-          update count: s.__send__(:"seen_#{w}") + 1, :"pc_#{w}" => :done, lock: false
-        end
+      action :load_b do |s|
+        guard { s.pc_b == :load }
+        guard { !s.lock || !s.locked }
+        update(:seen_b) { s.count }
+        update(:pc_b) { :store }
+        update(:lock) { s.locked }
+      end
+
+      action :store_b do |s|
+        guard { s.pc_b == :store }
+        update(:count) { s.seen_b + 1 }
+        update(:pc_b) { :done }
+        update(:lock) { false }
       end
     end
   end
 
+  # 写像は、構文木から作る（map）。中核は、写像の式を具体モデルの状態の上の式として、構文木と照らす。
   def refinement(concrete, abstract = ATOMIC, &block)
-    block ||= lambda do |_|
+    return Fmspec.refinement(:r, concrete: concrete, abstract: abstract, &block) if block
+
+    Fmspec.refinement(:r, concrete: concrete, abstract: abstract) do
       map(:count) { |s| s.count }
-      map(:finished) { |s| ite(s.pc_a.eq(:done), 1, 0) + ite(s.pc_b.eq(:done), 1, 0) }
+      map(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
     end
-    Fmspec.refinement(:r, concrete: concrete, abstract: abstract, &block)
   end
 
   def test_a_model_refines_itself
@@ -109,15 +130,15 @@ class RefinementTest < Minitest::Test
     concrete = Fmspec.define(:big) do
       state :n, int(0..5), initial: 0
       action :up do |s|
-        guard s.n < 5
-        update n: s.n + 1
+        guard { s.n < 5 }
+        update(:n) { s.n + 1 }
       end
     end
     abstract = Fmspec.define(:small) do
       state :m, int(0..2), initial: 0
       action :up do |s|
-        guard s.m < 2
-        update m: s.m + 1
+        guard { s.m < 2 }
+        update(:m) { s.m + 1 }
       end
     end
     r = Fmspec.refinement(:range, concrete: concrete, abstract: abstract) { map(:m) { |s| s.n } }
@@ -133,7 +154,7 @@ class RefinementTest < Minitest::Test
     concrete = Fmspec.define(:divides) do
       state :n, int(0..2), initial: 0
       action :up do |s|
-        update n: 2 / s.n
+        update(:n) { 2 / s.n }
       end
     end
     abstract = Fmspec.define(:any) { state :n, int(0..2), initial: 0 }
@@ -160,15 +181,15 @@ class RefinementTest < Minitest::Test
     concrete = Fmspec.define(:c) do
       state :n, int(0..1), initial: 0
       action :up do |s|
-        guard s.n.eq(0)
-        update n: 1
+        guard { s.n == 0 }
+        update(:n) { 1 }
       end
     end
     # 写した状態 0 で、抽象モデルの唯一の操作の評価が失敗する。移れないとは言えない。
     abstract = Fmspec.define(:a) do
       state :n, int(0..1), initial: 0
       action :broken do |s|
-        update n: 1 / s.n
+        update(:n) { 1 / s.n }
       end
     end
     result = Fmspec.refinement(:fails, concrete: concrete, abstract: abstract) { map(:n) { |s| s.n } }.check
@@ -178,17 +199,17 @@ class RefinementTest < Minitest::Test
 
   def test_enumerations_are_shared_by_name
     concrete = Fmspec.define(:c) do
-      c = enum(:color, :red, :green)
-      state :x, c, initial: :red
+      color = enum(:color, :red, :green)
+      state :x, color, initial: :red
       action :flip do |s|
-        update x: ite(s.x.eq(:red), c[:green], c[:red])
+        update(:x) { ite(s.x == :red, :green, :red) }
       end
     end
     abstract = Fmspec.define(:a) do
-      c = enum(:color, :red, :green)
-      state :y, c, initial: :red
+      color = enum(:color, :red, :green)
+      state :y, color, initial: :red
       action :flip do |s|
-        update y: ite(s.y.eq(:red), c[:green], c[:red])
+        update(:y) { ite(s.y == :red, :green, :red) }
       end
     end
     result = Fmspec.refinement(:colors, concrete: concrete, abstract: abstract) { map(:y) { |s| s.x } }.check
@@ -203,28 +224,77 @@ class RefinementTest < Minitest::Test
 
   def test_the_mapping_must_cover_every_abstract_state_variable
     assert_match(/finished の写像がありません/, assert_raises(Fmspec::BuildError) do
-      refinement(counter(locked: true)) { |_| map(:count) { |s| s.count } }
+      refinement(counter(locked: true)) { map(:count) { |s| s.count } }
     end.message)
     assert_match(/状態変数 nope はありません/, assert_raises(Fmspec::BuildError) do
-      refinement(counter(locked: true)) { |_| map(:nope) { |s| s.count } }
+      refinement(counter(locked: true)) { map(:nope) { |s| s.count } }
     end.message)
     assert_match(/状態変数 missing はありません/, assert_raises(Fmspec::BuildError) do
-      refinement(counter(locked: true)) do |_|
+      refinement(counter(locked: true)) do
         map(:count) { |s| s.missing }
       end
     end.message)
     assert_match(/定義済み/, assert_raises(Fmspec::BuildError) do
-      refinement(counter(locked: true)) do |_|
+      refinement(counter(locked: true)) do
         map(:count) { |s| s.count }
         map(:count) { |s| s.count }
       end
     end.message)
     assert_match(/int の式が必要/, assert_raises(Fmspec::BuildError) do
-      refinement(counter(locked: true)) do |_|
+      refinement(counter(locked: true)) do
         map(:count) { |s| s.lock }
         map(:finished) { |s| s.count }
       end
     end.message)
+  end
+
+  # 写像の式は、具体モデルの状態の上の式になる。状態変数の添字は具体モデルのIRで決まる。
+  # 期待するIRは、書き換える前のトレーシング版の map が作ったIRと同じである。
+  def test_map_ast_is_verified_and_lowers_to_the_mapping
+    r = refinement(counter(locked: true))
+    assert_equal({ "count" => "verified", "finished" => "verified" }, r.ast_checks)
+    done = ->(var) { { "ite" => [{ "eq" => [{ "var" => var }, { "enum" => { "type" => "pc", "variant" => "done" } }] }, { "int" => 1 }, { "int" => 0 }] } }
+    assert_equal [{ "state" => "count", "expr" => { "var" => 0 } }, { "state" => "finished", "expr" => { "add" => [done.(2), done.(4)] } }],
+                 r.to_ir["mapping"]
+    assert_predicate r.check, :refines?
+    refute_predicate refinement(counter(locked: false)).check, :refines?
+  end
+
+  def test_a_wrong_map_ast_is_detected
+    # 具体モデルも AST版で書いているので、変換器を差し替える前に組み立てる。
+    concrete = counter(locked: true)
+    compiler = Fmspec::InvariantAST::Compiler
+    original = compiler.instance_method(:convert_value)
+    # 具体モデルの状態変数の添字を取り違えると、検出する。
+    compiler.define_method(:convert_value) do |block, kind = :bool|
+      value = original.bind(self).call(block, kind)
+      value.node == { "var" => 0 } ? Fmspec::Expr.new({ "var" => 1 }, value.kind) : value
+    end
+    error = assert_raises(Fmspec::InternalError) { refinement(concrete) }
+    assert_match(/写像 count: 構文木から作ったIRが、構文木と対応しません/, error.message)
+  ensure
+    compiler.define_method(:convert_value, original) if original
+  end
+
+  def test_map_ast_errors_are_reported
+    concrete = counter(locked: true)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:count) { |s| s.missing } }
+    end
+    assert_match(/具体モデル counter に状態変数 missing はありません/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:count) { |s| s.lock } }
+    end
+    assert_match(/写像 count/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:nope) { |s| s.count } }
+    end
+    assert_match(/抽象モデル atomic に状態変数 nope はありません/, error.message)
+    name = :count
+    error = assert_raises(Fmspec::BuildError) do
+      Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(name) { |s| s.count } }
+    end
+    assert_match(/map の引数は、抽象モデルの状態変数の名前のシンボルリテラル1つです/, error.message)
   end
 
   def test_the_document_has_both_models_and_the_mapping

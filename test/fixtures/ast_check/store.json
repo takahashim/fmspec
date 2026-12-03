@@ -1,0 +1,203 @@
+[
+  {
+    "name": "purchase",
+    "params": [
+      {
+        "name": "quantity",
+        "type": {
+          "int": {
+            "min": 1,
+            "max": 2
+          }
+        }
+      }
+    ],
+    "choices": [
+      {
+        "name": "allowed",
+        "type": {
+          "bool": {}
+        }
+      }
+    ],
+    "guard": {
+      "bool": true
+    },
+    "updates": [
+      {
+        "target": 0,
+        "expr": {
+          "ite": [
+            {
+              "all": [
+                {
+                  "le": [
+                    {
+                      "add": [
+                        {
+                          "var": 0
+                        },
+                        {
+                          "param": 0
+                        }
+                      ]
+                    },
+                    {
+                      "int": 4
+                    }
+                  ]
+                },
+                {
+                  "choice": 0
+                }
+              ]
+            },
+            {
+              "add": [
+                {
+                  "var": 0
+                },
+                {
+                  "param": 0
+                }
+              ]
+            },
+            {
+              "var": 0
+            }
+          ]
+        }
+      },
+      {
+        "target": 2,
+        "expr": {
+          "ite": [
+            {
+              "all": [
+                {
+                  "le": [
+                    {
+                      "add": [
+                        {
+                          "var": 0
+                        },
+                        {
+                          "param": 0
+                        }
+                      ]
+                    },
+                    {
+                      "int": 4
+                    }
+                  ]
+                },
+                {
+                  "choice": 0
+                }
+              ]
+            },
+            {
+              "var": 2
+            },
+            {
+              "ite": [
+                {
+                  "lt": [
+                    {
+                      "var": 2
+                    },
+                    {
+                      "int": 9
+                    }
+                  ]
+                },
+                {
+                  "add": [
+                    {
+                      "var": 2
+                    },
+                    {
+                      "int": 1
+                    }
+                  ]
+                },
+                {
+                  "var": 2
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "output": {
+      "type": {
+        "bool": {}
+      },
+      "expr": {
+        "ite": [
+          {
+            "all": [
+              {
+                "le": [
+                  {
+                    "add": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "param": 0
+                      }
+                    ]
+                  },
+                  {
+                    "int": 4
+                  }
+                ]
+              },
+              {
+                "choice": 0
+              }
+            ]
+          },
+          {
+            "bool": true
+          },
+          {
+            "bool": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "close",
+    "params": [],
+    "choices": [],
+    "guard": {
+      "bool": true
+    },
+    "updates": [
+      {
+        "target": 1,
+        "expr": {
+          "enum": {
+            "type": "phase",
+            "variant": "closed"
+          }
+        }
+      }
+    ],
+    "output": {
+      "type": {
+        "int": {
+          "min": 0,
+          "max": 4
+        }
+      },
+      "expr": {
+        "var": 0
+      }
+    }
+  }
+]

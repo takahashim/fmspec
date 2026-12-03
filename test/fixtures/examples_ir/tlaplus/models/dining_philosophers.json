@@ -1,0 +1,15 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"philosophers","type":{"map":{"key":{"int":{"min":1,"max":5}},"value":{"set":{"int":{"min":1,"max":5}}}}},"initial":{"map":{"key":{"int":{"min":1,"max":5}},"value":{"set":{"int":{"min":1,"max":5}}},"items":[[{"int":1},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}],[{"int":2},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}],[{"int":3},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}],[{"int":4},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}],[{"int":5},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}]]}}},
+      {"id":1,"name":"forks","type":{"set":{"int":{"min":1,"max":5}}},"initial":{"set":{"of":{"int":{"min":1,"max":5}},"items":[{"int":1},{"int":2},{"int":3},{"int":4},{"int":5}]}}}
+    ],
+    "actions": [
+      {"name":"take_left","params":[{"name":"p","type":{"int":{"min":1,"max":5}}}],"choices":[],"guard":{"all":[{"implies":[{"eq":[{"mod":[{"param":0},{"int":2}]},{"int":0}]},{"eq":[{"get":[{"var":0},{"param":0}]},{"set":{"of":{"int":{"min":1,"max":5}},"items":[{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}}]}]},{"contains":[{"var":1},{"param":0}]}]},"updates":[{"target":1,"expr":{"remove":[{"var":1},{"param":0}]}},{"target":0,"expr":{"put":[{"var":0},{"param":0},{"insert":[{"get":[{"var":0},{"param":0}]},{"param":0}]}]}}]},
+      {"name":"take_right","params":[{"name":"p","type":{"int":{"min":1,"max":5}}}],"choices":[],"guard":{"all":[{"implies":[{"eq":[{"mod":[{"param":0},{"int":2}]},{"int":1}]},{"eq":[{"get":[{"var":0},{"param":0}]},{"set":{"of":{"int":{"min":1,"max":5}},"items":[{"param":0}]}}]}]},{"contains":[{"var":1},{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}]},"updates":[{"target":1,"expr":{"remove":[{"var":1},{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}},{"target":0,"expr":{"put":[{"var":0},{"param":0},{"insert":[{"get":[{"var":0},{"param":0}]},{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}]}}]},
+      {"name":"release","params":[{"name":"p","type":{"int":{"min":1,"max":5}}}],"choices":[],"guard":{"eq":[{"get":[{"var":0},{"param":0}]},{"set":{"of":{"int":{"min":1,"max":5}},"items":[{"param":0},{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}}]},"updates":[{"target":1,"expr":{"union":[{"var":1},{"set":{"of":{"int":{"min":1,"max":5}},"items":[{"param":0},{"add":[{"mod":[{"param":0},{"int":5}]},{"int":1}]}]}}]}},{"target":0,"expr":{"put":[{"var":0},{"param":0},{"set":{"of":{"int":{"min":1,"max":5}},"items":[]}}]}}]}
+    ],
+    "contracts": [],
+    "invariants": []
+  }
+]

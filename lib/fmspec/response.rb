@@ -24,29 +24,30 @@ module Fmspec
   module Response
     # `responds` のブロックの中の語彙。
     class Body
-      include Functions
-
       # 定義した trigger と response。`{actions:, expr:, defined:}`。
-      attr_reader :triggers, :responses
+      # `ast_records` は、trigger と response の [宣言の記録, ブロックの射影, 構築時の値] の列。
+      attr_reader :triggers, :responses, :ast_records
 
       def initialize(model, name)
         @model = model
         @name = name
         @triggers = { actions: [], expr: nil }
         @responses = { actions: [], expr: nil }
+        @ast_records = []
       end
 
-      # トリガー。操作の名前を並べるか、記号的な状態を受け取って Bool の式を返すブロックを渡す。両方を書くと、どちらか。
-      def trigger(*actions, &block) = define(@triggers, "trigger", actions, block)
+      # トリガー。操作の名前を並べるか、状態の Bool の式のブロック（invariant と同じ書き方）を渡す。
+      # 両方を書くと、どちらか。
+      def trigger(*actions, &block) = define(@triggers, "trigger", actions, block, caller_locations(1, 1)&.first)
 
       # 応答。書き方は trigger と同じ。
-      def response(*actions, &block) = define(@responses, "response", actions, block)
+
+      def response(*actions, &block) = define(@responses, "response", actions, block, caller_locations(1, 1)&.first)
 
       private
 
-      def declared_enums = @model.declared_enums
-
-      def define(part, what, actions, block)
+      # `location` は、ブロックを書いた呼び出し位置（ブロックは構文木から変換する）。
+      def define(part, what, actions, block, location)
         raise BuildError, "有界応答性 #{@name}: #{what} は1つだけ書けます" if part[:defined]
         raise BuildError, "有界応答性 #{@name}: #{what} には、操作の名前かブロックを渡します" if actions.empty? && !block
 
@@ -54,8 +55,11 @@ module Fmspec
         part[:actions] = actions.map(&:to_s)
         return unless block
 
-        Lint.check!(block, "有界応答性 #{@name} の #{what}")
-        part[:expr] = lift(instance_exec(StateRef.new(@model, "var"), &block)).expect(:bool, "有界応答性 #{@name} の #{what}").node
+        part[:expr], projection, values = InvariantAST.convert(
+          builder: @model, name: nil, block: block, location: location, snapshot: @model.ast_snapshot,
+          method: what.to_sym, what: "有界応答性 #{@name} の #{what}"
+        )
+        @ast_records << [{ "kind" => what, "name" => @name.to_s }, projection, values]
       end
     end
 

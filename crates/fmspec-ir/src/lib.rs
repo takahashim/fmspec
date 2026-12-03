@@ -14,6 +14,7 @@ mod canonical;
 mod conditions;
 mod diagnostics;
 mod evidence;
+mod invariant_ast;
 mod ir_json;
 mod json;
 mod model;
@@ -28,6 +29,7 @@ pub use evidence::{
     certificate_from_json, certificate_to_json, claim_to_json, error_to_json, read_certificate, read_trace,
     trace_from_json, trace_to_json, Loaded, Trace, TraceError,
 };
+pub use invariant_ast::{check_invariant_ast, AstStatus};
 pub use model::{load, parse, ActionNames, EnumNames, LoadError, Model, Names, Source, UpdateSlot};
 pub use refinement::{load_refinement, Refinement};
 pub use types::{SType, XType};

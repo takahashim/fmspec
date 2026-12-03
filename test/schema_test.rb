@@ -49,26 +49,33 @@ class SchemaTest < Minitest::Test
       state :tally, map_of(user, int(0..2)), initial: {}
       state :pos, record(x: int(0..1), y: int(0..1)), initial: { x: 0, y: 0 }
       ghost :calls, int(0..3), initial: 0
-      initially { |s| (s.n < 1) | s.seen.empty?.not_ }
+      initially { |s| s.n < 1 || !s.seen.empty? }
 
       action :visit, u: user, d: tuple(0..1, bool) do |s, u, d|
-        guard (s.n < s.limit) & (s.log.size < 2)
-        update n: s.n + d[0], who: some(u), seen: s.seen.add(u), log: s.log.push(u),
-               tally: s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)), calls: ite(d[1], s.calls, s.calls)
-        returns s.n, int(0..3)
+        guard { s.n < s.limit && s.log.size < 2 }
+        update(:n) { s.n + d[0] }
+        update(:who) { some(u) }
+        update(:seen) { s.seen.add(u) }
+        update(:log) { s.log.push(u) }
+        update(:tally) { s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)) }
+        update(:calls) { ite(d[1], s.calls, s.calls) }
+        returns(int(0..3)) { s.n }
         ensures(:grows) { |after, out| after.n >= out }
       end
 
-      action :leave, u: ->(s) { s.seen } do |s, u|
-        victim = choose(:victim, s.seen)
-        guard s.staff.include?(u).not_ & s.who.some?
-        update seen: s.seen.delete(victim), who: nil, log: ite(s.log.empty?, s.log, s.log.shift),
-               tally: s.tally.delete(u), pos: { x: s.pos[:y], y: s.pos[:x] }
+      action :leave, u: domain { |s| s.seen } do |s, u|
+        victim = choose(:victim, domain { s.seen })
+        guard { !s.staff.include?(u) && s.who.some? }
+        update(:seen) { s.seen.delete(victim) }
+        update(:who) { nil }
+        update(:log) { ite(s.log.empty?, s.log, s.log.shift) }
+        update(:tally) { s.tally.delete(u) }
+        update(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
       end
 
-      invariant(:bounded) { |s| forall(user) { |x| exists(int(0..1)) { |k| let(k + s.n) { |m| m >= 0 } } | x.eq(:ann) } }
-      invariant(:arith) { |s| (((s.n / 2) + (s.n % 2)) <= 3) & (s.seen.size <= 2) }
-      terminal { |s| s.n.eq(3) }
+      invariant(:bounded) { |s| forall(:user) { |x| exists(int(0..1)) { |k| k + s.n >= 0 } || x == :ann } }
+      invariant(:arith) { |s| s.n / 2 + s.n % 2 <= 3 && s.seen.size <= 2 }
+      terminal { |s| s.n == 3 }
     end
   end
 
@@ -82,6 +89,31 @@ class SchemaTest < Minitest::Test
       ir = method.call.to_ir
       assert_schema_valid(ir, name) if loads?(ir)
     end
+  end
+
+  def test_ast_invariants_follow_the_schema_and_load
+    ir = TestModels.tickets_ast.to_ir
+    assert loads?(ir)
+    assert_schema_valid(ir, "tickets_ast")
+    assert_equal "capacity", ir["invariants"][0]["expr"]["le"][1]["const"]
+  end
+
+  def test_ast_constant_types_and_composition_follow_the_schema
+    model = Fmspec.define(:ast_types) do
+      color = enum(:color, :red, :green)
+      constant :enabled, false
+      constant :default, color, :red
+      state :c, color, initial: :red
+      invariant(:constants) { |s| s.enabled || s.c != s.default }
+      invariant(:labelled) { |s| !s.enabled && s.c == :red }
+    end
+    composed = Fmspec.compose(:pair, left: model, right: model)
+
+    [model, composed].each do |target|
+      assert loads?(target.to_ir), target.name
+      assert_schema_valid(target.to_ir, target.name)
+    end
+    assert_equal %w[left.enabled left.default right.enabled right.default], composed.to_ir["constants"].map { |c| c["name"] }
   end
 
   def test_symmetry_declarations_follow_the_schema

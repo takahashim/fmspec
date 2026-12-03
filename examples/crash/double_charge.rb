@@ -26,14 +26,17 @@ module CrashExamples
 
         process :job, crash: :restart do
           if variant == :check_paid
-            step(:check) { |s| goto :done, s.paid }
+            step(:check) { |s| goto(:done) { s.paid } }
           end
           if variant == :idempotent
-            step(:charge) { |s| update charges: ite(s.key_used, s.charges, s.charges + 1), key_used: true }
+            step(:charge) do |s|
+              update(:charges) { ite(s.key_used, s.charges, s.charges + 1) }
+              update(:key_used) { true }
+            end
           else
-            step(:charge) { |s| update charges: min(s.charges + 1, 2) }
+            step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
           end
-          step(:save) { |_s| update paid: true }
+          step(:save) { |_s| update(:paid) { true } }
         end
 
         invariant(:charged_at_most_once) { |s| s.charges <= 1 }

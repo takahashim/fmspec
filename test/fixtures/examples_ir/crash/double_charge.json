@@ -1,0 +1,40 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"charges","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":1,"name":"key_used","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":2,"name":"paid","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":3,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"charge"}}},
+      {"id":4,"name":"job[0].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"job[0].charge","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"charge"}}]},"updates":[{"target":0,"expr":{"ite":[{"le":[{"add":[{"var":0},{"int":1}]},{"int":2}]},{"add":[{"var":0},{"int":1}]},{"int":2}]}},{"target":3,"expr":{"enum":{"type":"job.pc","variant":"save"}}}]},
+      {"name":"job[0].save","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"save"}}]},"updates":[{"target":2,"expr":{"bool":true}},{"target":3,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]},
+      {"name":"job[0].crash","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"save"}}]},{"lt":[{"var":4},{"int":1}]}]},"updates":[{"target":3,"expr":{"enum":{"type":"job.pc","variant":"charge"}}},{"target":4,"expr":{"add":[{"var":4},{"int":1}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"charged_at_most_once","expr":{"le":[{"var":0},{"int":1}]}}
+    ],
+    "terminal": {"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"done"}}]}
+  },
+  {
+    "states": [
+      {"id":0,"name":"charges","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":1,"name":"key_used","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":2,"name":"paid","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":3,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"charge"}}},
+      {"id":4,"name":"job[0].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"job[0].charge","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"charge"}}]},"updates":[{"target":0,"expr":{"ite":[{"var":1},{"var":0},{"add":[{"var":0},{"int":1}]}]}},{"target":1,"expr":{"bool":true}},{"target":3,"expr":{"enum":{"type":"job.pc","variant":"save"}}}]},
+      {"name":"job[0].save","params":[],"choices":[],"guard":{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"save"}}]},"updates":[{"target":2,"expr":{"bool":true}},{"target":3,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]},
+      {"name":"job[0].crash","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"save"}}]},{"lt":[{"var":4},{"int":1}]}]},"updates":[{"target":3,"expr":{"enum":{"type":"job.pc","variant":"charge"}}},{"target":4,"expr":{"add":[{"var":4},{"int":1}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"charged_at_most_once","expr":{"le":[{"var":0},{"int":1}]}}
+    ],
+    "terminal": {"eq":[{"var":3},{"enum":{"type":"job.pc","variant":"done"}}]}
+  }
+]

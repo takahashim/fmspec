@@ -8,8 +8,8 @@ class ContextTest < Minitest::Test
   Orders = Fmspec.define(:orders) do
     state :count, int(0..3), initial: 0
     action :create do |s|
-      guard s.count < 3
-      update count: s.count + 1
+      guard { s.count < 3 }
+      update(:count) { s.count + 1 }
     end
   end
 
@@ -142,7 +142,7 @@ class ContextTest < Minitest::Test
 
   Workers = Fmspec.define(:workers) do
     state :count, int(0..1), initial: 0
-    process(:worker) { step(:create) { |s| update count: s.count + 1 } }
+    process(:worker) { step(:create) { |s| update(:count) { s.count + 1 } } }
   end
 
   def test_processes_cannot_be_isolated_by_a_transaction

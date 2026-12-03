@@ -25,52 +25,53 @@ Fmspec.define(:bakery) do
     local :max, nat, initial: 0
     local :nxt, procs, initial: 1
     # unchecked が空なら、選ぶ値は使わない。
-    pick = ->(s) { ite(s.unchecked.empty?, set_of(procs).value([me]), s.unchecked) }
 
     step(:ncs) { |_s| unchanged }
 
     step(:e1) do |s|
       again = choose(:again, bool)
-      update flag: s.flag.put(me, ite(again, s.flag[me].not_, true)),
-             unchecked: ite(again, s.unchecked, others), max: ite(again, s.max, 0)
-      goto :e1, again
+      update(:flag) { s.flag.put(me, ite(again, !s.flag[me], true)) }
+      update(:unchecked) { ite(again, s.unchecked, others) }
+      update(:max) { ite(again, s.max, 0) }
+      goto(:e1) { again }
     end
 
     step(:e2) do |s|
-      i = choose(:i, pick.(s))
-      empty = s.unchecked.empty?
-      update unchecked: ite(empty, s.unchecked, s.unchecked.delete(i)),
-             max: ite(empty | (s.num[i] <= s.max), s.max, s.num[i])
-      goto :e2, empty.not_
+      i = choose(:i, domain { ite(s.unchecked.empty?, Set[me], s.unchecked) })
+      empty = let { s.unchecked.empty? }
+      update(:unchecked) { ite(empty, s.unchecked, s.unchecked.delete(i)) }
+      update(:max) { ite(empty || s.num[i] <= s.max, s.max, s.num[i]) }
+      goto(:e2) { !empty }
     end
 
     step(:e3) do |s|
       again = choose(:again, bool)
       k = choose(:k, nat)
-      guard again | (k > s.max)
-      update num: s.num.put(me, k)
-      goto :e3, again
+      guard { again || k > s.max }
+      update(:num) { s.num.put(me, k) }
+      goto(:e3) { again }
     end
 
     step(:e4) do |s|
       again = choose(:again, bool)
-      update flag: s.flag.put(me, ite(again, s.flag[me].not_, false)), unchecked: ite(again, s.unchecked, others)
-      goto :e4, again
+      update(:flag) { s.flag.put(me, ite(again, !s.flag[me], false)) }
+      update(:unchecked) { ite(again, s.unchecked, others) }
+      goto(:e4) { again }
     end
 
     step(:w1) do |s|
-      i = choose(:i, pick.(s))
-      empty = s.unchecked.empty?
-      guard empty | s.flag[i].not_
-      update nxt: ite(empty, s.nxt, i)
-      goto :cs, empty
+      i = choose(:i, domain { ite(s.unchecked.empty?, Set[me], s.unchecked) })
+      empty = let { s.unchecked.empty? }
+      guard { empty || !s.flag[i] }
+      update(:nxt) { ite(empty, s.nxt, i) }
+      goto(:cs) { empty }
     end
 
     step(:w2) do |s|
-      ours = s.num[me]
-      theirs = s.num[s.nxt]
-      guard theirs.eq(0) | (ours < theirs) | (ours.eq(theirs) & (s.nxt > me))
-      update unchecked: s.unchecked.delete(s.nxt)
+      ours = let { s.num[me] }
+      theirs = let { s.num[s.nxt] }
+      guard { theirs == 0 || ours < theirs || (ours == theirs && s.nxt > me) }
+      update(:unchecked) { s.unchecked.delete(s.nxt) }
       goto :w1
     end
 
@@ -79,11 +80,11 @@ Fmspec.define(:bakery) do
     step(:exit) do |s|
       again = choose(:again, bool)
       k = choose(:k, nat)
-      update num: s.num.put(me, ite(again, k, 0))
-      goto :exit, again
+      update(:num) { s.num.put(me, ite(again, k, 0)) }
+      goto(:exit) { again }
       goto :ncs
     end
   end
 
-  invariant(:mutual_exclusion) { |s| (s.p[0].pc.eq(:cs) & s.p[1].pc.eq(:cs)).not_ }
+  invariant(:mutual_exclusion) { |s| !(s.p[0].pc == :cs && s.p[1].pc == :cs) }
 end

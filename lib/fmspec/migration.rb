@@ -31,12 +31,11 @@ module Fmspec
         raise BuildError, "移行 #{@name}: 最初の段階 #{phase} へは進めません" if phase == @phases.first
         raise BuildError, "移行 #{@name}: advance #{phase} は定義済みです" if @advances.key?(phase)
 
-        Lint.check!(block, "移行 #{@name} の advance #{phase}", statements: :effect)
         @advances[phase] = [block, caller_locations(1, 1)&.first]
         nil
       end
 
-      # 段階 `during` で成り立つべき不変条件。ブロックは記号的な状態を受け取り、Bool の式を返す。
+      # 段階 `during` で成り立つべき不変条件。ブロックの書き方と受け付ける構文は invariant と同じ。
       def holds(name, during:, &block)
         raise BuildError, "移行 #{@name}: holds #{name} にはブロックが必要です" unless block
 
@@ -45,7 +44,6 @@ module Fmspec
         raise BuildError, "移行 #{@name}: holds #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
         raise BuildError, "移行 #{@name}: holds #{name} の during: が空です" if during.empty?
 
-        Lint.check!(block, "移行 #{@name} の holds #{name}")
         @invariants << [name, during, block, caller_locations(1, 1)&.first]
         nil
       end
@@ -60,6 +58,14 @@ module Fmspec
         @to = to
       end
 
+      def ast_owner = :advance
+
+      # 構文木から作る式の記録。guard は段階の条件との連言なので、展開が作る前の要素の数1を "prefix" に添える
+      # （中核の guard_prefix）。
+      def ast_records
+        super.map { |record| record.merge("prefix" => 1) }
+      end
+
       def build(&block)
         action, contracts = super
         at = @phase.eq(@from)
@@ -70,7 +76,7 @@ module Fmspec
       end
     end
 
-    # 記号的な状態の `s.移行`。
+    # 移行の段階の参照（式ブロックの `s.移行.phase` など）。
     class Ref
       def initialize(model, name, phases, ref)
         @model = model

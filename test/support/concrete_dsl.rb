@@ -1,22 +1,36 @@
 # frozen_string_literal: true
 
 require "set"
+require "prism"
 
-# DSL の仕様のブロックを、記号式ではなく具体的な値で実行する解釈器。
+# DSL の仕様のブロックを、記号式ではなく具体的な値で評価する解釈器。
 # test/dsl_concrete_test.rb が、DSL の生成した IR を参照実装で評価した結果と比べる。
 #
-# Fmspec の Builder、Expr、Types は使わない。型と値の意味は docs/dsl.md と docs/ir.md から独立に書いた。
-# 同じブロックを、状態と引数の具体的な値ごとに実行し直す。
+# Fmspec の Builder、Expr、Types、InvariantAST は使わない。型と値の意味は docs/dsl.md と docs/ir.md から独立に書いた。
+# 仕様の定義のブロックと操作のブロックは Ruby で実行して、宣言（状態、操作、式ブロック）を集める。
+# 式ブロック（invariant、guard、update など）は実行せず、Prism で読んだ構文木を、状態と引数の
+# 具体的な値ごとに評価し直す。
 #
-# Ruby は引数を先に評価するので、`a & b` の `b` の評価エラーを例外にすると、IR の打ち切りと合わない。
-# そこで評価エラーは、型を持ったまま失敗を表す値（CVal#err）にする。演算は、オペランドの失敗を
-# 記述順に伝え、打ち切る演算（`&`、`|`、`implies`、`ite`、`all`、`any`、量化）は、使ったオペランドの失敗だけを伝える。
+# 評価の失敗は例外（EvalError）にする。構文木を左から評価するので、演算はオペランドの失敗を記述順に伝え、
+# 打ち切る演算（&&、||、implies、ite、all、any）は、評価したオペランドの失敗だけを伝える。
+# 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
+# let の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
 module ConcreteDsl
-  # この解釈器が扱わない語彙（process、migration、responds など）。
+  # この解釈器が扱わない語彙（process、migration、responds、トレーシング版の式など）。
   class Unsupported < StandardError; end
 
   # DSL が構築時に拒否するはずの書き方。
   class BuildError < StandardError; end
+
+  # 評価の失敗。種類は docs/ir.md の「評価の順序と失敗」の表のとおり。
+  class EvalError < StandardError
+    attr_reader :kind
+
+    def initialize(kind)
+      @kind = kind
+      super(kind)
+    end
+  end
 
   # 値のある Option。値のない Option は nil。
   Some = Struct.new(:value)
@@ -42,9 +56,6 @@ module ConcreteDsl
 
       # 値を置くときに、スロットの順で最初に範囲外になる整数。なければ nil。
       def first_out_of_range(_value) = nil
-
-      # 型.value(値)
-      def value(raw) = ConcreteDsl.lift(raw, self)
     end
 
     class Int
@@ -94,12 +105,6 @@ module ConcreteDsl
       def hash = [name, labels].hash
       def member?(v) = labels.include?(v)
       def values = labels
-      def [](label)
-        raise BuildError, "#{name} にラベル #{label} はない" unless labels.include?(label)
-
-        CVal.ok(self, label)
-      end
-
       def to_json(v) = v.to_s
       def from_json(j) = j.to_sym
     end
@@ -231,284 +236,456 @@ module ConcreteDsl
 
   # ---- 値 ----
 
-  # 具体的な値か、評価の失敗。どちらも型を持つ。
-  class CVal
-    attr_reader :type, :value, :err
-
-    def self.ok(type, value) = new(type, value, nil)
-    def self.bad(type, kind) = new(type, nil, kind)
-
-    def initialize(type, value, err)
-      @type = type
-      @value = value
-      @err = err
-      freeze
-    end
-
-    def err? = !err.nil?
-    def inspect = err? ? "#<CVal err #{err}>" : "#<CVal #{value.inspect}>"
-
-    # オペランドを記述順に調べ、最初の失敗を返す。失敗がなければブロックに値を渡す。
-    def self.strict(type, *operands)
-      bad = operands.find(&:err?)
-      return bad(type, bad.err) if bad
-
-      yield(*operands.map(&:value))
-    end
-
-    def int(v) = I64.cover?(v) ? CVal.ok(T::ANY_INT, v) : CVal.bad(T::ANY_INT, "overflow")
-    def bool(v) = CVal.ok(T::BOOL, v)
-    def free(x) = ConcreteDsl.lift(x)
-    def typed(x, type) = ConcreteDsl.lift(x, type)
-    def set? = type.is_a?(T::SetOf)
-
-    def arith(other, &op)
-      CVal.strict(T::ANY_INT, self, free(other)) { |a, b| int(op.call(a, b)) }
-    end
-
-    def +(other) = set? ? union(other) : arith(other) { |a, b| a + b }
-    def -(other) = set? ? difference(other) : arith(other) { |a, b| a - b }
-    def *(other) = arith(other) { |a, b| a * b }
-
-    def /(other)
-      CVal.strict(T::ANY_INT, self, free(other)) do |a, b|
-        b.zero? ? CVal.bad(T::ANY_INT, "division_by_zero") : int(a / b)
-      end
-    end
-
-    def %(other)
-      CVal.strict(T::ANY_INT, self, free(other)) do |a, b|
-        b.zero? ? CVal.bad(T::ANY_INT, "division_by_zero") : int(a % b)
-      end
-    end
-
-    def -@ = free(0) - self
-
-    def <(other) = CVal.strict(T::BOOL, self, free(other)) { |a, b| bool(a < b) }
-    def >(other) = CVal.strict(T::BOOL, self, free(other)) { |a, b| bool(a > b) }
-    def >=(other) = CVal.strict(T::BOOL, self, free(other)) { |a, b| bool(a >= b) }
-    def <=(other) = set? ? subset?(other) : CVal.strict(T::BOOL, self, free(other)) { |a, b| bool(a <= b) }
-
-    def &(other)
-      return intersection(other) if set?
-      return self if err? || value == false
-
-      free(other)
-    end
-
-    def |(other)
-      return union(other) if set?
-      return self if err? || value == true
-
-      free(other)
-    end
-
-    def implies(other)
-      return self if err?
-      return bool(true) if value == false
-
-      free(other)
-    end
-
-    def not_ = CVal.strict(T::BOOL, self) { |a| bool(!a) }
-    def eq(other) = CVal.strict(T::BOOL, self, typed(other, type)) { |a, b| bool(a == b) }
-    def ne(other) = CVal.strict(T::BOOL, self, typed(other, type)) { |a, b| bool(a != b) }
-    def coerce(other) = [free(other), self]
-
-    def ==(_other) = raise(BuildError, "== は使えない")
-    def !=(_other) = raise(BuildError, "!= は使えない")
-    def ! = raise(BuildError, "! は使えない")
-
-    # ---- 複合型 ----
-
-    def [](key)
-      case type
-      when T::Tuple
-        raise BuildError, "tuple の位置" unless key.is_a?(Integer) && key >= 0 && key < type.items.length
-
-        CVal.strict(type.items[key], self) { |v| CVal.ok(type.items[key], v[key]) }
-      when T::Record
-        field = type.fields.fetch(key.to_sym) { raise BuildError, "フィールド #{key}" }
-        CVal.strict(field, self) { |v| CVal.ok(field, v[key.to_sym]) }
-      when T::ListOf
-        CVal.strict(type.elem, self, free(key)) do |l, i|
-          i >= 0 && i < l.length ? CVal.ok(type.elem, l[i]) : CVal.bad(type.elem, "index_out_of_range")
-        end
-      when T::MapOf
-        CVal.strict(type.value, self, typed(key, type.key)) do |m, k|
-          m.key?(k) ? CVal.ok(type.value, m[k]) : CVal.bad(type.value, "missing_key")
-        end
-      else raise BuildError, "[] は使えない"
-      end
-    end
-
-    def some? = CVal.strict(T::BOOL, self) { |v| bool(!v.nil?) }
-    def none? = CVal.strict(T::BOOL, self) { |v| bool(v.nil?) }
-
-    def unwrap
-      CVal.strict(type.inner, self) { |v| v.nil? ? CVal.bad(type.inner, "none") : CVal.ok(type.inner, v.value) }
-    end
-
-    def include?(x)
-      CVal.strict(T::BOOL, self, typed(x, type.elem)) { |c, v| bool(c.include?(v)) }
-    end
-
-    def add(x)
-      CVal.strict(type, self, typed(x, type.elem)) do |s, v|
-        type.elem.member?(v) ? CVal.ok(type, s | [v]) : CVal.bad(type, "not_in_domain")
-      end
-    end
-
-    def delete(x)
-      if set?
-        CVal.strict(type, self, typed(x, type.elem)) { |s, v| CVal.ok(type, s - [v]) }
-      else
-        CVal.strict(type, self, typed(x, type.key)) { |m, k| CVal.ok(type, m.except(k)) }
-      end
-    end
-
-    def union(other) = CVal.strict(type, self, typed(other, type)) { |a, b| CVal.ok(type, a | b) }
-    def intersection(other) = CVal.strict(type, self, typed(other, type)) { |a, b| CVal.ok(type, a & b) }
-    def difference(other) = CVal.strict(type, self, typed(other, type)) { |a, b| CVal.ok(type, a - b) }
-    def subset?(other) = CVal.strict(T::BOOL, self, typed(other, type)) { |a, b| bool(a.subset?(b)) }
-
-    def size = CVal.strict(T::ANY_INT, self) { |c| int(c.size) }
-    def empty? = CVal.strict(T::BOOL, self) { |c| bool(c.empty?) }
-    def key?(k) = CVal.strict(T::BOOL, self, typed(k, type.key)) { |m, x| bool(m.key?(x)) }
-
-    # キーを評価して検査し、値を評価して検査する。
-    def put(k, v)
-      key = typed(k, type.key)
-      val = typed(v, type.value)
-      CVal.strict(type, self, key) do |m, kk|
-        next CVal.bad(type, "not_in_domain") unless type.key.member?(kk)
-
-        CVal.strict(type, val) do |vv|
-          type.value.member?(vv) ? CVal.ok(type, m.merge(kk => vv)) : CVal.bad(type, "not_in_domain")
-        end
-      end
-    end
-
-    def keys = CVal.strict(T::SetOf.new(type.key), self) { |m| CVal.ok(T::SetOf.new(type.key), m.keys.to_set) }
-
-    def first = CVal.strict(type.elem, self) { |l| l.empty? ? CVal.bad(type.elem, "empty") : CVal.ok(type.elem, l.first) }
-    def last = CVal.strict(type.elem, self) { |l| l.empty? ? CVal.bad(type.elem, "empty") : CVal.ok(type.elem, l.last) }
-
-    # 要素を検査してから、満杯かを調べる。
-    def push(x)
-      CVal.strict(type, self, typed(x, type.elem)) do |l, v|
-        next CVal.bad(type, "not_in_domain") unless type.elem.member?(v)
-
-        l.length >= type.max ? CVal.bad(type, "full") : CVal.ok(type, l + [v])
-      end
-    end
-
-    def pop = CVal.strict(type, self) { |l| l.empty? ? CVal.bad(type, "empty") : CVal.ok(type, l[0...-1]) }
-    def shift = CVal.strict(type, self) { |l| l.empty? ? CVal.bad(type, "empty") : CVal.ok(type, l[1..]) }
-
-    def all?(&block) = quantify(true, &block)
-    def any?(&block) = quantify(false, &block)
-
-    # 要素（Set）、キー（Map）は正規順に、List は位置の順にたどる。
-    def quantify(all, &block)
-      CVal.strict(T::BOOL, self) do |c|
-        elem, items = case type
-                      when T::SetOf then [type.elem, c.sort_by { |x| type.elem.rank(x) }]
-                      when T::MapOf then [type.key, c.keys.sort_by { |x| type.key.rank(x) }]
-                      else [type.elem, c]
-                      end
-        ConcreteDsl.quantify(all, items.map { |x| CVal.ok(elem, x) }, &block)
-      end
-    end
-  end
+  # 型を持った具体的な値。型は、型の決まらないリテラルを置く位置の型と、複合型の演算の型の検査に使う。
+  Val = Struct.new(:type, :value)
 
   module_function
 
-  def enums_in_scope = Thread.current[:concrete_dsl_enums] || []
-
-  # Ruby の値を、型に従って値にする。型がなければ、整数、真偽値、宣言済みの列挙型のラベルに限る。
-  # 複合型のリテラルでは、要素を記述順に評価し、Set、Map、List の要素の型を検査する。
-  def lift(raw, type = nil)
-    return raw if raw.is_a?(CVal)
-
+  # 状態変数の初期値と定数の Ruby の値を、型に従って値にする。型に属するかは呼び出し側が確かめる。
+  def from_ruby(raw, type)
     case type
     when T::Tuple
       raise BuildError, "tuple の値" unless raw.is_a?(Array) && raw.length == type.items.length
 
-      parts = type.items.zip(raw).map { |t, x| lift(x, t) }
-      CVal.strict(type, *parts) { |*vs| CVal.ok(type, vs) }
+      type.items.zip(raw).map { |t, x| from_ruby(x, t) }
     when T::Record
       raise BuildError, "record の値" unless raw.is_a?(Hash) && raw.keys.map(&:to_sym).sort == type.fields.keys.sort
 
-      parts = type.fields.map { |n, t| lift(raw.key?(n) ? raw[n] : raw[n.to_s], t) }
-      CVal.strict(type, *parts) { |*vs| CVal.ok(type, type.fields.keys.zip(vs).to_h) }
-    when T::Option
-      return CVal.ok(type, nil) if raw.nil?
-
-      CVal.strict(type, lift(raw, type.inner)) { |v| CVal.ok(type, Some.new(v)) }
+      type.fields.to_h { |n, t| [n, from_ruby(raw.key?(n) ? raw[n] : raw[n.to_s], t)] }
+    when T::Option then raw.nil? ? nil : Some.new(from_ruby(raw, type.inner))
     when T::SetOf
       raise BuildError, "set の値" unless raw.is_a?(::Set) || raw.is_a?(Array)
 
-      items(type, raw.to_a, type.elem) { |vs| CVal.ok(type, vs.to_set) }
+      raw.to_a.to_set { |x| from_ruby(x, type.elem) }
     when T::ListOf
-      raise BuildError, "list の値" unless raw.is_a?(Array) && raw.length <= type.max
+      raise BuildError, "list の値" unless raw.is_a?(Array)
 
-      items(type, raw, type.elem) { |vs| CVal.ok(type, vs) }
+      raw.map { |x| from_ruby(x, type.elem) }
     when T::MapOf
       raise BuildError, "map の値" unless raw.is_a?(Hash)
 
-      raw.reduce(CVal.ok(type, {})) { |m, (k, v)| m.put(k, v) }
-    else
+      raw.to_h { |k, x| [from_ruby(k, type.key), from_ruby(x, type.value)] }
+    else raw
+    end
+  end
+
+  # ---- 式ブロックのソース ----
+
+  # 式ブロックの構文木と、ブロックの引数の名前と、構築時の値を読む束縛。
+  # `path` は、BlockNode を含むノードの列（外側から順に）。let の名前を読むのに使う。
+  Block = Struct.new(:node, :params, :binding, :path) do
+    # ブロックの本体の、ただ1つの式。
+    def body = ConcreteDsl.single(node.body)
+  end
+
+  # 内部選択と公開引数の、domain で書いた動的ドメイン。
+  DomainAst = Struct.new(:block)
+
+  def single(body)
+    statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
+    raise BuildError, "式ブロックの本体は式1つ" unless statements.length == 1
+
+    statements.first
+  end
+
+  # ブロックの範囲と一致する BlockNode を、ブロックのファイルの構文木から探す。範囲は CRuby の命令列から得る。
+  def block(proc)
+    file, = proc.source_location
+    range = RubyVM::InstructionSequence.of(proc).to_a.dig(4, :code_location)
+    @trees ||= {}
+    root = @trees[file] ||= Prism.parse_file(file).value
+    found = find_block(root, range, [])
+    raise BuildError, "ブロックの構文木が見つからない（#{file}:#{range&.first}）" unless found
+
+    Block.new(found[0], proc.parameters.map(&:last), proc.binding, found[1])
+  end
+
+  def find_block(node, range, path)
+    location = node.location
+    if node.is_a?(Prism::BlockNode) &&
+       [location.start_line, location.start_column, location.end_line, location.end_column] == range
+      return [node, path.dup]
+    end
+
+    path.push(node)
+    node.compact_child_nodes.each do |child|
+      found = find_block(child, range, path)
+      return found if found
+    end
+    nil
+  ensure
+    path.pop if path.last.equal?(node)
+  end
+
+  # ---- 式の評価 ----
+
+  # 名前を参照した位置で評価する式（let の名前と、define の定義の引数）。
+  Thunk = Struct.new(:node, :env)
+
+  # 状態（遷移前か遷移後）。`s.名前` で、状態変数と定数の値を読む。
+  StateView = Struct.new(:values)
+
+  # 環境の中の、構築時の値を読む束縛のキー（Ruby の名前には現れない）。
+  BINDING = :"<binding>"
+
+  # 構文木を評価する。環境は、名前から Val、Thunk、StateView へのハッシュ。
+  class Evaluator
+    ARITHMETIC = %i[+ - * / %].freeze
+    ORDERING = %i[< <= > >=].freeze
+    BOOLEAN = %i[! == != < <= > >= include? key? subset? some? none? empty?].freeze
+
+    def initialize(model)
+      @model = model
+    end
+
+    # Bool の式の値。
+    def truth(node, env) = value(node, env).value
+
+    # 式の値（Val）。`expect` は、型の決まらないリテラルを読む型。
+    def value(node, env, expect = nil)
+      case node
+      when Prism::IntegerNode then int(node.value)
+      when Prism::TrueNode then bool(true)
+      when Prism::FalseNode then bool(false)
+      when Prism::NilNode then Val.new(expect, nil)
+      when Prism::SymbolNode then Val.new(expect, node.unescaped.to_sym)
+      when Prism::ArrayNode then tuple(node.elements, env, expect)
+      when Prism::HashNode then record(node.elements, env, expect)
+      when Prism::ParenthesesNode then value(ConcreteDsl.single(node.body), env, expect)
+      when Prism::AndNode then bool(truth(node.left, env) && truth(node.right, env))
+      when Prism::OrNode then bool(truth(node.left, env) || truth(node.right, env))
+      when Prism::LocalVariableReadNode then local(node.name, env, expect)
+      when Prism::CallNode then call(node, env, expect)
+      else raise Unsupported, "構文 #{node.class}"
+      end
+    end
+
+    # 式の型。値を評価せずに、構文から決める。型の決まらないリテラルなら nil。
+    def type_of(node, env)
+      case node
+      when Prism::IntegerNode then T::ANY_INT
+      when Prism::TrueNode, Prism::FalseNode, Prism::AndNode, Prism::OrNode then T::BOOL
+      when Prism::ParenthesesNode then type_of(ConcreteDsl.single(node.body), env)
+      when Prism::LocalVariableReadNode
+        case (entry = env[node.name])
+        when Val then entry.type
+        when Thunk then type_of(entry.node, entry.env)
+        when nil then built_type(env[BINDING].local_variable_get(node.name))
+        end
+      when Prism::CallNode then call_type(node, env)
+      end
+    end
+
+    private
+
+    def int(v)
+      raise EvalError, "overflow" unless I64.cover?(v)
+
+      Val.new(T::ANY_INT, v)
+    end
+
+    def bool(v) = Val.new(T::BOOL, v)
+
+    def arguments(node) = node.arguments&.arguments || []
+
+    def local(name, env, expect)
+      case (entry = env[name])
+      when Val then entry
+      when Thunk then value(entry.node, entry.env, expect)
+      when nil then built(env.fetch(BINDING).local_variable_get(name), expect)
+      else raise Unsupported, "#{name} は状態"
+      end
+    end
+
+    # 構築時の値（外側のローカル変数）。リテラルと同じく、置く位置の型で読む。
+    def built(raw, expect)
       case raw
-      when Integer
-        raise BuildError, "64ビットに収まらない" unless I64.cover?(raw)
+      when Integer then int(raw)
+      when true, false then bool(raw)
+      when Symbol, nil then Val.new(expect, raw)
+      when ::Set then set_items(raw.to_a.map { |x| -> { built(x, expect&.elem) } }, expect)
+      when Hash then Val.new(expect, raw.to_h { |k, x| [k, built(x, expect&.fields&.[](k)).value] })
+      else raise Unsupported, "構築時の値 #{raw.inspect}"
+      end
+    end
 
-        CVal.ok(T::ANY_INT, raw)
-      when true, false then CVal.ok(T::BOOL, raw)
-      when Symbol
-        return CVal.ok(type, raw) if type.is_a?(T::Enum) && type.labels.include?(raw)
-        raise BuildError, "ラベル #{raw}" if type.is_a?(T::Enum)
+    def built_type(raw)
+      case raw
+      when Integer then T::ANY_INT
+      when true, false then T::BOOL
+      end
+    end
 
-        found = enums_in_scope.select { |e| e.labels.include?(raw) }
-        raise BuildError, "ラベル #{raw} の型が決まらない" unless found.length == 1
+    # 配列で書いた Tuple の値。要素を記述順に評価する。
+    def tuple(elements, env, expect)
+      items = elements.each_with_index.map { |e, i| value(e, env, expect&.items&.[](i)) }
+      Val.new(expect || T::Tuple.new(items.map(&:type)), items.map(&:value))
+    end
 
-        CVal.ok(found[0], raw)
-      else raise BuildError, "型が決まらない値: #{raw.inspect}"
+    # Hash で書いた Record の値。フィールドを型の順に評価する。
+    def record(elements, env, expect)
+      written = elements.to_h { |e| [e.key.unescaped.to_sym, e.value] }
+      names = expect ? expect.fields.keys : written.keys
+      Val.new(expect, names.to_h { |n| [n, value(written.fetch(n), env, expect&.fields&.[](n)).value] })
+    end
+
+    # Set の値。要素を記述順に評価し、評価するたびに要素の型に属するかを確かめる。
+    def set_items(items, expect)
+      values = items.map do |item|
+        x = item.()
+        raise EvalError, "not_in_domain" if expect && !expect.elem.member?(x.value)
+
+        x.value
+      end
+      Val.new(expect, values.to_set)
+    end
+
+    def set_literal?(node)
+      node.receiver.is_a?(Prism::ConstantReadNode) && node.receiver.name == :Set && node.name == :[]
+    end
+
+    def state_reference?(node, env)
+      node.receiver.is_a?(Prism::LocalVariableReadNode) && env[node.receiver.name].is_a?(StateView) && node.arguments.nil?
+    end
+
+    def call(node, env, expect)
+      return set_items(arguments(node).map { |a| -> { value(a, env, expect&.elem) } }, expect) if set_literal?(node)
+      return env[node.receiver.name].values.fetch(node.name) if state_reference?(node, env)
+      return function(node, env, expect) if node.receiver.nil?
+
+      name = node.name
+      return bool(!truth(node.receiver, env)) if name == :!
+      return int(0 - value(node.receiver, env).value) if name == :-@
+      return equality(node, env) if %i[== !=].include?(name)
+      return arithmetic(node, env) if ARITHMETIC.include?(name) || ORDERING.include?(name)
+
+      collection_method(node, value(node.receiver, env), arguments(node), env)
+    end
+
+    # 受け手のない呼び出し。
+    def function(node, env, expect)
+      args = arguments(node)
+      case node.name
+      when :ite
+        type = expect || type_of(args[1], env) || type_of(args[2], env)
+        chosen = value(truth(args[0], env) ? args[1] : args[2], env, type)
+        Val.new(chosen.type || type, chosen.value)
+      when :implies then bool(!truth(args[0], env) || truth(args[1], env))
+      when :all then bool(args.all? { |a| truth(a, env) })
+      when :any then bool(args.any? { |a| truth(a, env) })
+      when :some
+        x = value(args[0], env)
+        Val.new(T::Option.new(x.type), Some.new(x.value))
+      when :min, :max
+        a = value(args[0], env)
+        b = value(args[1], env)
+        (node.name == :min ? a.value <= b.value : a.value >= b.value) ? a : b
+      when :forall, :exists then quantify(node, env)
+      else definition(node, args, env, expect)
+      end
+    end
+
+    # define の定義の呼び出し。本体を、定義の引数を呼び出しの引数の式に結んだ環境で評価する。
+    # 本体は閉じているので、本体の環境には定義の引数のほかの名前はない。
+    def definition(node, args, env, expect)
+      block = @model.definitions.fetch(node.name) { raise Unsupported, "呼び出し #{node.name}" }
+      value(block.body, definition_env(block, args, env), expect)
+    end
+
+    def definition_env(block, args, env) = block.params.zip(args).to_h { |p, a| [p, Thunk.new(a, env)] }
+
+    # forall は最初の偽で、exists は最初の真で打ち切る。
+    # 本体の失敗は最初のものを保留して残りをたどり、打ち切る要素がなければその失敗を返す。
+    def quantify(node, env)
+      all = node.name == :forall
+      over = arguments(node).first
+      elem, items = if (type = domain_type(over))
+                      [type, type.values.sort_by { |x| type.rank(x) }]
+                    else
+                      elements(value(over, env))
+                    end
+      block = node.block
+      name = block.parameters.parameters.requireds.first.name
+      body = ConcreteDsl.single(block.body)
+      pending = nil
+      items.each do |x|
+        r = truth(body, env.merge(name => Val.new(elem, x)))
+        return bool(r) if r != all
+      rescue EvalError => e
+        pending ||= e
+      end
+      raise pending if pending
+
+      bool(all)
+    end
+
+    # 量化の範囲の型の書き方（:Enumの名前、bool、int(整数..整数)、option(型)）なら、その型。
+    def domain_type(node)
+      return @model.enums.fetch(node.unescaped) if node.is_a?(Prism::SymbolNode)
+      return unless node.is_a?(Prism::CallNode) && node.receiver.nil? && node.block.nil?
+
+      args = arguments(node)
+      case node.name
+      when :bool then T::BOOL
+      when :int then T::Int.new(args[0].left.value, args[0].right.value)
+      when :option then T::Option.new(domain_type(args[0]))
+      end
+    end
+
+    # 量化でたどる値。型は正規順に、要素（Set）、キー（Map）は正規順に、List は位置の順にたどる。
+    def elements(c)
+      case c.type
+      when T::SetOf then [c.type.elem, c.value.sort_by { |x| c.type.elem.rank(x) }]
+      when T::MapOf then [c.type.key, c.value.keys.sort_by { |x| c.type.key.rank(x) }]
+      else [c.type.elem, c.value]
+      end
+    end
+
+    # 型の決まらないリテラルは、もう一方の式の型で読む。
+    def equality(node, env)
+      other = arguments(node).first
+      if (type = type_of(node.receiver, env))
+        left = value(node.receiver, env)
+        right = value(other, env, left.type || type)
+      else
+        type = type_of(other, env)
+        left = value(node.receiver, env, type)
+        right = value(other, env, type)
+      end
+      bool(node.name == :== ? left.value == right.value : left.value != right.value)
+    end
+
+    def arithmetic(node, env)
+      a = value(node.receiver, env).value
+      b = value(arguments(node).first, env).value
+      case node.name
+      when :+ then int(a + b)
+      when :- then int(a - b)
+      when :* then int(a * b)
+      when :/, :%
+        raise EvalError, "division_by_zero" if b.zero?
+
+        int(node.name == :/ ? a / b : a % b)
+      else bool(a.public_send(node.name, b))
+      end
+    end
+
+    # 式を受け手にするメソッド。受け手を評価してから、引数を記述順に評価する。
+    def collection_method(node, recv, args, env)
+      type = recv.type
+      c = recv.value
+      arg = ->(t) { value(args[0], env, t).value }
+      case node.name
+      when :[] then index(node, recv, args[0], env)
+      when :some? then bool(!c.nil?)
+      when :none? then bool(c.nil?)
+      when :empty? then bool(c.empty?)
+      when :size then int(c.size)
+      when :first, :last
+        raise EvalError, "empty" if c.empty?
+
+        Val.new(type.elem, c.public_send(node.name))
+      when :pop, :shift
+        raise EvalError, "empty" if c.empty?
+
+        Val.new(type, node.name == :pop ? c[0...-1] : c[1..])
+      when :unwrap
+        raise EvalError, "none" if c.nil?
+
+        Val.new(type.inner, c.value)
+      when :keys then Val.new(T::SetOf.new(type.key), c.keys.to_set)
+      when :include? then bool(c.include?(arg.(type.elem)))
+      when :key? then bool(c.key?(arg.(type.key)))
+      when :add
+        x = arg.(type.elem)
+        raise EvalError, "not_in_domain" unless type.elem.member?(x)
+
+        Val.new(type, c | [x])
+      when :push
+        # 要素を検査してから、満杯かを調べる。
+        x = arg.(type.elem)
+        raise EvalError, "not_in_domain" unless type.elem.member?(x)
+        raise EvalError, "full" if c.length >= type.max
+
+        Val.new(type, c + [x])
+      when :delete
+        type.is_a?(T::SetOf) ? Val.new(type, c - [arg.(type.elem)]) : Val.new(type, c.except(arg.(type.key)))
+      when :put
+        # キーを評価して検査してから、値を評価して検査する。
+        k = arg.(type.key)
+        raise EvalError, "not_in_domain" unless type.key.member?(k)
+
+        v = value(args[1], env, type.value).value
+        raise EvalError, "not_in_domain" unless type.value.member?(v)
+
+        Val.new(type, c.merge(k => v))
+      when :union then Val.new(type, c | arg.(type))
+      when :intersection then Val.new(type, c & arg.(type))
+      when :difference then Val.new(type, c - arg.(type))
+      when :subset? then bool(c.subset?(arg.(type)))
+      else raise Unsupported, "メソッド #{node.name}"
+      end
+    end
+
+    def index(node, recv, key, env)
+      type = recv.type
+      case type
+      when T::Tuple then Val.new(type.items[key.value], recv.value[key.value])
+      when T::Record then Val.new(type.fields[key.unescaped.to_sym], recv.value[key.unescaped.to_sym])
+      when T::ListOf
+        i = value(key, env).value
+        raise EvalError, "index_out_of_range" unless i >= 0 && i < recv.value.length
+
+        Val.new(type.elem, recv.value[i])
+      when T::MapOf
+        k = value(key, env, type.key).value
+        raise EvalError, "missing_key" unless recv.value.key?(k)
+
+        Val.new(type.value, recv.value[k])
+      else raise Unsupported, "#{node.name} の受け手 #{type.inspect}"
+      end
+    end
+
+    def call_type(node, env)
+      return if set_literal?(node)
+      return env[node.receiver.name].values.fetch(node.name).type if state_reference?(node, env)
+
+      args = arguments(node)
+      if node.receiver.nil?
+        case node.name
+        when :ite then type_of(args[1], env) || type_of(args[2], env)
+        when :some then (inner = type_of(args[0], env)) && T::Option.new(inner)
+        when :min, :max then T::ANY_INT
+        when :implies, :all, :any, :forall, :exists then T::BOOL
+        else
+          block = @model.definitions.fetch(node.name) { raise Unsupported, "呼び出し #{node.name}" }
+          type_of(block.body, definition_env(block, args, env))
+        end
+      elsif BOOLEAN.include?(node.name) then T::BOOL
+      elsif ARITHMETIC.include?(node.name) || node.name == :size || node.name == :-@ then T::ANY_INT
+      else
+        type = type_of(node.receiver, env)
+        case node.name
+        when :[]
+          case type
+          when T::Tuple then type.items[args[0].value]
+          when T::Record then type.fields[args[0].unescaped.to_sym]
+          when T::ListOf then type.elem
+          when T::MapOf then type.value
+          end
+        when :first, :last then type.elem
+        when :unwrap then type.inner
+        when :keys then T::SetOf.new(type.key)
+        else type
+        end
       end
     end
   end
 
-  # 要素を記述順に評価し、評価するたびに要素の型を検査する。
-  def items(type, raw, elem)
-    values = []
-    raw.each do |x|
-      v = lift(x, elem)
-      return CVal.bad(type, v.err) if v.err?
-      return CVal.bad(type, "not_in_domain") unless elem.member?(v.value)
+  # ---- 仕様 ----
 
-      values << v.value
-    end
-    yield values
-  end
-
-  # forall は最初の偽で、exists は最初の真で打ち切る。
-  # 本体の失敗は最初のものを保留して残りをたどり、打ち切る要素がなければその失敗を返す。
-  def quantify(all, values)
-    pending = nil
-    values.each do |x|
-      r = lift(yield(x))
-      if r.err?
-        pending ||= r
-      elsif r.value != all
-        return r
-      end
-    end
-    pending || CVal.ok(T::BOOL, all)
-  end
-
-  # ---- 関数（仕様の定義と操作のブロックで使う） ----
-
-  module Functions
+  # 型の書き方（仕様の定義と操作のブロックで使う）。
+  module Types
     def int(range) = T.coerce(range)
     def bool = T::BOOL
     def tuple(*items) = T::Tuple.new(items.map { |t| T.coerce(t) })
@@ -517,93 +694,16 @@ module ConcreteDsl
     def set_of(type) = T::SetOf.new(T.coerce(type))
     def map_of(key, value) = T::MapOf.new(T.coerce(key), T.coerce(value))
     def list_of(type, max:) = T::ListOf.new(T.coerce(type), max)
-
-    def some(value)
-      x = ConcreteDsl.lift(value)
-      type = T::Option.new(x.type)
-      CVal.strict(type, x) { |v| CVal.ok(type, Some.new(v)) }
-    end
-
-    def none(type) = CVal.ok(T::Option.new(T.coerce(type)), nil)
-
-    # 片方が Ruby の値なら、もう片方の型で読む。
-    def ite(condition, on_true, on_false)
-      c = ConcreteDsl.lift(condition)
-      a = ConcreteDsl.lift(on_true, on_false.is_a?(CVal) ? on_false.type : nil)
-      b = ConcreteDsl.lift(on_false, a.type)
-      return CVal.bad(a.type, c.err) if c.err?
-
-      c.value ? a : b
-    end
-
-    def all(*operands) = operands.reduce(CVal.ok(T::BOOL, true)) { |acc, o| acc & o }
-
-    def any(*operands)
-      operands.each do |o|
-        x = ConcreteDsl.lift(o)
-        return x if x.err? || x.value
-      end
-      CVal.ok(T::BOOL, false)
-    end
-
-    def forall(over, &block) = quantify_over(true, over, &block)
-    def exists(over, &block) = quantify_over(false, over, &block)
-
-    # 値は、本体で使わなくても評価する（失敗すれば let 全体が失敗する）。
-    def let(value)
-      x = ConcreteDsl.lift(value)
-      return x if x.err?
-
-      ConcreteDsl.lift(yield(x))
-    end
-
-    def min(left, right)
-      a = ConcreteDsl.lift(left)
-      b = ConcreteDsl.lift(right)
-      ite(a <= b, a, b)
-    end
-
-    def max(left, right)
-      a = ConcreteDsl.lift(left)
-      b = ConcreteDsl.lift(right)
-      ite(a >= b, a, b)
-    end
-
-    def implies(premise, conclusion) = ConcreteDsl.lift(premise).implies(conclusion)
-    def not_(operand) = ConcreteDsl.lift(operand).not_
-
-    def quantify_over(all, over, &block)
-      if over.is_a?(CVal)
-        all ? over.all?(&block) : over.any?(&block)
-      else
-        type = T.coerce(over)
-        ConcreteDsl.quantify(all, type.values.map { |x| CVal.ok(type, x) }, &block)
-      end
-    end
-  end
-
-  # ---- 仕様 ----
-
-  # 記号的な状態の代わりに、状態変数と定数の値を名前で返す。
-  class StateRef
-    def initialize(values) = @values = values
-
-    def method_missing(name, *args)
-      return super unless args.empty? && @values.key?(name)
-
-      @values[name]
-    end
-
-    def respond_to_missing?(name, include_private = false) = @values.key?(name) || super
+    def domain(&block) = DomainAst.new(ConcreteDsl.block(block))
   end
 
   NONE = Object.new
 
   # 仕様の定義のブロックを実行して、状態、定数、操作、性質を集める。
   class Model
-    include Functions
+    include Types
 
-    attr_reader :states, :constants, :actions, :invariants, :terminal_block, :initially_block, :enums
+    attr_reader :states, :constants, :actions, :invariants, :terminal_block, :initially_block, :enums, :definitions
 
     def initialize
       @states = []
@@ -611,8 +711,10 @@ module ConcreteDsl
       @actions = []
       @invariants = []
       @enums = {}
+      @definitions = {}
       @terminal_block = nil
       @initially_block = nil
+      @evaluator = Evaluator.new(self)
     end
 
     def enum(name, *labels)
@@ -631,31 +733,39 @@ module ConcreteDsl
     def ghost(name, type, initial:) = state(name, type, initial: initial)
 
     def constant(name, *args)
-      value = args.last
-      type = args.length == 2 ? T.coerce(args[0]) : nil
-      @constants[name.to_sym] = with_enums { ConcreteDsl.lift(value, type) }
+      raw = args.last
+      type = if args.length == 2 then T.coerce(args[0])
+             else
+               case raw
+               when Integer then T::ANY_INT
+               when true, false then T::BOOL
+               when Symbol
+                 found = @enums.values.select { |e| e.labels.include?(raw) }
+                 raise BuildError, "ラベル #{raw} の型が決まらない" unless found.length == 1
+
+                 found[0]
+               else raise BuildError, "定数 #{name} の型が決まらない"
+               end
+             end
+      value = ConcreteDsl.from_ruby(raw, type)
+      raise BuildError, "定数 #{name} が型に属さない" unless type.member?(value)
+
+      @constants[name.to_sym] = Val.new(type, value)
     end
 
-    def initially(&block) = @initially_block = block
-    def invariant(name, &block) = @invariants << [name.to_s, block]
-    def terminal(&block) = @terminal_block = block
+    def define(name, &block) = @definitions[name.to_sym] = ConcreteDsl.block(block)
+    def initially(&block) = @initially_block = ConcreteDsl.block(block)
+    def invariant(name, &block) = @invariants << [name.to_s, ConcreteDsl.block(block)]
+    def terminal(&block) = @terminal_block = ConcreteDsl.block(block)
     def action(name, **params, &block) = @actions << Action.new(self, name.to_s, params, block)
 
-    %i[process migration responds reference].each do |m|
+    %i[process migration responds].each do |m|
       define_method(m) { |*| raise Unsupported, m.to_s }
     end
 
-    def with_enums
-      saved = Thread.current[:concrete_dsl_enums]
-      Thread.current[:concrete_dsl_enums] = @enums.values
-      yield
-    ensure
-      Thread.current[:concrete_dsl_enums] = saved
-    end
-
-    def state_ref(values)
+    def view(values)
       names = @states.map { |s| s[:name] }
-      StateRef.new(@constants.merge(names.zip(values.each_with_index.map { |v, i| CVal.ok(@states[i][:type], v) }).to_h))
+      StateView.new(@constants.merge(names.zip(values.each_with_index.map { |v, i| Val.new(@states[i][:type], v) }).to_h))
     end
 
     # 状態変数ごとの初期値の候補。
@@ -669,10 +779,10 @@ module ConcreteDsl
               st[:initial_in].to_a
             end
       raw.map do |x|
-        v = with_enums { ConcreteDsl.lift(x, type) }
-        raise BuildError, "初期値が型に属さない" if v.err? || !type.member?(v.value)
+        v = ConcreteDsl.from_ruby(x, type)
+        raise BuildError, "初期値が型に属さない" unless type.member?(v)
 
-        v.value
+        v
       end
     end
 
@@ -691,18 +801,19 @@ module ConcreteDsl
 
     # 性質のブロックを状態で評価し、"true"、"false"、または失敗の種類を返す。
     def evaluate(block, values)
-      r = with_enums { ConcreteDsl.lift(instance_exec(state_ref(values), &block)) }
-      ConcreteDsl.result(r)
+      env = { block.params.first => view(values), BINDING => block.binding }
+      ConcreteDsl.result { @evaluator.truth(block.body, env) }
     end
   end
 
-  def result(r)
-    return r.err if r.err?
-
-    r.value ? "true" : "false"
+  # Bool の式の評価の結果。"true"、"false"、または失敗の種類。
+  def result
+    yield ? "true" : "false"
+  rescue EvalError => e
+    e.kind
   end
 
-  # 操作。ブロックを、状態と引数の値ごとに実行し直す。
+  # 操作。ブロックを一度実行して宣言を集め、式ブロックを状態と引数の値ごとに評価する。
   class Action
     attr_reader :name, :params
 
@@ -711,6 +822,8 @@ module ConcreteDsl
       @name = name
       @params = params
       @block = block
+      @decl = Declarations.new(model, name)
+      @decl.instance_exec(*Array.new(block.parameters.length), &block)
     end
 
     # 状態と引数（公開引数、内部選択の値）での結果。
@@ -718,169 +831,222 @@ module ConcreteDsl
     #   [:error, 起こりうる失敗の集合（[箇所, 状態変数名, 種類] の配列）]
     #   [:ok, 遷移先の状態, 出力（なければ nil）, 遷移契約の名前から結果へのハッシュ]
     def run(state, args, choices)
-      @model.with_enums { run_in_scope(state, args, choices) }
-    end
-
-    def run_in_scope(state, args, choices)
-      ctx = Context.new(@model, self, state, choices)
-      ref = @model.state_ref(state)
-      bound = []
-      @params.each_with_index do |(_, spec), i|
-        if spec.is_a?(Proc)
-          inputs = [ref, *bound]
-          inputs = inputs.first(spec.arity) unless spec.arity.negative?
-          domain = ConcreteDsl.lift(ctx.instance_exec(*inputs, &spec))
-          ctx.domains << [domain, args[i]]
-          type = domain.type.elem
-        else
-          type = T.coerce(spec)
-        end
-        bound << CVal.ok(type, args[i])
-      end
-      ctx.instance_exec(ref, *bound, &@block)
-      ctx.outcome
+      Run.new(@model, @decl, state, @block.binding).outcome(@block.parameters.map(&:last), @params.values, args, choices)
     end
   end
 
-  # 操作のブロックの中の語彙。
-  class Context
-    include Functions
+  # 操作のブロックの中の宣言。ブロックを一度だけ実行して集める。
+  class Declarations
+    include Types
 
     Branch = Struct.new(:updates, :output)
+    # 出力の式ブロックと、書いた型（なければ nil）。
+    Output = Struct.new(:block, :type)
 
-    attr_reader :domains
+    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts
 
-    def initialize(model, action, state, choices)
+    def initialize(model, name)
       @model = model
-      @action = action
-      @state = state
-      @choices = choices
-      @chosen = 0
-      @domains = []
+      @name = name
+      @choices = []
+      @lets = []
       @guards = []
-      @always = Branch.new([], nil)
+      @always = Branch.new({}, nil)
       @branch = @always
       @condition = nil
       @accept = nil
       @reject = nil
-      @ensures = []
+      @contracts = []
     end
 
     def enum(name, *labels) = @model.enum(name, *labels)
-    def guard(condition) = (@guards << ConcreteDsl.lift(condition)) && nil
     def unchanged = nil
 
-    def update(**assignments)
-      assignments.each do |name, value|
-        index = @model.states.index { |s| s[:name] == name.to_sym } or raise BuildError, "状態変数 #{name}"
-        @branch.updates << [index, ConcreteDsl.lift(value, @model.states[index][:type])]
-      end
+    def choose(name, domain)
+      @choices << [name.to_sym, domain]
       nil
     end
 
-    def choose(_name, domain)
-      value = @choices.fetch(@chosen)
-      @chosen += 1
-      if domain.is_a?(CVal)
-        @domains << [domain, value]
-        CVal.ok(domain.type.elem, value)
-      else
-        CVal.ok(T.coerce(domain), value)
-      end
-    end
+    # `名前 = let { 式 }` の名前は、構文木の代入から読む。
+    def let(&block)
+      found = ConcreteDsl.block(block)
+      write = found.path[-2]
+      raise BuildError, "let は代入の文に書く" unless write.is_a?(Prism::LocalVariableWriteNode)
 
-    def returns(value, type = nil)
-      type &&= T.coerce(type)
-      @branch.output = [ConcreteDsl.lift(value, type), type]
+      @lets << [write.name, found]
       nil
     end
 
-    def accept_if(condition) = (@condition = ConcreteDsl.lift(condition)) && nil
+    def guard(&block) = (@guards << ConcreteDsl.block(block)) && nil
 
+    def update(target, &block)
+      index = @model.states.index { |s| s[:name] == target } or raise BuildError, "状態変数 #{target}"
+      @branch.updates[index] = ConcreteDsl.block(block)
+      nil
+    end
+
+    def returns(type = nil, &block)
+      @branch.output = Output.new(ConcreteDsl.block(block), type && T.coerce(type))
+      nil
+    end
+
+    def accept_if(&block) = (@condition = ConcreteDsl.block(block)) && nil
     def on_accept(&block) = (@accept = in_branch(&block)) && nil
     def on_reject(&block) = (@reject = in_branch(&block)) && nil
 
     def in_branch
-      @branch = Branch.new([], nil)
+      @branch = Branch.new({}, nil)
       yield
       @branch
     ensure
       @branch = @always
     end
 
-    def ensures(name, &block) = @ensures << [name.to_s, block]
+    def ensures(name, &block) = (@contracts << [name.to_s, ConcreteDsl.block(block)]) && nil
 
     def preserves(*names)
       names.each do |n|
-        index = @model.states.index { |s| s[:name] == n.to_sym }
-        @ensures << ["#{@action.name}_preserves_#{n}", ->(after, _) { after.public_send(n).eq(@model.state_ref(@state).public_send(n)) }]
-        raise BuildError, "状態変数 #{n}" unless index
+        index = @model.states.index { |s| s[:name] == n.to_sym } or raise BuildError, "状態変数 #{n}"
+        @contracts << ["#{@name}_preserves_#{n}", index]
       end
       nil
     end
 
-    def outcome
-      # 動的ドメイン（公開引数、内部選択の順）。評価の失敗は guard の失敗になる。
-      @domains.each do |domain, value|
-        return [:error, [["guard", "", domain.err]]] if domain.err?
-        return [:invalid] unless domain.value.include?(value)
-      end
-      g = all(*@guards)
-      return [:error, [["guard", "", g.err]]] if g.err?
-      return [:invalid] unless g.value
+    %i[goto].each do |m|
+      define_method(m) { |*| raise Unsupported, m.to_s }
+    end
+  end
 
-      errors = []
-      updates = {}
-      @always.updates.each { |i, v| updates[i] = v }
-      output = @always.output
-      if @condition
-        accept = @accept || Branch.new([], nil)
-        reject = @reject || Branch.new([], nil)
-        chosen = @condition.err? ? nil : (@condition.value ? accept : reject)
-        targets = (accept.updates.map(&:first) | reject.updates.map(&:first))
-        targets.each do |i|
-          updates[i] = if chosen.nil?
-                         CVal.bad(@model.states[i][:type], @condition.err)
-                       else
-                         chosen.updates.to_h.fetch(i) { CVal.ok(@model.states[i][:type], @state[i]) }
-                       end
+  # 1つの状態と引数での、操作の評価。
+  class Run
+    # `binding` は、構築時の値を読む束縛（操作のブロックの外側）。
+    def initialize(model, decl, state, binding)
+      @model = model
+      @decl = decl
+      @state = state
+      @binding = binding
+      @evaluator = Evaluator.new(model)
+    end
+
+    def value(block, env, type = nil) = @evaluator.value(block.body, env, type)
+
+    def outcome(names, specs, args, choices)
+      pre = @model.view(@state)
+      state_name, *param_names = names
+      env = { state_name => pre, BINDING => @binding }
+      # 動的ドメイン（公開引数、内部選択の順）。[ドメインを評価する手続き, 値] の列。
+      domains = []
+      bound = []
+      specs.each_with_index do |spec, i|
+        type = if spec.is_a?(DomainAst)
+                 block = spec.block
+                 denv = { block.params.first => pre, BINDING => block.binding }
+                 block.params.drop(1).each_with_index { |n, j| denv[n] = bound[j] }
+                 domains << [-> { value(block, denv) }, args[i]]
+                 @evaluator.type_of(block.body, denv).elem
+               else
+                 T.coerce(spec)
+               end
+        bound << Val.new(type, args[i])
+        env[param_names[i]] = bound.last
+      end
+      @decl.choices.each_with_index do |(name, spec), i|
+        type = if spec.is_a?(DomainAst)
+                 block = spec.block
+                 denv = env.dup
+                 domains << [-> { value(block, denv) }, choices[i]]
+                 @evaluator.type_of(block.body, denv).elem
+               else
+                 T.coerce(spec)
+               end
+        env[name] = Val.new(type, choices[i])
+      end
+      @decl.lets.each { |name, block| env[name] = Thunk.new(block.body, env) }
+
+      domains.each do |domain, v|
+        return [:invalid] unless domain.().value.include?(v)
+      rescue EvalError => e
+        return [:error, [["guard", "", e.kind]]]
+      end
+      @decl.guards.each do |block|
+        return [:invalid] unless @evaluator.truth(block.body, env)
+      rescue EvalError => e
+        return [:error, [["guard", "", e.kind]]]
+      end
+      transition(env)
+    end
+
+    def transition(env)
+      updates = @decl.always.updates.to_h { |i, block| [i, -> { value(block, env, state_type(i)) }] }
+      output = @decl.always.output&.then { |o| [-> { value(o.block, env, o.type) }, o.type] }
+      if (condition = @decl.condition)
+        accept = @decl.accept || Declarations::Branch.new({}, nil)
+        reject = @decl.reject || Declarations::Branch.new({}, nil)
+        chosen = begin
+          @evaluator.truth(condition.body, env) ? accept : reject
+        rescue EvalError => e
+          e
+        end
+        (accept.updates.keys | reject.updates.keys).each do |i|
+          updates[i] = lambda do
+            raise chosen if chosen.is_a?(EvalError)
+
+            block = chosen.updates[i]
+            block ? value(block, env, state_type(i)) : Val.new(state_type(i), @state[i])
+          end
         end
         if accept.output || reject.output
-          type = [accept.output, reject.output].compact.map(&:last).compact.find { |t| !t.any? }
-          value = chosen.nil? ? CVal.bad(T::ANY_INT, @condition.err) : chosen.output&.first
-          output = [value, type]
+          type = [accept.output, reject.output].compact.map(&:type).compact.first
+          output = [lambda do
+            raise chosen if chosen.is_a?(EvalError)
+            raise Unsupported, "片方の枝だけの出力" unless chosen.output
+
+            value(chosen.output.block, env, type)
+          end, type]
         end
       end
+
+      errors = []
       after = @state.dup
-      updates.each do |i, v|
-        st = @model.states[i]
-        if v.err?
-          errors << ["update", st[:name].to_s, v.err]
-        elsif !st[:type].first_out_of_range(v.value).nil?
-          errors << ["update", st[:name].to_s, "out_of_range"]
-        else
+      updates.each do |i, thunk|
+        v = thunk.()
+        if state_type(i).first_out_of_range(v.value).nil?
           after[i] = v.value
+        else
+          errors << ["update", state_name(i), "out_of_range"]
         end
+      rescue EvalError => e
+        errors << ["update", state_name(i), e.kind]
       end
       out = nil
       if output
-        value, type = output
-        if value.err?
-          errors << ["output", "", value.err]
-        elsif type && !type.first_out_of_range(value.value).nil?
-          errors << ["output", "", "out_of_range"]
-        else
-          out = value
+        thunk, type = output
+        begin
+          out = thunk.()
+          if type && !type.first_out_of_range(out.value).nil?
+            errors << ["output", "", "out_of_range"]
+          elsif type
+            out = Val.new(type, out.value)
+          end
+        rescue EvalError => e
+          errors << ["output", "", e.kind]
         end
       end
       return [:error, errors] unless errors.empty?
 
-      after_ref = @model.state_ref(after)
-      contracts = @ensures.to_h do |name, block|
-        [name, ConcreteDsl.result(ConcreteDsl.lift(block.call(after_ref, out)))]
+      post = @model.view(after)
+      contracts = @decl.contracts.to_h do |name, block|
+        next [name, @state[block] == after[block] ? "true" : "false"] if block.is_a?(Integer)
+
+        cenv = env.merge(block.params[0] => post)
+        cenv[block.params[1]] = out if block.params[1]
+        [name, ConcreteDsl.result { @evaluator.truth(block.body, cenv) }]
       end
       [:ok, after, out&.value, contracts]
     end
+
+    def state_type(index) = @model.states[index][:type]
+    def state_name(index) = @model.states[index][:name].to_s
   end
 
   # 仕様の定義のブロックを実行する。

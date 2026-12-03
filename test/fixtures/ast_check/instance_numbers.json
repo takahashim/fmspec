@@ -1,0 +1,200 @@
+{
+  "actions": [
+    {
+      "name": "worker[0].work",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 1
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "work"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 2
+              },
+              {
+                "var": 0
+              },
+              {
+                "ite": [
+                  {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "var": 0
+                          },
+                          {
+                            "int": 1
+                          }
+                        ]
+                      },
+                      {
+                        "int": 4
+                      }
+                    ]
+                  },
+                  {
+                    "add": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 1
+                      }
+                    ]
+                  },
+                  {
+                    "int": 4
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "done"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].work",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 3
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "work"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 4
+              },
+              {
+                "var": 0
+              },
+              {
+                "ite": [
+                  {
+                    "le": [
+                      {
+                        "add": [
+                          {
+                            "var": 0
+                          },
+                          {
+                            "int": 1
+                          }
+                        ]
+                      },
+                      {
+                        "int": 4
+                      }
+                    ]
+                  },
+                  {
+                    "add": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 1
+                      }
+                    ]
+                  },
+                  {
+                    "int": 4
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "done"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "name": "first_counts",
+      "expr": {
+        "implies": [
+          {
+            "eq": [
+              {
+                "var": 1
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "done"
+                }
+              }
+            ]
+          },
+          {
+            "ge": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

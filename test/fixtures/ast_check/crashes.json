@@ -1,0 +1,1436 @@
+{
+  "abort": [
+    {
+      "name": "worker[0].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 2
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 0
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 3
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "crashed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 4
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 4
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 5,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 4
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 1
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 5
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "crashed"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "restart": [
+    {
+      "name": "worker[0].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 2
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "lt": [
+              {
+                "var": 4
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 0
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 3
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "add": [
+              {
+                "var": 4
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 5
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 6,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 5
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 6,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 5
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "lt": [
+              {
+                "var": 7
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 1
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 6
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        },
+        {
+          "target": 6,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 7,
+          "expr": {
+            "add": [
+              {
+                "var": 7
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "retries": [
+    {
+      "name": "worker[0].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 2
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 3,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[0].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 2
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 0
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 3
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 2,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 4
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "crashed"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "target": 3,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 4
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "bool": false
+              },
+              {
+                "var": 3
+              }
+            ]
+          }
+        },
+        {
+          "target": 4,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 4
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "add": [
+                  {
+                    "var": 4
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 4
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].fetch",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 5
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "sub": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 6,
+          "expr": {
+            "bool": true
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].ack",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 5
+          },
+          {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "ack"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 6,
+          "expr": {
+            "bool": false
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "enum": {
+              "type": "worker.pc",
+              "variant": "fetch"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "worker[1].crash",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "eq": [
+              {
+                "var": 5
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "ack"
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "lt": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "int": 2
+                  }
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "lt": [
+                      {
+                        "var": 0
+                      },
+                      {
+                        "int": 3
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "int": 1
+                      },
+                      {
+                        "int": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "var": 6
+              },
+              {
+                "add": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 0
+              }
+            ]
+          }
+        },
+        {
+          "target": 1,
+          "expr": {
+            "add": [
+              {
+                "var": 1
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        },
+        {
+          "target": 5,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 7
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "fetch"
+                }
+              },
+              {
+                "enum": {
+                  "type": "worker.pc",
+                  "variant": "crashed"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "target": 6,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 7
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "bool": false
+              },
+              {
+                "var": 6
+              }
+            ]
+          }
+        },
+        {
+          "target": 7,
+          "expr": {
+            "ite": [
+              {
+                "lt": [
+                  {
+                    "var": 7
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "add": [
+                  {
+                    "var": 7
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "var": 7
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

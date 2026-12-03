@@ -23,32 +23,38 @@ module CrashExamples
 
         if variant == :enqueue_after_save
           process :request, crash: :abort do
-            step(:save) { |_s| update saved: true }
-            step(:enqueue) { |_s| update outbox: true }
+            step(:save) { |_s| update(:saved) { true } }
+            step(:enqueue) { |_s| update(:outbox) { true } }
           end
         else
           # 1つのトランザクションなので、1つのステップである。ステップの途中では落ちない。
-          process(:request) { step(:save) { |_s| update saved: true, outbox: true } }
+          process :request do
+            step(:save) do |_s|
+              update(:saved) { true }
+              update(:outbox) { true }
+            end
+          end
         end
 
         process :relay, crash: :restart do
           # Outboxに行があるまで待つ。
-          step(:poll) { |s| guard s.outbox }
+          step(:poll) { |s| guard { s.outbox } }
           if variant == :dedup
-            step(:deliver) { |s| update mails: max(s.mails, 1) }
+            step(:deliver) { |s| update(:mails) { max(s.mails, 1) } }
           else
-            step(:deliver) { |s| update mails: min(s.mails + 1, 2) }
+            step(:deliver) { |s| update(:mails) { min(s.mails + 1, 2) } }
           end
-          step(:delete) { |_s| update outbox: false }
+          step(:delete) { |_s| update(:outbox) { false } }
         end
 
         # リクエストが終わり（落ちてもよい）、リレーが終わったか、空のOutboxを待っている。
-        ended = if variant == :enqueue_after_save
-                  ->(s) { s.request[0].done | s.request[0].crashed }
-                else
-                  ->(s) { s.request[0].done }
-                end
-        terminal { |s| ended.call(s) & (s.relay[0].done | (s.relay[0].pc.eq(:poll) & s.outbox.not_)) }
+        if variant == :enqueue_after_save
+          terminal do |s|
+            (s.request[0].done || s.request[0].crashed) && (s.relay[0].done || (s.relay[0].pc == :poll && !s.outbox))
+          end
+        else
+          terminal { |s| s.request[0].done && (s.relay[0].done || (s.relay[0].pc == :poll && !s.outbox)) }
+        end
 
         invariant(:at_most_one_mail) { |s| s.mails <= 1 }
         # 保存した注文の確認メールは、いずれ送られる。

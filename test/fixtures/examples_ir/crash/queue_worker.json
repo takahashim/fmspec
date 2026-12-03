@@ -1,0 +1,31 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"queue","type":{"int":{"min":0,"max":2}},"initial":{"int":2}},
+      {"id":1,"name":"acked","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":2,"name":"handled","type":{"int":{"min":0,"max":4}},"initial":{"int":0}},
+      {"id":3,"name":"faults","type":{"int":{"min":0,"max":0}},"initial":{"int":0}},
+      {"id":4,"name":"worker[0].pc","type":{"enum":"worker.pc"},"initial":{"enum":{"type":"worker.pc","variant":"fetch"}}},
+      {"id":5,"name":"worker[0].holding","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":6,"name":"worker[0].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}},
+      {"id":7,"name":"worker[1].pc","type":{"enum":"worker.pc"},"initial":{"enum":{"type":"worker.pc","variant":"fetch"}}},
+      {"id":8,"name":"worker[1].holding","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":9,"name":"worker[1].crashes","type":{"int":{"min":0,"max":1}},"initial":{"int":0}}
+    ],
+    "actions": [
+      {"name":"worker[0].fetch","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"fetch"}}]},{"gt":[{"var":0},{"int":0}]}]},"updates":[{"target":0,"expr":{"sub":[{"var":0},{"int":1}]}},{"target":5,"expr":{"bool":true}},{"target":4,"expr":{"enum":{"type":"worker.pc","variant":"handle"}}}]},
+      {"name":"worker[0].handle","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"handle"}}]},"updates":[{"target":2,"expr":{"ite":[{"le":[{"add":[{"var":2},{"int":1}]},{"int":4}]},{"add":[{"var":2},{"int":1}]},{"int":4}]}},{"target":4,"expr":{"enum":{"type":"worker.pc","variant":"ack"}}}]},
+      {"name":"worker[0].ack","params":[],"choices":[],"guard":{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"ack"}}]},"updates":[{"target":1,"expr":{"add":[{"var":1},{"int":1}]}},{"target":5,"expr":{"bool":false}},{"target":4,"expr":{"enum":{"type":"worker.pc","variant":"fetch"}}}]},
+      {"name":"worker[0].crash","params":[],"choices":[],"guard":{"all":[{"any":[{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"handle"}}]},{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"ack"}}]}]},{"lt":[{"var":6},{"int":1}]}]},"updates":[{"target":0,"expr":{"ite":[{"var":5},{"add":[{"var":0},{"int":1}]},{"var":0}]}},{"target":4,"expr":{"enum":{"type":"worker.pc","variant":"fetch"}}},{"target":5,"expr":{"bool":false}},{"target":6,"expr":{"add":[{"var":6},{"int":1}]}}]},
+      {"name":"worker[1].fetch","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"fetch"}}]},{"gt":[{"var":0},{"int":0}]}]},"updates":[{"target":0,"expr":{"sub":[{"var":0},{"int":1}]}},{"target":8,"expr":{"bool":true}},{"target":7,"expr":{"enum":{"type":"worker.pc","variant":"handle"}}}]},
+      {"name":"worker[1].handle","params":[],"choices":[],"guard":{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"handle"}}]},"updates":[{"target":2,"expr":{"ite":[{"le":[{"add":[{"var":2},{"int":1}]},{"int":4}]},{"add":[{"var":2},{"int":1}]},{"int":4}]}},{"target":7,"expr":{"enum":{"type":"worker.pc","variant":"ack"}}}]},
+      {"name":"worker[1].ack","params":[],"choices":[],"guard":{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"ack"}}]},"updates":[{"target":1,"expr":{"add":[{"var":1},{"int":1}]}},{"target":8,"expr":{"bool":false}},{"target":7,"expr":{"enum":{"type":"worker.pc","variant":"fetch"}}}]},
+      {"name":"worker[1].crash","params":[],"choices":[],"guard":{"all":[{"any":[{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"handle"}}]},{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"ack"}}]}]},{"lt":[{"var":9},{"int":1}]}]},"updates":[{"target":0,"expr":{"ite":[{"var":8},{"add":[{"var":0},{"int":1}]},{"var":0}]}},{"target":7,"expr":{"enum":{"type":"worker.pc","variant":"fetch"}}},{"target":8,"expr":{"bool":false}},{"target":9,"expr":{"add":[{"var":9},{"int":1}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"no_message_lost","expr":{"eq":[{"add":[{"add":[{"var":0},{"add":[{"ite":[{"var":5},{"int":1},{"int":0}]},{"ite":[{"var":8},{"int":1},{"int":0}]}]}]},{"var":1}]},{"int":2}]}}
+    ],
+    "terminal": {"all":[{"eq":[{"var":1},{"int":2}]},{"all":[{"eq":[{"var":4},{"enum":{"type":"worker.pc","variant":"fetch"}}]},{"eq":[{"var":7},{"enum":{"type":"worker.pc","variant":"fetch"}}]}]}]}
+  }
+]

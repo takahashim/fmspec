@@ -14,16 +14,16 @@ Fmspec.define(:simple) do
   state :y, map_of(index, bit), initial: zeros
 
   process :worker, count: n do |id|
-    step(:a) { |s| update x: s.x.put(id, 1) }
-    step(:b) { |s| update y: s.y.put(id, s.x[(id - 1) % n]) }
+    step(:a) { |s| update(:x) { s.x.put(id, 1) } }
+    step(:b) { |s| update(:y) { s.y.put(id, s.x[(id - 1) % n]) } }
   end
 
   invariant(:p_correct) do |s|
-    all(*(0...n).map { |i| s.worker[i].done }).implies(any(*(0...n).map { |i| s.y[i].eq(1) }))
+    implies(s.worker.all? { |w| w.done }, s.worker.any? { |_w, i| s.y[i] == 1 })
   end
 
   invariant(:inv) do |s|
-    all(*(0...n).map { |i| (s.worker[i].pc.eq(:b) | s.worker[i].done).implies(s.x[i].eq(1)) }) &
-      (any(*(0...n).map { |i| s.worker[i].done.not_ }) | any(*(0...n).map { |i| s.y[i].eq(1) }))
+    s.worker.all? { |w, i| implies(w.pc == :b || w.done, s.x[i] == 1) } &&
+      (s.worker.any? { |w| !w.done } || s.worker.any? { |_w, i| s.y[i] == 1 })
   end
 end

@@ -1,0 +1,16 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"rm_state","type":{"map":{"key":{"enum":"rm"},"value":{"enum":"rm_state"}}},"initial":{"map":{"key":{"enum":"rm"},"value":{"enum":"rm_state"},"items":[[{"enum":{"type":"rm","variant":"r1"}},{"enum":{"type":"rm_state","variant":"working"}}],[{"enum":{"type":"rm","variant":"r2"}},{"enum":{"type":"rm_state","variant":"working"}}],[{"enum":{"type":"rm","variant":"r3"}},{"enum":{"type":"rm_state","variant":"working"}}]]}}}
+    ],
+    "actions": [
+      {"name":"prepare","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"working"}}]},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"prepared"}}]}}]},
+      {"name":"decide_commit","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"all":[{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"prepared"}}]},{"forall":{"name":"q0","type":{"enum":"rm"},"body":{"any":[{"eq":[{"get":[{"var":0},{"local":"q0"}]},{"enum":{"type":"rm_state","variant":"prepared"}}]},{"eq":[{"get":[{"var":0},{"local":"q0"}]},{"enum":{"type":"rm_state","variant":"committed"}}]}]}}}]},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"committed"}}]}}]},
+      {"name":"decide_abort","params":[{"name":"r","type":{"enum":"rm"}}],"choices":[],"guard":{"all":[{"any":[{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"working"}}]},{"eq":[{"get":[{"var":0},{"param":0}]},{"enum":{"type":"rm_state","variant":"prepared"}}]}]},{"forall":{"name":"q0","type":{"enum":"rm"},"body":{"ne":[{"get":[{"var":0},{"local":"q0"}]},{"enum":{"type":"rm_state","variant":"committed"}}]}}}]},"updates":[{"target":0,"expr":{"put":[{"var":0},{"param":0},{"enum":{"type":"rm_state","variant":"aborted"}}]}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"consistent","expr":{"forall":{"name":"q0","type":{"enum":"rm"},"body":{"forall":{"name":"q1","type":{"enum":"rm"},"body":{"not":[{"all":[{"eq":[{"get":[{"var":0},{"local":"q0"}]},{"enum":{"type":"rm_state","variant":"aborted"}}]},{"eq":[{"get":[{"var":0},{"local":"q1"}]},{"enum":{"type":"rm_state","variant":"committed"}}]}]}]}}}}}}
+    ]
+  }
+]

@@ -3,7 +3,7 @@
 # 注文の決済の仕様。決済API、ジョブの再試行、Webhook の重複を、有限の状態と遷移として書く（仕様書 §12.3）。
 Checkout = Fmspec.define(:checkout) do
   enum(:status, :pending, :paid, :cancelled)
-  enum(:result, :success, :forbidden)
+  result = enum(:result, :success, :forbidden)
   # 決済APIの応答。タイムアウトは「決済なし」と「決済済みだが応答喪失」を区別する。
   responses = enum(:response, :ok, :declined, :timeout_lost, :timeout_charged)
 
@@ -15,50 +15,51 @@ Checkout = Fmspec.define(:checkout) do
   ghost :fulfillments, int(0..2), initial: 0
 
   action :checkout do |s|
-    guard s.status.eq(:pending) & s.queued.not_
-    update queued: true
+    guard { s.status == :pending && !s.queued }
+    update(:queued) { true }
   end
 
   # ワーカーが決済ジョブを実行する。決済APIの応答は内部選択で、テストでは fake に注入する。
   action :run_job do |s|
     response = choose(:response, responses)
     # 決済済みの注文に、決済APIが「拒否」を返すことはない。
-    guard s.queued & (response.ne(:declined) | s.charges.eq(0))
+    guard { s.queued && (response != :declined || s.charges == 0) }
     # 支払い済みの注文では、ジョブは決済APIを呼ばずに終わる。
-    calls = s.status.eq(:pending)
-    charged = calls & (response.eq(:ok) | response.eq(:timeout_charged))
-    paid = calls & response.eq(:ok)
-    update queued: calls & (response.eq(:timeout_lost) | response.eq(:timeout_charged)),
-           # 再試行の請求は、冪等キーによって新しい決済にならない。
-           charges: ite(charged, max(s.charges, 1), s.charges),
-           status: ite(paid, :paid, s.status),
-           fulfillments: ite(paid, min(s.fulfillments + 1, 2), s.fulfillments)
+    calls = let { s.status == :pending }
+    charged = let { calls && (response == :ok || response == :timeout_charged) }
+    paid = let { calls && response == :ok }
+    update(:queued) { calls && (response == :timeout_lost || response == :timeout_charged) }
+    # 再試行の請求は、冪等キーによって新しい決済にならない。
+    update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
+    update(:status) { ite(paid, :paid, s.status) }
+    update(:fulfillments) { ite(paid, min(s.fulfillments + 1, 2), s.fulfillments) }
   end
 
   # 決済APIからの payment.succeeded。決済が行われたあとなら、何度でも届きうる。
   action :webhook do |s|
-    guard s.charges >= 1
-    pays = s.status.eq(:pending)
-    update status: ite(pays, :paid, s.status), fulfillments: ite(pays, min(s.fulfillments + 1, 2), s.fulfillments)
+    guard { s.charges >= 1 }
+    pays = let { s.status == :pending }
+    update(:status) { ite(pays, :paid, s.status) }
+    update(:fulfillments) { ite(pays, min(s.fulfillments + 1, 2), s.fulfillments) }
   end
 
   # 取消。所有者（利用者0）が、決済を始めていない未払いの注文に対して行うときだけ受理する。
   action :cancel, user: 0..1 do |s, user|
-    accept_if user.eq(0) & s.status.eq(:pending) & s.queued.not_
+    accept_if { user == 0 && s.status == :pending && !s.queued }
     on_accept do
-      update status: :cancelled
-      returns :success
+      update(:status) { :cancelled }
+      returns(result) { :success }
     end
     on_reject do
       unchanged
-      returns :forbidden
+      returns(result) { :forbidden }
     end
     preserves :charges, :fulfillments
   end
 
   invariant(:no_double_charge) { |s| s.charges <= 1 }
   invariant(:fulfilled_once) { |s| s.fulfillments <= 1 }
-  invariant(:paid_means_charged) { |s| s.status.eq(:paid).implies(s.charges.eq(1)) }
-  invariant(:fulfilled_exactly_when_paid) { |s| s.status.eq(:paid).eq(s.fulfillments.eq(1)) }
-  invariant(:cancelled_orders_are_not_charged) { |s| s.status.eq(:cancelled).implies(s.charges.eq(0)) }
+  invariant(:paid_means_charged) { |s| implies(s.status == :paid, s.charges == 1) }
+  invariant(:fulfilled_exactly_when_paid) { |s| (s.status == :paid) == (s.fulfillments == 1) }
+  invariant(:cancelled_orders_are_not_charged) { |s| implies(s.status == :cancelled, s.charges == 0) }
 end

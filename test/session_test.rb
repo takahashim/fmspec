@@ -18,26 +18,36 @@ class SessionTest < Minitest::Test
       state :shown, bool, initial: false
 
       action :start do |s|
-        guard s.phase.eq(:init)
+        guard { s.phase == :init }
         to_a = choose(:to_a, bool)
-        update phase: ite(to_a, :a, :b), started: true
+        update(:phase) { ite(to_a, :a, :b) }
+        update(:started) { true }
       end
 
       action :approve do |s|
-        guard s.phase.eq(:a)
+        guard { s.phase == :a }
         unchanged
       end
 
       action :cancel do |s|
-        guard s.phase.eq(:b)
+        guard { s.phase == :b }
         unchanged
       end
 
       # 両候補に共通の自己ループ。
-      (action(:ping) { |s| guard s.phase.ne(:init) }) if ping
+      if ping
+        action :ping do |s|
+          guard { s.phase != :init }
+        end
+      end
 
       # phase を観測できる値に写す。
-      (action(:reveal) { |s| guard s.phase.ne(:init); update shown: s.phase.eq(:a) }) if reveal
+      if reveal
+        action :reveal do |s|
+          guard { s.phase != :init }
+          update(:shown) { s.phase == :a }
+        end
+      end
     end
   end
 
@@ -219,7 +229,7 @@ class SessionTest < Minitest::Test
   def test_a_model_error_is_not_a_conformance_failure
     model = Fmspec.define(:overflowing) do
       state :n, int(0..3), initial: 3
-      action(:bump) { |s| update n: s.n + 1 }
+      action(:bump) { |s| update(:n) { s.n + 1 } }
     end
     binding = model.bind do
       setup { Object.new }
@@ -234,7 +244,7 @@ class SessionTest < Minitest::Test
   def test_a_model_violation_is_not_a_conformance_failure
     model = Fmspec.define(:unsafe) do
       state :n, int(0..3), initial: 0
-      action(:bump) { |s| update n: s.n + 1 }
+      action(:bump) { |s| update(:n) { s.n + 1 } }
       invariant(:small) { |s| s.n < 2 }
     end
     count = 0

@@ -293,6 +293,15 @@ fn format_result(ruby: &Ruby, result: Value) -> Result<Value, Error> {
     text(ruby, &fmspec_api::human(&read_json(ruby, result)?))
 }
 
+/// `Native.check_invariant_ast(records_json, ir_json)`: `invariant_ast` の宣言の記録とIRの対応の検査。
+/// 結果のJSON文字列を返す（`fmspec_api::check_invariant_ast`）。
+fn check_invariant_ast(ruby: &Ruby, records: Value, ir: Value) -> Result<Value, Error> {
+    text(
+        ruby,
+        &fmspec_api::check_invariant_ast(&read(ruby, records)?, &read(ruby, ir)?).to_string(),
+    )
+}
+
 /// `Native.version`: この拡張のバージョン。gem のバージョンと照合する。
 fn version(ruby: &Ruby) -> Result<Value, Error> {
     text(ruby, env!("CARGO_PKG_VERSION"))
@@ -320,6 +329,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("version", function!(version, 0))?;
     native.define_module_function("format", function!(format_result, 1))?;
     native.define_module_function("refine", function!(refine, 2))?;
+    native.define_module_function("check_invariant_ast", function!(check_invariant_ast, 2))?;
     #[cfg(feature = "test-hooks")]
     native.define_module_function("test_panic", function!(test_panic, 0))?;
 

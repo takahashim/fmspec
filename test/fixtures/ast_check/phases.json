@@ -1,0 +1,256 @@
+{
+  "actions": [
+    {
+      "name": "flag.half",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 1
+          },
+          {
+            "enum": {
+              "type": "flag.phase",
+              "variant": "off"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "enum": {
+              "type": "flag.phase",
+              "variant": "half"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "flag.on",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "eq": [
+          {
+            "var": 1
+          },
+          {
+            "enum": {
+              "type": "flag.phase",
+              "variant": "half"
+            }
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 1,
+          "expr": {
+            "enum": {
+              "type": "flag.phase",
+              "variant": "on"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set",
+      "params": [],
+      "choices": [],
+      "guard": {
+        "all": [
+          {
+            "any": [
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "half"
+                    }
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "on"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "eq": [
+              {
+                "var": 0
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "updates": [
+        {
+          "target": 0,
+          "expr": {
+            "ite": [
+              {
+                "any": [
+                  {
+                    "eq": [
+                      {
+                        "var": 1
+                      },
+                      {
+                        "enum": {
+                          "type": "flag.phase",
+                          "variant": "on"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "eq": [
+                      {
+                        "var": 1
+                      },
+                      {
+                        "enum": {
+                          "type": "flag.phase",
+                          "variant": "half"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "int": 1
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    {
+      "name": "flag.only_when_on",
+      "expr": {
+        "implies": [
+          {
+            "any": [
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "on"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "implies": [
+              {
+                "eq": [
+                  {
+                    "var": 0
+                  },
+                  {
+                    "int": 1
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "on"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "settled",
+      "expr": {
+        "implies": [
+          {
+            "eq": [
+              {
+                "var": 0
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "half"
+                    }
+                  }
+                ]
+              },
+              {
+                "eq": [
+                  {
+                    "var": 1
+                  },
+                  {
+                    "enum": {
+                      "type": "flag.phase",
+                      "variant": "on"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

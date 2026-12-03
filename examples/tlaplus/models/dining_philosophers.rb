@@ -10,21 +10,24 @@ Fmspec.define(:dining_philosophers) do
   state :forks, set_of(phil), initial: Set[*1..n]
 
   action :take_left, p: phil do |s, p|
-    guard ((p % 2).eq(0)).implies(s.philosophers[p].eq(Set[(p % n) + 1]))
-    guard s.forks.include?(p)
-    update forks: s.forks.delete(p), philosophers: s.philosophers.put(p, s.philosophers[p].add(p))
+    guard { implies(p % 2 == 0, s.philosophers[p] == Set[p % n + 1]) }
+    guard { s.forks.include?(p) }
+    update(:forks) { s.forks.delete(p) }
+    update(:philosophers) { s.philosophers.put(p, s.philosophers[p].add(p)) }
   end
 
   action :take_right, p: phil do |s, p|
-    right = (p % n) + 1
-    guard ((p % 2).eq(1)).implies(s.philosophers[p].eq(Set[p]))
-    guard s.forks.include?(right)
-    update forks: s.forks.delete(right), philosophers: s.philosophers.put(p, s.philosophers[p].add(right))
+    right = let { p % n + 1 }
+    guard { implies(p % 2 == 1, s.philosophers[p] == Set[p]) }
+    guard { s.forks.include?(right) }
+    update(:forks) { s.forks.delete(right) }
+    update(:philosophers) { s.philosophers.put(p, s.philosophers[p].add(right)) }
   end
 
   action :release, p: phil do |s, p|
-    right = (p % n) + 1
-    guard s.philosophers[p].eq(Set[p, right])
-    update forks: s.forks | Set[p, right], philosophers: s.philosophers.put(p, Set[])
+    right = let { p % n + 1 }
+    guard { s.philosophers[p] == Set[p, right] }
+    update(:forks) { s.forks.union(Set[p, right]) }
+    update(:philosophers) { s.philosophers.put(p, Set[]) }
   end
 end

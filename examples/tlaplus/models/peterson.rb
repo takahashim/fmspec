@@ -12,21 +12,25 @@ Fmspec.define(:peterson) do
     this = id + 1
     other = this == 1 ? 2 : 1
     step(:a0) { |_s| unchanged }
-    step(:a1) { |s| update c: s.c.put(this, true) }
-    step(:a2) { |_s| update turn: other }
-    step(:a3) { |s| guard s.c[other].not_ | s.turn.eq(this) }
+    step(:a1) { |s| update(:c) { s.c.put(this, true) } }
+    step(:a2) { |_s| update(:turn) { other } }
+    step(:a3) { |s| guard { !s.c[other] || s.turn == this } }
     step(:cs) { |_s| unchanged }
     step(:a4) do |s|
-      update c: s.c.put(this, false)
+      update(:c) { s.c.put(this, false) }
       goto :a0
     end
   end
 
+  # pc がラベルのどれかであること。
+  define(:trying) { |pc| any(pc == :a2, pc == :a3, pc == :cs, pc == :a4) }
+  define(:critical) { |pc| pc == :cs || pc == :a4 }
+  define(:idle) { |pc| any(pc == :a0, pc == :a1, pc == :a2) }
+
   invariant(:inv) do |s|
-    at = ->(i, *labels) { any(*labels.map { |l| s.worker[i].pc.eq(l) }) }
-    flags = all(*[0, 1].map { |i| s.c[i + 1].eq(at.(i, :a2, :a3, :cs, :a4)) })
-    waiting = all(*[0, 1].map { |i| at.(i, :cs, :a4).implies(s.turn.eq(i + 1) | at.(1 - i, :a0, :a1, :a2)) })
-    exclusive = (at.(0, :cs, :a4) & at.(1, :cs, :a4)).not_
-    flags & waiting & exclusive
+    (s.c[1] == trying(s.worker[0].pc) && s.c[2] == trying(s.worker[1].pc)) &&
+      (implies(critical(s.worker[0].pc), s.turn == 1 || idle(s.worker[1].pc)) &&
+       implies(critical(s.worker[1].pc), s.turn == 2 || idle(s.worker[0].pc))) &&
+      !(critical(s.worker[0].pc) && critical(s.worker[1].pc))
   end
 end

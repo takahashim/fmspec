@@ -2,12 +2,13 @@
 
 # 仕様記述DSL。native extension を読み込まずに、仕様の定義とIRの生成までを行える。
 # 検査（check、simulate など）には `require "fmspec"` が要る。
+# 式ブロックを含む仕様は、組み立てのときに構文木とIRの対応を確かめるので、native extension をそのときに読み込む。
 require "json"
 require_relative "version"
 require_relative "errors"
 require_relative "types"
 require_relative "expr"
-require_relative "lint"
+require_relative "invariant_ast"
 require_relative "builder"
 require_relative "process"
 require_relative "response"
@@ -21,6 +22,17 @@ require_relative "scheduler"
 require_relative "compose"
 require_relative "refinement"
 
+module Fmspec
+  # native extension を読み込む。fmspec/dsl だけを読み込んだときに、拡張が要る処理（式ブロックの対応の検査）から呼ぶ。
+  def self.require_native(purpose)
+    return if defined?(Fmspec::Native)
+
+    require_relative "../fmspec"
+  rescue LoadError => e
+    raise LoadError, "fmspec: #{purpose}には native extension が要ります（#{e.message}）"
+  end
+end
+
 # Ruby で書く実行可能な形式仕様と、モデル検査。
 #
 #   Tickets = Fmspec.define(:tickets) do
@@ -28,8 +40,8 @@ require_relative "refinement"
 #     constant :capacity, 3
 #
 #     action :purchase, quantity: 1..2 do |s, quantity|
-#       guard s.sold + quantity <= s.capacity
-#       update sold: s.sold + quantity
+#       guard { s.sold + quantity <= s.capacity }
+#       update(:sold) { s.sold + quantity }
 #     end
 #
 #     invariant(:capacity_respected) { |s| s.sold <= s.capacity }
@@ -42,8 +54,10 @@ module Fmspec
   def self.define(name, &block)
     raise BuildError, "Fmspec.define にはブロックが必要です" unless block
 
+    # invariant が変換するソースの写し。作り直すときも、ここで読んだ内容を使う。
+    snapshot = InvariantAST::Snapshot.take(block.source_location&.first)
     definition = lambda do |overrides|
-      builder = Builder.new(name, overrides)
+      builder = Builder.new(name, overrides, ast_snapshot: snapshot)
       builder.instance_eval(&block)
       builder.build(definition: definition)
     end
@@ -51,20 +65,22 @@ module Fmspec
   end
 
   # モデルを合成する（仕様書 §12.5）。キーワードの名前が、各モデルの名前空間の接頭辞になる。
-  # ブロックの中の語彙（sync、invariant、terminal、initially）は Fmspec::Composer にある。
+  # ブロックの中の語彙（sync、invariant、terminal、initially など）は Fmspec::Composer にある。
   #
   #   Shop = Fmspec.compose(:shop, cart: Cart, stock: Stock) do
   #     sync :checkout, cart: :pay, stock: :ship
   #     invariant(:paid_items_shipped) { |s| s.cart.paid <= s.stock.shipped }
   #   end
   def self.compose(name, **components, &block)
-    composer = Composer.new(name, components)
+    # invariant などが変換するソースの写し。
+    snapshot = block && InvariantAST::Snapshot.take(block.source_location&.first)
+    composer = Composer.new(name, components, ast_snapshot: snapshot)
     composer.instance_eval(&block) if block
     composer.build
   end
 
   # 詳細化の検査を定義する。ブロックの中の `map(状態変数) { |s| 式 }` で、抽象モデルの状態変数ごとに、
-  # 具体モデルの記号的な状態 `s` の上の式を書く（Fmspec::Refinement）。
+  # 具体モデルの状態 `s` の上の式を書く（Fmspec::Refinement）。
   #
   #   Fmspec.refinement(:counter_refines_atomic, concrete: Counter, abstract: Atomic) do
   #     map(:count) { |s| s.count }
@@ -72,7 +88,9 @@ module Fmspec
   def self.refinement(name, concrete:, abstract:, &block)
     raise BuildError, "Fmspec.refinement にはブロックが必要です" unless block
 
-    refinement = Refinement.new(name, concrete, abstract)
+    # map が変換するソースの写し。
+    snapshot = InvariantAST::Snapshot.take(block.source_location&.first)
+    refinement = Refinement.new(name, concrete, abstract, ast_snapshot: snapshot)
     Refinement::Builder.new(refinement).instance_eval(&block)
     refinement.finish!
   end

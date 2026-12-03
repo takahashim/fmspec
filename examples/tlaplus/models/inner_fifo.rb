@@ -14,28 +14,30 @@ Fmspec.define(:inner_fifo) do
   state :q, list_of(message, max: q_len), initial: []
 
   # Channel.tla の Send と Rcv。
-  ready = ->(c) { c[:rdy].eq(c[:ack]) }
-  sent = ->(c, m) { { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
-  received = ->(c) { { val: c[:val], rdy: c[:rdy], ack: 1 - c[:ack] } }
+  define(:ready) { |c| c[:rdy] == c[:ack] }
+  define(:sent) { |c, m| { val: m, rdy: 1 - c[:rdy], ack: c[:ack] } }
+  define(:received) { |c| { val: c[:val], rdy: c[:rdy], ack: 1 - c[:ack] } }
 
   action :s_send, msg: message do |s, msg|
-    guard ready.(s.in)
-    update in: sent.(s.in, msg)
+    guard { ready(s.in) }
+    update(:in) { sent(s.in, msg) }
   end
 
   action :buf_rcv do |s|
-    guard ready.(s.in).not_
-    guard s.q.size < q_len
-    update in: received.(s.in), q: s.q.push(s.in[:val])
+    guard { !ready(s.in) }
+    guard { s.q.size < q_len }
+    update(:in) { received(s.in) }
+    update(:q) { s.q.push(s.in[:val]) }
   end
 
   action :buf_send do |s|
-    guard s.q.empty?.not_ & ready.(s.out)
-    update out: sent.(s.out, s.q.first), q: s.q.shift
+    guard { !s.q.empty? && ready(s.out) }
+    update(:out) { sent(s.out, s.q.first) }
+    update(:q) { s.q.shift }
   end
 
   action :r_rcv do |s|
-    guard ready.(s.out).not_
-    update out: received.(s.out)
+    guard { !ready(s.out) }
+    update(:out) { received(s.out) }
   end
 end

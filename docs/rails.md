@@ -27,18 +27,18 @@ Checkout = Fmspec.define(:checkout) do
   # ワーカーが決済ジョブを実行する。
   action :run_job do |s|
     response = choose(:response, responses)
-    guard s.queued & (response.ne(:declined) | s.charges.eq(0))
-    calls = s.status.eq(:pending)
-    charged = calls & (response.eq(:ok) | response.eq(:timeout_charged))
-    update queued: calls & (response.eq(:timeout_lost) | response.eq(:timeout_charged)),
-           charges: ite(charged, max(s.charges, 1), s.charges),
-           status: ite(calls & response.eq(:ok), :paid, s.status)
+    guard { s.queued && (response != :declined || s.charges == 0) }
+    calls = let { s.status == :pending }
+    charged = let { calls && (response == :ok || response == :timeout_charged) }
+    update(:queued) { calls && (response == :timeout_lost || response == :timeout_charged) }
+    update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
+    update(:status) { ite(calls && response == :ok, :paid, s.status) }
   end
 
   # 決済APIからのWebhook。決済が行われたあとなら、何度でも届きうる。
   action :webhook do |s|
-    guard s.charges >= 1
-    update status: ite(s.status.eq(:pending), :paid, s.status)
+    guard { s.charges >= 1 }
+    update(:status) { ite(s.status == :pending, :paid, s.status) }
   end
 
   invariant(:no_double_charge) { |s| s.charges <= 1 }

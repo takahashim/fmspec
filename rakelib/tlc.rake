@@ -41,7 +41,8 @@ end
 
 namespace :test do
   desc "fmspec と TLC の結果を突き合わせる（Java が要る）"
-  task :tlc do
+  # 例のAST版の宣言は、組み立てのときに拡張の検査を呼ぶので、拡張をビルドしておく。
+  task tlc: :compile do
     Rake::Task["tlc:fetch"].invoke unless ENV["TLA2TOOLS"]
     cargo "build", "--quiet", "-p", "fmspec-cli"
     sh({ "TLA2TOOLS" => tla2tools_jar }, "ruby", File.join(ROOT, "reference/test/tlc_test.rb"))

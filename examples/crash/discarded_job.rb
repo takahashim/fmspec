@@ -24,16 +24,19 @@ module CrashExamples
         process :job, crash: :restart, crash_at: %i[pay], **options do |id|
           # 決済サービスへの問い合わせ。ここで落ちうる（タイムアウトで例外になる）。
           step(:pay) { |_s| unchanged }
-          step(:save) { |_s| update order: :paid }
+          step(:save) { |_s| update(:order) { :paid } }
           if variant == :after_discard
             # 再試行が尽きたあとのクラッシュ（ジョブを捨てるとき）にだけ、注文を failed にする。
-            on_crash { |s| update order: ite(s.job[id].crashes.eq(2), :failed, s.order) }
+            on_crash { |s| update(:order) { ite(s.job[id].crashes == 2, :failed, s.order) } }
           end
         end
 
         # ジョブが終われば（捨てられても）、注文は pending ではない。
-        ended = variant == :bounded_faults ? ->(s) { s.job[0].done } : ->(s) { s.job[0].done | s.job[0].crashed }
-        invariant(:settled) { |s| ended.call(s).implies(s.order.ne(:pending)) }
+        if variant == :bounded_faults
+          invariant(:settled) { |s| implies(s.job[0].done, s.order != :pending) }
+        else
+          invariant(:settled) { |s| implies(s.job[0].done || s.job[0].crashed, s.order != :pending) }
+        end
       end
     end
   end

@@ -17,22 +17,11 @@ module Fmspec
   # 各モデルの検査が成功しても、合成全体の安全性は推論しない。合成したモデルを改めて検査する。
   # モデルをまたぐ性質は、ブロックの `invariant` に書く。
   class Composer
-    include Functions
-
-    # 1つのモデルの状態を、名前空間の中の名前で参照する。
-    class Scope
-      def initialize(composer, prefix)
-        @composer = composer
-        @prefix = prefix
-      end
-
-      def reference(name, ref) = @composer.state_reference("#{@prefix}.#{name}", ref)
-    end
-
     # 合成に加えるモデル。`offset` は、合成したモデルでの最初の状態変数の添字。
     Part = Struct.new(:prefix, :ir, :offset, :ghosts, :processes)
 
-    def initialize(name, components)
+    # `ast_snapshot` は、合成のブロックのあるファイルの写し（`Fmspec.compose` が渡す）。invariant などが使う。
+    def initialize(name, components, ast_snapshot: nil)
       raise BuildError, "Fmspec.compose には1つ以上のモデルが必要です" if components.empty?
 
       @name = name
@@ -59,6 +48,9 @@ module Fmspec
       @invariants = []
       @terminal = nil
       @initially = nil
+      @ast_snapshot = ast_snapshot
+      # 構文木から作った宣言の記録。[記録, ブロックの射影, 構築時の値] の配列。
+      @ast_records = []
     end
 
     # 各モデルの操作を、名前 `name` の1つの操作に同期させる。`sync :checkout, cart: :pay, stock: :ship`。
@@ -86,43 +78,74 @@ module Fmspec
       nil
     end
 
-    # モデルをまたぐ状態不変条件。ブロックは記号的な状態を受け取る。`s.cart.items` のように、接頭辞で各モデルの状態を参照する。
-    def invariant(name, &block)
-      raise BuildError, "不変条件 #{name} にはブロックが必要です" unless block
+    # モデルをまたぐ状態不変条件（Builder#invariant と同じ書き方）。
+    # `s.cart.items` のように、接頭辞で各モデルの状態を参照する。
+    #
+    #   invariant(:paid_items_shipped) { |s| s.cart.paid <= s.stock.shipped }
+    def invariant(name, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです" unless rest.empty? && options.empty?
 
-      name = unqualified!(name, "不変条件")
-      raise BuildError, "不変条件 #{name} は定義済みです" if @invariants.any? { |i| i["name"] == name }
+      qualified = unqualified!(name, "不変条件")
+      raise BuildError, "不変条件 #{qualified} は定義済みです" if @invariants.any? { |i| i["name"] == qualified }
 
-      Lint.check!(block, "不変条件 #{name}")
-      expr = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "不変条件 #{name}")
-      @invariants << { "name" => name, "expr" => expr.node, "source" => source_of(caller_locations(1, 1)) }
+      expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
+                                                      snapshot: @ast_snapshot)
+      @invariants << { "name" => qualified, "expr" => expr, "source" => source_of([location]) }
+      @ast_records << [{ "kind" => "invariant", "name" => qualified }, projection, values]
       nil
     end
 
     # 合成したモデルの終端条件。各モデルの終端条件の連言の代わりに使う。
-    def terminal(&block)
-      raise BuildError, "terminal にはブロックが必要です" unless block
+    def terminal(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
+      raise BuildError, "終端条件: #{where}: terminal は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "terminal は1つだけ書けます" if @terminal
 
-      Lint.check!(block, "terminal")
-      @terminal = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "terminal").node
+      expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :terminal)
+      @terminal = expr
+      @ast_records << [{ "kind" => "terminal", "name" => "terminal" }, projection, values]
       nil
     end
 
     # モデルをまたぐ初期条件。各モデルの初期条件に加えて、真になる組み合わせだけを初期状態にする。
-    def initially(&block)
-      raise BuildError, "initially にはブロックが必要です" unless block
+    def initially(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
+      raise BuildError, "初期条件: #{where}: initially は引数を取りません" unless rest.empty? && options.empty?
       raise BuildError, "initially は1つだけ書けます" if @initially
 
-      Lint.check!(block, "initially")
-      @initially = lift(instance_exec(StateRef.new(self, "var"), &block)).expect(:bool, "initially").node
+      expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :initially)
+      @initially = expr
+      @ast_records << [{ "kind" => "initial", "name" => "initial" }, projection, values]
       nil
     end
 
-    # 記号的な状態の、接頭辞の参照。
-    def reference(name, ref)
-      StateRef.new(Scope.new(self, part!(name).prefix), ref)
+    # ---- 構文木から作る式の変換器（InvariantAST::Compiler）が使う問い合わせ ----
+
+    # `s.接頭辞` だけでは、どの状態も指さない。
+    def ast_reference(name, _ref = "var")
+      if @parts.any? { |p| p.prefix == name.to_s }
+        raise BuildError, "合成したモデルの状態は、#{name}.名前 の形で参照します"
+      end
+
+      raise BuildError, "合成したモデルの状態は、接頭辞.名前 の形で参照します: #{name}"
     end
+
+    def ast_part?(name) = @parts.any? { |p| p.prefix == name.to_s }
+    def ast_part_reference(prefix, name) = state_reference("#{prefix}.#{name}", "var")
+    def ast_process?(_name) = false
+    def ast_migration?(_name) = false
+    def ast_definition(_name) = nil
+    def ast_definitions = []
+    def enums = @enums.values.to_h { |e| [e.name, e] }
 
     # 合成したモデルの状態変数の式。
     def state_reference(name, ref)
@@ -135,12 +158,30 @@ module Fmspec
     def build
       ghosts = @parts.flat_map { |p| p.ghosts.map { |g| :"#{p.prefix}.#{g}" } }
       processes = @parts.flat_map { |p| p.processes.map { |name, v| [:"#{p.prefix}.#{name}", v] } }.to_h
-      Model.new(@name.to_sym, to_ir, ghosts: ghosts, processes: processes)
+      ir = to_ir
+      Model.new(@name.to_sym, ir, ghosts: ghosts, processes: processes, ast_checks: check_ast(ir))
     end
 
     private
 
     def declared_enums = @enums.values
+
+    # 構文木から作った宣言を、中核の検査で合成したIRと照らす。
+    def check_ast(ir)
+      return {} if @ast_records.empty?
+
+      records = @ast_records.map do |entry, projection, values|
+        record = entry.merge("block" => projection)
+        record["values"] = InvariantAST.value_records(values) unless values.nil? || values.empty?
+        # 合成の初期条件は、initially の式と、各モデルの初期条件の連言である（to_ir）。
+        record["wrapped"] = parts_initial.empty? ? 0 : 1 if record["kind"] == "initial"
+        record
+      end
+      InvariantAST.verify!(records, ir)
+    end
+
+    # 各モデルの初期条件（接頭辞を付けたもの）。
+    def parts_initial = @parts.filter_map { |p| p.ir["initial_constraint"] && rename(p, p.ir["initial_constraint"]) }
 
     # 合成のブロックで定義する名前。`.` を含む名前は、各モデルの名前と重なりうるので使えない。
     def unqualified!(name, what)
@@ -199,9 +240,12 @@ module Fmspec
       ir["constants"] = constants unless constants.empty?
       terminal = @terminal || composed_terminal
       ir["terminal"] = terminal if terminal
-      initially = @parts.filter_map { |p| p.ir["initial_constraint"] && rename(p, p.ir["initial_constraint"]) }
-      initially << @initially if @initially
-      ir["initial_constraint"] = initially.length == 1 ? initially[0] : { "all" => initially } unless initially.empty?
+      # 初期条件は、initially の式と、各モデルの初期条件の連言 {"all": [initially, 各モデル]}。各モデルの初期条件が
+      # 2つ以上なら、それらを1つの all にまとめる（initially の記録の "wrapped" が指す形）。
+      parts = parts_initial
+      rest = parts.length == 1 ? parts[0] : { "all" => parts } unless parts.empty?
+      initial = @initially && rest ? { "all" => [@initially, rest] } : @initially || rest
+      ir["initial_constraint"] = initial if initial
       ir
     end
 

@@ -7,42 +7,55 @@ require "fmspec"
 class CrashTest < Minitest::Test
   # 決済してから注文を保存するジョブ。保存の前に落ちると、再試行で二重に決済する。
   def checkout(idempotent: false)
-    # 冪等キーがあれば、決済サービスはすでに決済した注文を決済しない。
-    charge = idempotent ? ->(s) { Fmspec.max(s.charges, 1) } : ->(s) { Fmspec.min(s.charges + 1, 2) }
     Fmspec.define(:checkout) do
       state :charges, int(0..2), initial: 0
       state :paid, bool, initial: false
       process :job, crash: :restart do
-        step(:charge) { |s| update charges: charge.call(s) }
-        step(:save) { |_s| update paid: true }
+        # 冪等キーがあれば、決済サービスはすでに決済した注文を決済しない。
+        if idempotent
+          step(:charge) { |s| update(:charges) { max(s.charges, 1) } }
+        else
+          step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
+        end
+        step(:save) { |_s| update(:paid) { true } }
       end
       invariant(:charged_at_most_once) { |s| s.charges <= 1 }
     end
   end
 
-  # 上のジョブを、クラッシュの操作を手で書いて定義したもの。
+  # 上のジョブの展開を、手で書いたIR。ステップごとの操作と、保存の前に落ちて最初のステップからやり直す操作
+  # job[0].crash を持ち、プログラムカウンタ job[0].pc と、クラッシュの回数 job[0].crashes を状態変数に加える。
   def checkout_by_hand
-    Fmspec.define(:checkout) do
-      state :charges, int(0..2), initial: 0
-      state :paid, bool, initial: false
-      pc = enum(:"job.pc", :charge, :save, :done)
-      state :"job[0].pc", pc, initial: :charge
-      state :"job[0].crashes", int(0..1), initial: 0
-      action :"job[0].charge" do |s|
-        guard s.__send__(:"job[0].pc").eq(:charge)
-        update charges: min(s.charges + 1, 2), "job[0].pc": :save
-      end
-      action :"job[0].save" do |s|
-        guard s.__send__(:"job[0].pc").eq(:save)
-        update paid: true, "job[0].pc": :done
-      end
-      action :"job[0].crash" do |s|
-        guard all(s.__send__(:"job[0].pc").eq(:save), s.__send__(:"job[0].crashes") < 1)
-        update "job[0].pc": :charge, "job[0].crashes": s.__send__(:"job[0].crashes") + 1
-      end
-      invariant(:charged_at_most_once) { |s| s.charges <= 1 }
-      terminal { |s| s.__send__(:"job[0].pc").eq(:done) }
+    pc = { "var" => 2 }
+    crashes = { "var" => 3 }
+    label = ->(name) { { "enum" => { "type" => "job.pc", "variant" => name } } }
+    at = ->(name) { { "eq" => [pc, label.(name)] } }
+    action = lambda do |name, guard, updates|
+      { "name" => name, "params" => [], "choices" => [], "guard" => guard,
+        "updates" => updates.map { |target, expr| { "target" => target, "expr" => expr } } }
     end
+    charged = { "add" => [{ "var" => 0 }, { "int" => 1 }] }
+    {
+      "ir_version" => 1,
+      "name" => "checkout",
+      "enums" => [{ "name" => "job.pc", "variants" => %w[charge save done] }],
+      "states" => [
+        { "id" => 0, "name" => "charges", "type" => { "int" => { "min" => 0, "max" => 2 } }, "initial" => { "int" => 0 } },
+        { "id" => 1, "name" => "paid", "type" => { "bool" => {} }, "initial" => { "bool" => false } },
+        { "id" => 2, "name" => "job[0].pc", "type" => { "enum" => "job.pc" }, "initial" => label.("charge") },
+        { "id" => 3, "name" => "job[0].crashes", "type" => { "int" => { "min" => 0, "max" => 1 } }, "initial" => { "int" => 0 } }
+      ],
+      "actions" => [
+        action.("job[0].charge", at.("charge"),
+                [[0, { "ite" => [{ "le" => [charged, { "int" => 2 }] }, charged, { "int" => 2 }] }], [2, label.("save")]]),
+        action.("job[0].save", at.("save"), [[1, { "bool" => true }], [2, label.("done")]]),
+        action.("job[0].crash", { "all" => [at.("save"), { "lt" => [crashes, { "int" => 1 }] }] },
+                [[2, label.("charge")], [3, { "add" => [crashes, { "int" => 1 }] }]])
+      ],
+      "invariants" => [{ "name" => "charged_at_most_once", "expr" => { "le" => [{ "var" => 0 }, { "int" => 1 }] } }],
+      "contracts" => [],
+      "terminal" => at.("done")
+    }
   end
 
   # 2つのワーカーが、ロックを取ってから数える。接続が切れると、DBはロックを解放する（release_on_crash）。
@@ -52,12 +65,12 @@ class CrashTest < Minitest::Test
       state :count, int(0..2), initial: 0
       process :worker, count: 2, crash: :abort do |id|
         step(:lock) do |s|
-          guard s.holder.eq(-1)
-          update holder: id
+          guard { s.holder == -1 }
+          update(:holder) { id }
         end
-        step(:work) { |s| update count: s.count + 1 }
-        step(:unlock) { |_s| update holder: -1 }
-        on_crash { |s| update holder: ite(s.holder.eq(id), -1, s.holder) } if release_on_crash
+        step(:work) { |s| update(:count) { s.count + 1 } }
+        step(:unlock) { |_s| update(:holder) { -1 } }
+        on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } } if release_on_crash
       end
     end
   end
@@ -81,7 +94,7 @@ class CrashTest < Minitest::Test
   end
 
   def test_the_expansion_is_the_same_as_writing_the_crash_by_hand
-    assert_equal strip_sources(checkout_by_hand.to_ir), strip_sources(checkout.to_ir)
+    assert_equal checkout_by_hand, strip_sources(checkout.to_ir)
     assert_equal({ job: { count: 1, steps: %i[charge save], crash: :restart } }, checkout.processes)
   end
 
@@ -109,17 +122,17 @@ class CrashTest < Minitest::Test
       state :saved, bool, initial: false
       state :mailed, bool, initial: false
       process :request, crash: :abort do
-        step(:save) { |_s| update saved: true }
-        step(:enqueue) { |_s| update mailed: true }
+        step(:save) { |_s| update(:saved) { true } }
+        step(:enqueue) { |_s| update(:mailed) { true } }
       end
-      invariant(:mailed_when_saved) { |s| s.request[0].crashed.not_ | s.saved.not_ | s.mailed }
+      invariant(:mailed_when_saved) { |s| !s.request[0].crashed || !s.saved || s.mailed }
     end
     assert_equal %i[request[0].save request[0].crash], lost.check.trace.steps.map(&:action)
 
     retried = Fmspec.define(:retried) do
       state :runs, int(0..3), initial: 0
       process :job, crash: :restart, max_crashes: 2, crash_at: %i[run] do
-        step(:run) { |s| update runs: s.runs + 1 }
+        step(:run) { |s| update(:runs) { s.runs + 1 } }
         step(:finish) { |_s| unchanged }
       end
       invariant(:runs_bounded) { |s| s.runs <= s.job[0].crashes + 1 }
@@ -135,10 +148,10 @@ class CrashTest < Minitest::Test
       state :n, int(0..1), initial: 0
       process :job, crash: :restart, retries: 2 do
         local :tmp, int(0..1), initial: 0
-        step(:a) { |_s| update tmp: 1 }
+        step(:a) { |_s| update(:tmp) { 1 } }
         step(:b) { |_s| unchanged }
       end
-      invariant(:tries) { |s| s.job[0].crashed.implies(s.job[0].crashes.eq(2)) }
+      invariant(:tries) { |s| implies(s.job[0].crashed, s.job[0].crashes == 2) }
     end
     ir = model.to_ir
     assert_equal %w[a b done crashed], ir["enums"].find { |e| e["name"] == "job.pc" }["variants"]
@@ -152,7 +165,7 @@ class CrashTest < Minitest::Test
     stuck = Fmspec.define(:never_done) do
       state :n, int(0..1), initial: 0
       process(:job, crash: :restart, retries: 1, crash_at: %i[a]) { step(:a) { |_s| unchanged } }
-      invariant(:not_discarded) { |s| s.job[0].crashed.not_ }
+      invariant(:not_discarded) { |s| !s.job[0].crashed }
     end
     assert_equal %i[job[0].crash job[0].crash], stuck.check.trace.steps.map(&:action)
   end
@@ -164,8 +177,8 @@ class CrashTest < Minitest::Test
         local :tmp, int(0..3), initial: 0
         local :arg, int(0..3), initial: 2, durable: true
         local :pick, int(0..3), initial_in: [1, 3]
-        step(:load) { |s| update tmp: s.arg }
-        step(:store) { |s| update out: s.tmp }
+        step(:load) { |s| update(:tmp) { s.arg } }
+        step(:store) { |s| update(:out) { s.tmp } }
       end
     end
     crash = model.to_ir["actions"].find { |a| a["name"] == "job[0].crash" }
@@ -197,12 +210,22 @@ class CrashTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { define.call(retries: 1) }
     assert_raises(Fmspec::BuildError) { define.call(crash_at: %i[b]) }
     assert_raises(Fmspec::BuildError) { define.call { on_crash { |_s| unchanged } } }
-    assert_raises(Fmspec::BuildError) { define.call(crash: :abort) { on_crash { |_s| returns true } } }
+    { "returns" => -> { returns { true } }, "accept_if" => -> { accept_if { true } },
+      "goto" => -> { goto(:a) { true } } }.each do |word, body|
+      error = assert_raises(Fmspec::BuildError) { define.call(crash: :abort, crash_at: %i[b]) { on_crash { |_s| instance_exec(&body) } } }
+      assert_match(/on_crash では #{word} を使えません/, error.message)
+    end
     assert_raises(Fmspec::BuildError) { define.call(crash: :abort) { local :x, bool, initial: false, durable: true } }
+    # 式ブロックは process のブロックの中に直接書くので、define を使わずに書き下す。
     error = assert_raises(Fmspec::BuildError) do
-      define.call(crash: :abort) do
-        local :x, bool, initial: false
-        on_crash { |_s| update x: true }
+      Fmspec.define(:bad) do
+        state :n, int(0..1), initial: 0
+        process :p, crash: :abort do
+          local :x, bool, initial: false
+          step(:a) { |_s| unchanged }
+          step(:b) { |_s| unchanged }
+          on_crash { |_s| update(:x) { true } }
+        end
       end
     end
     assert_match(/ローカル変数 x は on_crash で更新できません/, error.message)
@@ -248,8 +271,8 @@ class CrashTest < Minitest::Test
       state :saved, bool, initial: false
       state :mailed, bool, initial: false
       process :request, crash: :abort do
-        step(:save) { |_s| update saved: true }
-        step(:enqueue) { |_s| update mailed: true }
+        step(:save) { |_s| update(:saved) { true } }
+        step(:enqueue) { |_s| update(:mailed) { true } }
       end
       responds(:mail_sent, within: 2) do
         trigger { |s| s.saved }
@@ -260,5 +283,28 @@ class CrashTest < Minitest::Test
     assert_equal :violated, result.status
     assert_equal "mail_sent", result.property["name"]
     assert_equal %i[request[0].save request[0].crash], result.trace.steps.map(&:action)
+  end
+
+  # 初期値の候補が複数あるローカル変数を選び直すクラッシュでも、on_crash に guard を書ける。
+  # 選び直しの条件は、展開が作る guard の前置きの部分に入り、on_crash の guard はその後に続く。
+  def test_on_crash_guards_follow_the_reset_of_local_variables
+    model = Fmspec.define(:reset) do
+      state :budget, int(0..1), initial: 1
+      process :job, crash: :restart do
+        local :slot, int(0..2), initial_in: [0, 2]
+        step(:take) { |_s| update(:slot) { 1 } }
+        step(:done_with) { |_s| unchanged }
+        on_crash do |s|
+          guard { s.budget > 0 }
+          update(:budget) { s.budget - 1 }
+        end
+      end
+    end
+    crash = model.to_ir["actions"].find { |a| a["name"] == "job[0].crash" }
+    choice = { "choice" => 0 }
+    assert_equal({ "any" => [{ "eq" => [choice, { "int" => 0 }] }, { "eq" => [choice, { "int" => 2 }] }] }, crash["guard"]["all"][2])
+    assert_equal({ "gt" => [{ "var" => 0 }, { "int" => 0 }] }, crash["guard"]["all"][3])
+    assert_equal "verified", model.ast_checks.fetch([:guard, "job[0].crash"])
+    assert model.check.verified?
   end
 end

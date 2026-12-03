@@ -1,0 +1,24 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"lock","type":{"int":{"min":0,"max":1}},"initial":{"int":1}},
+      {"id":1,"name":"worker[0].pc","type":{"enum":"worker.pc"},"initial":{"enum":{"type":"worker.pc","variant":"l0"}}},
+      {"id":2,"name":"worker[1].pc","type":{"enum":"worker.pc"},"initial":{"enum":{"type":"worker.pc","variant":"l0"}}}
+    ],
+    "actions": [
+      {"name":"worker[0].l0","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"l0"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"worker.pc","variant":"l1"}}}]},
+      {"name":"worker[0].l1","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"l1"}}]},{"eq":[{"var":0},{"int":1}]}]},"updates":[{"target":0,"expr":{"int":0}},{"target":1,"expr":{"enum":{"type":"worker.pc","variant":"cs"}}}]},
+      {"name":"worker[0].cs","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"cs"}}]},"updates":[{"target":1,"expr":{"enum":{"type":"worker.pc","variant":"l2"}}}]},
+      {"name":"worker[0].l2","params":[],"choices":[],"guard":{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"l2"}}]},"updates":[{"target":0,"expr":{"int":1}},{"target":1,"expr":{"enum":{"type":"worker.pc","variant":"l0"}}}]},
+      {"name":"worker[1].l0","params":[],"choices":[],"guard":{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"l0"}}]},"updates":[{"target":2,"expr":{"enum":{"type":"worker.pc","variant":"l1"}}}]},
+      {"name":"worker[1].l1","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"l1"}}]},{"eq":[{"var":0},{"int":1}]}]},"updates":[{"target":0,"expr":{"int":0}},{"target":2,"expr":{"enum":{"type":"worker.pc","variant":"cs"}}}]},
+      {"name":"worker[1].cs","params":[],"choices":[],"guard":{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"cs"}}]},"updates":[{"target":2,"expr":{"enum":{"type":"worker.pc","variant":"l2"}}}]},
+      {"name":"worker[1].l2","params":[],"choices":[],"guard":{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"l2"}}]},"updates":[{"target":0,"expr":{"int":1}},{"target":2,"expr":{"enum":{"type":"worker.pc","variant":"l0"}}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"lock_inv","expr":{"all":[{"not":[{"all":[{"any":[{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"cs"}}]},{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"l2"}}]}]},{"any":[{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"cs"}}]},{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"l2"}}]}]}]}]},{"implies":[{"any":[{"any":[{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"cs"}}]},{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"l2"}}]}]},{"any":[{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"cs"}}]},{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"l2"}}]}]}]},{"eq":[{"var":0},{"int":0}]}]}]}}
+    ],
+    "terminal": {"all":[{"eq":[{"var":1},{"enum":{"type":"worker.pc","variant":"done"}}]},{"eq":[{"var":2},{"enum":{"type":"worker.pc","variant":"done"}}]}]}
+  }
+]

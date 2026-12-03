@@ -26,32 +26,33 @@ module CrashExamples
         process :worker, count: workers, **options do |_id|
           local :holding, bool, initial: false
           step(:fetch) do |s|
-            guard s.queue > 0
-            update queue: s.queue - 1, holding: true
+            guard { s.queue > 0 }
+            update(:queue) { s.queue - 1 }
+            update(:holding) { true }
           end
-          step(:handle) { |s| update handled: min(s.handled + 1, 2 * MESSAGES) }
+          step(:handle) { |s| update(:handled) { min(s.handled + 1, 2 * MESSAGES) } }
           step(:ack) do |s|
-            update acked: s.acked + 1, holding: false
+            update(:acked) { s.acked + 1 }
+            update(:holding) { false }
             goto :fetch
           end
-          back = lose_on_crash ? ->(s) { s.queue } : ->(s) { ite(s.holding, s.queue + 1, s.queue) }
+          # 落ちたときにキューに戻すメッセージの数（処理中なら）。
+          returned = lose_on_crash ? 0 : 1
           if budget
             on_crash do |s|
-              guard s.faults < budget
-              update queue: back.call(s), faults: s.faults + 1
+              guard { s.faults < budget }
+              update(:queue) { ite(s.holding, s.queue + returned, s.queue) }
+              update(:faults) { s.faults + 1 }
             end
           else
-            on_crash { |s| update queue: back.call(s) }
+            on_crash { |s| update(:queue) { ite(s.holding, s.queue + returned, s.queue) } }
           end
         end
 
         # メッセージは、キューにあるか、処理中か、確認応答済みである。
-        invariant(:no_message_lost) do |s|
-          holding = Array.new(workers) { |i| ite(s.worker[i].holding, 1, 0) }.reduce(:+)
-          (s.queue + holding + s.acked).eq(MESSAGES)
-        end
+        invariant(:no_message_lost) { |s| s.queue + s.worker.count { |w| w.holding } + s.acked == MESSAGES }
         # すべて確認応答し、どのワーカーも次のメッセージを待っている。
-        terminal { |s| s.acked.eq(MESSAGES) & all(*Array.new(workers) { |i| s.worker[i].pc.eq(:fetch) }) }
+        terminal { |s| s.acked == MESSAGES && s.worker.all? { |w| w.pc == :fetch } }
       end
     end
   end
