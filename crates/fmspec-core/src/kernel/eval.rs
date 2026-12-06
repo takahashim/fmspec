@@ -5,9 +5,12 @@
 //! 局所変数（`let` と量化の束縛）を持つ式は `eval_l` で評価する。`eval_spec` は局所変数のない文脈での評価である。
 
 use crate::kernel::model::*;
+use std::collections::HashMap;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::hash::{axiom_random_state_builds_valid_hashers, axiom_u64_obeys_hash_table_key_model};
 
 verus! {
 
@@ -359,18 +362,24 @@ pub open spec fn prop_spec(e: Expr, env: Env) -> Result<bool, ErrKind> {
 
 // ---- 実行Evaluator ----
 
-/// 評価の状態。関数の呼び出しの予算（入れ子の深さの残りと、呼び出しの回数の残り）を持つ。
+/// 評価の状態。関数の呼び出しの予算（入れ子の深さの残りと、呼び出しの回数の残り）と、覚えた値の表を持つ。
 /// どちらかが尽きた呼び出しは評価せず、`aborted` を立てて評価を打ち切る。
 /// 打ち切った評価の結果は意味を持たない。`aborted` が立っていなければ、結果は意味論と一致する。
 /// 予算は意味論に現れない。意味論の値は予算によらず、予算は実行の評価器が結果を出せるかだけを決める。
 ///
 /// 呼び出しの回数の残りは、1つの式（guard、更新、出力、不変条件、契約、終端条件、写像の式）の評価を
 /// 始めるたびに `max_calls` に戻す。同じ式を同じ値で評価すれば、探索でも証拠の検査でも同じ回数を使う。
+///
+/// 覚えた値の表（`memo`）は、関数と引数の値から、減少量と本体の値への表である（[`MemoEntry`]）。
+/// 表を引けた呼び出しは本体を評価せず、予算も使わない。表も、1つの式の評価を始めるたびに空にする。
+/// 式をまたいで残すと、表を引けるかどうかが前に評価した式によって変わり、同じ式に使う予算が、探索と証拠の検査で
+/// 食い違いうるからである。表の項目が意味論の値と等しいこと（[`memo_ok`]）は、評価器の中で保つ。
 pub struct EvalState {
     pub depth: u64,
     pub max_calls: u64,
     pub calls: u64,
     pub aborted: bool,
+    pub memo: HashMap<u64, Vec<MemoEntry>>,
 }
 
 impl EvalState {
@@ -379,8 +388,202 @@ impl EvalState {
         ensures
             !r.aborted,
     {
-        EvalState { depth, max_calls: calls, calls, aborted: false }
+        broadcast use axiom_u64_obeys_hash_table_key_model, axiom_random_state_builds_valid_hashers;
+
+        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new() }
     }
+}
+
+/// 覚えた値の表の項目。関数 `g` を引数の値 `args` で呼んだときの減少量 `m` と、本体の値（結果の列か評価エラー）。
+pub struct MemoEntry {
+    pub g: usize,
+    pub args: Vec<Value>,
+    pub m: i64,
+    pub body: Result<Vec<Value>, ErrKind>,
+}
+
+/// 関数の表 `funcs` の `g` 番目の関数を評価する環境（[`func_env`] と同じ。関数の表だけで決まる）。
+pub open spec fn fenv(funcs: Seq<Func>, g: nat, bound: nat) -> Env {
+    Env {
+        st_tys: Seq::empty(),
+        arg_tys: Seq::empty(),
+        pre: Seq::empty(),
+        args: Seq::empty(),
+        post: Seq::empty(),
+        out: None,
+        funcs,
+        cur: g,
+        bound,
+    }
+}
+
+/// 関数 `g` を引数の値 `vs` で呼ぶと、減少量が0以上の `m` で、本体の値が `b` である（[`call_l`] の、呼び出し元によらない部分）。
+pub open spec fn memo_holds(funcs: Seq<Func>, g: usize, vs: Seq<Value>, m: i64, b: Result<Seq<Value>, ErrKind>) -> bool {
+    g < funcs.len() && m >= 0 && eval_l(funcs[g as int].measure, fenv(funcs, g as nat, 0), vs) == Ok::<Value, ErrKind>(
+        Value::Int(m),
+    ) && b == match eval_steps(funcs[g as int].body@, fenv(funcs, g as nat, (m + 1) as nat), vs) {
+        Err(x) => Err(x),
+        Ok(fl) => results(fl, funcs[g as int].rets@.len()),
+    }
+}
+
+pub open spec fn body_view(b: Result<Vec<Value>, ErrKind>) -> Result<Seq<Value>, ErrKind> {
+    match b {
+        Ok(v) => Ok(v@),
+        Err(x) => Err(x),
+    }
+}
+
+/// 表のどの項目も、関数の表 `funcs` の意味論の値と等しい。
+pub open spec fn memo_ok(funcs: Seq<Func>, memo: Map<u64, Vec<MemoEntry>>) -> bool {
+    forall|h: u64, i: int|
+        #[trigger] memo.contains_key(h) && 0 <= i < memo[h]@.len() ==> memo_holds(
+            funcs,
+            (#[trigger] memo[h]@[i]).g,
+            memo[h]@[i].args@,
+            memo[h]@[i].m,
+            body_view(memo[h]@[i].body),
+        )
+}
+
+/// 表の大きさ（キーの数）の上限。達したら表を空にする。表を空にしても、評価の結果は変わらない。
+const MEMO_LIMIT: usize = 1 << 20;
+
+/// 表のキー。関数の番号と引数の値のハッシュ。項目は引数の値そのものを持ち、引くときに比べるので、
+/// キーが衝突しても結果は変わらない。
+fn memo_key(g: usize, vs: &Vec<Value>) -> u64 {
+    let mut h: u64 = (g as u64) ^ 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < vs.len()
+        decreases vs.len() - i,
+    {
+        let x: u64 = match vs[i] {
+            Value::Bool(b) => if b {
+                1
+            } else {
+                0
+            },
+            Value::Int(x) => x as u64,
+            Value::Enum(id, x) => (x as u64) ^ (id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        };
+        h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+fn values_eq(a: &Vec<Value>, b: &Vec<Value>) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|q: int| 0 <= q < i ==> a@[q] == b@[q],
+        decreases a.len() - i,
+    {
+        if !value_eq(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+fn copy_values(v: &Vec<Value>) -> (r: Vec<Value>)
+    ensures
+        r@ == v@,
+{
+    let mut r: Vec<Value> = Vec::new();
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v@.len(),
+            r@ == v@.subrange(0, i as int),
+        decreases v.len() - i,
+    {
+        r.push(v[i]);
+        i += 1;
+        assert(r@ =~= v@.subrange(0, i as int));
+    }
+    assert(r@ =~= v@);
+    r
+}
+
+/// 表から、関数 `g` を引数の値 `vs` で呼んだときの減少量と本体の値を引く。
+fn memo_find(memo: &HashMap<u64, Vec<MemoEntry>>, h: u64, g: usize, vs: &Vec<Value>, Ghost(funcs): Ghost<Seq<Func>>) -> (r:
+    Option<(i64, Result<Vec<Value>, ErrKind>)>)
+    requires
+        memo_ok(funcs, memo@),
+    ensures
+        r matches Some((m, b)) ==> memo_holds(funcs, g, vs@, m, body_view(b)),
+{
+    broadcast use axiom_u64_obeys_hash_table_key_model;
+
+    match memo.get(&h) {
+        Some(bucket) => {
+            let mut i = 0;
+            while i < bucket.len()
+                invariant
+                    memo@.contains_key(h),
+                    *bucket == memo@[h],
+                    memo_ok(funcs, memo@),
+                decreases bucket.len() - i,
+            {
+                let x = &bucket[i];
+                if x.g == g && values_eq(&x.args, vs) {
+                    let b = match &x.body {
+                        Ok(rs) => Ok(copy_values(rs)),
+                        Err(k) => Err(*k),
+                    };
+                    return Some((x.m, b));
+                }
+                i += 1;
+            }
+            None
+        },
+        None => None,
+    }
+}
+
+/// 表に項目を加える。表が上限に達していたら、先に空にする。
+fn memo_add(memo: &mut HashMap<u64, Vec<MemoEntry>>, h: u64, x: MemoEntry, Ghost(funcs): Ghost<Seq<Func>>)
+    requires
+        memo_ok(funcs, old(memo)@),
+        memo_holds(funcs, x.g, x.args@, x.m, body_view(x.body)),
+    ensures
+        memo_ok(funcs, final(memo)@),
+{
+    broadcast use axiom_u64_obeys_hash_table_key_model;
+
+    if memo.len() >= MEMO_LIMIT {
+        memo.clear();
+    }
+    let mut bucket: Vec<MemoEntry> = Vec::new();
+    if let Some(b) = memo.remove(&h) {
+        bucket = b;
+    }
+    bucket.push(x);
+    memo.insert(h, bucket);
+}
+
+/// 表を空にする。空の表は、どの関数の表についても [`memo_ok`] を満たす。
+fn memo_clear(memo: &mut HashMap<u64, Vec<MemoEntry>>)
+    ensures
+        final(memo)@ == Map::<u64, Vec<MemoEntry>>::empty(),
+{
+    broadcast use axiom_u64_obeys_hash_table_key_model;
+
+    if memo.len() != 0 {
+        memo.clear();
+    }
+    assert(memo@ =~= Map::<u64, Vec<MemoEntry>>::empty());
 }
 
 /// 打ち切りの後も、打ち切った状態のままである。
@@ -640,13 +843,17 @@ pub fn eval(e: &Expr, c: &Ctx, st: &mut EvalState) -> (r: Result<Value, ErrKind>
     let mut ls: Vec<Value> = Vec::new();
     assert(ls@ =~= Seq::<Value>::empty());
     st.calls = st.max_calls;
+    memo_clear(&mut st.memo);
     eval_in(e, c, &mut ls, st)
 }
 
 /// 局所変数 `ls` の下で式を評価する。結果は意味論 `eval_l` と一致する。
 #[verifier::loop_isolation(false)]
 fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<Value, ErrKind>)
+    requires
+        memo_ok(c.funcs@, old(st).memo@),
     ensures
+        memo_ok(c.funcs@, final(st).memo@),
         stays(*old(st), *final(st)),
         c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
         !final(st).aborted ==> r == eval_l(*e, c@, old(ls)@),
@@ -738,28 +945,7 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
                 assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
                 return Err(ErrKind::Unbound);
             }
-            if st.calls == 0 || st.depth == 0 {
-                st.aborted = true;
-                return Err(ErrKind::Unbound);
-            }
-            st.calls = st.calls - 1;
-            st.depth = st.depth - 1;
-            let ghost d0 = old(st).depth;
             let f = &c.funcs[g];
-            let no_t: Vec<Type> = Vec::new();
-            let no_i: Vec<i64> = Vec::new();
-            let mc = Ctx {
-                st_tys: &no_t,
-                arg_tys: &no_t,
-                pre: &no_i,
-                args: &no_i,
-                post: &no_i,
-                out: None,
-                funcs: c.funcs,
-                cur: g,
-                bound: 0,
-            };
-            assert(mc@ == func_env(c@, g as nat, 0));
             let mut fl: Vec<Value> = Vec::new();
             let mut i = ls.len() - n;
             while i < ls.len()
@@ -775,78 +961,138 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
                 assert(fl@ =~= ls@.subrange(ls@.len() - n, i as int));
             }
             assert(fl@ =~= vs0);
-            let rm = eval_in(&f.measure, &mc, &mut fl, st);
-            if st.aborted {
-                return Err(ErrKind::Unbound);
-            }
-            st.depth = st.depth + 1;
-            let m = match rm {
-                Err(x) => {
-                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
-                    return Err(x);
-                },
-                Ok(Value::Int(m)) => m,
-                Ok(_) => {
-                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::TypeMismatch));
-                    return Err(ErrKind::TypeMismatch);
-                },
-            };
-            if m < 0 || (g == c.cur && (m as u64) + 1 >= c.bound) {
-                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_DECREASING)));
-                return Err(ErrKind::Failed(FAIL_NOT_DECREASING));
-            }
-            st.depth = st.depth - 1;
-            let bc = Ctx {
-                st_tys: &no_t,
-                arg_tys: &no_t,
-                pre: &no_i,
-                args: &no_i,
-                post: &no_i,
-                out: None,
-                funcs: c.funcs,
-                cur: g,
-                bound: (m as u64) + 1,
-            };
-            assert(bc@ == func_env(c@, g as nat, (m + 1) as nat));
-            assert(fl@ == vs0);
-            let rb = eval_steps_in(&f.body, f.body.len(), &bc, &mut fl, st);
-            if st.aborted {
-                return Err(ErrKind::Unbound);
-            }
-            st.depth = st.depth + 1;
-            assert(st.depth == d0);
-            match rb {
-                Err(x) => {
-                    assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
-                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
-                    return Err(x);
-                },
-                Ok(()) => {},
-            }
-            assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
-            let nr = f.rets.len();
-            if nr > fl.len() {
-                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
-                return Err(ErrKind::Unbound);
-            }
             let ghost ls0 = ls@;
-            let ghost rs = fl@.subrange(fl@.len() - nr, fl@.len() as int);
             let n0 = ls.len();
-            let mut j = fl.len() - nr;
-            while j < fl.len()
+            let h = memo_key(g, &fl);
+            assert(func_env(c@, g as nat, 0) == fenv(c.funcs@, g as nat, 0));
+            // 表を引けたら、本体を評価しない。減少量の検査は呼び出し元によるので、表を引いたときも行う。
+            let rs: Vec<Value> = match memo_find(&st.memo, h, g, &fl, Ghost(c.funcs@)) {
+                Some((m, b)) => {
+                    assert(func_env(c@, g as nat, (m + 1) as nat) == fenv(c.funcs@, g as nat, (m + 1) as nat));
+                    if g == c.cur && (m as u64) + 1 >= c.bound {
+                        assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_DECREASING)));
+                        return Err(ErrKind::Failed(FAIL_NOT_DECREASING));
+                    }
+                    match b {
+                        Err(x) => {
+                            assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
+                            return Err(x);
+                        },
+                        Ok(rs) => {
+                            assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs@));
+                            rs
+                        },
+                    }
+                },
+                None => {
+                    if st.calls == 0 || st.depth == 0 {
+                        st.aborted = true;
+                        return Err(ErrKind::Unbound);
+                    }
+                    st.calls = st.calls - 1;
+                    st.depth = st.depth - 1;
+                    let ghost d0 = old(st).depth;
+                    let no_t: Vec<Type> = Vec::new();
+                    let no_i: Vec<i64> = Vec::new();
+                    let mc = Ctx {
+                        st_tys: &no_t,
+                        arg_tys: &no_t,
+                        pre: &no_i,
+                        args: &no_i,
+                        post: &no_i,
+                        out: None,
+                        funcs: c.funcs,
+                        cur: g,
+                        bound: 0,
+                    };
+                    assert(mc@ == func_env(c@, g as nat, 0));
+                    let args = copy_values(&fl);
+                    let rm = eval_in(&f.measure, &mc, &mut fl, st);
+                    if st.aborted {
+                        return Err(ErrKind::Unbound);
+                    }
+                    st.depth = st.depth + 1;
+                    let m = match rm {
+                        Err(x) => {
+                            assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
+                            return Err(x);
+                        },
+                        Ok(Value::Int(m)) => m,
+                        Ok(_) => {
+                            assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::TypeMismatch));
+                            return Err(ErrKind::TypeMismatch);
+                        },
+                    };
+                    if m < 0 || (g == c.cur && (m as u64) + 1 >= c.bound) {
+                        assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_DECREASING)));
+                        return Err(ErrKind::Failed(FAIL_NOT_DECREASING));
+                    }
+                    st.depth = st.depth - 1;
+                    let bc = Ctx {
+                        st_tys: &no_t,
+                        arg_tys: &no_t,
+                        pre: &no_i,
+                        args: &no_i,
+                        post: &no_i,
+                        out: None,
+                        funcs: c.funcs,
+                        cur: g,
+                        bound: (m as u64) + 1,
+                    };
+                    assert(bc@ == func_env(c@, g as nat, (m + 1) as nat));
+                    assert(bc@ == fenv(c.funcs@, g as nat, (m + 1) as nat));
+                    assert(fl@ == vs0);
+                    let rb = eval_steps_in(&f.body, f.body.len(), &bc, &mut fl, st);
+                    if st.aborted {
+                        return Err(ErrKind::Unbound);
+                    }
+                    st.depth = st.depth + 1;
+                    assert(st.depth == d0);
+                    assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
+                    match rb {
+                        Err(x) => {
+                            memo_add(&mut st.memo, h, MemoEntry { g, args, m, body: Err(x) }, Ghost(c.funcs@));
+                            assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
+                            return Err(x);
+                        },
+                        Ok(()) => {},
+                    }
+                    let nr = f.rets.len();
+                    if nr > fl.len() {
+                        assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
+                        return Err(ErrKind::Unbound);
+                    }
+                    let mut rs: Vec<Value> = Vec::new();
+                    let mut j = fl.len() - nr;
+                    while j < fl.len()
+                        invariant
+                            nr <= fl@.len(),
+                            fl.len() - nr <= j <= fl.len(),
+                            rs@ == fl@.subrange(fl@.len() - nr, j as int),
+                        decreases fl.len() - j,
+                    {
+                        rs.push(fl[j]);
+                        j = j + 1;
+                        assert(rs@ =~= fl@.subrange(fl@.len() - nr, j as int));
+                    }
+                    memo_add(&mut st.memo, h, MemoEntry { g, args, m, body: Ok(copy_values(&rs)) }, Ghost(c.funcs@));
+                    assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs@));
+                    rs
+                },
+            };
+            let mut j = 0;
+            while j < rs.len()
                 invariant
-                    nr <= fl@.len(),
-                    fl.len() - nr <= j <= fl.len(),
+                    j <= rs@.len(),
                     n0 == ls0.len(),
-                    ls@ == ls0 + fl@.subrange(fl@.len() - nr, j as int),
-                decreases fl.len() - j,
+                    ls@ == ls0 + rs@.subrange(0, j as int),
+                decreases rs.len() - j,
             {
-                ls.push(fl[j]);
+                ls.push(rs[j]);
                 j = j + 1;
-                assert(ls@ =~= ls0 + fl@.subrange(fl@.len() - nr, j as int));
+                assert(ls@ =~= ls0 + rs@.subrange(0, j as int));
             }
-            assert(ls@ =~= ls0 + rs);
-            assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs));
+            assert(ls@ =~= ls0 + rs@);
             let r = eval_in(k, c, ls, st);
             while ls.len() > n0
                 invariant
@@ -866,7 +1112,9 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
 fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<(), ErrKind>)
     requires
         n <= es@.len(),
+        memo_ok(c.funcs@, old(st).memo@),
     ensures
+        memo_ok(c.funcs@, final(st).memo@),
         stays(*old(st), *final(st)),
         c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
         !final(st).aborted ==> final(st).depth == old(st).depth,
@@ -908,7 +1156,10 @@ fn quant(
     ls: &mut Vec<Value>,
     st: &mut EvalState,
 ) -> (r: Result<Value, ErrKind>)
+    requires
+        memo_ok(c.funcs@, old(st).memo@),
     ensures
+        memo_ok(c.funcs@, final(st).memo@),
         stays(*old(st), *final(st)),
         c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
         !final(st).aborted ==> r == quant_l(all, *ty, *body, c@, old(ls)@, lo as int, hi as int, None),
@@ -929,6 +1180,7 @@ fn quant(
             ls@.len() == n + 1,
             ls@.subrange(0, n as int) == ls0,
             stays(*old(st), *st),
+            memo_ok(c.funcs@, st.memo@),
             !st.aborted ==> st.depth == old(st).depth,
             c.funcs@.len() == 0 ==> st.aborted == old(st).aborted,
             !st.aborted ==> quant_l(all, *ty, *body, c@, ls0, x as int, hi as int, pend) == quant_l(
@@ -984,6 +1236,7 @@ pub(crate) fn eval_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalSta
 {
     assert(ls@ =~= Seq::<Value>::empty());
     st.calls = st.max_calls;
+    memo_clear(&mut st.memo);
     eval_in(e, c, ls, st)
 }
 

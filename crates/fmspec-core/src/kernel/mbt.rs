@@ -1026,6 +1026,7 @@ impl Session {
 
     /// 全候補で有効な入力と、有効な入力を持つ候補があるかどうか。
     /// 入力の順は、辞書順で最初の候補での操作の定義順である。
+    #[verifier::spinoff_prover]
     #[verifier::loop_isolation(false)]
     /// 評価を打ち切ったとき（`st.aborted`）の結果は意味を持たない。
     pub fn common_inputs(&self, st: &mut EvalState) -> (r: Result<(Vec<(usize, Vec<i64>)>, bool), ModelError>)

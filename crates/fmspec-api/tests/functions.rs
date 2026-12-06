@@ -220,3 +220,33 @@ fn evaluation_budget_options_are_validated() {
         assert!(check(&m, &opts, None).is_err(), "{opts}");
     }
 }
+
+/// 素朴なフィボナッチ数。覚えた値の表がなければ、呼び出しの回数が引数に対して指数的に増える。
+#[test]
+fn remembered_values_keep_the_number_of_calls_small() {
+    let fib = json!({
+        "name": "fib",
+        "params": [{"name": "n", "type": {"int": {"min": 0, "max": 30}}}],
+        "returns": {"int": {"min": 0, "max": 1_000_000}},
+        "decreases": {"local": "n"},
+        "body": {"ite": [
+            {"lt": [{"local": "n"}, {"int": 2}]},
+            {"local": "n"},
+            {"add": [
+                call("fib", json!([{"sub": [{"local": "n"}, {"int": 1}]}])),
+                call("fib", json!([{"sub": [{"local": "n"}, {"int": 2}]}]))
+            ]}
+        ]}
+    });
+    let inv = json!({"name": "fib20", "expr": {"eq": [call("fib", json!([{"add": [{"var": 0}, {"int": 20}]}])), {"int": 6765}]}});
+    let ir = counter(json!([fib]), 0, json!([inv]));
+    let m = model(&ir);
+    // 表があれば、fib(20) の評価で本体を評価するのは、引数 0〜20 の21回だけである。
+    let r = check(&m, &json!({"certificate": true, "max_eval_calls": 21}), None).unwrap();
+    assert_eq!(r["status"], "verified", "{r}");
+    let again = verify_certificate(&m, &r["certificate"].to_string(), &json!({"max_eval_calls": 21}), None).unwrap();
+    assert_eq!(again["status"], "verified", "{again}");
+    let short = check(&m, &json!({"max_eval_calls": 20}), None).unwrap();
+    assert_eq!(short["status"], "inconclusive", "{short}");
+    assert_eq!(short["reason"], "eval_budget", "{short}");
+}

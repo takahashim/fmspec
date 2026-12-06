@@ -47,7 +47,7 @@ module Fmspec
     #   certificate     真なら、受理された証明書を結果に含める
     #   symmetry        偽なら、宣言した対称性による削減を使わない（既定は、宣言があれば使う）
     #   max_eval_depth  再帰的な定義の呼び出しの入れ子の深さの上限（1〜4096、既定 256）。超える場合は :inconclusive
-    #   max_eval_calls  1つの式の評価での、再帰的な定義の呼び出しの回数の上限（既定 1000万）。超える場合は :inconclusive
+    #   max_eval_calls  1つの式の評価で、再帰的な定義の本体を評価する回数の上限（既定 1000万）。超える場合は :inconclusive
     def check(max_states: nil, max_depth: nil, max_time_ms: nil, max_check_cost: nil, certificate: false, symmetry: nil,
               max_eval_depth: nil, max_eval_calls: nil, **conditions)
       options = condition_options(conditions)

@@ -136,7 +136,7 @@ pub(crate) fn size(n: u64) -> usize {
 }
 
 /// 評価の予算。`max_eval_depth`（関数の呼び出しの入れ子の深さの上限、1以上 [`MAX_EVAL_DEPTH_LIMIT`] 以下）と、
-/// `max_eval_calls`（1つの式の評価での関数の呼び出しの回数の上限、1以上）を読む。省略した項目は既定の値。
+/// `max_eval_calls`（1つの式の評価で関数の本体を評価する回数の上限、1以上）を読む。省略した項目は既定の値。
 pub(crate) fn eval_budget(map: &Map<String, Value>) -> Result<EvalBudget, String> {
     let mut b = EvalBudget::default();
     if let Some(d) = count(map, "max_eval_depth", 1)? {

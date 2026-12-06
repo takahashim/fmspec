@@ -67,7 +67,7 @@ const USAGE: &str = "\
 
 評価の予算（validate 以外。上限に達した評価は、結果を出せなかったもの（inconclusive、理由 eval_budget）になる）:
   --max-eval-depth N     関数の呼び出しの入れ子の深さの上限（既定 256、4096 以下）
-  --max-eval-calls N     1つの式の評価での、関数の呼び出しの回数の上限（既定 10000000）
+  --max-eval-calls N     1つの式の評価で、関数の本体を評価する回数の上限（既定 10000000）
 
 共通:
   --json                 結果を機械可読のJSONで出力する

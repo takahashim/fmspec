@@ -21,7 +21,7 @@ pub const DEFAULT_MAX_EVAL_CALLS: u64 = 10_000_000;
 pub struct EvalBudget {
     /// 関数の呼び出しの入れ子の深さの上限。
     pub max_depth: u64,
-    /// 1つの式の評価での、関数の呼び出しの回数の上限。
+    /// 1つの式の評価で、関数の本体を評価する回数の上限（覚えた値の表を引いた呼び出しは数えない）。
     pub max_calls: u64,
 }
 
