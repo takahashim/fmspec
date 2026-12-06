@@ -7,6 +7,7 @@
     "ir_version": {"const": 1},
     "name": {"type": "string"},
     "enums": {"type": ["array", "null"], "items": {"$ref": "#/$defs/enum"}},
+    "functions": {"type": ["array", "null"], "items": {"$ref": "#/$defs/function"}},
     "constants": {"type": ["array", "null"], "items": {"$ref": "#/$defs/constant"}},
     "states": {"type": "array", "items": {"$ref": "#/$defs/state"}},
     "actions": {"type": ["array", "null"], "items": {"$ref": "#/$defs/action"}},
@@ -44,6 +45,27 @@
       "type": "object",
       "properties": {"name": {"type": "string"}, "variants": {"type": "array", "items": {"type": "string"}}},
       "required": ["name", "variants"],
+      "additionalProperties": false
+    },
+    "function": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "type": {"$ref": "#/$defs/type"}},
+            "required": ["name", "type"],
+            "additionalProperties": false
+          }
+        },
+        "returns": {"$ref": "#/$defs/type"},
+        "decreases": {"$ref": "#/$defs/expr"},
+        "body": {"$ref": "#/$defs/expr"},
+        "source": {"$ref": "#/$defs/source"}
+      },
+      "required": ["name", "params", "returns", "decreases", "body"],
       "additionalProperties": false
     },
     "constant": {
@@ -223,6 +245,12 @@
           "type": "object",
           "properties": {"name": {"type": "string"}, "value": {"$ref": "#/$defs/expr"}, "body": {"$ref": "#/$defs/expr"}},
           "required": ["name", "value", "body"],
+          "additionalProperties": false
+        },
+        "call": {
+          "type": "object",
+          "properties": {"fn": {"type": "string"}, "args": {"type": "array", "items": {"$ref": "#/$defs/expr"}}},
+          "required": ["fn", "args"],
           "additionalProperties": false
         },
         "forall": {"$ref": "#/$defs/quantifier"},

@@ -56,9 +56,10 @@ module FmspecReference
     end
   end
 
-  Env = Struct.new(:pre, :params, :choices, :post, :output, :locals) do
+  # `frame` は、評価中の関数の本体の名前と減少量の組。関数の本体の外では nil。
+  Env = Struct.new(:pre, :params, :choices, :post, :output, :locals, :frame) do
     def with_local(name, value)
-      Env.new(pre, params, choices, post, output, (locals || {}).merge(name => value))
+      Env.new(pre, params, choices, post, output, (locals || {}).merge(name => value), frame)
     end
   end
 
@@ -74,6 +75,7 @@ module FmspecReference
       @contracts = ir["contracts"] || []
       @terminal = ir["terminal"]
       @domains = {}
+      @functions = (ir["functions"] || []).to_h { |f| [f["name"], f] }
       @constants = {}
       (ir["constants"] || []).each { |c| @constants[c["name"]] = ev(c["value"], Env.new) }
     end
@@ -342,9 +344,23 @@ module FmspecReference
       when "local" then env.locals.fetch(body)
       when "const" then @constants.fetch(body)
       when "let" then ev(body["body"], env.with_local(body["name"], ev(body["value"], env)))
+      when "call" then call(body, env)
       when "forall", "exists" then quantify(op == "forall", body, env)
       else composite(op, body, env)
       end
+    end
+
+    # 関数の呼び出し（docs/ir.md の「基本の式」）。引数と戻り値の型を確かめ、減少量が負でないことと、
+    # 自分自身の本体からの呼び出しでは減少量が減ることを確かめる。
+    def call(body, env)
+      name = body["fn"]
+      f = @functions.fetch(name)
+      args = body["args"].map { |a| ev(a, env) }
+      locals = f["params"].zip(args).to_h { |p, v| [p["name"], element(p["type"], v)] }
+      measure = int(ev(f["decreases"], Env.new(nil, nil, nil, nil, nil, locals)))
+      fail!("not_decreasing") if measure.negative?
+      fail!("not_decreasing") if env.frame && env.frame[0] == name && measure >= env.frame[1]
+      element(f["returns"], ev(f["body"], Env.new(nil, nil, nil, nil, nil, locals, [name, measure])))
     end
 
     def quantify(all, body, env)

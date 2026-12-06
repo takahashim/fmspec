@@ -812,7 +812,13 @@ fn parse_functions(
     let mut seen = HashSet::new();
     for (i, item) in items.iter().enumerate() {
         let path = format!("$.functions[{i}]");
-        let f = object(item, &path, &["name", "params", "returns", "decreases", "body"])?;
+        let f = object(
+            item,
+            &path,
+            &["name", "params", "returns", "decreases", "body", "source"],
+        )?;
+        // ソース位置は形だけを確かめる。関数の診断は、今は名前で場所を示す。
+        source(f, &path)?;
         let name = string(required(f, &path, "name")?, &format!("{path}.name"))?;
         unique(&mut seen, &name, &path, "関数")?;
         let ppath = format!("{path}.params");
@@ -832,7 +838,11 @@ fn parse_functions(
     let mut sfuncs = Vec::new();
     for (g, item) in items.iter().enumerate() {
         let path = format!("$.functions[{g}]");
-        let f = object(item, &path, &["name", "params", "returns", "decreases", "body"])?;
+        let f = object(
+            item,
+            &path,
+            &["name", "params", "returns", "decreases", "body", "source"],
+        )?;
         let sig = &sigs[g];
         let ctx = Ctx {
             calls: g,
