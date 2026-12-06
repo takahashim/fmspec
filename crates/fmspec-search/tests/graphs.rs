@@ -14,8 +14,8 @@ use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, Func, RawModel, 
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::Site;
 use fmspec_search::{
-    check, explore, sample, shrink, simulate, test_paths, BfsOptions, EvalBudget, GraphOptions, Outcome, ShrinkOptions,
-    ShrinkStop, SimOptions, Status,
+    check, check_sym, explore, sample, shrink, simulate, test_paths, BfsOptions, EvalBudget, GraphOptions, Outcome,
+    ShrinkOptions, ShrinkStop, SimOptions, Status,
 };
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -1240,4 +1240,60 @@ fn recursive_functions_are_checked_within_the_eval_budget() {
         ..BfsOptions::default()
     };
     assert_eq!(check(&m, &cond, &enough).status, Status::Verified);
+}
+
+/// 2つのカウンタ `a`、`b`（0..=2）と、不変条件 `sum(a) <= 3`、`sum(b) <= 3`。`a` と `b` の入れ替えで対称である。
+fn summing_pair() -> CheckedModel {
+    let local = |i| Expr::Local(i);
+    let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+    let rec = Expr::Let(
+        Box::new(bin(BinOp::Sub, local(0), int(1))),
+        Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Add, local(0), local(2))))),
+    );
+    let sum = Func {
+        params: vec![Type::Int(0, 2)],
+        rets: vec![Type::Int(0, 3)],
+        measure: local(0),
+        body: vec![Expr::Ite(
+            Box::new(eq(local(0), int(0))),
+            Box::new(int(0)),
+            Box::new(rec),
+        )],
+    };
+    let inc = |v: usize| Action {
+        n_params: 0,
+        domains: vec![],
+        guard: bin(BinOp::Lt, Expr::Var(v), int(2)),
+        updates: vec![Update {
+            target: v,
+            expr: bin(BinOp::Add, Expr::Var(v), int(1)),
+        }],
+        output: None,
+    };
+    let small = |v: usize| {
+        Expr::Let(
+            Box::new(Expr::Var(v)),
+            Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Le, local(1), int(3))))),
+        )
+    };
+    let raw = RawModel {
+        enums: vec![],
+        state_types: vec![Type::Int(0, 2), Type::Int(0, 2)],
+        inits: vec![vec![0, 0]],
+        actions: vec![inc(0), inc(1)],
+        invariants: vec![small(0), small(1)],
+        contracts: vec![],
+        terminal: None,
+        funcs: vec![sum],
+    };
+    validate(raw).expect("整形式のモデル")
+}
+
+#[test]
+fn function_calls_keep_the_symmetry() {
+    let m = summing_pair();
+    let cond = conditions(&m, false);
+    let o = check_sym(&m, &cond, &vec![vec![1, 0]], &BfsOptions::default()).expect("対称性");
+    assert_eq!(o.status, Status::Verified);
+    assert_eq!(o.stats.visited_states, 6);
 }

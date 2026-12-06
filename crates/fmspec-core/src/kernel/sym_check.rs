@@ -90,6 +90,8 @@ pub fn renamed_eq(e: &Expr, f: &Expr, p: &Vec<usize>) -> (r: bool)
             && renamed_eq(b1, b2, p),
         (Expr::Code(a1), Expr::Code(a2)) => renamed_eq(a1, a2, p),
         (Expr::Fail(t1, k1), Expr::Fail(t2, k2)) => type_eq(t1, t2) && *k1 == *k2,
+        // 関数の本体は状態を参照しないので、付け替えは続きの式にだけ作用する。
+        (Expr::Call(g1, n1, k1), Expr::Call(g2, n2, k2)) => *g1 == *g2 && *n1 == *n2 && renamed_eq(k1, k2, p),
         _ => false,
     }
 }
