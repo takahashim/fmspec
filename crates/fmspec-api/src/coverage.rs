@@ -8,7 +8,7 @@ use crate::options::{conditions, count, deadline, max_states, nested_object, opt
 use crate::report::inconsistency_report;
 use crate::Interrupt;
 use fmspec_ir::{args_to_json, state_to_json, Model};
-use fmspec_search::{explore, test_paths as search_paths};
+use fmspec_search::{explore, test_paths as search_paths, EvalBudget, GraphOptions};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -80,7 +80,13 @@ pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
         .map(|(s, a, x)| (s.as_slice(), *a, x.as_slice()))
         .collect();
 
-    let g = explore(model.checked(), &cond, max_states(map)?, interrupt, deadline(map)?);
+    let limits = GraphOptions {
+        max_states: max_states(map)?,
+        interrupt,
+        deadline: deadline(map)?,
+        eval: EvalBudget::default(),
+    };
+    let g = explore(model.checked(), &cond, &limits);
     // 探索器の内部の不整合で集めきれなかったグラフは、分母にしない。
     if let Some(inconsistency) = &g.inconsistency {
         return Ok(inconsistency_report(model, inconsistency));
@@ -140,15 +146,13 @@ pub fn test_paths(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<V
     let max_steps = size(count(map, "max_steps", 1)?.unwrap_or(DEFAULT_MAX_STEPS));
     let injected = parse_inject(model, map.get("inject"))?;
     let slots = inject_slots(model, &injected);
-    let found = search_paths(
-        model.checked(),
-        &cond,
-        &slots,
-        max_states(map)?,
-        max_steps,
+    let limits = GraphOptions {
+        max_states: max_states(map)?,
         interrupt,
-        deadline(map)?,
-    );
+        deadline: deadline(map)?,
+        eval: EvalBudget::default(),
+    };
+    let found = search_paths(model.checked(), &cond, &slots, max_steps, &limits);
     if let Some(inconsistency) = &found.graph.inconsistency {
         return Ok(inconsistency_report(model, inconsistency));
     }

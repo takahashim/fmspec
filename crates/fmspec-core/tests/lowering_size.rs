@@ -2,12 +2,18 @@
 //!
 //! `cargo test -p fmspec-core --test lowering_size -- --nocapture` で、深さごとの大きさを表示する。
 
+use fmspec_core::kernel::eval::EvalState;
 use fmspec_core::kernel::eval::{eval, Ctx};
 use fmspec_core::kernel::model::{BinOp, Expr, Type, Value};
 use fmspec_core::lower::lowering::lower_stored;
 use fmspec_core::slot::lower_ctx::{Layout, LowerCtx};
 use fmspec_core::value::encoding::SType;
 use fmspec_core::value::source::TExpr;
+
+/// 評価の状態。テストの式は予算を使い切らない。
+fn st() -> EvalState {
+    EvalState::new(256, 1_000_000)
+}
 
 fn size(e: &Expr) -> usize {
     match e {
@@ -101,7 +107,7 @@ fn nested_ite_lowers_correctly() {
             };
             let got: Vec<i64> = out
                 .iter()
-                .map(|e| match eval(e, &ctx) {
+                .map(|e| match eval(e, &ctx, &mut st()) {
                     Ok(Value::Int(v)) => v,
                     r => panic!("{r:?}"),
                 })

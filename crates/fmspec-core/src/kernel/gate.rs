@@ -7,6 +7,7 @@
 
 use crate::kernel::cert::*;
 use crate::kernel::checked::CheckedModel;
+use crate::kernel::eval::EvalState;
 use crate::kernel::evidence::*;
 use crate::kernel::model::*;
 use crate::kernel::semantics::*;
@@ -169,13 +170,39 @@ impl Verdict {
     {
         Verdict { kind: VerdictKind::Rejected, reject: Some(r), invalid: None, limit: None }
     }
+
+    fn inconclusive(l: Limit) -> (v: Verdict)
+        ensures
+            v.spec_kind() == VerdictKind::Inconclusive,
+            v.spec_limit() == Some(l),
+            v.spec_reject() is None,
+            v.spec_invalid() is None,
+    {
+        Verdict { kind: VerdictKind::Inconclusive, reject: None, invalid: None, limit: Some(l) }
+    }
+
+    /// 証拠の検査が拒否を返したときの判定。評価を打ち切っていたら、拒否の理由は意味を持たないので、
+    /// 評価の予算の上限による `Inconclusive` にする。
+    fn rejected_unless_aborted(r: Reject, st: &EvalState) -> (v: Verdict)
+        ensures
+            st.aborted ==> v.spec_kind() == VerdictKind::Inconclusive && v.spec_limit() == Some(Limit::EvalBudget),
+            !st.aborted ==> v.spec_kind() == VerdictKind::Rejected,
+            v.reasons_ok(),
+    {
+        if st.aborted {
+            Verdict::inconclusive(Limit::EvalBudget)
+        } else {
+            Verdict::rejected(r)
+        }
+    }
 }
 
 /// 判定の意味。
 ///
 /// - `Verified`: 証拠は証明書で、モデルは検査条件の下で安全である。
 /// - `Violated` / `Error`: 証拠はトレースで、そのトレースは初期状態から始まって有効であり、末尾で主張どおりの違反 / 評価エラーが起きる。
-/// - `Inconclusive`: モデルについて何も主張しない。`decide` は、証拠が得られなかった場合に限って返す。
+/// - `Inconclusive`: モデルについて何も主張しない。`decide` は、証拠が得られなかった場合と、証拠の検査で
+///   評価の予算が尽きた場合に限って返す。
 ///   `CertCheck` は、証明書の検査を資源上限か中断で打ち切った場合に返す。
 /// - `InvalidModel`: モデルが整形式でない場合に限る。それ以外の判定では、モデルは整形式である。
 /// - `Rejected`: 証拠が提示された場合に限る。証拠の拒否を成功や違反として扱わない。
@@ -206,13 +233,13 @@ pub open spec fn verdict_sound(m: RawModel, c: Conditions, ev: Evidence, k: Verd
     }
 }
 
-fn decide_wf(m: &RawModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
+fn decide_wf(m: &RawModel, c: &Conditions, ev: &Evidence, st: &mut EvalState) -> (v: Verdict)
     requires
         wf(*m),
     ensures
         verdict_sound(*m, *c, *ev, v.spec_kind()),
         !(v.spec_kind() is InvalidModel),
-        v.spec_kind() is Inconclusive ==> ev is Unavailable,
+        v.spec_kind() is Inconclusive ==> ev is Unavailable || final(st).aborted,
         v.reasons_ok(),
         *ev matches Evidence::Unavailable(l) ==> v.spec_kind() is Inconclusive && v.spec_limit() == Some(l),
 {
@@ -221,18 +248,18 @@ fn decide_wf(m: &RawModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
             if !conditions_eq(m, &cert.conditions, c) {
                 return Verdict::rejected(Reject::ConditionMismatch);
             }
-            match check_certificate(m, c, &cert.states) {
+            match check_certificate(m, c, &cert.states, st) {
                 None => Verdict::of(VerdictKind::Verified),
-                Some(r) => Verdict::rejected(r),
+                Some(r) => Verdict::rejected_unless_aborted(r, st),
             }
         },
-        Evidence::Trace(start, steps, claim) => match check_trace(m, c, start, steps, claim) {
+        Evidence::Trace(start, steps, claim) => match check_trace(m, c, start, steps, claim, st) {
             None => if is_violation_exec(claim) {
                 Verdict::of(VerdictKind::Violated)
             } else {
                 Verdict::of(VerdictKind::Error)
             },
-            Some(r) => Verdict::rejected(r),
+            Some(r) => Verdict::rejected_unless_aborted(r, st),
         },
         Evidence::Unavailable(limit) => Verdict {
             kind: VerdictKind::Inconclusive,
@@ -246,16 +273,17 @@ fn decide_wf(m: &RawModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
 /// 判定ゲート。モデルと証拠を受け取り、証拠を検査してから判定を返す。前提条件を持たない。
 ///
 /// 判定には、その種類に対応する理由がある（`Verdict::reasons_ok`）。証拠が `Unavailable(l)` なら、
-/// 判定は `Inconclusive` で、理由は `l` である。
-pub fn decide(model: &CheckedModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
+/// 判定は `Inconclusive` で、理由は `l` である。証拠の検査で評価の予算 `st` が尽きたら、判定は
+/// `Inconclusive` で、理由は `Limit::EvalBudget` である。
+pub fn decide(model: &CheckedModel, c: &Conditions, ev: &Evidence, st: &mut EvalState) -> (v: Verdict)
     ensures
         verdict_sound(model@, *c, *ev, v.spec_kind()),
         !(v.spec_kind() is InvalidModel),
-        v.spec_kind() is Inconclusive ==> ev is Unavailable,
+        v.spec_kind() is Inconclusive ==> ev is Unavailable || final(st).aborted,
         v.reasons_ok(),
         *ev matches Evidence::Unavailable(l) ==> v.spec_kind() is Inconclusive && v.spec_limit() == Some(l),
 {
-    decide_wf(model.raw(), c, ev)
+    decide_wf(model.raw(), c, ev, st)
 }
 
 /// 途中で打ち切れる証明書の検査。`decide` と同じ検査を、状態の数を区切って進める。
@@ -334,12 +362,14 @@ impl<'a> CertCheck<'a> {
 
     /// 状態を最大 `n` 個検査する。証明書をすべて検査し終えるか、拒否したら、判定を返す。
     #[verifier::loop_isolation(false)]
-    pub fn advance(&mut self, n: usize) -> (r: Option<Verdict>)
+    /// 評価の予算 `st` が尽きたら、`Inconclusive`（理由は `Limit::EvalBudget`）を返す。
+    pub fn advance(&mut self, n: usize, st: &mut EvalState) -> (r: Option<Verdict>)
         ensures
             final(self).spec_model() == old(self).spec_model(),
             final(self).spec_cond() == old(self).spec_cond(),
             final(self).spec_cert() == old(self).spec_cert(),
-            r matches Some(v) ==> (v.spec_kind() is Verified || v.spec_kind() is Rejected) && verdict_sound(
+            r matches Some(v) ==> (v.spec_kind() is Verified || v.spec_kind() is Rejected || (v.spec_kind() is Inconclusive
+                && final(st).aborted)) && verdict_sound(
                 old(self).spec_model(),
                 old(self).spec_cond(),
                 Evidence::Certificate(old(self).spec_cert()),
@@ -355,9 +385,9 @@ impl<'a> CertCheck<'a> {
         proof {
             assert(none@ =~= Seq::<SwapMaps>::empty());
         }
-        let k = match check_states_range(m, self.cond, &none, states, self.next, n) {
+        let k = match check_states_range(m, self.cond, &none, states, self.next, n, st) {
             Err(r) => {
-                return Some(Verdict::rejected(r));
+                return Some(Verdict::rejected_unless_aborted(r, st));
             },
             Ok(k) => k,
         };
@@ -399,11 +429,17 @@ impl<'a> CertCheck<'a> {
 /// 証明書は軌道の代表元の集合でよい。判定ゲートは、入れ替えがどれもモデルと検査条件の対称性であること
 /// （`sym::swap_maps`）を確かめてから、代表元の証明書を検査する。トレースは `decide` と同じく検査する。
 /// 判定の意味は `decide` と同じ `verdict_sound` である。
-pub fn decide_symmetric(model: &CheckedModel, c: &Conditions, swaps: &Vec<Vec<usize>>, ev: &Evidence) -> (v: Verdict)
+pub fn decide_symmetric(
+    model: &CheckedModel,
+    c: &Conditions,
+    swaps: &Vec<Vec<usize>>,
+    ev: &Evidence,
+    st: &mut EvalState,
+) -> (v: Verdict)
     ensures
         verdict_sound(model@, *c, *ev, v.spec_kind()),
         !(v.spec_kind() is InvalidModel),
-        v.spec_kind() is Inconclusive ==> ev is Unavailable,
+        v.spec_kind() is Inconclusive ==> ev is Unavailable || final(st).aborted,
         v.reasons_ok(),
         *ev matches Evidence::Unavailable(l) ==> v.spec_kind() is Inconclusive && v.spec_limit() == Some(l),
 {
@@ -415,19 +451,19 @@ pub fn decide_symmetric(model: &CheckedModel, c: &Conditions, swaps: &Vec<Vec<us
             }
             match crate::kernel::sym_check::symmetry(m, c, swaps) {
                 Err(i) => Verdict::rejected(Reject::NotSymmetric(i)),
-                Ok(sw) => match check_sym_certificate(m, c, &sw, &cert.states) {
+                Ok(sw) => match check_sym_certificate(m, c, &sw, &cert.states, st) {
                     None => Verdict::of(VerdictKind::Verified),
-                    Some(r) => Verdict::rejected(r),
+                    Some(r) => Verdict::rejected_unless_aborted(r, st),
                 },
             }
         },
-        _ => decide_wf(m, c, ev),
+        _ => decide_wf(m, c, ev, st),
     }
 }
 
 /// IR検証を経ていないモデルに対する判定ゲート。モデルを検証してから `decide` と同じ検査を行う。
 /// モデルが整形式なら、判定の理由も `decide` と同じである。
-pub fn decide_raw(m: &RawModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
+pub fn decide_raw(m: &RawModel, c: &Conditions, ev: &Evidence, st: &mut EvalState) -> (v: Verdict)
     ensures
         verdict_sound(*m, *c, *ev, v.spec_kind()),
         v.reasons_ok(),
@@ -438,7 +474,7 @@ pub fn decide_raw(m: &RawModel, c: &Conditions, ev: &Evidence) -> (v: Verdict)
 {
     match validate_raw(m) {
         Err(e) => Verdict { kind: VerdictKind::InvalidModel, reject: None, invalid: Some(e), limit: None },
-        Ok(()) => decide_wf(m, c, ev),
+        Ok(()) => decide_wf(m, c, ev, st),
     }
 }
 

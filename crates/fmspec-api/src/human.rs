@@ -131,6 +131,7 @@ fn reason_text(reason: &Value) -> String {
         Some("max_time_ms") => "時間の上限（max_time_ms）に達しました".to_string(),
         Some("max_check_cost") => "証拠の検査の見積もりが、評価回数の上限（max_check_cost）を超えました".to_string(),
         Some("interrupted") => "中断の要求で打ち切りました（interrupted）".to_string(),
+        Some("eval_budget") => "関数の呼び出しの深さか回数が、式の評価の予算を超えました（eval_budget）".to_string(),
         Some("abstract_failed") => {
             "写した状態で、抽象モデルの遷移の列挙が評価エラーになりました（abstract_failed）".to_string()
         }

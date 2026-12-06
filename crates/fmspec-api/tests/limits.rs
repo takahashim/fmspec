@@ -120,6 +120,7 @@ fn a_certificate_check_stops_between_states_when_interrupted() {
         max_cost: None,
         interrupt: Some(&interrupt),
         deadline: None,
+        eval: fmspec_search::EvalBudget::default(),
     };
     let (verdict, evidence) = judge(m.checked(), &cond, cert(), &opts);
     assert_eq!(verdict.kind(), VerdictKind::Inconclusive);
@@ -133,6 +134,7 @@ fn a_certificate_check_stops_between_states_when_interrupted() {
         max_cost: None,
         interrupt: Some(&never),
         deadline: None,
+        eval: fmspec_search::EvalBudget::default(),
     };
     let (verdict, _) = judge(m.checked(), &cond, cert(), &opts);
     assert_eq!(verdict.kind(), VerdictKind::Verified);
@@ -150,6 +152,7 @@ fn a_certificate_check_stops_between_states_at_the_deadline() {
         max_cost: None,
         interrupt: None,
         deadline: Some(Instant::now()),
+        eval: fmspec_search::EvalBudget::default(),
     };
     let (verdict, evidence) = judge(m.checked(), &cond, cert, &opts);
     assert_eq!(verdict.kind(), VerdictKind::Inconclusive);

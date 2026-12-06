@@ -378,9 +378,12 @@ fn insert_state(v: &mut Vec<Vec<i64>>, t: Vec<i64>)
 
 /// 状態 `s` で、対象の操作を定義順に列挙し、操作 `want` の遷移を返す。
 /// どれかの対象の操作で評価エラーが起きれば、最初のものを返す。
-fn transitions_of(m: &RawModel, c: &Conditions, s: &Vec<i64>, want: usize) -> (r: Result<Vec<Transition>, ModelError>)
+fn transitions_of(m: &RawModel, c: &Conditions, s: &Vec<i64>, want: usize, st: &mut EvalState) -> (r: Result<
+    Vec<Transition>,
+    ModelError,
+>)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             Ok(ts) => (act_on(*m, *c, want as int) ==> enum_ok(*m, want as int, s@, ts@)) && (!act_on(
                 *m,
                 *c,
@@ -399,7 +402,11 @@ fn transitions_of(m: &RawModel, c: &Conditions, s: &Vec<i64>, want: usize) -> (r
         decreases m.actions@.len() - a,
     {
         if act_on_exec(m, c, a) {
-            match enumerate(m, a, s) {
+            let en = enumerate(m, a, s, st);
+            if st.aborted {
+                return Ok(Vec::new());
+            }
+            match en {
                 Enumerated::Fail(args, site, kind) => {
                     return Err(ModelError { state: copy_vec(s), action: a, args, site, kind });
                 },
@@ -533,6 +540,8 @@ enum Absorbed {
     Disabled,
     /// 候補数が上限を超えた。
     TooMany,
+    /// 評価の予算が尽きた。
+    Aborted,
 }
 
 /// 状態 `s` からの操作 `a` の遷移 `ts` のうち、入力と応答に一致する遷移の遷移先を `next` に加える。
@@ -552,6 +561,7 @@ fn absorb(
     max: usize,
     next: &mut Vec<Vec<i64>>,
     violation: &mut Option<(bool, usize, Vec<i64>)>,
+    st: &mut EvalState,
 ) -> (r: Absorbed)
     requires
         act_on(*m, *c, a as int) ==> enum_ok(*m, a as int, s@, ts@),
@@ -606,15 +616,25 @@ fn absorb(
             enabled = true;
             if output_matches_exec(output, tr.output) && agrees_exec(obs, &tr.state, seen) {
                 if violation.is_none() {
-                    match check_contracts(m, c, a, s, &tr.args, &tr.state, &tr.output) {
+                    let cr = check_contracts(m, c, a, s, &tr.args, &tr.state, &tr.output, st);
+                    if st.aborted {
+                        return Absorbed::Aborted;
+                    }
+                    match cr {
                         Some((k, _)) => {
                             *violation = Some((false, k, copy_vec(&tr.state)));
                         },
-                        None => match check_invariants(m, c, &tr.state) {
-                            Some((k, _)) => {
-                                *violation = Some((true, k, copy_vec(&tr.state)));
-                            },
-                            None => {},
+                        None => {
+                            let ir = check_invariants(m, c, &tr.state, st);
+                            if st.aborted {
+                                return Absorbed::Aborted;
+                            }
+                            match ir {
+                                Some((k, _)) => {
+                                    *violation = Some((true, k, copy_vec(&tr.state)));
+                                },
+                                None => {},
+                            }
                         },
                     }
                 }
@@ -825,6 +845,8 @@ pub enum ObserveOutcome {
     /// 残った候補への遷移が、モデルの不変条件（`true`）または遷移契約（`false`）を満たさない。
     /// 添字と、遷移後の状態を持つ。
     ModelViolation(bool, usize, Vec<i64>),
+    /// 評価の予算が尽きた。候補は変えない。
+    Aborted,
 }
 
 impl Session {
@@ -1005,9 +1027,10 @@ impl Session {
     /// 全候補で有効な入力と、有効な入力を持つ候補があるかどうか。
     /// 入力の順は、辞書順で最初の候補での操作の定義順である。
     #[verifier::loop_isolation(false)]
-    pub fn common_inputs(&self) -> (r: Result<(Vec<(usize, Vec<i64>)>, bool), ModelError>)
+    /// 評価を打ち切ったとき（`st.aborted`）の結果は意味を持たない。
+    pub fn common_inputs(&self, st: &mut EvalState) -> (r: Result<(Vec<(usize, Vec<i64>)>, bool), ModelError>)
         ensures
-            match r {
+            !final(st).aborted ==> match r {
                 Ok((common, any)) => {
                     &&& forall|k: int, s: Seq<i64>|
                         0 <= k < common@.len() && #[trigger] self.possible(s) ==> accepts(
@@ -1031,7 +1054,11 @@ impl Session {
         let ghost gm = *m;
         let cands = &self.cands.states;
         assert(in_cert(cands@, cands@[0]@));
-        let mut common = match inputs_at(m, &self.cond, &self.injected, &cands[0]) {
+        let first = inputs_at(m, &self.cond, &self.injected, &cands[0], st);
+        if st.aborted {
+            return Ok((Vec::new(), false));
+        }
+        let mut common = match first {
             Ok(l) => l,
             Err(e) => {
                 return Err(e);
@@ -1057,7 +1084,11 @@ impl Session {
             decreases cands@.len() - i,
         {
             assert(in_cert(cands@, cands@[i as int]@));
-            let l = match inputs_at(m, &self.cond, &self.injected, &cands[i]) {
+            let li = inputs_at(m, &self.cond, &self.injected, &cands[i], st);
+            if st.aborted {
+                return Ok((Vec::new(), false));
+            }
+            let l = match li {
                 Ok(l) => l,
                 Err(e) => {
                     return Err(e);
@@ -1145,9 +1176,10 @@ impl Session {
     }
 
     /// 入力 `(a, x)` が全候補で有効かどうか。
-    pub fn check_input(&self, a: usize, x: &Vec<i64>) -> (r: Result<bool, ModelError>)
+    /// 評価を打ち切ったとき（`st.aborted`）の結果は意味を持たない。
+    pub fn check_input(&self, a: usize, x: &Vec<i64>, st: &mut EvalState) -> (r: Result<bool, ModelError>)
         ensures
-            match r {
+            !final(st).aborted ==> match r {
                 Ok(valid) => valid ==> forall|s: Seq<i64>| #[trigger] self.possible(s) ==> accepts(
                     self.spec_model(),
                     self.spec_cond(),
@@ -1159,12 +1191,12 @@ impl Session {
                 Err(e) => self.possible(e.state@) && model_error_at(self.spec_model(), self.spec_cond(), e),
             },
     {
-        match self.common_inputs() {
+        match self.common_inputs(st) {
             Err(e) => Err(e),
             Ok((common, _)) => {
                 let valid = has_input(&common, a, x);
                 proof {
-                    if valid {
+                    if valid && !st.aborted {
                         let k = choose|k: int| 0 <= k < common@.len() && (#[trigger] common@[k]).0 == a && common@[k].1@ == x@;
                         assert forall|s: Seq<i64>| #[trigger] self.possible(s) implies accepts(
                             self.spec_model(),
@@ -1186,7 +1218,14 @@ impl Session {
     /// 実装の応答（入力 `(action, input)` に対する戻り値 `output` と観測 `seen`）で候補集合を更新する。
     /// 候補を更新するのは `Continue` のときだけで、それ以外では何も変えない。
     #[verifier::loop_isolation(false)]
-    pub fn observe(&mut self, action: usize, input: &Vec<i64>, output: SeenOutput, seen: &Vec<Seen>) -> (r: ObserveOutcome)
+    pub fn observe(
+        &mut self,
+        action: usize,
+        input: &Vec<i64>,
+        output: SeenOutput,
+        seen: &Vec<Seen>,
+        st: &mut EvalState,
+    ) -> (r: ObserveOutcome)
         ensures
             final(self).spec_model() == old(self).spec_model(),
             final(self).spec_cond() == old(self).spec_cond(),
@@ -1214,9 +1253,9 @@ impl Session {
                 action as int,
                 input@,
             ),
-            r matches ObserveOutcome::ModelViolation(inv, k, st) ==> {
-                &&& old(self).possible_after(action, input@, output, seen@, st@)
-                &&& exists|s: Seq<i64>| #[trigger] old(self).possible(s) && violation_at(old(self).spec_model(), old(self).spec_cond(), s, action as int, inv, k as int, st@)
+            r matches ObserveOutcome::ModelViolation(inv, k, t) ==> {
+                &&& old(self).possible_after(action, input@, output, seen@, t@)
+                &&& exists|s: Seq<i64>| #[trigger] old(self).possible(s) && violation_at(old(self).spec_model(), old(self).spec_cond(), s, action as int, inv, k as int, t@)
             },
             r matches ObserveOutcome::ModelError(e) ==> old(self).possible(e.state@) && model_error_at(
                 old(self).spec_model(),
@@ -1254,7 +1293,11 @@ impl Session {
         {
             let s = &self.cands.states[i];
             assert(in_cert(self.cands.states@, s@));
-            let ts = match transitions_of(m, &self.cond, s, action) {
+            let tso = transitions_of(m, &self.cond, s, action, st);
+            if st.aborted {
+                return ObserveOutcome::Aborted;
+            }
+            let ts = match tso {
                 Ok(ts) => ts,
                 Err(e) => {
                     return ObserveOutcome::ModelError(e);
@@ -1262,9 +1305,12 @@ impl Session {
             };
             let ghost next0 = next@;
             let ghost viol0 = violation;
-            match absorb(m, &self.cond, &self.observed, &self.injected, s, action, &ts, input, output, seen, self.max, &mut next, &mut violation) {
+            match absorb(m, &self.cond, &self.observed, &self.injected, s, action, &ts, input, output, seen, self.max, &mut next, &mut violation, st) {
                 Absorbed::TooMany => {
                     return ObserveOutcome::TooMany;
+                },
+                Absorbed::Aborted => {
+                    return ObserveOutcome::Aborted;
                 },
                 Absorbed::Disabled => {
                     assert(s0.possible(s@));
@@ -1340,12 +1386,12 @@ pub(crate) fn has_input(l: &Vec<(usize, Vec<i64>)>, a: usize, x: &Vec<i64>) -> (
 }
 
 /// 状態 `s` で有効な入力。操作の定義順に並び、同じ入力は1つにまとめる。空なら、`s` に有効な遷移はない。
-pub(crate) fn inputs_at(m: &RawModel, c: &Conditions, inj: &Vec<Vec<usize>>, s: &Vec<i64>) -> (r: Result<
+pub(crate) fn inputs_at(m: &RawModel, c: &Conditions, inj: &Vec<Vec<usize>>, s: &Vec<i64>, st: &mut EvalState) -> (r: Result<
     Vec<(usize, Vec<i64>)>,
     ModelError,
 >)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             Ok(l) => (forall|k: int|
                 0 <= k < l@.len() ==> accepts(*m, *c, inj@, s@, (#[trigger] l@[k]).0 as int, l@[k].1@)) && (l@.len()
                 == 0 ==> stuck(*m, *c, s@)),
@@ -1362,7 +1408,11 @@ pub(crate) fn inputs_at(m: &RawModel, c: &Conditions, inj: &Vec<Vec<usize>>, s: 
         decreases m.actions@.len() - a,
     {
         if act_on_exec(m, c, a) {
-            match enumerate(m, a, s) {
+            let en = enumerate(m, a, s, st);
+            if st.aborted {
+                return Ok(Vec::new());
+            }
+            match en {
                 Enumerated::Fail(args, site, kind) => {
                     return Err(ModelError { state: copy_vec(s), action: a, args, site, kind });
                 },

@@ -3,12 +3,18 @@
 
 use fmspec_core::kernel::checked::{validate, CheckedModel};
 use fmspec_core::kernel::eval::ErrKind;
+use fmspec_core::kernel::eval::EvalState;
 use fmspec_core::kernel::evidence::{Certificate, Claim, Evidence, Limit, Reject, TraceStep};
 use fmspec_core::kernel::gate::{decide, decide_raw, CertCheck, VerdictKind, VerdictOutcome};
 use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, Func, Output, RawModel, Type, Update, Value};
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::{Enumerated, Site, StepR};
 use fmspec_core::kernel::typing::InvalidModel;
+
+/// 評価の状態。テストの式は予算を使い切らない。
+fn st() -> EvalState {
+    EvalState::new(256, 1_000_000)
+}
 
 fn int(x: i64) -> Expr {
     Expr::Const(Value::Int(x))
@@ -70,7 +76,7 @@ fn invalid(change: impl FnOnce(&mut RawModel)) -> InvalidModel {
         conditions: all(false),
         states: vec![vec![0]],
     });
-    let v = decide_raw(&raw, &all(false), &cert);
+    let v = decide_raw(&raw, &all(false), &cert, &mut st());
     assert_eq!((v.kind(), v.invalid()), (VerdictKind::InvalidModel, Some(reason)));
     reason
 }
@@ -160,7 +166,7 @@ fn decide_cert(states: Vec<Vec<i64>>) -> (VerdictKind, Option<Reject>) {
         conditions: all(true),
         states,
     });
-    let v = decide(&m, &all(true), &cert);
+    let v = decide(&m, &all(true), &cert, &mut st());
     (v.kind(), v.reject())
 }
 
@@ -209,14 +215,14 @@ fn certificates_are_checked_against_every_property() {
         conditions: all(false),
         states: vec![vec![0], vec![1], vec![2], vec![3]],
     };
-    let v = decide(&m, &all(false), &Evidence::Certificate(full.clone()));
+    let v = decide(&m, &all(false), &Evidence::Certificate(full.clone()), &mut st());
     assert_eq!(v.reject(), Some(Reject::InvariantNotHeld(3, 0)));
     // その不変条件を対象から外した検査条件では受理する。証明書の検査条件も同じでなければならない。
     let relaxed = Conditions {
         invariants: vec![false],
         ..all(false)
     };
-    let v = decide(&m, &relaxed, &Evidence::Certificate(full.clone()));
+    let v = decide(&m, &relaxed, &Evidence::Certificate(full.clone()), &mut st());
     assert_eq!(v.reject(), Some(Reject::ConditionMismatch));
     let v = decide(
         &m,
@@ -225,6 +231,7 @@ fn certificates_are_checked_against_every_property() {
             conditions: relaxed.clone(),
             ..full
         }),
+        &mut st(),
     );
     assert_eq!(v.kind(), VerdictKind::Verified);
 
@@ -237,7 +244,7 @@ fn certificates_are_checked_against_every_property() {
         states: vec![vec![0], vec![1], vec![2], vec![3]],
     };
     assert_eq!(
-        decide(&m, &all(true), &Evidence::Certificate(full)).reject(),
+        decide(&m, &all(true), &Evidence::Certificate(full), &mut st()).reject(),
         Some(Reject::Deadlock(3))
     );
 
@@ -250,7 +257,7 @@ fn certificates_are_checked_against_every_property() {
         states: vec![vec![0], vec![1], vec![2], vec![3]],
     };
     assert_eq!(
-        decide(&m, &all(false), &Evidence::Certificate(full)).reject(),
+        decide(&m, &all(false), &Evidence::Certificate(full), &mut st()).reject(),
         Some(Reject::StepFailed(2, 0))
     );
 }
@@ -266,7 +273,7 @@ fn step(d: i64, to: i64) -> TraceStep {
 
 fn decide_trace(steps: Vec<TraceStep>, claim: Claim) -> (VerdictKind, Option<Reject>) {
     let m = checked();
-    let v = decide(&m, &all(true), &Evidence::Trace(vec![0], steps, claim));
+    let v = decide(&m, &all(true), &Evidence::Trace(vec![0], steps, claim), &mut st());
     (v.kind(), v.reject())
 }
 
@@ -386,6 +393,7 @@ fn accepted_traces() {
         &m,
         &all(true),
         &Evidence::Trace(vec![0], steps.clone(), Claim::Deadlock),
+        &mut st(),
     );
     assert_eq!(v.kind(), VerdictKind::Violated);
     // デッドロック検査が無効な検査条件では、デッドロックの主張を受理しない。
@@ -393,6 +401,7 @@ fn accepted_traces() {
         &m,
         &all(false),
         &Evidence::Trace(vec![0], steps.clone(), Claim::Deadlock),
+        &mut st(),
     );
     assert_eq!(v.reject(), Some(Reject::ClaimNotReproduced));
     // 対象外の操作を含むトレースは受理しない。
@@ -400,7 +409,12 @@ fn accepted_traces() {
         actions: vec![false],
         ..all(true)
     };
-    let v = decide(&m, &no_actions, &Evidence::Trace(vec![0], steps, Claim::Deadlock));
+    let v = decide(
+        &m,
+        &no_actions,
+        &Evidence::Trace(vec![0], steps, Claim::Deadlock),
+        &mut st(),
+    );
     assert_eq!(v.reject(), Some(Reject::BadStep(0)));
 
     // guard を外したモデルでは、状態2から2を足す更新が範囲外になる。
@@ -412,6 +426,7 @@ fn accepted_traces() {
         &m,
         &all(false),
         &Evidence::Trace(vec![0], vec![step(2, 2)], claim(ErrKind::OutOfRange(4))),
+        &mut st(),
     );
     assert_eq!(v.kind(), VerdictKind::Error);
     // 評価エラーの種類や箇所が違う主張は受理しない。
@@ -419,16 +434,23 @@ fn accepted_traces() {
         &m,
         &all(false),
         &Evidence::Trace(vec![0], vec![step(2, 2)], claim(ErrKind::OutOfRange(5))),
+        &mut st(),
     );
     assert_eq!(v.reject(), Some(Reject::ClaimNotReproduced));
     let v = decide(
         &m,
         &all(false),
         &Evidence::Trace(vec![0], vec![step(2, 2)], claim(ErrKind::Overflow)),
+        &mut st(),
     );
     assert_eq!(v.reject(), Some(Reject::ClaimNotReproduced));
     let guard = Claim::StepError(0, vec![2], Site::Guard, ErrKind::OutOfRange(4));
-    let v = decide(&m, &all(false), &Evidence::Trace(vec![0], vec![step(2, 2)], guard));
+    let v = decide(
+        &m,
+        &all(false),
+        &Evidence::Trace(vec![0], vec![step(2, 2)], guard),
+        &mut st(),
+    );
     assert_eq!(v.reject(), Some(Reject::ClaimNotReproduced));
 }
 
@@ -447,11 +469,17 @@ fn multiple_initial_states() {
         })
     };
     assert_eq!(
-        decide(&m, &all(false), &cert(vec![vec![0], vec![1], vec![2], vec![3]])).kind(),
+        decide(
+            &m,
+            &all(false),
+            &cert(vec![vec![0], vec![1], vec![2], vec![3]]),
+            &mut st()
+        )
+        .kind(),
         VerdictKind::Verified
     );
     assert_eq!(
-        decide(&m, &all(false), &cert(vec![vec![0], vec![1], vec![3]])).reject(),
+        decide(&m, &all(false), &cert(vec![vec![0], vec![1], vec![3]]), &mut st()).reject(),
         Some(Reject::MissingInitial(1))
     );
     // トレースは、どの初期状態からでも始められる。初期状態でない状態からは始められない。
@@ -459,23 +487,40 @@ fn multiple_initial_states() {
         &m,
         &all(true),
         &Evidence::Trace(vec![2], vec![step(1, 3)], Claim::Deadlock),
+        &mut st(),
     );
     assert_eq!(v.kind(), VerdictKind::Violated);
     let v = decide(
         &m,
         &all(true),
         &Evidence::Trace(vec![1], vec![step(2, 3)], Claim::Deadlock),
+        &mut st(),
     );
     assert_eq!(v.reject(), Some(Reject::BadStart));
-    let v = decide(&m, &all(true), &Evidence::Trace(vec![3], vec![], Claim::Deadlock));
+    let v = decide(
+        &m,
+        &all(true),
+        &Evidence::Trace(vec![3], vec![], Claim::Deadlock),
+        &mut st(),
+    );
     assert_eq!(v.reject(), Some(Reject::BadStart));
-    let v = decide(&m, &all(true), &Evidence::Trace(vec![], vec![], Claim::Deadlock));
+    let v = decide(
+        &m,
+        &all(true),
+        &Evidence::Trace(vec![], vec![], Claim::Deadlock),
+        &mut st(),
+    );
     assert_eq!(v.reject(), Some(Reject::BadStart));
 }
 
 #[test]
 fn unavailable_evidence_is_inconclusive() {
-    let v = decide(&checked(), &all(false), &Evidence::Unavailable(Limit::MaxStates));
+    let v = decide(
+        &checked(),
+        &all(false),
+        &Evidence::Unavailable(Limit::MaxStates),
+        &mut st(),
+    );
     assert_eq!(
         (v.kind(), v.limit()),
         (VerdictKind::Inconclusive, Some(Limit::MaxStates))
@@ -496,7 +541,7 @@ fn conditions_shorter_or_longer_than_the_model_are_tolerated() {
         conditions: none.clone(),
         states: vec![vec![0]],
     });
-    assert_eq!(decide(&m, &none, &cert).kind(), VerdictKind::Verified);
+    assert_eq!(decide(&m, &none, &cert, &mut st()).kind(), VerdictKind::Verified);
     // 列が長くても panic しない。
     let long = Conditions {
         actions: vec![true; 5],
@@ -509,7 +554,7 @@ fn conditions_shorter_or_longer_than_the_model_are_tolerated() {
         conditions: long.clone(),
         states,
     });
-    assert_eq!(decide(&m, &long, &cert).kind(), VerdictKind::Verified);
+    assert_eq!(decide(&m, &long, &cert, &mut st()).kind(), VerdictKind::Verified);
 }
 
 #[test]
@@ -528,11 +573,14 @@ fn certificate_conditions_are_compared_by_meaning() {
         conditions: padded.clone(),
         states: states.clone(),
     };
-    let v = decide(&m, &all(true), &Evidence::Certificate(cert.clone()));
+    let v = decide(&m, &all(true), &Evidence::Certificate(cert.clone()), &mut st());
     assert_eq!((v.kind(), v.reject()), (VerdictKind::Verified, None));
     let req = all(true);
     let mut chk = CertCheck::start(&m, &req, &cert).ok().expect("同じ検査条件の証明書");
-    assert_eq!(chk.advance(usize::MAX).map(|v| v.kind()), Some(VerdictKind::Verified));
+    assert_eq!(
+        chk.advance(usize::MAX, &mut st()).map(|v| v.kind()),
+        Some(VerdictKind::Verified)
+    );
     // モデルにある添字で対象が違えば、拒否する。
     for other in [
         Conditions {
@@ -557,7 +605,7 @@ fn certificate_conditions_are_compared_by_meaning() {
             states: states.clone(),
         };
         assert_eq!(
-            decide(&m, &all(true), &Evidence::Certificate(cert.clone())).reject(),
+            decide(&m, &all(true), &Evidence::Certificate(cert.clone()), &mut st()).reject(),
             Some(Reject::ConditionMismatch)
         );
         let v = CertCheck::start(&m, &all(true), &cert)
@@ -577,16 +625,21 @@ fn every_verdict_carries_its_reason() {
         Limit::MaxDepth,
         Limit::MaxTime,
     ] {
-        let v = decide(&m, &all(false), &Evidence::Unavailable(limit));
+        let v = decide(&m, &all(false), &Evidence::Unavailable(limit), &mut st());
         assert_eq!(
             (v.kind(), v.limit(), v.reject(), v.invalid()),
             (VerdictKind::Inconclusive, Some(limit), None, None)
         );
         assert_eq!(v.outcome(), VerdictOutcome::Inconclusive(limit));
-        let v = decide_raw(&base(), &all(false), &Evidence::Unavailable(limit));
+        let v = decide_raw(&base(), &all(false), &Evidence::Unavailable(limit), &mut st());
         assert_eq!((v.kind(), v.limit()), (VerdictKind::Inconclusive, Some(limit)));
     }
-    let v = decide(&m, &all(false), &Evidence::Trace(vec![], vec![], Claim::Deadlock));
+    let v = decide(
+        &m,
+        &all(false),
+        &Evidence::Trace(vec![], vec![], Claim::Deadlock),
+        &mut st(),
+    );
     assert_eq!(
         (v.kind(), v.limit(), v.reject(), v.invalid()),
         (VerdictKind::Rejected, None, Some(Reject::BadStart), None)
@@ -596,7 +649,7 @@ fn every_verdict_carries_its_reason() {
         conditions: all(false),
         states: vec![vec![0], vec![1], vec![2], vec![3]],
     });
-    let v = decide(&m, &all(false), &cert);
+    let v = decide(&m, &all(false), &cert, &mut st());
     assert_eq!(
         (v.kind(), v.limit(), v.reject(), v.invalid()),
         (VerdictKind::Verified, None, None, None)
@@ -604,7 +657,7 @@ fn every_verdict_carries_its_reason() {
     assert_eq!(v.outcome(), VerdictOutcome::Verified);
     let mut raw = base();
     raw.inits.clear();
-    let v = decide_raw(&raw, &all(false), &Evidence::Unavailable(Limit::MaxStates));
+    let v = decide_raw(&raw, &all(false), &Evidence::Unavailable(Limit::MaxStates), &mut st());
     assert_eq!(
         (v.kind(), v.limit(), v.reject()),
         (VerdictKind::InvalidModel, None, None)
@@ -624,17 +677,17 @@ fn cert_check_advances_in_chunks_and_records_why_it_stopped() {
     let mut chk = CertCheck::start(&m, &c, &cert).ok().expect("初期状態を含む証明書");
     assert_eq!(chk.remaining(), 4);
     // 0個なら何も検査しない。区切りの途中では判定を返さない。
-    assert!(chk.advance(0).is_none());
+    assert!(chk.advance(0, &mut st()).is_none());
     assert_eq!(chk.remaining(), 4);
-    assert!(chk.advance(3).is_none());
+    assert!(chk.advance(3, &mut st()).is_none());
     assert_eq!(chk.remaining(), 1);
-    let v = chk.advance(10).expect("検査し終えた");
+    let v = chk.advance(10, &mut st()).expect("検査し終えた");
     assert_eq!((v.kind(), v.reject(), v.limit()), (VerdictKind::Verified, None, None));
 
     // 打ち切った検査は Inconclusive で、渡した理由を記録する。
     for limit in [Limit::MaxTime, Limit::Interrupted, Limit::CheckBudget] {
         let mut chk = CertCheck::start(&m, &c, &cert).ok().unwrap();
-        assert!(chk.advance(2).is_none());
+        assert!(chk.advance(2, &mut st()).is_none());
         assert_eq!(chk.remaining(), 2);
         let v = chk.stop(limit);
         assert_eq!(
@@ -649,14 +702,14 @@ fn cert_check_advances_in_chunks_and_records_why_it_stopped() {
         states: vec![vec![0], vec![1], vec![2]],
     };
     let mut chk = CertCheck::start(&m, &c, &short).ok().unwrap();
-    assert!(chk.advance(1).is_none());
-    let v = chk.advance(1).expect("状態1で拒否する");
+    assert!(chk.advance(1, &mut st()).is_none());
+    let v = chk.advance(1, &mut st()).expect("状態1で拒否する");
     assert_eq!(
         (v.kind(), v.reject(), v.limit()),
         (VerdictKind::Rejected, Some(Reject::MissingSuccessor(1, 0)), None)
     );
     assert_eq!(
-        decide(&m, &c, &Evidence::Certificate(short)).reject(),
+        decide(&m, &c, &Evidence::Certificate(short), &mut st()).reject(),
         Some(Reject::MissingSuccessor(1, 0))
     );
 
@@ -676,22 +729,28 @@ fn cert_check_advances_in_chunks_and_records_why_it_stopped() {
 fn apply_returns_none_exactly_for_bad_input() {
     let m = checked();
     // 操作の添字が範囲外。
-    assert!(m.apply(1, &vec![1], &vec![0]).is_none());
-    assert!(m.apply(usize::MAX, &vec![1], &vec![0]).is_none());
+    assert!(m.apply(1, &vec![1], &vec![0], &mut st()).is_none());
+    assert!(m.apply(usize::MAX, &vec![1], &vec![0], &mut st()).is_none());
     // 引数の長さが違う。
-    assert!(m.apply(0, &vec![], &vec![0]).is_none());
-    assert!(m.apply(0, &vec![1, 1], &vec![0]).is_none());
+    assert!(m.apply(0, &vec![], &vec![0], &mut st()).is_none());
+    assert!(m.apply(0, &vec![1, 1], &vec![0], &mut st()).is_none());
     // 引数がドメイン（1..=2）の外。
-    assert!(m.apply(0, &vec![0], &vec![0]).is_none());
-    assert!(m.apply(0, &vec![3], &vec![0]).is_none());
+    assert!(m.apply(0, &vec![0], &vec![0], &mut st()).is_none());
+    assert!(m.apply(0, &vec![3], &vec![0], &mut st()).is_none());
     // 状態が状態型に従わない。
-    assert!(m.apply(0, &vec![1], &vec![4]).is_none());
-    assert!(m.apply(0, &vec![1], &vec![]).is_none());
-    assert!(m.apply(0, &vec![1], &vec![0, 0]).is_none());
+    assert!(m.apply(0, &vec![1], &vec![4], &mut st()).is_none());
+    assert!(m.apply(0, &vec![1], &vec![], &mut st()).is_none());
+    assert!(m.apply(0, &vec![1], &vec![0, 0], &mut st()).is_none());
     // それ以外は、guard が偽でも Some。
-    assert!(matches!(m.apply(0, &vec![2], &vec![1]), Some(StepR::To(t, Some(3))) if t == vec![3]));
-    assert!(matches!(m.apply(0, &vec![2], &vec![2]), Some(StepR::Disabled)));
-    assert!(matches!(m.apply(0, &vec![1], &vec![3]), Some(StepR::Disabled)));
+    assert!(matches!(m.apply(0, &vec![2], &vec![1], &mut st()), Some(StepR::To(t, Some(3))) if t == vec![3]));
+    assert!(matches!(
+        m.apply(0, &vec![2], &vec![2], &mut st()),
+        Some(StepR::Disabled)
+    ));
+    assert!(matches!(
+        m.apply(0, &vec![1], &vec![3], &mut st()),
+        Some(StepR::Disabled)
+    ));
 }
 
 #[test]
@@ -719,26 +778,26 @@ fn apply_computes_one_transition_where_enumeration_fails() {
     let m = validate(raw).expect("整形式のモデル");
     // 列挙は最初の引数 d = 0 で評価エラーになる。
     assert!(matches!(
-        m.successors(0, &vec![0]),
+        m.successors(0, &vec![0], &mut st()),
         Some(Enumerated::Fail(args, Site::Guard, ErrKind::DivByZero)) if args == vec![0]
     ));
     // 引数を1つ選んで適用すれば、他の引数の評価エラーに関係なく遷移を計算できる。
     assert!(matches!(
-        m.apply(0, &vec![0], &vec![0]),
+        m.apply(0, &vec![0], &vec![0], &mut st()),
         Some(StepR::Fail(Site::Guard, ErrKind::DivByZero))
     ));
-    assert!(matches!(m.apply(0, &vec![1], &vec![0]), Some(StepR::To(t, None)) if t == vec![1]));
-    assert!(matches!(m.apply(0, &vec![2], &vec![0]), Some(StepR::To(t, None)) if t == vec![2]));
+    assert!(matches!(m.apply(0, &vec![1], &vec![0], &mut st()), Some(StepR::To(t, None)) if t == vec![1]));
+    assert!(matches!(m.apply(0, &vec![2], &vec![0], &mut st()), Some(StepR::To(t, None)) if t == vec![2]));
 }
 
 #[test]
 fn the_search_api_rejects_bad_input_instead_of_panicking() {
     let m = checked();
-    assert!(m.successors(1, &vec![0]).is_none());
-    assert!(m.successors(0, &vec![4]).is_none());
-    assert!(m.successors(0, &vec![]).is_none());
-    assert!(m.successors(usize::MAX, &vec![0, 0]).is_none());
-    match m.successors(0, &vec![1]) {
+    assert!(m.successors(1, &vec![0], &mut st()).is_none());
+    assert!(m.successors(0, &vec![4], &mut st()).is_none());
+    assert!(m.successors(0, &vec![], &mut st()).is_none());
+    assert!(m.successors(usize::MAX, &vec![0, 0], &mut st()).is_none());
+    match m.successors(0, &vec![1], &mut st()) {
         Some(Enumerated::Ok(ts)) => {
             // 引数の辞書順に、有効な遷移をすべて返す。
             let got: Vec<_> = ts.iter().map(|t| (t.args.clone(), t.output, t.state.clone())).collect();
@@ -747,12 +806,18 @@ fn the_search_api_rejects_bad_input_instead_of_panicking() {
         other => panic!("{other:?}"),
     }
     assert!(!m.state_ok(&vec![-1]));
-    assert_eq!(m.terminal(&vec![3]), Ok(true));
-    assert_eq!(m.terminal(&vec![]), Err(ErrKind::Unbound));
-    assert_eq!(m.invariants(&all(false), &vec![]), Some((0, Err(ErrKind::Unbound))));
-    assert_eq!(m.contracts(&all(false), 9, &vec![0], &vec![], &vec![0], &None), None);
+    assert_eq!(m.terminal(&vec![3], &mut st()), Ok(true));
+    assert_eq!(m.terminal(&vec![], &mut st()), Err(ErrKind::Unbound));
     assert_eq!(
-        m.contracts(&all(false), 0, &vec![0], &vec![1], &vec![1], &Some(2)),
+        m.invariants(&all(false), &vec![], &mut st()),
+        Some((0, Err(ErrKind::Unbound)))
+    );
+    assert_eq!(
+        m.contracts(&all(false), 9, &vec![0], &vec![], &vec![0], &None, &mut st()),
+        None
+    );
+    assert_eq!(
+        m.contracts(&all(false), 0, &vec![0], &vec![1], &vec![1], &Some(2), &mut st()),
         Some((0, Ok(false)))
     );
 }
@@ -797,11 +862,11 @@ fn certificates_are_checked_through_function_calls() {
         states: vec![vec![0], vec![1], vec![2], vec![3]],
     });
     let m = validate(with_sum(6)).expect("整形式のモデル");
-    assert_eq!(decide(&m, &all(false), &full).kind(), VerdictKind::Verified);
+    assert_eq!(decide(&m, &all(false), &full, &mut st()).kind(), VerdictKind::Verified);
     // sum(3) = 6 なので、sum(x) <= 5 は状態3で成立しない。
     let m = validate(with_sum(5)).expect("整形式のモデル");
     assert_eq!(
-        decide(&m, &all(false), &full).reject(),
+        decide(&m, &all(false), &full, &mut st()).reject(),
         Some(Reject::InvariantNotHeld(3, 0))
     );
 }
@@ -846,4 +911,42 @@ fn ill_typed_functions_are_invalid() {
         }),
         InvalidModel::Invariant(0)
     );
+}
+
+#[test]
+fn a_check_beyond_the_eval_budget_is_inconclusive() {
+    let full = Evidence::Certificate(Certificate {
+        conditions: all(false),
+        states: vec![vec![0], vec![1], vec![2], vec![3]],
+    });
+    // 状態3の不変条件 sum(3) には4回の呼び出しが要る。
+    for m in [validate(with_sum(6)).unwrap(), validate(with_sum(5)).unwrap()] {
+        let v = decide(&m, &all(false), &full, &mut EvalState::new(256, 3));
+        assert_eq!(v.kind(), VerdictKind::Inconclusive);
+        assert_eq!(v.limit(), Some(Limit::EvalBudget));
+    }
+    // 呼び出しの回数は、1つの式の評価ごとに数え直す。予算が足りれば、判定は予算によらない。
+    let m = validate(with_sum(6)).unwrap();
+    assert_eq!(
+        decide(&m, &all(false), &full, &mut EvalState::new(4, 4)).kind(),
+        VerdictKind::Verified
+    );
+    assert_eq!(
+        decide(&m, &all(false), &full, &mut EvalState::new(3, 4)).limit(),
+        Some(Limit::EvalBudget)
+    );
+    // トレースの検査も同じく打ち切る。
+    let m = validate(with_sum(5)).unwrap();
+    let trace = Evidence::Trace(
+        vec![0],
+        vec![TraceStep {
+            action: 0,
+            args: vec![2],
+            output: Some(2),
+            state: vec![2],
+        }],
+        Claim::Invariant(0),
+    );
+    let v = decide(&m, &all(false), &trace, &mut EvalState::new(256, 2));
+    assert_eq!(v.limit(), Some(Limit::EvalBudget));
 }

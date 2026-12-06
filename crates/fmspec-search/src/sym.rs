@@ -5,6 +5,7 @@
 //! 判定ゲートには普通のトレースとして渡す。どちらも判定ゲート（`decide_symmetric`）が検査し直す。
 
 use crate::bfs::{BfsOptions, Stats};
+use crate::budget::{EvalBudget, Exhausted, Halt};
 use crate::check::{inconsistent, status_of, Outcome};
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
@@ -47,14 +48,18 @@ fn unmap_action(sw: &[SwapMaps], u: &[usize], a: usize) -> usize {
     u.iter().rev().fold(a, |b, &i| sw[i].act[b])
 }
 
+/// 具体的なトレース（開始状態とステップ）と、末尾の状態を代表元に移す入れ替えの列。
+type Concrete = (Vec<i64>, Vec<TraceStep>, Vec<usize>);
+
 /// 根から `id` までの代表元の経路を、具体的なトレースにする。
-/// 末尾の具体的な状態と、それを代表元に移す入れ替えの列も返す。
+/// 末尾の具体的な状態と、それを代表元に移す入れ替えの列も返す。作れなければ `Ok(None)`。
 fn concretize(
     model: &CheckedModel,
     sw: &[SwapMaps],
     nodes: &[Node],
     id: usize,
-) -> Option<(Vec<i64>, Vec<TraceStep>, Vec<usize>)> {
+    eval: &EvalBudget,
+) -> Result<Option<Concrete>, Exhausted> {
     let mut chain = Vec::new();
     let mut cur = id;
     loop {
@@ -66,20 +71,22 @@ fn concretize(
     }
     chain.reverse();
     let From::Root(start, w0) = &nodes[chain[0]].from else {
-        return None;
+        return Ok(None);
     };
     let mut state = start.clone();
     let mut u = w0.clone();
     let mut steps = Vec::new();
     for &n in &chain[1..] {
         let From::Edge(_, a, args, w) = &nodes[n].from else {
-            return None;
+            return Ok(None);
         };
         let b = unmap_action(sw, &u, *a);
-        let Some(Enumerated::Ok(ts)) = model.successors(b, &state) else {
-            return None;
+        let Some(Enumerated::Ok(ts)) = eval.run(|st| model.successors(b, &state, st))? else {
+            return Ok(None);
         };
-        let t = ts.into_iter().find(|t| &t.args == args)?;
+        let Some(t) = ts.into_iter().find(|t| &t.args == args) else {
+            return Ok(None);
+        };
         steps.push(TraceStep {
             action: b,
             args: t.args,
@@ -89,7 +96,7 @@ fn concretize(
         state = t.state;
         u.extend_from_slice(w);
     }
-    Some((start.clone(), steps, u))
+    Ok(Some((start.clone(), steps, u)))
 }
 
 fn property_claim(
@@ -112,34 +119,35 @@ fn evidence_for(
     nodes: &[Node],
     id: usize,
     found: Found,
-) -> Result<Evidence, Inconsistency> {
-    let Some((start, mut steps, u)) = concretize(model, sw, nodes, id) else {
-        return Err(Inconsistency::SymmetryTrace);
+    eval: &EvalBudget,
+) -> Result<Evidence, Halt> {
+    let Some((start, mut steps, u)) = concretize(model, sw, nodes, id, eval)? else {
+        return Err(Halt::Inconsistent(Inconsistency::SymmetryTrace));
     };
     let last = steps.last().map_or(start.clone(), |s| s.state.clone());
     // 対応する具体的な事象が見つからなければ、任意の主張を付ける。判定ゲートが拒否し、探索器の不具合として報告される。
     let fallback = Claim::Deadlock;
     let claim = match found {
-        Found::Invariant => match model.invariants(cond, &last) {
+        Found::Invariant => match eval.run(|st| model.invariants(cond, &last, st))? {
             Some((i, v)) => property_claim(i, v, Claim::Invariant, Claim::InvariantError),
             None => fallback,
         },
         Found::Step(a) => {
             let b = unmap_action(sw, &u, a);
-            match model.successors(b, &last) {
+            match eval.run(|st| model.successors(b, &last, st))? {
                 Some(Enumerated::Fail(args, site, kind)) => Claim::StepError(b, args, site, kind),
                 _ => fallback,
             }
         }
         Found::Contract(a, args) => {
             let b = unmap_action(sw, &u, a);
-            let next = match model.successors(b, &last) {
+            let next = match eval.run(|st| model.successors(b, &last, st))? {
                 Some(Enumerated::Ok(ts)) => ts.into_iter().find(|t| t.args == args),
                 _ => None,
             };
             match next {
                 Some(t) => {
-                    let violation = model.contracts(cond, b, &last, &t.args, &t.state, &t.output);
+                    let violation = eval.run(|st| model.contracts(cond, b, &last, &t.args, &t.state, &t.output, st))?;
                     steps.push(TraceStep {
                         action: b,
                         args: t.args,
@@ -154,7 +162,7 @@ fn evidence_for(
                 None => fallback,
             }
         }
-        Found::Deadlock => match model.terminal(&last) {
+        Found::Deadlock => match eval.run(|st| model.terminal(&last, st))? {
             Err(e) => Claim::TerminalError(e),
             Ok(_) => Claim::Deadlock,
         },
@@ -163,14 +171,31 @@ fn evidence_for(
 }
 
 /// 対称性による削減を使う幅優先探索で、証拠を生成する。`sw` は判定ゲートの `symmetry` が返した入れ替え。
+/// 評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す。
 pub fn bfs_sym(
     model: &CheckedModel,
     cond: &Conditions,
     sw: &Vec<SwapMaps>,
     opts: &BfsOptions,
 ) -> (Result<Evidence, Inconsistency>, Stats) {
-    let n_actions = model.n_actions();
     let mut stats = Stats::default();
+    let evidence = match explore(model, cond, sw, opts, &mut stats) {
+        Ok(evidence) => Ok(evidence),
+        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
+    };
+    (evidence, stats)
+}
+
+fn explore(
+    model: &CheckedModel,
+    cond: &Conditions,
+    sw: &Vec<SwapMaps>,
+    opts: &BfsOptions,
+    stats: &mut Stats,
+) -> Result<Evidence, Halt> {
+    let n_actions = model.n_actions();
+    let eval = &opts.eval;
     let mut nodes: Vec<Node> = Vec::new();
     let mut seen: HashMap<Vec<i64>, usize> = HashMap::new();
     let mut queue: VecDeque<usize> = VecDeque::new();
@@ -181,10 +206,10 @@ pub fn bfs_sym(
             continue;
         }
         if opts.max_states.is_some_and(|max| seen.len() >= max) {
-            return (Ok(Evidence::Unavailable(Limit::MaxStates)), stats);
+            return Ok(Evidence::Unavailable(Limit::MaxStates));
         }
         let id = nodes.len();
-        let bad = model.invariants(cond, &rep).is_some();
+        let bad = eval.run(|st| model.invariants(cond, &rep, st))?.is_some();
         seen.insert(rep.clone(), id);
         nodes.push(Node {
             state: rep,
@@ -193,7 +218,7 @@ pub fn bfs_sym(
         });
         stats.visited_states = seen.len();
         if bad {
-            return (evidence_for(model, cond, sw, &nodes, id, Found::Invariant), stats);
+            return evidence_for(model, cond, sw, &nodes, id, Found::Invariant, eval);
         }
         queue.push_back(id);
     }
@@ -202,7 +227,7 @@ pub fn bfs_sym(
     let mut truncated = false;
     while let Some(cur) = queue.pop_front() {
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {
-            return (Ok(Evidence::Unavailable(limit)), stats);
+            return Ok(Evidence::Unavailable(limit));
         }
         let state = nodes[cur].state.clone();
         let depth = nodes[cur].depth;
@@ -212,25 +237,24 @@ pub fn bfs_sym(
             if !cond.actions.get(a).copied().unwrap_or(false) {
                 continue;
             }
-            let transitions = match successors(model, a, &state) {
-                Err(inconsistency) => return (Err(inconsistency), stats),
-                Ok(Enumerated::Fail(..)) => {
-                    return (evidence_for(model, cond, sw, &nodes, cur, Found::Step(a)), stats);
+            let transitions = match successors(model, a, &state, eval)? {
+                Enumerated::Fail(..) => {
+                    return evidence_for(model, cond, sw, &nodes, cur, Found::Step(a), eval);
                 }
-                Ok(Enumerated::Ok(ts)) => ts,
+                Enumerated::Ok(ts) => ts,
             };
             for t in transitions {
                 enabled = true;
                 stats.transitions += 1;
-                if model.contracts(cond, a, &state, &t.args, &t.state, &t.output).is_some() {
+                if eval
+                    .run(|st| model.contracts(cond, a, &state, &t.args, &t.state, &t.output, st))?
+                    .is_some()
+                {
                     if at_limit {
                         truncated = true;
                         continue;
                     }
-                    return (
-                        evidence_for(model, cond, sw, &nodes, cur, Found::Contract(a, t.args)),
-                        stats,
-                    );
+                    return evidence_for(model, cond, sw, &nodes, cur, Found::Contract(a, t.args), eval);
                 }
                 let (rep, w) = canonicalize(sw, &t.state);
                 if seen.contains_key(&rep) {
@@ -241,10 +265,10 @@ pub fn bfs_sym(
                     continue;
                 }
                 if opts.max_states.is_some_and(|max| seen.len() >= max) {
-                    return (Ok(Evidence::Unavailable(Limit::MaxStates)), stats);
+                    return Ok(Evidence::Unavailable(Limit::MaxStates));
                 }
                 let id = nodes.len();
-                let bad = model.invariants(cond, &rep).is_some();
+                let bad = eval.run(|st| model.invariants(cond, &rep, st))?.is_some();
                 seen.insert(rep.clone(), id);
                 nodes.push(Node {
                     state: rep,
@@ -253,29 +277,26 @@ pub fn bfs_sym(
                 });
                 stats.visited_states = seen.len();
                 if bad {
-                    return (evidence_for(model, cond, sw, &nodes, id, Found::Invariant), stats);
+                    return evidence_for(model, cond, sw, &nodes, id, Found::Invariant, eval);
                 }
                 queue.push_back(id);
             }
         }
-        if cond.deadlock && !enabled && model.terminal(&state) != Ok(true) {
-            return (evidence_for(model, cond, sw, &nodes, cur, Found::Deadlock), stats);
+        if cond.deadlock && !enabled && eval.run(|st| model.terminal(&state, st))? != Ok(true) {
+            return evidence_for(model, cond, sw, &nodes, cur, Found::Deadlock, eval);
         }
     }
 
     if truncated {
-        return (Ok(Evidence::Unavailable(Limit::MaxDepth)), stats);
+        return Ok(Evidence::Unavailable(Limit::MaxDepth));
     }
     stats.complete = true;
     let mut states: Vec<Vec<i64>> = nodes.into_iter().map(|n| n.state).collect();
     states.sort();
-    (
-        Ok(Evidence::Certificate(Certificate {
-            conditions: cond.clone(),
-            states,
-        })),
-        stats,
-    )
+    Ok(Evidence::Certificate(Certificate {
+        conditions: cond.clone(),
+        states,
+    }))
 }
 
 /// 対称性による削減を使ってモデルを検査する。`swaps` はモデルの入れ替え（スロットの置換）の列。
@@ -293,7 +314,7 @@ pub fn check_sym(
     let mut outcome = match found {
         Ok(evidence) => {
             let started = Instant::now();
-            let verdict = decide_symmetric(model, cond, swaps, &evidence);
+            let verdict = decide_symmetric(model, cond, swaps, &evidence, &mut opts.eval.state());
             Outcome {
                 status: status_of(&verdict),
                 verdict,

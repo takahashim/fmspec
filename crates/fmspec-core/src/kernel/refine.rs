@@ -208,9 +208,9 @@ pub enum Mapped {
 }
 
 /// 状態 `s` を写す。
-pub(crate) fn map_state(b: &RawModel, a: &RawModel, f: &Vec<Expr>, s: &Vec<i64>) -> (r: Mapped)
+pub(crate) fn map_state(b: &RawModel, a: &RawModel, f: &Vec<Expr>, s: &Vec<i64>, st: &mut EvalState) -> (r: Mapped)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             Mapped::Ok(x) => maps_ok(*b, *a, f@, s@) && x@ == mapped(*b, *a, f@, s@),
             Mapped::Fail(i, k) => i < f@.len() && map_slot(*b, *a, f@, s@, i as int) == Err::<i64, ErrKind>(k),
             Mapped::Arity => !map_wf(*a, f@),
@@ -237,7 +237,11 @@ pub(crate) fn map_state(b: &RawModel, a: &RawModel, f: &Vec<Expr>, s: &Vec<i64>)
             forall|j: int| 0 <= j < i ==> #[trigger] map_slot(*b, *a, f@, s@, j) == Ok::<i64, ErrKind>(x@[j]),
         decreases f@.len() - i,
     {
-        let r = match eval(&f[i], &ctx) {
+        let rv = eval(&f[i], &ctx, st);
+        if st.aborted {
+            return Mapped::Fail(i, ErrKind::Unbound);
+        }
+        let r = match rv {
             Ok(v) => encode(&a.enums, &a.state_types[i], &v),
             Err(k) => Err(k),
         };
@@ -264,8 +268,9 @@ pub enum Move {
 }
 
 /// `x` から `y` へ、状態の変わらないステップか、抽象モデルの遷移で移れるか。
+/// 評価を打ち切ったら `Unknown` を返す。
 #[verifier::loop_isolation(false)]
-pub(crate) fn find_move(a: &RawModel, x: &Vec<i64>, y: &Vec<i64>) -> (r: Move)
+pub(crate) fn find_move(a: &RawModel, x: &Vec<i64>, y: &Vec<i64>, st: &mut EvalState) -> (r: Move)
     ensures
         r is Yes ==> abs_move(*a, x@, y@),
         r is No ==> !abs_move(*a, x@, y@),
@@ -283,7 +288,11 @@ pub(crate) fn find_move(a: &RawModel, x: &Vec<i64>, y: &Vec<i64>) -> (r: Move)
                 0 <= bc < ac ==> !#[trigger] a_edge(*a, x@, bc, args, o, y@),
         decreases a.actions@.len() - ac,
     {
-        match enumerate(a, ac, x) {
+        let en = enumerate(a, ac, x, st);
+        if st.aborted {
+            return Move::Unknown(ac);
+        }
+        match en {
             Enumerated::Fail(_, _, _) => {
                 if unknown.is_none() {
                     unknown = Some(ac);
@@ -352,6 +361,7 @@ fn check_ref_action(
     ac: usize,
     s: &Vec<i64>,
     x: &Vec<i64>,
+    st: &mut EvalState,
 ) -> (r: Option<Reject>)
     requires
         ac < b.actions@.len(),
@@ -362,7 +372,11 @@ fn check_ref_action(
         r is None ==> forall|args: Seq<i64>, o: Option<i64>, t: Seq<i64>|
             #[trigger] b_step(*b, ac as int, args, s@, o, t) ==> edge_maps(*b, *a, f@, s@, t),
 {
-    match enumerate(b, ac, s) {
+    let en = enumerate(b, ac, s, st);
+    if st.aborted {
+        return Some(Reject::StepFailed(k, ac));
+    }
+    match en {
         Enumerated::Fail(_, _, _) => Some(Reject::StepFailed(k, ac)),
         Enumerated::Ok(ts) => {
             let mut i: usize = 0;
@@ -373,14 +387,18 @@ fn check_ref_action(
                     forall|j: int| 0 <= j < i ==> edge_maps(*b, *a, f@, s@, (#[trigger] ts@[j]).state@),
                 decreases ts@.len() - i,
             {
-                match map_state(b, a, f, &ts[i].state) {
+                let ms = map_state(b, a, f, &ts[i].state, st);
+                if st.aborted {
+                    return Some(Reject::StepFailed(k, ac));
+                }
+                match ms {
                     Mapped::Arity => {
                         return Some(Reject::Refine(RefReject::MappingFailed(k, f.len())));
                     },
                     Mapped::Fail(slot, _) => {
                         return Some(Reject::Refine(RefReject::MappingFailed(k, slot)));
                     },
-                    Mapped::Ok(y) => match find_move(a, x, &y) {
+                    Mapped::Ok(y) => match find_move(a, x, &y, st) {
                         Move::Yes => {},
                         _ => {
                             return Some(Reject::Refine(RefReject::StepNotMapped(k, ac)));
@@ -405,9 +423,15 @@ fn check_ref_action(
 
 /// 証明書の `k` 番目の状態を検査する。
 #[verifier::loop_isolation(false)]
-fn check_ref_state(b: &RawModel, cb: &Conditions, a: &RawModel, f: &Vec<Expr>, cert: &Vec<Vec<i64>>, k: usize) -> (r: Option<
-    Reject,
->)
+fn check_ref_state(
+    b: &RawModel,
+    cb: &Conditions,
+    a: &RawModel,
+    f: &Vec<Expr>,
+    cert: &Vec<Vec<i64>>,
+    k: usize,
+    st: &mut EvalState,
+) -> (r: Option<Reject>)
     requires
         k < cert@.len(),
         map_wf(*a, f@),
@@ -415,7 +439,11 @@ fn check_ref_state(b: &RawModel, cb: &Conditions, a: &RawModel, f: &Vec<Expr>, c
         r is None ==> ref_state_ok(*b, *cb, *a, f@, cert@[k as int]@),
 {
     let s = &cert[k];
-    let x = match map_state(b, a, f, s) {
+    let ms = map_state(b, a, f, s, st);
+    if st.aborted {
+        return Some(Reject::Refine(RefReject::MappingFailed(k, 0)));
+    }
+    let x = match ms {
         Mapped::Arity => {
             return Some(Reject::Refine(RefReject::MappingFailed(k, f.len())));
         },
@@ -435,7 +463,7 @@ fn check_ref_state(b: &RawModel, cb: &Conditions, a: &RawModel, f: &Vec<Expr>, c
         decreases b.actions@.len() - ac,
     {
         if act_on_exec(b, cb, ac) {
-            match check_ref_action(b, a, f, k, ac, s, &x) {
+            match check_ref_action(b, a, f, k, ac, s, &x, st) {
                 Some(r) => {
                     return Some(r);
                 },
@@ -462,7 +490,7 @@ fn check_ref_state(b: &RawModel, cb: &Conditions, a: &RawModel, f: &Vec<Expr>, c
 }
 
 /// 具体モデルの初期状態が、抽象モデルの初期状態に写ることを検査する。
-fn check_ref_initials(b: &RawModel, a: &RawModel, f: &Vec<Expr>) -> (r: Option<Reject>)
+fn check_ref_initials(b: &RawModel, a: &RawModel, f: &Vec<Expr>, st: &mut EvalState) -> (r: Option<Reject>)
     requires
         map_wf(*a, f@),
     ensures
@@ -476,7 +504,11 @@ fn check_ref_initials(b: &RawModel, a: &RawModel, f: &Vec<Expr>) -> (r: Option<R
             forall|j: int| 0 <= j < i ==> init_maps(*b, *a, f@, (#[trigger] b.inits@[j])@),
         decreases b.inits@.len() - i,
     {
-        match map_state(b, a, f, &b.inits[i]) {
+        let ms = map_state(b, a, f, &b.inits[i], st);
+        if st.aborted {
+            return Some(Reject::Refine(RefReject::InitialMappingFailed(i, 0)));
+        }
+        match ms {
             Mapped::Arity => {
                 return Some(Reject::Refine(RefReject::InitialMappingFailed(i, f.len())));
             },
@@ -501,19 +533,20 @@ pub(crate) fn check_refinement_certificate(
     a: &RawModel,
     f: &Vec<Expr>,
     cert: &Vec<Vec<i64>>,
+    st: &mut EvalState,
 ) -> (r: Option<Reject>)
     requires
         map_wf(*a, f@),
     ensures
         r is None ==> inductive(*b, *cb, cert@) && safe(*b, *cb) && refines(*b, *cb, *a, f@),
 {
-    match check_certificate(b, cb, cert) {
+    match check_certificate(b, cb, cert, st) {
         Some(r) => {
             return Some(r);
         },
         None => {},
     }
-    match check_ref_initials(b, a, f) {
+    match check_ref_initials(b, a, f, st) {
         Some(r) => {
             return Some(r);
         },
@@ -530,7 +563,7 @@ pub(crate) fn check_refinement_certificate(
             forall|j: int| 0 <= j < k ==> ref_state_ok(*b, *cb, *a, f@, (#[trigger] cert@[j])@),
         decreases cert@.len() - k,
     {
-        match check_ref_state(b, cb, a, f, cert, k) {
+        match check_ref_state(b, cb, a, f, cert, k, st) {
             Some(r) => {
                 return Some(r);
             },
@@ -634,6 +667,7 @@ fn check_ref_claim(
     start: &Vec<i64>,
     steps: &Vec<TraceStep>,
     claim: &RefClaim,
+    st: &mut EvalState,
 ) -> (r: bool)
     requires
         map_wf(*a, f@),
@@ -652,7 +686,11 @@ fn check_ref_claim(
             if n != 0 {
                 return false;
             }
-            match map_state(b, a, f, start) {
+            let ms = map_state(b, a, f, start, st);
+            if st.aborted {
+                return false;
+            }
+            match ms {
                 Mapped::Ok(x) => {
                     // 初期状態の列にないことを確かめる。
                     let mut i: usize = 0;
@@ -682,19 +720,27 @@ fn check_ref_claim(
                 &steps[n - 2].state
             };
             assert(prev@ == state_at(start@, steps@, n - 1));
-            let x = match map_state(b, a, f, prev) {
+            let mx = map_state(b, a, f, prev, st);
+            if st.aborted {
+                return false;
+            }
+            let x = match mx {
                 Mapped::Ok(x) => x,
                 _ => {
                     return false;
                 },
             };
-            let y = match map_state(b, a, f, last) {
+            let my = map_state(b, a, f, last, st);
+            if st.aborted {
+                return false;
+            }
+            let y = match my {
                 Mapped::Ok(y) => y,
                 _ => {
                     return false;
                 },
             };
-            match find_move(a, &x, &y) {
+            match find_move(a, &x, &y, st) {
                 Move::No => true,
                 _ => false,
             }
@@ -703,7 +749,11 @@ fn check_ref_claim(
             if *i >= f.len() {
                 return false;
             }
-            match map_state(b, a, f, last) {
+            let ms = map_state(b, a, f, last, st);
+            if st.aborted {
+                return false;
+            }
+            match ms {
                 Mapped::Fail(j, k2) => {
                     if j != *i || !errkind_eq(&k2, k) {
                         return false;
@@ -713,7 +763,7 @@ fn check_ref_claim(
                 _ => false,
             }
         },
-        RefClaim::Model(c) => check_claim(b, cb, start, steps, c),
+        RefClaim::Model(c) => check_claim(b, cb, start, steps, c, st),
     }
 }
 
@@ -726,6 +776,7 @@ pub(crate) fn check_refinement_trace(
     start: &Vec<i64>,
     steps: &Vec<TraceStep>,
     claim: &RefClaim,
+    st: &mut EvalState,
 ) -> (r: Option<Reject>)
     requires
         map_wf(*a, f@),
@@ -743,13 +794,13 @@ pub(crate) fn check_refinement_trace(
     if !is_initial(b, start) {
         return Some(Reject::BadStart);
     }
-    match replay(b, cb, start, steps) {
+    match replay(b, cb, start, steps, st) {
         Some(r) => {
             return Some(r);
         },
         None => {},
     }
-    if check_ref_claim(b, cb, a, f, start, steps, claim) {
+    if check_ref_claim(b, cb, a, f, start, steps, claim, st) {
         None
     } else {
         Some(Reject::ClaimNotReproduced)
@@ -892,6 +943,20 @@ impl RefVerdict {
     {
         RefVerdict { kind: RefVerdictKind::Rejected, reject: Some(r), limit: None }
     }
+
+    /// 証拠の検査が拒否を返したときの判定。評価を打ち切っていたら、拒否の理由は意味を持たないので、
+    /// 評価の予算の上限による `Inconclusive` にする。
+    fn rejected_unless_aborted(r: Reject, st: &EvalState) -> (v: RefVerdict)
+        ensures
+            v.spec_kind() is Rejected || v.spec_kind() is Inconclusive,
+            v.reasons_ok(),
+    {
+        if st.aborted {
+            RefVerdict { kind: RefVerdictKind::Inconclusive, reject: None, limit: Some(Limit::EvalBudget) }
+        } else {
+            RefVerdict::rejected(r)
+        }
+    }
 }
 
 /// 詳細化の判定の意味。
@@ -949,13 +1014,15 @@ fn ref_violation_exec(claim: &RefClaim) -> (r: bool)
 }
 
 /// 詳細化の判定ゲート。具体モデル `b`、その検査条件 `cb`、抽象モデル `a`、写像 `f` と証拠を受け取り、
-/// 証拠を検査してから判定を返す。前提条件を持たない。
+/// 証拠を検査してから判定を返す。前提条件を持たない。証拠の検査で評価の予算 `st` が尽きたら、
+/// 判定は `Inconclusive` で、理由は `Limit::EvalBudget` である。
 pub fn decide_refinement(
     b: &CheckedModel,
     cb: &Conditions,
     a: &CheckedModel,
     f: &Vec<Expr>,
     ev: &RefEvidence,
+    st: &mut EvalState,
 ) -> (v: RefVerdict)
     ensures
         refinement_sound(b@, *cb, a@, f@, *ev, v.spec_kind()),
@@ -976,18 +1043,18 @@ pub fn decide_refinement(
             if !conditions_eq(bm, &cert.conditions, cb) {
                 return RefVerdict::rejected(Reject::ConditionMismatch);
             }
-            match check_refinement_certificate(bm, cb, am, f, &cert.states) {
+            match check_refinement_certificate(bm, cb, am, f, &cert.states, st) {
                 None => RefVerdict::of(RefVerdictKind::Refines),
-                Some(r) => RefVerdict::rejected(r),
+                Some(r) => RefVerdict::rejected_unless_aborted(r, st),
             }
         },
-        RefEvidence::Trace(start, steps, claim) => match check_refinement_trace(bm, cb, am, f, start, steps, claim) {
+        RefEvidence::Trace(start, steps, claim) => match check_refinement_trace(bm, cb, am, f, start, steps, claim, st) {
             None => if ref_violation_exec(claim) {
                 RefVerdict::of(RefVerdictKind::NotRefines)
             } else {
                 RefVerdict::of(RefVerdictKind::Error)
             },
-            Some(r) => RefVerdict::rejected(r),
+            Some(r) => RefVerdict::rejected_unless_aborted(r, st),
         },
         RefEvidence::Unavailable(limit) => RefVerdict { kind: RefVerdictKind::Inconclusive, reject: None, limit: Some(*limit) },
     }
@@ -997,24 +1064,25 @@ pub fn decide_refinement(
 // ---- 未検証コード向けの公開関数 ----
 
 /// 具体モデルの状態 `s` を、写像 `f` で抽象モデルの状態に写す（`map_state` と同じ）。
-pub fn map_state_of(b: &CheckedModel, a: &CheckedModel, f: &Vec<Expr>, s: &Vec<i64>) -> (r: Mapped)
+/// 評価を打ち切ったとき（`st.aborted`）の結果は意味を持たない。
+pub fn map_state_of(b: &CheckedModel, a: &CheckedModel, f: &Vec<Expr>, s: &Vec<i64>, st: &mut EvalState) -> (r: Mapped)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             Mapped::Ok(x) => maps_ok(b@, a@, f@, s@) && x@ == mapped(b@, a@, f@, s@),
             Mapped::Fail(i, k) => i < f@.len() && map_slot(b@, a@, f@, s@, i as int) == Err::<i64, ErrKind>(k),
             Mapped::Arity => !map_wf(a@, f@),
         },
 {
-    map_state(b.raw(), a.raw(), f, s)
+    map_state(b.raw(), a.raw(), f, s, st)
 }
 
 /// 抽象モデルで、状態 `x` から `y` へ、1つの遷移か状態の変わらないステップで移れるか（`find_move` と同じ）。
-pub fn find_move_of(a: &CheckedModel, x: &Vec<i64>, y: &Vec<i64>) -> (r: Move)
+pub fn find_move_of(a: &CheckedModel, x: &Vec<i64>, y: &Vec<i64>, st: &mut EvalState) -> (r: Move)
     ensures
         r is Yes ==> abs_move(a@, x@, y@),
         r is No ==> !abs_move(a@, x@, y@),
 {
-    find_move(a.raw(), x, y)
+    find_move(a.raw(), x, y, st)
 }
 
 } // verus!

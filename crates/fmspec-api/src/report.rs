@@ -67,6 +67,7 @@ fn limit_name(limit: Limit) -> &'static str {
         Limit::MaxDepth => "max_depth",
         Limit::MaxTime => "max_time_ms",
         Limit::AbstractFailed => "abstract_failed",
+        Limit::EvalBudget => "eval_budget",
     }
 }
 
@@ -553,6 +554,7 @@ mod tests {
             max_steps: 1,
             interrupt: None,
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let sampled = Sampled {
             found: Some(inconsistent(
@@ -641,6 +643,7 @@ mod tests {
             Limit::MaxDepth,
             Limit::MaxTime,
             Limit::AbstractFailed,
+            Limit::EvalBudget,
         ];
         for limit in limits {
             // 理由を足したら、ここと human の `reason_text` に足す（`match` が網羅を強いる）。
@@ -650,7 +653,8 @@ mod tests {
                 | Limit::CheckBudget
                 | Limit::MaxDepth
                 | Limit::MaxTime
-                | Limit::AbstractFailed => {}
+                | Limit::AbstractFailed
+                | Limit::EvalBudget => {}
             }
             let name = limit_name(limit);
             let body = json!({"status": "inconclusive", "model": "m", "reason": name});

@@ -9,7 +9,7 @@ use fmspec_ir::{
     args_to_json, claim_to_json, conditions_to_json, error_to_json, output_to_json, state_to_json, Refinement,
     ENGINE_VERSION, IR_VERSION,
 };
-use fmspec_search::{Internal, RefOutcome, RefStatus};
+use fmspec_search::{EvalBudget, Internal, RefOutcome, RefStatus};
 use serde_json::{json, Value};
 
 fn status_name(status: &RefStatus) -> &'static str {
@@ -29,6 +29,7 @@ fn mapped_json(r: &Refinement, state: &[i64]) -> Value {
         r.abstract_model.checked(),
         &r.mapping,
         &state.to_vec(),
+        &mut EvalBudget::default().state(),
     ) {
         Mapped::Ok(x) => state_to_json(&r.abstract_model, &x),
         _ => Value::Null,

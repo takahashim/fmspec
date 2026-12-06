@@ -5,6 +5,7 @@
 //! 探索器は不整合を見つけたら探索をやめ、証拠の代わりに不整合を返す。
 //! 検査の経路（`check`、`sample`）は、それを中断や資源上限と区別して `Status::InternalError` にする。
 
+use crate::budget::{EvalBudget, Halt};
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::step::Enumerated;
 
@@ -21,10 +22,18 @@ pub enum Inconsistency {
 }
 
 /// 状態 `s` での操作 `a` の有効な遷移を列挙する。列挙できなければ、不整合として返す。
-pub(crate) fn successors(model: &CheckedModel, a: usize, s: &Vec<i64>) -> Result<Enumerated, Inconsistency> {
-    model.successors(a, s).ok_or_else(|| Inconsistency::Successors {
-        action: a,
-        state: s.clone(),
+/// 評価の予算 `budget` が尽きたら `Halt::Exhausted` を返す。
+pub(crate) fn successors(
+    model: &CheckedModel,
+    a: usize,
+    s: &Vec<i64>,
+    budget: &EvalBudget,
+) -> Result<Enumerated, Halt> {
+    budget.run(|st| model.successors(a, s, st))?.ok_or_else(|| {
+        Halt::Inconsistent(Inconsistency::Successors {
+            action: a,
+            state: s.clone(),
+        })
     })
 }
 
@@ -33,6 +42,7 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::{successors, Inconsistency};
+    use crate::budget::{EvalBudget, Halt};
     use fmspec_core::kernel::step::Enumerated;
     use fmspec_ir::{load, Model};
     use serde_json::json;
@@ -57,11 +67,11 @@ pub(crate) mod tests {
     fn a_state_of_the_wrong_length_is_an_inconsistency() {
         let m = counter();
         assert_eq!(
-            successors(m.checked(), 0, &vec![0, 0]).err(),
-            Some(Inconsistency::Successors {
+            successors(m.checked(), 0, &vec![0, 0], &EvalBudget::default()).err(),
+            Some(Halt::Inconsistent(Inconsistency::Successors {
                 action: 0,
                 state: vec![0, 0]
-            })
+            }))
         );
     }
 
@@ -69,8 +79,8 @@ pub(crate) mod tests {
     fn a_state_outside_its_type_is_an_inconsistency() {
         let m = counter();
         assert!(matches!(
-            successors(m.checked(), 0, &vec![4]).err(),
-            Some(Inconsistency::Successors { action: 0, .. })
+            successors(m.checked(), 0, &vec![4], &EvalBudget::default()).err(),
+            Some(Halt::Inconsistent(Inconsistency::Successors { action: 0, .. }))
         ));
     }
 
@@ -78,18 +88,18 @@ pub(crate) mod tests {
     fn an_undefined_action_is_an_inconsistency() {
         let m = counter();
         assert_eq!(
-            successors(m.checked(), 1, &vec![0]).err(),
-            Some(Inconsistency::Successors {
+            successors(m.checked(), 1, &vec![0], &EvalBudget::default()).err(),
+            Some(Halt::Inconsistent(Inconsistency::Successors {
                 action: 1,
                 state: vec![0]
-            })
+            }))
         );
     }
 
     #[test]
     fn a_defined_action_in_a_well_typed_state_is_enumerated() {
         let m = counter();
-        let Ok(Enumerated::Ok(ts)) = successors(m.checked(), 0, &vec![0]) else {
+        let Ok(Enumerated::Ok(ts)) = successors(m.checked(), 0, &vec![0], &EvalBudget::default()) else {
             panic!("列挙できるはずです");
         };
         assert_eq!(ts.len(), 1);

@@ -12,7 +12,9 @@ use fmspec_core::kernel::evidence::Claim;
 use fmspec_ir::{
     claim_to_json, output_to_json, output_value_from_json, state_to_json, value_from_json, value_to_json, Model,
 };
-use fmspec_search::{InputCheck, Inputs, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput};
+use fmspec_search::{
+    EvalBudget, InputCheck, Inputs, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput,
+};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -295,7 +297,14 @@ impl Session {
         let seed = count(map, "seed", 0)?.unwrap_or(0);
         let max = count(map, "max_candidates", 1)?.unwrap_or(DEFAULT_MAX_CANDIDATES);
         let wire = Wire::new(model, map)?;
-        let inner = fmspec_search::Session::new(cond, wire.observed_slots(), wire.inject_slots(), seed, size(max));
+        let inner = fmspec_search::Session::new(
+            cond,
+            wire.observed_slots(),
+            wire.inject_slots(),
+            seed,
+            size(max),
+            EvalBudget::default(),
+        );
         Ok(Session {
             wire,
             inner,
@@ -345,6 +354,12 @@ impl Session {
         (body, Flow::Finish)
     }
 
+    /// 式の評価の予算が尽きたことの応答。照合を終える。
+    fn eval_budget(&self) -> Reply {
+        let body = json!({"status": "inconclusive", "reason": "eval_budget", "matched": self.inner.matched()});
+        (body, Flow::Finish)
+    }
+
     /// 初期観測を渡す。1つのセッションには1回だけ渡せる。
     pub fn start(&mut self, observation: &Value) -> Result<Value, String> {
         if self.started {
@@ -384,6 +399,7 @@ impl Session {
                 (body, Flow::Finish)
             }
             NextInput::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+            NextInput::EvalBudget => self.eval_budget(),
         };
         Ok(self.answer(reply))
     }
@@ -403,6 +419,7 @@ impl Session {
                 Flow::Continue,
             ),
             Inputs::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+            Inputs::EvalBudget => self.eval_budget(),
         };
         Ok(self.answer(reply))
     }
@@ -415,6 +432,7 @@ impl Session {
             InputCheck::Valid => (json!({"status": "valid"}), Flow::Continue),
             InputCheck::Invalid => (json!({"status": "invalid"}), Flow::Continue),
             InputCheck::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+            InputCheck::EvalBudget => self.eval_budget(),
         };
         Ok(self.answer(reply))
     }
@@ -447,6 +465,7 @@ impl Session {
                 index,
                 state,
             } => (self.wire.model_violation(invariant, index, &state), Flow::Finish),
+            Observed::EvalBudget => self.eval_budget(),
         };
         Ok(self.answer(reply))
     }

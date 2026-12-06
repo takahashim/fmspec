@@ -109,7 +109,10 @@ pub fn truncating_search(m: &Model, limit: usize) -> Evidence {
     let mut queue = VecDeque::from([init]);
     while let Some(state) = queue.pop_front() {
         for a in 0..m.raw().actions.len() {
-            let Some(fmspec_core::kernel::step::Enumerated::Ok(ts)) = m.checked().successors(a, &state) else {
+            let Some(fmspec_core::kernel::step::Enumerated::Ok(ts)) =
+                m.checked()
+                    .successors(a, &state, &mut fmspec_search::EvalBudget::default().state())
+            else {
                 panic!("このテストのモデルでは評価エラーは起きない");
             };
             for t in ts {

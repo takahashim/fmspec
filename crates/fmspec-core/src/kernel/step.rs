@@ -119,24 +119,24 @@ impl StepR {
 }
 
 /// 1つの具体的な遷移を計算する。結果は `step_spec` と一致する。
-pub(crate) fn step(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>) -> (r: StepR)
+pub(crate) fn step(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, st: &mut EvalState) -> (r: StepR)
     requires
         a < m.actions@.len(),
     ensures
-        r@ == step_spec(*m, a as int, args@, s@),
+        !final(st).aborted ==> r@ == step_spec(*m, a as int, args@, s@),
 {
     let mut ls: Vec<Value> = Vec::new();
-    step_with(m, a, args, s, &mut ls)
+    step_with(m, a, args, s, &mut ls, st)
 }
 
 /// `step` に、式の評価に使う作業用の局所変数の列 `ls` を渡すもの。`ls` は空で渡し、空に戻る。
 #[verifier::loop_isolation(false)]
-fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec<Value>) -> (r: StepR)
+fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: StepR)
     requires
         a < m.actions@.len(),
         old(ls)@.len() == 0,
     ensures
-        r@ == step_spec(*m, a as int, args@, s@),
+        !final(st).aborted ==> r@ == step_spec(*m, a as int, args@, s@),
         final(ls)@.len() == 0,
 {
     let act = &m.actions[a];
@@ -146,7 +146,11 @@ fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec
     assert(ctx@ == env) by {
         assert(empty@ =~= Seq::<i64>::empty());
     }
-    match eval_prop_with(&act.guard, &ctx, ls) {
+    let g = eval_prop_with(&act.guard, &ctx, ls, st);
+    if st.aborted {
+        return StepR::Disabled;
+    }
+    match g {
         Err(e) => StepR::Fail(Site::Guard, e),
         Ok(false) => StepR::Disabled,
         Ok(true) => {
@@ -163,7 +167,11 @@ fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec
                 decreases act.updates@.len() - k,
             {
                 let u = &act.updates[k];
-                match eval_with(&u.expr, &ctx, ls) {
+                let rv = eval_with(&u.expr, &ctx, ls, st);
+                if st.aborted {
+                    return StepR::Disabled;
+                }
+                match rv {
                     Err(e) => {
                         return StepR::Fail(Site::Update(k), e);
                     },
@@ -186,12 +194,18 @@ fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec
             }
             match &act.output {
                 None => StepR::To(t, None),
-                Some(o) => match eval_with(&o.expr, &ctx, ls) {
-                    Err(e) => StepR::Fail(Site::Output, e),
-                    Ok(v) => match encode(&m.enums, &o.ty, &v) {
+                Some(o) => {
+                    let rv = eval_with(&o.expr, &ctx, ls, st);
+                    if st.aborted {
+                        return StepR::Disabled;
+                    }
+                    match rv {
                         Err(e) => StepR::Fail(Site::Output, e),
-                        Ok(x) => StepR::To(t, Some(x)),
-                    },
+                        Ok(v) => match encode(&m.enums, &o.ty, &v) {
+                            Err(e) => StepR::Fail(Site::Output, e),
+                            Ok(x) => StepR::To(t, Some(x)),
+                        },
+                    }
                 },
             }
         },
@@ -300,6 +314,7 @@ fn enum_rec(
     prefix: &mut Vec<i64>,
     ts: &mut Vec<Transition>,
     ls: &mut Vec<Value>,
+    st: &mut EvalState,
 ) -> (r: Option<(Vec<i64>, Site, ErrKind)>)
     requires
         a < m.actions@.len(),
@@ -309,7 +324,7 @@ fn enum_rec(
     ensures
         final(prefix)@ == old(prefix)@,
         final(ls)@.len() == 0,
-        match r {
+        !final(st).aborted ==> match r {
             None => {
                 &&& all_sound(*m, a as int, s@, final(ts)@)
                 &&& grows(old(ts)@, final(ts)@)
@@ -327,7 +342,11 @@ fn enum_rec(
     let i = prefix.len();
     if i == doms.len() {
         assert(args_ok(*m, ai, p0));
-        match step_with(m, a, prefix, s, ls) {
+        let sr = step_with(m, a, prefix, s, ls, st);
+        if st.aborted {
+            return Some((copy_vec(prefix), Site::Guard, ErrKind::Unbound));
+        }
+        match sr {
             StepR::Disabled => {},
             StepR::Fail(site, k) => {
                 return Some((copy_vec(prefix), site, k));
@@ -382,10 +401,10 @@ fn enum_rec(
         assert(prefix_ok(*m, ai, p1)) by {
             assert(in_type(m.enums@, doms@[i as int], x));
         }
-        let r = enum_rec(m, a, s, prefix, ts, ls);
+        let r = enum_rec(m, a, s, prefix, ts, ls, st);
         prefix.pop();
         assert(prefix@ =~= p0);
-        if r.is_some() {
+        if r.is_some() || st.aborted {
             return r;
         }
         proof {
@@ -421,16 +440,16 @@ fn enum_rec(
 }
 
 /// 状態 `s` での操作 `a` の有効な遷移を、引数の辞書順に列挙する。
-pub(crate) fn enumerate(m: &RawModel, a: usize, s: &Vec<i64>) -> (r: Enumerated)
+pub(crate) fn enumerate(m: &RawModel, a: usize, s: &Vec<i64>, st: &mut EvalState) -> (r: Enumerated)
     requires
         a < m.actions@.len(),
     ensures
-        enumerated_ok(*m, a as int, s@, r),
+        !final(st).aborted ==> enumerated_ok(*m, a as int, s@, r),
 {
     let mut prefix: Vec<i64> = Vec::new();
     let mut ts: Vec<Transition> = Vec::new();
     let mut ls: Vec<Value> = Vec::new();
-    match enum_rec(m, a, s, &mut prefix, &mut ts, &mut ls) {
+    match enum_rec(m, a, s, &mut prefix, &mut ts, &mut ls, st) {
         None => Enumerated::Ok(ts),
         Some((args, site, k)) => Enumerated::Fail(args, site, k),
     }

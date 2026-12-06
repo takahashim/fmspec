@@ -1,7 +1,13 @@
 //! Evaluator の演算ごとの意味論、型エラー、境界値（仕様書 §14 の表）。
 
+use fmspec_core::kernel::eval::EvalState;
 use fmspec_core::kernel::eval::{eval, eval_prop, Ctx, ErrKind};
 use fmspec_core::kernel::model::{BinOp, Expr, Func, Type, Value};
+
+/// 評価の状態。テストの式は予算を使い切らない。
+fn st() -> EvalState {
+    EvalState::new(256, 1_000_000)
+}
 
 fn int(x: i64) -> Expr {
     Expr::Const(Value::Int(x))
@@ -31,7 +37,7 @@ fn run(e: &Expr) -> Result<Value, ErrKind> {
         cur: 0,
         bound: 0,
     };
-    eval(e, &ctx)
+    eval(e, &ctx, &mut st())
 }
 
 /// 評価するとオーバーフローで失敗する式。
@@ -67,7 +73,7 @@ fn unbound_references_fail() {
         cur: 0,
         bound: 0,
     };
-    assert_eq!(eval(&Expr::Out, &ctx), Err(ErrKind::Unbound));
+    assert_eq!(eval(&Expr::Out, &ctx, &mut st()), Err(ErrKind::Unbound));
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn operators_reject_operands_of_the_wrong_type() {
         cur: 0,
         bound: 0,
     };
-    assert_eq!(eval_prop(&int(1), &ctx), Err(ErrKind::TypeMismatch));
+    assert_eq!(eval_prop(&int(1), &ctx, &mut st()), Err(ErrKind::TypeMismatch));
 }
 
 #[test]
@@ -356,6 +362,7 @@ fn call(funcs: &Vec<Func>, g: usize, x: i64) -> Result<Value, ErrKind> {
     eval(
         &Expr::Let(Box::new(int(x)), Box::new(Expr::Call(g, 1, Box::new(Expr::Local(1))))),
         &ctx,
+        &mut st(),
     )
 }
 
@@ -398,5 +405,43 @@ fn call_to_undefined_function_or_missing_argument_is_unbound() {
         bound: 0,
     };
     // 局所変数が引数の個数に足りない。
-    assert_eq!(eval(&Expr::Call(0, 1, Box::new(int(0))), &ctx), Err(ErrKind::Unbound));
+    assert_eq!(
+        eval(&Expr::Call(0, 1, Box::new(int(0))), &ctx, &mut st()),
+        Err(ErrKind::Unbound)
+    );
+}
+
+/// 予算 `(depth, calls)` で、局所変数 `[x]` に関数 `g` を適用する。打ち切ったかどうかも返す。
+fn call_with(funcs: &Vec<Func>, g: usize, x: i64, depth: u64, calls: u64) -> (Result<Value, ErrKind>, bool) {
+    let (tys, vals): (Vec<Type>, Vec<i64>) = (vec![], vec![]);
+    let ctx = Ctx {
+        st_tys: &tys,
+        arg_tys: &tys,
+        pre: &vals,
+        args: &vals,
+        post: &vals,
+        out: None,
+        funcs,
+        cur: funcs.len(),
+        bound: 0,
+    };
+    let mut state = EvalState::new(depth, calls);
+    let r = eval(
+        &Expr::Let(Box::new(int(x)), Box::new(Expr::Call(g, 1, Box::new(Expr::Local(1))))),
+        &ctx,
+        &mut state,
+    );
+    (r, state.aborted)
+}
+
+#[test]
+fn a_call_beyond_the_budget_aborts_instead_of_failing() {
+    let funcs = vec![sum_func(Expr::Local(0))];
+    // sum(4) は、sum(4) から sum(0) までの5回の呼び出しで、深さも5である。
+    assert_eq!(call_with(&funcs, 0, 4, 5, 5), (Ok(Value::Int(10)), false));
+    assert!(call_with(&funcs, 0, 4, 4, 100).1);
+    assert!(call_with(&funcs, 0, 4, 100, 4).1);
+    // 打ち切りは、評価エラーより前の呼び出しにだけ起きる。予算が足りれば、評価エラーはそのまま返る。
+    let funcs = vec![sum_func(int(5))];
+    assert_eq!(call_with(&funcs, 0, 2, 2, 2), (Err(ErrKind::Failed(7)), false));
 }

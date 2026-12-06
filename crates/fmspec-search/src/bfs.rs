@@ -9,6 +9,7 @@
 //! （トレースが上限を超える）ときは、報告せずに打ち切りを記録し（未訪問の遷移先の不変条件は評価しない）、
 //! 探索の終わりに証明書の代わりに `Unavailable(MaxDepth)` を返す。網羅していない探索の状態集合は証明書にしない。
 
+use crate::budget::{EvalBudget, Halt};
 use crate::claim::{contract_claim, deadlock_claim, invariant_claim, selected};
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
@@ -34,6 +35,8 @@ pub struct BfsOptions<'a> {
     pub max_depth: Option<usize>,
     /// 時間の上限の時刻。探索の状態ごとと、証明書の検査の区切りごとに確かめる。
     pub deadline: Option<Instant>,
+    /// 式の評価の予算。探索と証拠の検査で、中核の評価器を呼ぶごとに使う。
+    pub eval: EvalBudget,
 }
 
 /// 探索器の報告。検査済みの値ではない（仕様書 §14.1.1）。
@@ -124,24 +127,40 @@ fn path(nodes: &[Node], mut id: usize) -> (Vec<i64>, Vec<TraceStep>) {
 
 /// 幅優先探索で証拠を生成する。
 pub fn bfs(model: &CheckedModel, cond: &Conditions, opts: &BfsOptions) -> SearchResult {
-    search(model, cond, opts, |a, s| successors(model, a, s))
+    search(model, cond, opts, |a, s| successors(model, a, s, &opts.eval))
 }
 
 /// `bfs` の本体。遷移の列挙 `successors` を引数に取るのは、列挙の不整合を探索が返すことをテストするためである。
+/// 評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す。
 fn search<F>(model: &CheckedModel, cond: &Conditions, opts: &BfsOptions, successors: F) -> SearchResult
 where
-    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Inconsistency>,
+    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
+{
+    let mut stats = Stats::default();
+    let evidence = match explore(model, cond, opts, successors, &mut stats) {
+        Ok(evidence) => Ok(evidence),
+        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
+    };
+    SearchResult { evidence, stats }
+}
+
+fn explore<F>(
+    model: &CheckedModel,
+    cond: &Conditions,
+    opts: &BfsOptions,
+    successors: F,
+    stats: &mut Stats,
+) -> Result<Evidence, Halt>
+where
+    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
 {
     let n_actions = model.n_actions();
-    let mut stats = Stats::default();
+    let eval = &opts.eval;
     let mut nodes: Vec<Node> = Vec::new();
     let mut visited = Visited::default();
     let mut queue: VecDeque<usize> = VecDeque::new();
 
-    let finish = |evidence: Evidence, stats: Stats| SearchResult {
-        evidence: Ok(evidence),
-        stats,
-    };
     let full = |visited: &Visited| opts.max_states.is_some_and(|max| visited.len() >= max);
 
     // 初期状態は、与えられた順に探索の起点にする。
@@ -151,7 +170,7 @@ where
             continue;
         }
         if full(&visited) {
-            return finish(Evidence::Unavailable(Limit::MaxStates), stats);
+            return Ok(Evidence::Unavailable(Limit::MaxStates));
         }
         let node = Node {
             state: init.clone(),
@@ -160,8 +179,8 @@ where
         };
         let id = visited.push(&mut nodes, hash, node);
         stats.visited_states = visited.len();
-        if let Some(claim) = invariant_claim(model, cond, init) {
-            return finish(trace(&nodes, id, claim), stats);
+        if let Some(claim) = invariant_claim(model, cond, init, eval)? {
+            return Ok(trace(&nodes, id, claim));
         }
         queue.push_back(id);
     }
@@ -170,7 +189,7 @@ where
     let mut truncated = false;
     while let Some(cur) = queue.pop_front() {
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {
-            return finish(Evidence::Unavailable(limit), stats);
+            return Ok(Evidence::Unavailable(limit));
         }
         let state = nodes[cur].state.clone();
         let depth = nodes[cur].depth;
@@ -181,19 +200,13 @@ where
             if !selected(&cond.actions, a) {
                 continue;
             }
-            let transitions = match successors(a, &state) {
-                // 訪問済みの状態は型に従い、操作の添字は範囲内なので、ここには来ないはずである。
-                // 来たら中断とは報告せず、不整合として返す。
-                Err(inconsistency) => {
-                    return SearchResult {
-                        evidence: Err(inconsistency),
-                        stats,
-                    }
+            // 訪問済みの状態は型に従い、操作の添字は範囲内なので、列挙の不整合は起きないはずである。
+            // 起きたら中断とは報告せず、不整合として返す。
+            let transitions = match successors(a, &state)? {
+                Enumerated::Fail(args, site, kind) => {
+                    return Ok(trace(&nodes, cur, Claim::StepError(a, args, site, kind)));
                 }
-                Ok(Enumerated::Fail(args, site, kind)) => {
-                    return finish(trace(&nodes, cur, Claim::StepError(a, args, site, kind)), stats);
-                }
-                Ok(Enumerated::Ok(ts)) => ts,
+                Enumerated::Ok(ts) => ts,
             };
             for t in transitions {
                 enabled = true;
@@ -203,7 +216,7 @@ where
                 if at_limit && truncated {
                     continue;
                 }
-                if let Some(claim) = contract_claim(model, cond, a, &state, &t.args, &t.state, &t.output) {
+                if let Some(claim) = contract_claim(model, cond, a, &state, &t, eval)? {
                     if at_limit {
                         truncated = true;
                         continue;
@@ -215,7 +228,7 @@ where
                         output: t.output,
                         state: t.state,
                     });
-                    return finish(Evidence::Trace(start, steps, claim), stats);
+                    return Ok(Evidence::Trace(start, steps, claim));
                 }
                 let hash = hash_state(&t.state);
                 if visited.contains(&nodes, hash, &t.state) {
@@ -226,9 +239,9 @@ where
                     continue;
                 }
                 if full(&visited) {
-                    return finish(Evidence::Unavailable(Limit::MaxStates), stats);
+                    return Ok(Evidence::Unavailable(Limit::MaxStates));
                 }
-                let violation = invariant_claim(model, cond, &t.state);
+                let violation = invariant_claim(model, cond, &t.state, eval)?;
                 let node = Node {
                     state: t.state,
                     depth: depth + 1,
@@ -242,32 +255,29 @@ where
                 let id = visited.push(&mut nodes, hash, node);
                 stats.visited_states = visited.len();
                 if let Some(claim) = violation {
-                    return finish(trace(&nodes, id, claim), stats);
+                    return Ok(trace(&nodes, id, claim));
                 }
                 queue.push_back(id);
             }
         }
         if cond.deadlock && !enabled {
-            if let Some(claim) = deadlock_claim(model, &state) {
-                return finish(trace(&nodes, cur, claim), stats);
+            if let Some(claim) = deadlock_claim(model, &state, eval)? {
+                return Ok(trace(&nodes, cur, claim));
             }
         }
     }
 
     if truncated {
-        return finish(Evidence::Unavailable(Limit::MaxDepth), stats);
+        return Ok(Evidence::Unavailable(Limit::MaxDepth));
     }
     stats.complete = true;
     // 証明書の状態集合は、符号化列を辞書順に整列した列とする（仕様書 §7.3）。
     let mut states: Vec<Vec<i64>> = nodes.into_iter().map(|n| n.state).collect();
     states.sort();
-    finish(
-        Evidence::Certificate(Certificate {
-            conditions: cond.clone(),
-            states,
-        }),
-        stats,
-    )
+    Ok(Evidence::Certificate(Certificate {
+        conditions: cond.clone(),
+        states,
+    }))
 }
 
 #[cfg(test)]
@@ -275,6 +285,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::{bfs, search, BfsOptions};
+    use crate::budget::{EvalBudget, Halt};
     use crate::inconsistency::tests::counter;
     use crate::inconsistency::{successors, Inconsistency};
     use fmspec_core::kernel::evidence::Evidence;
@@ -287,12 +298,12 @@ mod tests {
         // 状態 x = 2 で、列挙が状態を受け付けなかったものとする。
         let found = search(m.checked(), &cond, &BfsOptions::default(), |a, s| {
             if s == &vec![2] {
-                Err(Inconsistency::Successors {
+                Err(Halt::Inconsistent(Inconsistency::Successors {
                     action: a,
                     state: s.clone(),
-                })
+                }))
             } else {
-                successors(m.checked(), a, s)
+                successors(m.checked(), a, s, &EvalBudget::default())
             }
         });
         assert_eq!(

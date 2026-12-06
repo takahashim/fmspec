@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use fmspec_core::kernel::eval::ErrKind;
+use fmspec_core::kernel::eval::{ErrKind, EvalState};
 use fmspec_core::kernel::evidence::{Certificate, Claim, TraceStep};
 use fmspec_core::kernel::step::{Enumerated, Site};
 use fmspec_core::kernel::typing::InvalidModel;
@@ -422,7 +422,11 @@ fn map_transitions_preserve_public_arguments_internal_choices_and_pre_state_outp
             let values = [right, left];
             let before = map_json(values);
             let state = value_from_json(&model.names.enums, &model.names.state_types[0], &before).unwrap();
-            let Some(Enumerated::Ok(transitions)) = model.checked().successors(0, &state) else {
+            let Some(Enumerated::Ok(transitions)) =
+                model
+                    .checked()
+                    .successors(0, &state, &mut EvalState::new(256, 1_000_000))
+            else {
                 panic!("有効な遷移の列挙に失敗: {before}");
             };
             let mut actual = Vec::new();
@@ -492,14 +496,20 @@ fn map_encoding_and_get_agree_on_composite_key_rows() {
     // None, Some(-1,false), Some(-1,true), Some(0,false), Some(0,true).
     assert_eq!(slots, vec![0, 0, 1, 4, 0, 0, 0, 0, 1, 9]);
     for (action, expected) in [(0, 4), (1, 9)] {
-        let Some(Enumerated::Ok(transitions)) = model.checked().successors(action, &slots) else {
+        let Some(Enumerated::Ok(transitions)) =
+            model
+                .checked()
+                .successors(action, &slots, &mut EvalState::new(256, 1_000_000))
+        else {
             panic!("Mapの存在するキーを読み取れません");
         };
         assert_eq!(transitions.len(), 1);
         assert_eq!(transitions[0].output, Some(expected));
     }
     assert!(matches!(
-        model.checked().successors(2, &slots),
+        model
+            .checked()
+            .successors(2, &slots, &mut EvalState::new(256, 1_000_000)),
         Some(Enumerated::Fail(
             _,
             Site::Output,

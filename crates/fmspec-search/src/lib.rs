@@ -8,6 +8,7 @@
 //! 探索の完全性、停止性、反例の最短性はテストで検査する（仕様書 §14.1.1）。
 
 pub mod bfs;
+pub mod budget;
 pub mod check;
 mod claim;
 mod gate;
@@ -21,9 +22,10 @@ mod stop;
 pub mod sym;
 
 pub use bfs::{bfs, BfsOptions, SearchResult, Stats};
+pub use budget::EvalBudget;
 pub use check::{check, check_evidence, sample, Internal, Outcome, Sampled, Status};
 pub use gate::{evidence_cost, judge, GateOptions};
-pub use graph::{explore, input_of, test_paths, Edge, Graph, Paths, TestPath};
+pub use graph::{explore, input_of, test_paths, Edge, Graph, GraphOptions, Paths, TestPath};
 pub use inconsistency::Inconsistency;
 pub use refine::{ref_status, refine, RefOutcome, RefStatus};
 pub use session::{

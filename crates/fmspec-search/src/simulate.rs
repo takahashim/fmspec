@@ -6,11 +6,12 @@
 //! 乱数は SplitMix64 で、遷移の列挙順は幅優先探索と同じ（操作の定義順、引数の辞書順）である。
 //! 同じモデル、検査条件、seed、トレース数、最大ステップ数に対して、結果は同じになる。
 
+use crate::budget::{EvalBudget, Halt};
 use crate::claim::{contract_claim, deadlock_claim, invariant_claim, selected};
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
 use fmspec_core::kernel::checked::CheckedModel;
-use fmspec_core::kernel::evidence::{Claim, Evidence, TraceStep};
+use fmspec_core::kernel::evidence::{Claim, Evidence, Limit, TraceStep};
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::{Enumerated, Transition};
 use std::time::Instant;
@@ -55,6 +56,8 @@ pub struct SimOptions<'a> {
     pub interrupt: Option<&'a dyn Fn() -> bool>,
     /// 時間の上限の時刻。中断要求と同じく、トレースごとと、ステップごとに確かめる。
     pub deadline: Option<Instant>,
+    /// 式の評価の予算。中核の評価器を呼ぶごとに使う。
+    pub eval: EvalBudget,
 }
 
 /// シミュレータの報告。検査済みの値ではない。
@@ -75,21 +78,37 @@ pub struct SimResult {
 
 /// ランダムシミュレーションで証拠を探す。
 pub fn simulate(model: &CheckedModel, cond: &Conditions, opts: &SimOptions) -> SimResult {
-    run(model, cond, opts, |a, s| successors(model, a, s))
+    run(model, cond, opts, |a, s| successors(model, a, s, &opts.eval))
 }
 
 /// `simulate` の本体。遷移の列挙 `successors` を引数に取るのは、列挙の不整合をシミュレータが返すことをテストするためである。
+/// 評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す。
 fn run<F>(model: &CheckedModel, cond: &Conditions, opts: &SimOptions, successors: F) -> SimResult
 where
-    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Inconsistency>,
+    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
+{
+    let mut stats = SimStats::default();
+    let evidence = match sample_traces(model, cond, opts, successors, &mut stats) {
+        Ok(evidence) => Ok(evidence),
+        Err(Halt::Exhausted) => Ok(Some(Evidence::Unavailable(Limit::EvalBudget))),
+        Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
+    };
+    SimResult { evidence, stats }
+}
+
+fn sample_traces<F>(
+    model: &CheckedModel,
+    cond: &Conditions,
+    opts: &SimOptions,
+    successors: F,
+    stats: &mut SimStats,
+) -> Result<Option<Evidence>, Halt>
+where
+    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
 {
     let n_actions = model.n_actions();
+    let eval = &opts.eval;
     let mut rng = SplitMix64::new(opts.seed);
-    let mut stats = SimStats::default();
-    let found = |evidence: Evidence, stats: SimStats| SimResult {
-        evidence: Ok(Some(evidence)),
-        stats,
-    };
     // 有効な遷移の作業用の列。ステップごとに空にして使い回す。
     let mut enabled: Vec<(usize, Transition)> = Vec::new();
 
@@ -97,7 +116,7 @@ where
     for _ in 0..opts.traces {
         // 最大ステップ数が0で、ステップのないトレースが続いても打ち切れるように、トレースごとにも確かめる。
         if let Some(limit) = interrupted() {
-            return found(Evidence::Unavailable(limit), stats);
+            return Ok(Some(Evidence::Unavailable(limit)));
         }
         // 初期状態が1つなら乱数を消費しない。同じシードで、初期状態が1つのモデルの結果を変えないためである。
         let inits = model.initials();
@@ -107,12 +126,12 @@ where
             inits[0].clone()
         };
         let mut steps: Vec<TraceStep> = Vec::new();
-        if let Some(claim) = invariant_claim(model, cond, &start) {
-            return found(Evidence::Trace(start, steps, claim), stats);
+        if let Some(claim) = invariant_claim(model, cond, &start, eval)? {
+            return Ok(Some(Evidence::Trace(start, steps, claim)));
         }
         for _ in 0..opts.max_steps {
             if let Some(limit) = interrupted() {
-                return found(Evidence::Unavailable(limit), stats);
+                return Ok(Some(Evidence::Unavailable(limit)));
             }
             // 現在の状態は、最後のステップの遷移先である。状態を複製して別に持たない。
             let state = steps.last().map_or(&start, |step| &step.state);
@@ -121,28 +140,23 @@ where
                 if !selected(&cond.actions, a) {
                     continue;
                 }
-                match successors(a, state) {
-                    // 到達した状態は型に従い、操作の添字は範囲内なので、ここには来ないはずである。
-                    // 来たら中断とは報告せず、不整合として返す。
-                    Err(inconsistency) => {
-                        return SimResult {
-                            evidence: Err(inconsistency),
-                            stats,
-                        }
+                // 到達した状態は型に従い、操作の添字は範囲内なので、列挙の不整合は起きないはずである。
+                // 起きたら中断とは報告せず、不整合として返す。
+                match successors(a, state)? {
+                    Enumerated::Fail(args, site, kind) => {
+                        return Ok(Some(Evidence::Trace(
+                            start,
+                            steps,
+                            Claim::StepError(a, args, site, kind),
+                        )));
                     }
-                    Ok(Enumerated::Fail(args, site, kind)) => {
-                        return found(
-                            Evidence::Trace(start, steps, Claim::StepError(a, args, site, kind)),
-                            stats,
-                        );
-                    }
-                    Ok(Enumerated::Ok(ts)) => enabled.extend(ts.into_iter().map(|t| (a, t))),
+                    Enumerated::Ok(ts) => enabled.extend(ts.into_iter().map(|t| (a, t))),
                 }
             }
             if enabled.is_empty() {
                 if cond.deadlock {
-                    if let Some(claim) = deadlock_claim(model, state) {
-                        return found(Evidence::Trace(start, steps, claim), stats);
+                    if let Some(claim) = deadlock_claim(model, state, eval)? {
+                        return Ok(Some(Evidence::Trace(start, steps, claim)));
                     }
                 }
                 break;
@@ -151,8 +165,10 @@ where
             let (a, t) = enabled.swap_remove(pick);
             stats.steps += 1;
             // 遷移契約を先に検査し、満たせば遷移先の不変条件を検査する。
-            let violation = contract_claim(model, cond, a, state, &t.args, &t.state, &t.output)
-                .or_else(|| invariant_claim(model, cond, &t.state));
+            let violation = match contract_claim(model, cond, a, state, &t, eval)? {
+                Some(claim) => Some(claim),
+                None => invariant_claim(model, cond, &t.state, eval)?,
+            };
             steps.push(TraceStep {
                 action: a,
                 args: t.args,
@@ -160,15 +176,12 @@ where
                 state: t.state,
             });
             if let Some(claim) = violation {
-                return found(Evidence::Trace(start, steps, claim), stats);
+                return Ok(Some(Evidence::Trace(start, steps, claim)));
             }
         }
         stats.traces += 1;
     }
-    SimResult {
-        evidence: Ok(None),
-        stats,
-    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -176,6 +189,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::{run, simulate, SimOptions, SplitMix64};
+    use crate::budget::{EvalBudget, Halt};
     use crate::inconsistency::tests::counter;
     use crate::inconsistency::{successors, Inconsistency};
     use fmspec_ir::default_conditions;
@@ -187,6 +201,7 @@ mod tests {
             max_steps: 10,
             interrupt: None,
             deadline: None,
+            eval: EvalBudget::default(),
         }
     }
 
@@ -197,12 +212,12 @@ mod tests {
         // 状態 x = 1 で、列挙が状態を受け付けなかったものとする。
         let result = run(m.checked(), &cond, &options(), |a, s| {
             if s == &vec![1] {
-                Err(Inconsistency::Successors {
+                Err(Halt::Inconsistent(Inconsistency::Successors {
                     action: a,
                     state: s.clone(),
-                })
+                }))
             } else {
-                successors(m.checked(), a, s)
+                successors(m.checked(), a, s, &EvalBudget::default())
             }
         });
         assert_eq!(

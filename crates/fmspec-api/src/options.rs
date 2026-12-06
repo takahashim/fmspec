@@ -5,7 +5,7 @@
 use crate::Interrupt;
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_ir::{default_conditions, Model};
-use fmspec_search::{BfsOptions, GateOptions};
+use fmspec_search::{BfsOptions, EvalBudget, GateOptions};
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
@@ -167,6 +167,7 @@ pub(crate) fn bfs_options<'a>(
         max_check_cost,
         max_depth: count(map, "max_depth", 0)?.map(size),
         deadline: deadline(map)?,
+        eval: EvalBudget::default(),
     })
 }
 
@@ -180,6 +181,7 @@ pub(crate) fn gate_options<'a>(
         max_cost: count(map, "max_check_cost", 0)?,
         interrupt,
         deadline,
+        eval: EvalBudget::default(),
     })
 }
 

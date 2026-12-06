@@ -2,7 +2,7 @@
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{code_of, eval_l, eval_spec, prop_spec, Env, ErrKind};
-use crate::kernel::eval::{eval, eval_prop, Ctx};
+use crate::kernel::eval::{eval, eval_prop, Ctx, EvalState};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::RawModel;
 use crate::kernel::model::{Expr, Func, Type, Value};
@@ -128,7 +128,9 @@ pub(crate) fn eval_slots(out: &Vec<Expr>, tys: &Vec<Type>, enums: &Vec<i64>) -> 
                 ) == Ok::<i64, ErrKind>(cs@[k]),
         decreases out@.len() - j,
     {
-        let v = match eval(&out[j], &ctx) {
+        // 関数の表は空なので、評価を打ち切ることはない。
+        let mut st = EvalState::new(0, 0);
+        let v = match eval(&out[j], &ctx, &mut st) {
             Ok(v) => v,
             Err(k) => return Err(Fault::Eval(k)),
         };
@@ -675,7 +677,9 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
         proof {
             assert(ctx@ =~= st_env(tys@, ps@[p as int]@));
         }
-        match eval_prop(c, &ctx) {
+        // 関数の表は空なので、評価を打ち切ることはない。
+        let mut st = EvalState::new(0, 0);
+        match eval_prop(c, &ctx, &mut st) {
             Err(k) => return Err(Fault::Eval(k)),
             Ok(false) => {},
             Ok(true) => {

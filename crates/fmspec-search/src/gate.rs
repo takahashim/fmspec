@@ -6,6 +6,7 @@
 //!
 //! 打ち切った検査は `Inconclusive` になる。打ち切る判断がどう誤っても、`Verified` や `Violated` の意味は変わらない。
 
+use crate::budget::EvalBudget;
 use crate::claim::selected;
 use crate::stop::stopped;
 use fmspec_core::kernel::checked::CheckedModel;
@@ -26,6 +27,8 @@ pub struct GateOptions<'a> {
     pub interrupt: Option<&'a dyn Fn() -> bool>,
     /// 時間の上限の時刻。過ぎたら、証明書の検査を打ち切る。
     pub deadline: Option<Instant>,
+    /// 式の評価の予算。トレースの検査と、証明書の検査の区切りごとに、この予算で始める。
+    pub eval: EvalBudget,
 }
 
 /// 整数の範囲 `lo..=hi` の要素の数。空なら0。
@@ -54,8 +57,9 @@ fn expr_cost(e: &Expr) -> u64 {
         Expr::Forall(_, lo, hi, body) | Expr::Exists(_, lo, hi, body) => range_len(*lo, *hi)
             .saturating_mul(expr_cost(body).saturating_add(1))
             .saturating_add(1),
-        // 関数の本体の評価回数は引数の値で変わるので、前もって見積もれない。上限なしとして扱う。
-        Expr::Call(_, _, _) => u64::MAX,
+        // 関数の本体の評価回数は引数の値で変わるので、前もって見積もれない。見積もりには続きの式だけを数え、
+        // 本体の評価は評価の予算（`EvalBudget`）で抑える。
+        Expr::Call(_, _, k) => expr_cost(k).saturating_add(1),
     }
 }
 
@@ -129,12 +133,12 @@ fn same_conditions(a: &Conditions, b: &Conditions) -> bool {
 pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: &GateOptions) -> (Verdict, Evidence) {
     if let Evidence::Certificate(cert) = &evidence {
         if !same_conditions(&cert.conditions, cond) {
-            return (decide(model, cond, &evidence), evidence);
+            return (decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
         }
     }
     let given_up = |limit: Limit| {
         let evidence = Evidence::Unavailable(limit);
-        (decide(model, cond, &evidence), evidence)
+        (decide(model, cond, &evidence, &mut opts.eval.state()), evidence)
     };
     if opts
         .max_cost
@@ -143,7 +147,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         return given_up(Limit::CheckBudget);
     }
     let Evidence::Certificate(cert) = &evidence else {
-        return (decide(model, cond, &evidence), evidence);
+        return (decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
     };
     let chunk = usize::try_from((CHUNK_COST / state_cost(model, cond).max(1)).max(1)).unwrap_or(usize::MAX);
     let mut check = match CertCheck::start(model, cond, cert) {
@@ -151,7 +155,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         Err(verdict) => return (verdict, evidence),
     };
     loop {
-        if let Some(verdict) = check.advance(chunk) {
+        if let Some(verdict) = check.advance(chunk, &mut opts.eval.state()) {
             return (verdict, evidence);
         }
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {

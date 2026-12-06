@@ -16,7 +16,13 @@ use fmspec_search::{check_evidence, Internal, Outcome, Stats, Status};
 use serde_json::{json, Value};
 
 fn accepted_again(m: &Model, o: &Outcome, deadlock: bool) -> VerdictKind {
-    decide(m.checked(), &conditions(m, deadlock), &o.evidence).kind()
+    decide(
+        m.checked(),
+        &conditions(m, deadlock),
+        &o.evidence,
+        &mut fmspec_search::EvalBudget::default().state(),
+    )
+    .kind()
 }
 
 // ---- モデル検査の境界ケース ----
@@ -140,7 +146,12 @@ fn a_contract_violation_keeps_the_internal_choice_and_output() {
         conditions: cond.clone(),
         states: vec![vec![0]],
     });
-    let v = decide(m.checked(), &cond, &cert);
+    let v = decide(
+        m.checked(),
+        &cond,
+        &cert,
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Rejected);
     assert_eq!(v.reject(), Some(Reject::ContractNotHeld(0, 0)));
 }
@@ -192,7 +203,12 @@ fn a_certificate_may_be_a_superset_of_the_reachable_states() {
         conditions: cond.clone(),
         states: vec![vec![0], vec![1]],
     };
-    let v = decide(m.checked(), &cond, &Evidence::Certificate(cert.clone()));
+    let v = decide(
+        m.checked(),
+        &cond,
+        &Evidence::Certificate(cert.clone()),
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Verified);
     assert_eq!(cert.states.len(), 2);
     assert_eq!(run(&m).stats.visited_states, 1);
@@ -207,7 +223,12 @@ fn certificates_missing_states_or_made_for_other_conditions_are_rejected() {
             conditions: cert_cond.clone(),
             states,
         };
-        let v = decide(m.checked(), &cond, &Evidence::Certificate(cert));
+        let v = decide(
+            m.checked(),
+            &cond,
+            &Evidence::Certificate(cert),
+            &mut fmspec_search::EvalBudget::default().state(),
+        );
         (v.kind(), v.reject())
     };
     assert_eq!(
@@ -427,7 +448,7 @@ fn the_gate_rejects_a_model_that_skipped_validation() {
         conditions: cond.clone(),
         states: vec![vec![0]],
     });
-    let v = decide_raw(&raw, &cond, &cert);
+    let v = decide_raw(&raw, &cond, &cert, &mut fmspec_search::EvalBudget::default().state());
     assert_eq!(v.kind(), VerdictKind::InvalidModel);
     assert_eq!(v.invalid(), Some(InvalidModel::Initial(0)));
 }

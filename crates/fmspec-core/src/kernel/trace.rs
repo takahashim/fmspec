@@ -187,7 +187,9 @@ pub(crate) fn is_initial(m: &RawModel, s: &Vec<i64>) -> (r: bool)
 
 /// 開始状態から操作列を再生し、各ステップの出力と状態を照合する。
 #[verifier::loop_isolation(false)]
-pub(crate) fn replay(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<TraceStep>) -> (r: Option<Reject>)
+pub(crate) fn replay(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<TraceStep>, st: &mut EvalState) -> (r: Option<
+    Reject,
+>)
     ensures
         r is None ==> trace_ok(*m, *c, start@, steps@),
 {
@@ -198,11 +200,11 @@ pub(crate) fn replay(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec
             forall|j: int| 0 <= j < k ==> #[trigger] step_ok(*m, *c, start@, steps@, j),
         decreases steps@.len() - k,
     {
-        let st = &steps[k];
-        if !act_on_exec(m, c, st.action) {
+        let sk = &steps[k];
+        if !act_on_exec(m, c, sk.action) {
             return Some(Reject::BadStep(k));
         }
-        if !vals_ok_exec(&m.enums, &m.actions[st.action].domains, &st.args) {
+        if !vals_ok_exec(&m.enums, &m.actions[sk.action].domains, &sk.args) {
             return Some(Reject::BadStep(k));
         }
         let cur: &Vec<i64> = if k == 0 {
@@ -211,9 +213,13 @@ pub(crate) fn replay(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec
             &steps[k - 1].state
         };
         assert(cur@ == state_at(start@, steps@, k as int));
-        match step(m, st.action, &st.args, cur) {
+        let sr = step(m, sk.action, &sk.args, cur, st);
+        if st.aborted {
+            return Some(Reject::StepMismatch(k));
+        }
+        match sr {
             StepR::To(t, o) => {
-                if !vec_eq(&t, &st.state) || !opt_eq(&o, &st.output) {
+                if !vec_eq(&t, &sk.state) || !opt_eq(&o, &sk.output) {
                     return Some(Reject::StepMismatch(k));
                 }
             },
@@ -229,7 +235,7 @@ pub(crate) fn replay(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec
 
 /// 状態 `s` に対象の操作の有効な遷移がないことを確かめる。
 #[verifier::loop_isolation(false)]
-fn is_stuck(m: &RawModel, c: &Conditions, s: &Vec<i64>) -> (r: bool)
+fn is_stuck(m: &RawModel, c: &Conditions, s: &Vec<i64>, st: &mut EvalState) -> (r: bool)
     ensures
         r ==> stuck(*m, *c, s@),
 {
@@ -241,7 +247,11 @@ fn is_stuck(m: &RawModel, c: &Conditions, s: &Vec<i64>) -> (r: bool)
         decreases m.actions@.len() - a,
     {
         if act_on_exec(m, c, a) {
-            match enumerate(m, a, s) {
+            let en = enumerate(m, a, s, st);
+            if st.aborted {
+                return false;
+            }
+            match en {
                 Enumerated::Ok(ts) => {
                     if ts.len() > 0 {
                         return false;
@@ -281,18 +291,23 @@ fn result_fails(r: &Result<bool, ErrKind>, want: &ErrKind) -> (b: bool)
 }
 
 /// 契約 `k` を最後の遷移で評価する。契約が対象でない、または最後の遷移に適用されなければ `None`。
-fn eval_last_contract(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<TraceStep>, k: usize) -> (r: Option<
-    Result<bool, ErrKind>,
->)
+fn eval_last_contract(
+    m: &RawModel,
+    c: &Conditions,
+    start: &Vec<i64>,
+    steps: &Vec<TraceStep>,
+    k: usize,
+    st: &mut EvalState,
+) -> (r: Option<Result<bool, ErrKind>>)
     ensures
-        r matches Some(v) ==> con_applies(*m, *c, steps@, k as int) && last_con_spec(*m, start@, steps@, k as int) == v,
+        !final(st).aborted ==> (r matches Some(v) ==> con_applies(*m, *c, steps@, k as int) && last_con_spec(*m, start@, steps@, k as int) == v),
 {
     let n = steps.len();
     if n == 0 || !con_on_exec(m, c, k) {
         return None;
     }
-    let st = &steps[n - 1];
-    if m.contracts[k].action != st.action {
+    let sk = &steps[n - 1];
+    if m.contracts[k].action != sk.action {
         return None;
     }
     let prev: &Vec<i64> = if n == 1 {
@@ -301,11 +316,18 @@ fn eval_last_contract(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Ve
         &steps[n - 2].state
     };
     assert(prev@ == state_at(start@, steps@, n - 1));
-    Some(eval_contract(m, k, prev, &st.args, &st.state, &st.output))
+    Some(eval_contract(m, k, prev, &sk.args, &sk.state, &sk.output, st))
 }
 
 /// 末尾の状態で、主張どおりの事象が起きることを確かめる。
-pub(crate) fn check_claim(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<TraceStep>, claim: &Claim) -> (r: bool)
+pub(crate) fn check_claim(
+    m: &RawModel,
+    c: &Conditions,
+    start: &Vec<i64>,
+    steps: &Vec<TraceStep>,
+    claim: &Claim,
+    st: &mut EvalState,
+) -> (r: bool)
     ensures
         r ==> claim_holds(*m, *c, start@, steps@, *claim),
 {
@@ -316,19 +338,44 @@ pub(crate) fn check_claim(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps:
         &steps[n - 1].state
     };
     assert(last@ == state_at(start@, steps@, n as int));
+    // 評価を打ち切ったら、主張を確かめられなかったものとして偽を返す。
     match claim {
-        Claim::Invariant(i) => inv_on_exec(m, c, *i) && result_is(&eval_invariant(m, *i, last), false),
-        Claim::InvariantError(i, e) => inv_on_exec(m, c, *i) && result_fails(&eval_invariant(m, *i, last), e),
-        Claim::Contract(k) => match eval_last_contract(m, c, start, steps, *k) {
-            Some(v) => result_is(&v, false),
+        Claim::Invariant(i) => {
+            if !inv_on_exec(m, c, *i) {
+                return false;
+            }
+            let v = eval_invariant(m, *i, last, st);
+            !st.aborted && result_is(&v, false)
+        },
+        Claim::InvariantError(i, e) => {
+            if !inv_on_exec(m, c, *i) {
+                return false;
+            }
+            let v = eval_invariant(m, *i, last, st);
+            !st.aborted && result_fails(&v, e)
+        },
+        Claim::Contract(k) => match eval_last_contract(m, c, start, steps, *k, st) {
+            Some(v) => !st.aborted && result_is(&v, false),
             None => false,
         },
-        Claim::ContractError(k, e) => match eval_last_contract(m, c, start, steps, *k) {
-            Some(v) => result_fails(&v, e),
+        Claim::ContractError(k, e) => match eval_last_contract(m, c, start, steps, *k, st) {
+            Some(v) => !st.aborted && result_fails(&v, e),
             None => false,
         },
-        Claim::Deadlock => c.deadlock && is_stuck(m, c, last) && result_is(&eval_terminal(m, last), false),
-        Claim::TerminalError(e) => c.deadlock && is_stuck(m, c, last) && result_fails(&eval_terminal(m, last), e),
+        Claim::Deadlock => {
+            if !c.deadlock || !is_stuck(m, c, last, st) {
+                return false;
+            }
+            let v = eval_terminal(m, last, st);
+            !st.aborted && result_is(&v, false)
+        },
+        Claim::TerminalError(e) => {
+            if !c.deadlock || !is_stuck(m, c, last, st) {
+                return false;
+            }
+            let v = eval_terminal(m, last, st);
+            !st.aborted && result_fails(&v, e)
+        },
         Claim::StepError(a, args, site, e) => {
             if !act_on_exec(m, c, *a) {
                 return false;
@@ -336,8 +383,8 @@ pub(crate) fn check_claim(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps:
             if !vals_ok_exec(&m.enums, &m.actions[*a].domains, args) {
                 return false;
             }
-            match step(m, *a, args, last) {
-                StepR::Fail(site2, e2) => site_eq(site, &site2) && errkind_eq(e, &e2),
+            match step(m, *a, args, last, st) {
+                StepR::Fail(site2, e2) => !st.aborted && site_eq(site, &site2) && errkind_eq(e, &e2),
                 _ => false,
             }
         },
@@ -345,7 +392,15 @@ pub(crate) fn check_claim(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps:
 }
 
 /// トレースを検査する。`None`（受理）を返すなら、トレースは有効で、末尾で主張どおりの事象が起きる。
-pub fn check_trace(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<TraceStep>, claim: &Claim) -> (r: Option<Reject>)
+/// 評価を打ち切ったとき（`st.aborted`）は拒否を返す。その拒否の理由は意味を持たない。
+pub fn check_trace(
+    m: &RawModel,
+    c: &Conditions,
+    start: &Vec<i64>,
+    steps: &Vec<TraceStep>,
+    claim: &Claim,
+    st: &mut EvalState,
+) -> (r: Option<Reject>)
     ensures
         r is None ==> is_init(*m, start@) && trace_ok(*m, *c, start@, steps@) && claim_holds(
             *m,
@@ -358,13 +413,13 @@ pub fn check_trace(m: &RawModel, c: &Conditions, start: &Vec<i64>, steps: &Vec<T
     if !is_initial(m, start) {
         return Some(Reject::BadStart);
     }
-    match replay(m, c, start, steps) {
+    match replay(m, c, start, steps, st) {
         Some(r) => {
             return Some(r);
         },
         None => {},
     }
-    if check_claim(m, c, start, steps, claim) {
+    if check_claim(m, c, start, steps, claim, st) {
         None
     } else {
         Some(Reject::ClaimNotReproduced)

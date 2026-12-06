@@ -359,6 +359,35 @@ pub open spec fn prop_spec(e: Expr, env: Env) -> Result<bool, ErrKind> {
 
 // ---- 実行Evaluator ----
 
+/// 評価の状態。関数の呼び出しの予算（入れ子の深さの残りと、呼び出しの回数の残り）を持つ。
+/// どちらかが尽きた呼び出しは評価せず、`aborted` を立てて評価を打ち切る。
+/// 打ち切った評価の結果は意味を持たない。`aborted` が立っていなければ、結果は意味論と一致する。
+/// 予算は意味論に現れない。意味論の値は予算によらず、予算は実行の評価器が結果を出せるかだけを決める。
+///
+/// 呼び出しの回数の残りは、1つの式（guard、更新、出力、不変条件、契約、終端条件、写像の式）の評価を
+/// 始めるたびに `max_calls` に戻す。同じ式を同じ値で評価すれば、探索でも証拠の検査でも同じ回数を使う。
+pub struct EvalState {
+    pub depth: u64,
+    pub max_calls: u64,
+    pub calls: u64,
+    pub aborted: bool,
+}
+
+impl EvalState {
+    /// 入れ子の深さの上限 `depth` と、1つの式の評価での呼び出しの回数の上限 `calls` を持つ状態。
+    pub fn new(depth: u64, calls: u64) -> (r: EvalState)
+        ensures
+            !r.aborted,
+    {
+        EvalState { depth, max_calls: calls, calls, aborted: false }
+    }
+}
+
+/// 打ち切りの後も、打ち切った状態のままである。
+pub open spec fn stays(a: EvalState, b: EvalState) -> bool {
+    a.aborted ==> b.aborted
+}
+
 /// 実行時の環境。`view` が意味論の `Env` を与える。
 pub struct Ctx<'a> {
     pub st_tys: &'a Vec<Type>,
@@ -602,20 +631,26 @@ fn code_exec(v: &Value) -> (r: i64)
 }
 
 /// 式を評価する。結果は意味論 `eval_spec` と一致する。
-pub fn eval(e: &Expr, c: &Ctx) -> (r: Result<Value, ErrKind>)
+pub fn eval(e: &Expr, c: &Ctx, st: &mut EvalState) -> (r: Result<Value, ErrKind>)
     ensures
-        r == eval_spec(*e, c@),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == eval_spec(*e, c@),
 {
     let mut ls: Vec<Value> = Vec::new();
     assert(ls@ =~= Seq::<Value>::empty());
-    eval_in(e, c, &mut ls)
+    st.calls = st.max_calls;
+    eval_in(e, c, &mut ls, st)
 }
 
 /// 局所変数 `ls` の下で式を評価する。結果は意味論 `eval_l` と一致する。
 #[verifier::loop_isolation(false)]
-fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>)
+fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<Value, ErrKind>)
     ensures
-        r == eval_l(*e, c@, old(ls)@),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == eval_l(*e, c@, old(ls)@),
+        !final(st).aborted ==> final(st).depth == old(st).depth,
         final(ls)@ == old(ls)@,
     decreases c.cur, c.bound, e, 0int,
 {
@@ -628,45 +663,45 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
             Some(v) => Ok(v),
             None => Err(ErrKind::Unbound),
         },
-        Expr::Bin(op, a, b) => match eval_in(a, c, ls) {
+        Expr::Bin(op, a, b) => match eval_in(a, c, ls, st) {
             Err(k) => Err(k),
-            Ok(x) => match eval_in(b, c, ls) {
+            Ok(x) => match eval_in(b, c, ls, st) {
                 Err(k) => Err(k),
                 Ok(y) => binop(op, &x, &y),
             },
         },
-        Expr::Not(a) => match to_bool(eval_in(a, c, ls)) {
+        Expr::Not(a) => match to_bool(eval_in(a, c, ls, st)) {
             Err(k) => Err(k),
             Ok(b) => Ok(Value::Bool(!b)),
         },
-        Expr::And(a, b) => match to_bool(eval_in(a, c, ls)) {
+        Expr::And(a, b) => match to_bool(eval_in(a, c, ls, st)) {
             Err(k) => Err(k),
             Ok(false) => Ok(Value::Bool(false)),
-            Ok(true) => match to_bool(eval_in(b, c, ls)) {
+            Ok(true) => match to_bool(eval_in(b, c, ls, st)) {
                 Err(k) => Err(k),
                 Ok(y) => Ok(Value::Bool(y)),
             },
         },
-        Expr::Or(a, b) => match to_bool(eval_in(a, c, ls)) {
+        Expr::Or(a, b) => match to_bool(eval_in(a, c, ls, st)) {
             Err(k) => Err(k),
             Ok(true) => Ok(Value::Bool(true)),
-            Ok(false) => match to_bool(eval_in(b, c, ls)) {
+            Ok(false) => match to_bool(eval_in(b, c, ls, st)) {
                 Err(k) => Err(k),
                 Ok(y) => Ok(Value::Bool(y)),
             },
         },
-        Expr::Implies(a, b) => match to_bool(eval_in(a, c, ls)) {
+        Expr::Implies(a, b) => match to_bool(eval_in(a, c, ls, st)) {
             Err(k) => Err(k),
             Ok(false) => Ok(Value::Bool(true)),
-            Ok(true) => match to_bool(eval_in(b, c, ls)) {
+            Ok(true) => match to_bool(eval_in(b, c, ls, st)) {
                 Err(k) => Err(k),
                 Ok(y) => Ok(Value::Bool(y)),
             },
         },
-        Expr::Ite(cond, a, b) => match to_bool(eval_in(cond, c, ls)) {
+        Expr::Ite(cond, a, b) => match to_bool(eval_in(cond, c, ls, st)) {
             Err(k) => Err(k),
-            Ok(true) => eval_in(a, c, ls),
-            Ok(false) => eval_in(b, c, ls),
+            Ok(true) => eval_in(a, c, ls, st),
+            Ok(false) => eval_in(b, c, ls, st),
         },
         Expr::Local(i) => if *i < ls.len() {
             Ok(ls[*i])
@@ -674,19 +709,19 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
             Err(ErrKind::Unbound)
         },
         // 局所変数の列は、束縛を積んで本体を評価し、降ろして元に戻す。列をコピーしない。
-        Expr::Let(a, b) => match eval_in(a, c, ls) {
+        Expr::Let(a, b) => match eval_in(a, c, ls, st) {
             Err(k) => Err(k),
             Ok(v) => {
                 ls.push(v);
-                let r = eval_in(b, c, ls);
+                let r = eval_in(b, c, ls, st);
                 ls.pop();
                 assert(ls@ =~= old(ls)@);
                 r
             },
         },
-        Expr::Forall(ty, lo, hi, body) => quant(true, ty, *lo, *hi, body, c, ls),
-        Expr::Exists(ty, lo, hi, body) => quant(false, ty, *lo, *hi, body, c, ls),
-        Expr::Code(a) => match eval_in(a, c, ls) {
+        Expr::Forall(ty, lo, hi, body) => quant(true, ty, *lo, *hi, body, c, ls, st),
+        Expr::Exists(ty, lo, hi, body) => quant(false, ty, *lo, *hi, body, c, ls, st),
+        Expr::Code(a) => match eval_in(a, c, ls, st) {
             Err(k) => Err(k),
             Ok(v) => Ok(Value::Int(code_exec(&v))),
         },
@@ -703,6 +738,13 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
                 assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
                 return Err(ErrKind::Unbound);
             }
+            if st.calls == 0 || st.depth == 0 {
+                st.aborted = true;
+                return Err(ErrKind::Unbound);
+            }
+            st.calls = st.calls - 1;
+            st.depth = st.depth - 1;
+            let ghost d0 = old(st).depth;
             let f = &c.funcs[g];
             let no_t: Vec<Type> = Vec::new();
             let no_i: Vec<i64> = Vec::new();
@@ -733,7 +775,12 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
                 assert(fl@ =~= ls@.subrange(ls@.len() - n, i as int));
             }
             assert(fl@ =~= vs0);
-            let m = match eval_in(&f.measure, &mc, &mut fl) {
+            let rm = eval_in(&f.measure, &mc, &mut fl, st);
+            if st.aborted {
+                return Err(ErrKind::Unbound);
+            }
+            st.depth = st.depth + 1;
+            let m = match rm {
                 Err(x) => {
                     assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
                     return Err(x);
@@ -748,6 +795,7 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
                 assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_DECREASING)));
                 return Err(ErrKind::Failed(FAIL_NOT_DECREASING));
             }
+            st.depth = st.depth - 1;
             let bc = Ctx {
                 st_tys: &no_t,
                 arg_tys: &no_t,
@@ -761,7 +809,13 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
             };
             assert(bc@ == func_env(c@, g as nat, (m + 1) as nat));
             assert(fl@ == vs0);
-            match eval_steps_in(&f.body, f.body.len(), &bc, &mut fl) {
+            let rb = eval_steps_in(&f.body, f.body.len(), &bc, &mut fl, st);
+            if st.aborted {
+                return Err(ErrKind::Unbound);
+            }
+            st.depth = st.depth + 1;
+            assert(st.depth == d0);
+            match rb {
                 Err(x) => {
                     assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
                     assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
@@ -793,7 +847,7 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
             }
             assert(ls@ =~= ls0 + rs);
             assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs));
-            let r = eval_in(k, c, ls);
+            let r = eval_in(k, c, ls, st);
             while ls.len() > n0
                 invariant
                     n0 <= ls@.len(),
@@ -809,11 +863,14 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
 }
 
 /// 本体の先頭 `n` 個の式を順に評価し、値を局所変数 `ls` に積む。結果は意味論 `eval_steps` と一致する。
-fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<(), ErrKind>)
+fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<(), ErrKind>)
     requires
         n <= es@.len(),
     ensures
-        match r {
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> final(st).depth == old(st).depth,
+        !final(st).aborted ==> match r {
             Ok(_) => eval_steps(es@.subrange(0, n as int), c@, old(ls)@) == Ok::<Seq<Value>, ErrKind>(final(ls)@),
             Err(x) => eval_steps(es@.subrange(0, n as int), c@, old(ls)@) == Err::<Seq<Value>, ErrKind>(x),
         },
@@ -826,11 +883,11 @@ fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>) -> (r: 
     }
     assert(sub.drop_last() =~= es@.subrange(0, n - 1));
     assert(sub.last() == es@[n - 1]);
-    match eval_steps_in(es, n - 1, c, ls) {
+    match eval_steps_in(es, n - 1, c, ls, st) {
         Err(x) => return Err(x),
         Ok(()) => {},
     }
-    match eval_in(&es[n - 1], c, ls) {
+    match eval_in(&es[n - 1], c, ls, st) {
         Err(x) => Err(x),
         Ok(v) => {
             ls.push(v);
@@ -841,12 +898,21 @@ fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>) -> (r: 
 
 /// 量化を評価する。結果は意味論 `quant_l` と一致する。
 #[verifier::loop_isolation(false)]
-fn quant(all: bool, ty: &Type, lo: i64, hi: i64, body: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<
-    Value,
-    ErrKind,
->)
+fn quant(
+    all: bool,
+    ty: &Type,
+    lo: i64,
+    hi: i64,
+    body: &Expr,
+    c: &Ctx,
+    ls: &mut Vec<Value>,
+    st: &mut EvalState,
+) -> (r: Result<Value, ErrKind>)
     ensures
-        r == quant_l(all, *ty, *body, c@, old(ls)@, lo as int, hi as int, None),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == quant_l(all, *ty, *body, c@, old(ls)@, lo as int, hi as int, None),
+        !final(st).aborted ==> final(st).depth == old(st).depth,
         final(ls)@ == old(ls)@,
     decreases c.cur, c.bound, body, 1int,
 {
@@ -862,7 +928,10 @@ fn quant(all: bool, ty: &Type, lo: i64, hi: i64, body: &Expr, c: &Ctx, ls: &mut 
             n == ls0.len(),
             ls@.len() == n + 1,
             ls@.subrange(0, n as int) == ls0,
-            quant_l(all, *ty, *body, c@, ls0, x as int, hi as int, pend) == quant_l(
+            stays(*old(st), *st),
+            !st.aborted ==> st.depth == old(st).depth,
+            c.funcs@.len() == 0 ==> st.aborted == old(st).aborted,
+            !st.aborted ==> quant_l(all, *ty, *body, c@, ls0, x as int, hi as int, pend) == quant_l(
                 all,
                 *ty,
                 *body,
@@ -876,7 +945,7 @@ fn quant(all: bool, ty: &Type, lo: i64, hi: i64, body: &Expr, c: &Ctx, ls: &mut 
     {
         ls.set(n, decode_value(ty, x as i64));
         assert(ls@ =~= ls0.push(decode(*ty, x as i64)));
-        match to_bool(eval_in(body, c, ls)) {
+        match to_bool(eval_in(body, c, ls, st)) {
             Err(k) => {
                 if pend.is_none() {
                     pend = Some(k);
@@ -904,34 +973,41 @@ fn quant(all: bool, ty: &Type, lo: i64, hi: i64, body: &Expr, c: &Ctx, ls: &mut 
 
 /// 作業用の局所変数の列 `ls` を使って評価する。`ls` は空で渡し、空に戻る。
 /// 何度も評価する呼び出し元が、列の確保を評価ごとに繰り返さないためのもの。
-pub(crate) fn eval_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>)
+pub(crate) fn eval_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<Value, ErrKind>)
     requires
         old(ls)@.len() == 0,
     ensures
-        r == eval_spec(*e, c@),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == eval_spec(*e, c@),
         final(ls)@.len() == 0,
 {
     assert(ls@ =~= Seq::<Value>::empty());
-    eval_in(e, c, ls)
+    st.calls = st.max_calls;
+    eval_in(e, c, ls, st)
 }
 
 /// `eval_with` の述語版。
-pub(crate) fn eval_prop_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<bool, ErrKind>)
+pub(crate) fn eval_prop_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<bool, ErrKind>)
     requires
         old(ls)@.len() == 0,
     ensures
-        r == prop_spec(*e, c@),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == prop_spec(*e, c@),
         final(ls)@.len() == 0,
 {
-    to_bool(eval_with(e, c, ls))
+    to_bool(eval_with(e, c, ls, st))
 }
 
 /// 述語として評価する。結果は `prop_spec` と一致する。
-pub fn eval_prop(e: &Expr, c: &Ctx) -> (r: Result<bool, ErrKind>)
+pub fn eval_prop(e: &Expr, c: &Ctx, st: &mut EvalState) -> (r: Result<bool, ErrKind>)
     ensures
-        r == prop_spec(*e, c@),
+        stays(*old(st), *final(st)),
+        c.funcs@.len() == 0 ==> final(st).aborted == old(st).aborted,
+        !final(st).aborted ==> r == prop_spec(*e, c@),
 {
-    to_bool(eval(e, c))
+    to_bool(eval(e, c, st))
 }
 
 pub fn errkind_eq(a: &ErrKind, b: &ErrKind) -> (r: bool)

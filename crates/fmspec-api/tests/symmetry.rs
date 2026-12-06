@@ -37,7 +37,13 @@ fn the_gate_checks_the_symmetry_itself() {
     let m = pair(2, 1);
     let cond = default_conditions(&m, false);
     let full = bfs(m.checked(), &cond, &BfsOptions::default()).evidence.unwrap();
-    let v = decide_symmetric(m.checked(), &cond, &m.names.symmetry, &full);
+    let v = decide_symmetric(
+        m.checked(),
+        &cond,
+        &m.names.symmetry,
+        &full,
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Rejected);
     assert_eq!(v.reject(), Some(Reject::NotSymmetric(0)));
     // 検査は、対称でないことを報告する。
@@ -54,12 +60,24 @@ fn representatives_and_supersets_are_accepted_and_missing_representatives_are_re
     let (reduced, stats) = bfs_sym(m.checked(), &cond, &sw, &BfsOptions::default());
     let reduced = reduced.unwrap();
     assert_eq!(stats.visited_states, 6);
-    let v = decide_symmetric(m.checked(), &cond, &m.names.symmetry, &reduced);
+    let v = decide_symmetric(
+        m.checked(),
+        &cond,
+        &m.names.symmetry,
+        &reduced,
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Verified);
 
     // すべての状態を含む証明書も、代表元の証明書として受理する。
     let full = bfs(m.checked(), &cond, &BfsOptions::default()).evidence.unwrap();
-    let v = decide_symmetric(m.checked(), &cond, &m.names.symmetry, &full);
+    let v = decide_symmetric(
+        m.checked(),
+        &cond,
+        &m.names.symmetry,
+        &full,
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Verified);
 
     // 代表元を1つ欠くと拒否する。
@@ -72,7 +90,13 @@ fn representatives_and_supersets_are_accepted_and_missing_representatives_are_re
         conditions: cond.clone(),
         states,
     });
-    let v = decide_symmetric(m.checked(), &cond, &m.names.symmetry, &forged);
+    let v = decide_symmetric(
+        m.checked(),
+        &cond,
+        &m.names.symmetry,
+        &forged,
+        &mut fmspec_search::EvalBudget::default().state(),
+    );
     assert_eq!(v.kind(), VerdictKind::Rejected);
     assert!(
         matches!(v.reject(), Some(Reject::MissingSuccessor(_, _))),

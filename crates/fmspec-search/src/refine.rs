@@ -5,6 +5,7 @@
 //! どちらも判定ゲート（`decide_refinement`）が検査し直すので、ここは未検証である。
 
 use crate::bfs::{BfsOptions, Stats};
+use crate::budget::Halt;
 use crate::check::Internal;
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
@@ -67,7 +68,7 @@ fn path(nodes: &[Node], mut id: usize) -> (Vec<i64>, Vec<TraceStep>) {
     (nodes[id].state.clone(), steps)
 }
 
-/// 具体モデルを探索して、詳細化の証拠を作る。
+/// 具体モデルを探索して、詳細化の証拠を作る。評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す。
 fn search(
     b: &CheckedModel,
     cb: &Conditions,
@@ -76,6 +77,23 @@ fn search(
     opts: &BfsOptions,
 ) -> (Result<RefEvidence, Inconsistency>, Stats) {
     let mut stats = Stats::default();
+    let evidence = match explore(b, cb, a, f, opts, &mut stats) {
+        Ok(evidence) => Ok(evidence),
+        Err(Halt::Exhausted) => Ok(RefEvidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
+    };
+    (evidence, stats)
+}
+
+fn explore(
+    b: &CheckedModel,
+    cb: &Conditions,
+    a: &CheckedModel,
+    f: &Vec<Expr>,
+    opts: &BfsOptions,
+    stats: &mut Stats,
+) -> Result<RefEvidence, Halt> {
+    let eval = &opts.eval;
     let mut nodes: Vec<Node> = Vec::new();
     // 状態から、節点の添字と、写した抽象モデルの状態へ。
     let mut seen: HashMap<Vec<i64>, (usize, Vec<i64>)> = HashMap::new();
@@ -86,20 +104,17 @@ fn search(
             continue;
         }
         if opts.max_states.is_some_and(|max| seen.len() >= max) {
-            return (Ok(RefEvidence::Unavailable(Limit::MaxStates)), stats);
+            return Ok(RefEvidence::Unavailable(Limit::MaxStates));
         }
-        let x = match map_state_of(b, a, f, init) {
+        let x = match eval.run(|st| map_state_of(b, a, f, init, st))? {
             Mapped::Ok(x) => x,
             Mapped::Fail(slot, kind) => {
-                return (
-                    Ok(RefEvidence::Trace(init.clone(), Vec::new(), RefClaim::Map(slot, kind))),
-                    stats,
-                )
+                return Ok(RefEvidence::Trace(init.clone(), Vec::new(), RefClaim::Map(slot, kind)));
             }
-            Mapped::Arity => return (Ok(RefEvidence::Unavailable(Limit::Interrupted)), stats),
+            Mapped::Arity => return Ok(RefEvidence::Unavailable(Limit::Interrupted)),
         };
         if !a.initials().contains(&x) {
-            return (Ok(RefEvidence::Trace(init.clone(), Vec::new(), RefClaim::Init)), stats);
+            return Ok(RefEvidence::Trace(init.clone(), Vec::new(), RefClaim::Init));
         }
         let id = nodes.len();
         nodes.push(Node {
@@ -116,7 +131,7 @@ fn search(
     let mut truncated = false;
     while let Some(cur) = queue.pop_front() {
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {
-            return (Ok(RefEvidence::Unavailable(limit)), stats);
+            return Ok(RefEvidence::Unavailable(limit));
         }
         let state = nodes[cur].state.clone();
         let depth = nodes[cur].depth;
@@ -126,14 +141,13 @@ fn search(
             if !cb.actions.get(ac).copied().unwrap_or(false) {
                 continue;
             }
-            let transitions = match successors(b, ac, &state) {
-                Err(inconsistency) => return (Err(inconsistency), stats),
-                Ok(Enumerated::Fail(args, site, kind)) => {
+            let transitions = match successors(b, ac, &state, eval)? {
+                Enumerated::Fail(args, site, kind) => {
                     let (start, steps) = path(&nodes, cur);
                     let claim = RefClaim::Model(Claim::StepError(ac, args, site, kind));
-                    return (Ok(RefEvidence::Trace(start, steps, claim)), stats);
+                    return Ok(RefEvidence::Trace(start, steps, claim));
                 }
-                Ok(Enumerated::Ok(ts)) => ts,
+                Enumerated::Ok(ts) => ts,
             };
             for t in transitions {
                 stats.transitions += 1;
@@ -149,7 +163,7 @@ fn search(
                 };
                 let y = match seen.get(&t.state) {
                     Some((_, y)) => y.clone(),
-                    None => match map_state_of(b, a, f, &t.state) {
+                    None => match eval.run(|st| map_state_of(b, a, f, &t.state, st))? {
                         Mapped::Ok(y) => y,
                         Mapped::Fail(_, _) if at_limit => {
                             truncated = true;
@@ -157,12 +171,12 @@ fn search(
                         }
                         Mapped::Fail(slot, kind) => {
                             let (start, steps) = with_step(&nodes, &t);
-                            return (Ok(RefEvidence::Trace(start, steps, RefClaim::Map(slot, kind))), stats);
+                            return Ok(RefEvidence::Trace(start, steps, RefClaim::Map(slot, kind)));
                         }
-                        Mapped::Arity => return (Ok(RefEvidence::Unavailable(Limit::Interrupted)), stats),
+                        Mapped::Arity => return Ok(RefEvidence::Unavailable(Limit::Interrupted)),
                     },
                 };
-                match find_move_of(a, &x, &y) {
+                match eval.run(|st| find_move_of(a, &x, &y, st))? {
                     Move::Yes => {}
                     Move::No if at_limit => {
                         truncated = true;
@@ -170,9 +184,9 @@ fn search(
                     }
                     Move::No => {
                         let (start, steps) = with_step(&nodes, &t);
-                        return (Ok(RefEvidence::Trace(start, steps, RefClaim::Step)), stats);
+                        return Ok(RefEvidence::Trace(start, steps, RefClaim::Step));
                     }
-                    Move::Unknown(_) => return (Ok(RefEvidence::Unavailable(Limit::AbstractFailed)), stats),
+                    Move::Unknown(_) => return Ok(RefEvidence::Unavailable(Limit::AbstractFailed)),
                 }
                 if seen.contains_key(&t.state) {
                     continue;
@@ -182,7 +196,7 @@ fn search(
                     continue;
                 }
                 if opts.max_states.is_some_and(|max| seen.len() >= max) {
-                    return (Ok(RefEvidence::Unavailable(Limit::MaxStates)), stats);
+                    return Ok(RefEvidence::Unavailable(Limit::MaxStates));
                 }
                 let id = nodes.len();
                 seen.insert(t.state.clone(), (id, y));
@@ -198,18 +212,15 @@ fn search(
     }
 
     if truncated {
-        return (Ok(RefEvidence::Unavailable(Limit::MaxDepth)), stats);
+        return Ok(RefEvidence::Unavailable(Limit::MaxDepth));
     }
     stats.complete = true;
     let mut states: Vec<Vec<i64>> = nodes.into_iter().map(|n| n.state).collect();
     states.sort();
-    (
-        Ok(RefEvidence::Certificate(Certificate {
-            conditions: cb.clone(),
-            states,
-        })),
-        stats,
-    )
+    Ok(RefEvidence::Certificate(Certificate {
+        conditions: cb.clone(),
+        states,
+    }))
 }
 
 /// 判定ゲートの判定を、検査結果に分類する。
@@ -237,7 +248,7 @@ pub fn refine(b: &CheckedModel, cb: &Conditions, a: &CheckedModel, f: &Vec<Expr>
         Err(i) => (RefEvidence::Unavailable(Limit::Interrupted), Some(i)),
     };
     let started = Instant::now();
-    let verdict = decide_refinement(b, cb, a, f, &evidence);
+    let verdict = decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.state());
     let gate_time = started.elapsed();
     let status = match inconsistency {
         Some(i) => RefStatus::InternalError(Internal::Inconsistent(i)),

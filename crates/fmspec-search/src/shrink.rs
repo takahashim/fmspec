@@ -10,6 +10,7 @@
 //! 試す候補の数の上限、中断要求、時間の上限で打ち切る。打ち切ったときは、それまでに判定ゲートが受理したトレースを返す。
 //! 結果は局所最小であり、大域最小とは主張しない。打ち切った結果は、局所最小であることも主張しない。
 
+use crate::budget::EvalBudget;
 use crate::stop::stopped;
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::evidence::{Claim, Evidence, Limit, TraceStep};
@@ -28,6 +29,8 @@ pub struct ShrinkOptions<'a> {
     pub interrupt: Option<&'a dyn Fn() -> bool>,
     /// 時間の上限の時刻。過ぎたら、縮小を打ち切る。
     pub deadline: Option<Instant>,
+    /// 式の評価の予算。予算が尽きた候補は採用しない。
+    pub eval: EvalBudget,
 }
 
 impl ShrinkOptions<'_> {
@@ -37,6 +40,7 @@ impl ShrinkOptions<'_> {
             attempts,
             interrupt: None,
             deadline: None,
+            eval: EvalBudget::default(),
         }
     }
 }
@@ -64,14 +68,20 @@ pub struct Shrunk {
 /// 操作と引数の列を状態 `state` から再実行する。無効な遷移があれば `None`。
 ///
 /// 各ステップは、その引数だけで計算する（同じ状態で他の引数の評価が失敗しても、このステップは再実行できる）。
-fn replay(model: &CheckedModel, state: &[i64], inputs: &[(usize, Vec<i64>)]) -> Option<Vec<TraceStep>> {
+/// 評価の予算 `eval` が尽きた遷移も、無効な遷移として扱う。
+fn replay(
+    model: &CheckedModel,
+    state: &[i64],
+    inputs: &[(usize, Vec<i64>)],
+    eval: &EvalBudget,
+) -> Option<Vec<TraceStep>> {
     let mut state = state.to_vec();
     let mut steps = Vec::new();
     for (action, args) in inputs {
         // 無効（`Disabled`）か評価エラー（`Fail`）なら、候補は無効である。`None`（操作の添字が範囲外か、状態や引数が型に従わない）は、
         // 操作と引数が判定ゲートの受理したトレースのもので、状態が開始状態か計算した遷移先なので来ないはずである。
         // 来ても候補を採用しないだけで、縮小の結果は元のトレースか、判定ゲートが受理した候補のままである。
-        let Some(StepR::To(next, output)) = model.apply(*action, args, &state) else {
+        let Ok(Some(StepR::To(next, output))) = eval.run(|st| model.apply(*action, args, &state, st)) else {
             return None;
         };
         steps.push(TraceStep {
@@ -122,14 +132,15 @@ impl Shrinker<'_> {
             Some(last) => &self.best[last].state,
             None => self.start,
         };
-        let Some(tail) = replay(self.model, state, inputs) else {
+        let Some(tail) = replay(self.model, state, inputs, &self.opts.eval) else {
             return Ok(false);
         };
         let mut candidate = self.best[..keep].to_vec();
         candidate.extend(tail);
         // 判定ゲートは、開始状態からトレース全体を再生して検査するので、前のステップを使い回したことには依らない。
         let evidence = Evidence::Trace(self.start.to_vec(), candidate, self.claim.clone());
-        let kind = decide(self.model, self.cond, &evidence).kind();
+        // 評価の予算が尽きた検査の判定は Inconclusive なので、候補を採用しない。
+        let kind = decide(self.model, self.cond, &evidence, &mut self.opts.eval.state()).kind();
         match (kind, evidence) {
             (VerdictKind::Violated | VerdictKind::Error, Evidence::Trace(_, steps, _)) => {
                 self.best = steps;
