@@ -282,6 +282,9 @@ pub open spec fn form_rel(k: Seq<char>, b: Json, e: TExpr, ns: IrNames, c: ECtx,
         TExpr::ListLit(t, max, es) => k == "list"@ && ty_at(b, "of"@, ns, t) && get(b, "max"@) is Some && nat_of(
             at(b, "max"@),
         ) == Some(max as nat) && get(b, "items"@) is Some && exs_rel(at(b, "items"@), es@, ns, c, sc),
+        // {"call": {"fn": 関数の名前, "args": [式, ...]}}
+        TExpr::Call(g, args) => k == "call"@ && name_at(b, "fn"@, strs(ns.funcs@)) == Some(g as int) && get(b, "args"@) is Some
+            && exs_rel(at(b, "args"@), args@, ns, c, sc),
         _ => false,
     }
 }
@@ -464,6 +467,20 @@ pub open spec fn binds_rel(xs: Seq<Json>, names: Seq<Vec<char>>, tys: Seq<SType>
     &&& forall|i: int| 0 <= i < xs.len() ==> name_is(#[trigger] xs[i], "name"@, names[i]@) && ty_at(xs[i], "type"@, ns, tys[i])
 }
 
+/// 関数 `{"name", "params", "returns", "decreases", "body"}`。
+/// 引数の宣言は `{"name", "type"}` で、`in` を持たない。減少量と本体は、引数を局所変数として、引数の順に読む。
+pub open spec fn func_rel(j: Json, ns: IrNames, g: int, sm: SModel) -> bool {
+    let f = sm.funcs@[g];
+    let names = ns.fparams@[g]@;
+    &&& name_is(j, "name"@, ns.funcs@[g]@)
+    &&& get(j, "params"@) is Some
+    &&& arr(at(j, "params"@)) matches Some(px) && binds_rel(px, names, f.sig.params@, ns) && forall|i: int|
+        0 <= i < px.len() ==> #[trigger] get(px[i], "in"@) is None
+    &&& ty_at(j, "returns"@, ns, f.sig.ret)
+    &&& ex_at(j, "decreases"@, f.measure, ns, no_args(), strs(names))
+    &&& ex_at(j, "body"@, f.body, ns, no_args(), strs(names))
+}
+
 /// 引数の宣言の列から、動的ドメイン（`in`）を持つ引数の、引数の番号とドメインの式の列。
 pub open spec fn doms(xs: Seq<Json>, base: nat) -> Seq<(nat, Json)>
     decreases xs.len(),
@@ -574,6 +591,8 @@ pub open spec fn ir_rel(j: Json, ns: IrNames, sm: SModel) -> bool {
     &&& names_ok(ns)
     &&& opt_arr(j, "enums"@) matches Some(es) && es.len() == ns.enums@.len() && es.len() == sm.enums@.len() && forall|i: int|
         0 <= i < es.len() ==> #[trigger] enum_rel(es[i], ns, i, sm.enums@[i])
+    &&& opt_arr(j, "functions"@) matches Some(fs) && fs.len() == ns.funcs@.len() && fs.len() == ns.fparams@.len() && fs.len()
+        == sm.funcs@.len() && forall|g: int| 0 <= g < fs.len() ==> #[trigger] func_rel(fs[g], ns, g, sm)
     &&& opt_arr(j, "constants"@) matches Some(cs) && cs.len() == ns.consts@.len() && cs.len() == sm.consts@.len() && forall|i: int|
         0 <= i < cs.len() ==> #[trigger] const_rel(cs[i], ns, i, sm)
     &&& get(j, "states"@) is Some

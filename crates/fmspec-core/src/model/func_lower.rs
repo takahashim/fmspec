@@ -17,7 +17,7 @@ use crate::kernel::expr_copy::copy_expr;
 use crate::kernel::model::Type;
 use crate::kernel::model::{Expr, Func, Value};
 #[cfg(verus_keep_ghost)]
-use crate::kernel::typing::{func_tyenv, func_wf, steps_type, type_l, types_ok, ETy, TyEnv};
+use crate::kernel::typing::{func_tyenv, func_wf, steps_type, type_l, ETy, TyEnv};
 use crate::lower::lowering::{element, scalar_in};
 use crate::model::lower_error::LowerError;
 #[cfg(verus_keep_ghost)]
@@ -39,32 +39,32 @@ use crate::slot::lower_ctx::Block;
 use crate::slot::lower_ctx::{sc_wf, shaped, Layout};
 use crate::slot::lower_ctx::{Bound, Fail, LowerCtx};
 #[cfg(verus_keep_ghost)]
-use crate::slot::lower_types::{binds_typed, blt, cx_tok, etys, has_ty, kfuncs_match, lemma_pure_type, lemma_xetys_of};
+use crate::slot::lower_types::{binds_typed, blt, cx_tok, etys, has_ty, lemma_pure_type, lemma_xetys_of};
 #[cfg(verus_keep_ghost)]
-use crate::slot::lower_types::{lenv, lts, sc_typed, sig_slots, tok, tok_in, typed, xetys};
+use crate::slot::lower_types::{lenv, lts, sc_typed, sig_slots, tok, typed, xetys};
 #[cfg(verus_keep_ghost)]
 use crate::slot::members::lemma_enc_seq_sub;
 #[cfg(verus_keep_ghost)]
-use crate::slot::preserve::{bounds_ok, clean, closed_lowers, ctx_ok, denotes, env_rel, frame_at, frame_below, fresh};
+use crate::slot::preserve::{bounds_ok, clean, closed_lowers, ctx_ok, denotes, frame_at, frame_below, fresh};
 #[cfg(verus_keep_ghost)]
 use crate::slot::preserve::{frame_ok, funcs_rel, lemma_weaken, prefix, ret_result, run, slot_vals};
 #[cfg(verus_keep_ghost)]
-use crate::slot::slot_types::{
-    lemma_slot_tys_len, lemma_slot_tys_seq_len, lemma_slot_tys_seq_sub, slot_tys, slot_tys_seq,
-};
+use crate::slot::slot_types::{lemma_slot_tys_len, lemma_slot_tys_seq_len, lemma_slot_tys_seq_sub};
 use crate::slot::slot_types::{slot_types, slot_types_list};
+#[cfg(verus_keep_ghost)]
+use crate::slot::slot_types::{slot_tys, slot_tys_seq};
 #[cfg(verus_keep_ghost)]
 use crate::slot::total::{bound_tys, cx_wf, lemma_ok_to_x, ok_s, sctx, tpre};
 use crate::value::encoding::XType;
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{
-    enc, enc_seq, lemma_enc_seq_len, lemma_models_enc, lemma_stys, lemma_to_xtys, member, members,
-};
+use crate::value::encoding::{enc_seq, lemma_enc_seq_len, lemma_models_enc, lemma_stys};
+#[cfg(verus_keep_ghost)]
+use crate::value::encoding::{lemma_to_xtys, member, members};
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{sty, stys, to_xty, to_xtys, wf_stype, width, width_sum, xty, XTy};
 use crate::value::encoding::{STy, SVal};
 #[cfg(verus_keep_ghost)]
-use crate::value::infer::{ir_type_of, sigs_view};
+use crate::value::infer::sigs_view;
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::{lemma_lim_small, small};
 #[cfg(verus_keep_ghost)]

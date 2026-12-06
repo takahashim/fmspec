@@ -40,6 +40,7 @@ fn error_text(e: &Value) -> String {
         Some("full") => "上限に達した list への追加".to_string(),
         Some("empty") => "空の list からの取り出し".to_string(),
         Some("not_in_domain") => "ドメインにない値".to_string(),
+        Some("not_decreasing") => "再帰的な関数の減少量が減っていない".to_string(),
         _ => e.to_string(),
     }
 }

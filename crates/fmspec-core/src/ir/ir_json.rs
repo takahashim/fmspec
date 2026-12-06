@@ -36,6 +36,10 @@ pub struct IrNames {
     pub contracts: Vec<Vec<char>>,
     /// Recordのフィールドの名前。`SType::Record` と `TExpr::Record`、`TExpr::Field` の番号はこの表の添字である。
     pub fields: Vec<Vec<char>>,
+    /// 関数の名前。`TExpr::Call` の番号はこの表の添字である。
+    pub funcs: Vec<Vec<char>>,
+    /// 関数ごとの引数の名前。
+    pub fparams: Vec<Vec<Vec<char>>>,
 }
 
 /// キー `k` を持つ最初のメンバーの位置。
@@ -176,6 +180,7 @@ pub open spec fn names_ok(ns: IrNames) -> bool {
     &&& distinct(strs(ns.consts@))
     &&& distinct(strs(ns.actions@))
     &&& distinct(strs(ns.fields@))
+    &&& distinct(strs(ns.funcs@))
 }
 
 /// 文字の列が、ASCIIの文字列リテラル `s` と等しい。

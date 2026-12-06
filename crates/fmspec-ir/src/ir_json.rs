@@ -45,6 +45,7 @@ pub(crate) struct NameParts<'a> {
     pub invariants: &'a [String],
     pub contracts: &'a [String],
     pub fields: Vec<String>,
+    pub funcs: &'a [crate::resolve::FuncSig],
 }
 
 pub(crate) fn ir_names(p: &NameParts) -> IrNames {
@@ -59,6 +60,12 @@ pub(crate) fn ir_names(p: &NameParts) -> IrNames {
         invariants: names(p.invariants),
         contracts: names(p.contracts),
         fields: names(&p.fields),
+        funcs: p.funcs.iter().map(|f| chars(&f.name)).collect(),
+        fparams: p
+            .funcs
+            .iter()
+            .map(|f| f.params.iter().map(|(n, _)| chars(n)).collect())
+            .collect(),
     }
 }
 

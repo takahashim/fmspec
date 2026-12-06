@@ -16,9 +16,8 @@
 //!
 //! 下ろしの正しさは、下ろした中核の式の評価が、この意味論の値の符号化になることとして述べる。
 
-pub use crate::kernel::eval::FAIL_NOT_DECREASING;
 #[cfg(verus_keep_ghost)]
-use crate::kernel::eval::{binop_spec, ErrKind};
+use crate::kernel::eval::{binop_spec, ErrKind, FAIL_NOT_DECREASING};
 use crate::kernel::model::{BinOp, Value};
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{keys_or_zero, member, sty, stys, STy};

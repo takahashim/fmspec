@@ -13,7 +13,7 @@ use crate::kernel::typing::{type_l, ETy, TyEnv};
 #[cfg(verus_keep_ghost)]
 use crate::preserve::preserve_elem::elem_lowers;
 #[cfg(verus_keep_ghost)]
-use crate::slot::expr_build::{all_pure, lemma_pure_mono, pure_below};
+use crate::slot::expr_build::{all_pure, pure_below};
 #[cfg(verus_keep_ghost)]
 use crate::slot::lower_ctx::{extends, Block, Bound, LowerCtx};
 #[cfg(verus_keep_ghost)]
@@ -23,9 +23,9 @@ use crate::slot::preserve::*;
 #[cfg(verus_keep_ghost)]
 use crate::slot::slot_types::{slot_tys, slot_tys_seq};
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{
-    enc, enc_seq, lemma_enc_len, lemma_models_enc, member, members, sty, stys, to_xty, width, STy, SVal,
-};
+use crate::value::encoding::{enc, enc_seq, lemma_enc_len, lemma_models_enc, member, members};
+#[cfg(verus_keep_ghost)]
+use crate::value::encoding::{sty, stys, to_xty, width, STy, SVal};
 #[cfg(verus_keep_ghost)]
 use crate::value::source::{call_src, eval_args, eval_src, func_senv, s_callable, SEnv, TExpr, FAIL_NOT_IN_DOMAIN};
 use vstd::prelude::*;
