@@ -27,6 +27,10 @@ pub(crate) fn lower_error(
         path: path.to_string(),
         message: format!("値を評価できません（{k:?}）"),
     };
+    let budget = |path: &str| LoadError::Schema {
+        path: path.to_string(),
+        message: "関数の呼び出しの評価の予算（入れ子の深さか呼び出しの回数）が尽きました".to_string(),
+    };
     let reason = |r: InvalidModel| invalid(r, describe(&r, names));
     match e {
         LowerError::State(i) => reason(InvalidModel::StateType(i)),
@@ -35,6 +39,7 @@ pub(crate) fn lower_error(
             match f {
                 Fault::Lower => internal(&path),
                 Fault::Depth => too_deep(&path),
+                Fault::Budget => budget(&path),
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
                     message: format!("定数 {:?} の値 {x} が型の範囲の外です", constants[i].name),
                     path,
@@ -47,6 +52,7 @@ pub(crate) fn lower_error(
             match f {
                 Fault::Lower => internal(path),
                 Fault::Depth => too_deep(path),
+                Fault::Budget => budget(path),
                 // 中核の InvalidModel::Initial は初期状態の添字だが、ここでは初期状態をまだ作っていない
                 // （j は状態変数の中の候補の添字である）ので、定数と同じく、値の位置を示す形式の誤りとする。
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
@@ -65,6 +71,7 @@ pub(crate) fn lower_error(
         },
         LowerError::Constraint(Fault::Lower) => internal("$.initial_constraint"),
         LowerError::Constraint(Fault::Depth) => too_deep("$.initial_constraint"),
+        LowerError::Constraint(Fault::Budget) => budget("$.initial_constraint"),
         LowerError::Constraint(Fault::Eval(k)) => LoadError::Schema {
             path: "$.initial_constraint".to_string(),
             message: format!("初期条件を評価できません（{k:?}）"),

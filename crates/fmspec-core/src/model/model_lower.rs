@@ -15,20 +15,25 @@ use crate::kernel::state_enc::copy_vec;
 use crate::lower::lowering::{lower_prop, lower_stored};
 use crate::model::action_lower::lower_action;
 #[cfg(verus_keep_ghost)]
+use crate::model::func_lower::{fn_cx_is, skel_ok};
+use crate::model::func_lower::{lower_funcs, skeleton};
+#[cfg(verus_keep_ghost)]
 use crate::model::lower_error::{type_err, user_err};
 use crate::model::lower_error::{Fault, LowerError};
 #[cfg(verus_keep_ghost)]
 use crate::model::lower_spec::prop_low;
 #[cfg(verus_keep_ghost)]
-use crate::model::lower_spec::{action_at, action_low, contract_at, contract_low, ctx_is, model_ok};
+use crate::model::lower_spec::{action_at, action_low, contract_at, contract_low, ctx_is, funcs_low, model_ok};
 use crate::model::model_init::{eval_stored, filter_inits, init_products};
 #[cfg(verus_keep_ghost)]
 use crate::model::model_init::{init_cx, lemma_init_ok, lemma_init_top};
 #[cfg(verus_keep_ghost)]
 use crate::model::model_safe::lemma_safe;
-use crate::model::model_total::check_model;
+#[cfg(verus_keep_ghost)]
+use crate::model::model_total::fsigs;
 #[cfg(verus_keep_ghost)]
 use crate::model::model_total::{action_typed, consts_match, lemma_const_ctx, lemma_sa_typed};
+use crate::model::model_total::{check_model, copy_sigs};
 #[cfg(verus_keep_ghost)]
 use crate::model::model_total::{lemma_state_ctx, model_typed, out_sty, st_ctx, styped, tys_ok};
 #[cfg(verus_keep_ghost)]
@@ -38,6 +43,8 @@ use crate::model::srel::consts_rel;
 #[cfg(verus_keep_ghost)]
 use crate::slot::lower_ctx::{layout_at, layouts_at};
 use crate::slot::lower_ctx::{Constant, Fail, Layout, LowerCtx};
+#[cfg(verus_keep_ghost)]
+use crate::slot::lower_types::sig_slots;
 use crate::slot::slot_types::slot_types_list;
 #[cfg(verus_keep_ghost)]
 use crate::slot::slot_types::slot_tys_seq;
@@ -47,6 +54,8 @@ use crate::slot::total_check::small_stype;
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{enc, lemma_stys, member, sty, stys, wf_stype, wf_stypes, width_sum, STy, XTy};
 use crate::value::encoding::{SType, SVal};
+#[cfg(verus_keep_ghost)]
+use crate::value::infer::sigs_view;
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::{lemma_lim_small, lemma_width_sum_prefix, small, smalls};
 use crate::value::smodel::SModel;
@@ -209,7 +218,10 @@ proof fn lemma_model_types(
         m.enums@ == sm.enums@,
         m.state_types@ == slot_tys_seq(stys(sm.states@), sm.enums@),
         layouts_at(stg, stys(sm.states@), sm.enums@),
-        ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+        ctx_is(sx, sm, cv, stg, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
+        forall|q: int| 0 <= q < cs.len() ==> (#[trigger] cs[q]).kfuncs@ == m.funcs@,
+        forall|q: int| 0 <= q < ks.len() ==> (#[trigger] ks[q]).kfuncs@ == m.funcs@,
         cs.len() == m.actions@.len(),
         m.actions@.len() == sm.actions@.len(),
         ks.len() == m.contracts@.len(),
@@ -226,6 +238,7 @@ proof fn lemma_model_types(
     crate::model::model_wf::lemma_inv_env(sm, cv, stg, sx, m);
     assert forall|a: int| 0 <= a < m.actions@.len() implies #[trigger] crate::model::action_lower::act_typed(m.actions@[a], crate::kernel::typing::act_tyenv(m, a)) by {
         assert(action_at(sm, cv, stg, cs[a], a, m.actions@[a]));
+        assert(cs[a].kfuncs@ == m.funcs@);
         crate::model::model_wf::lemma_act_env(sm, cv, stg, cs[a], a, m);
         assert(crate::model::action_lower::act_typed(m.actions@[a], crate::slot::lower_types::lenv(cs[a])));
     }
@@ -238,6 +251,7 @@ proof fn lemma_model_types(
         assert(contract_at(sm, cv, stg, ks[c], c, m.contracts@[c]));
         let a = sm.contracts@[c].action as int;
         assert(action_at(sm, cv, stg, cs[a], a, m.actions@[a]));
+        assert(ks[c].kfuncs@ == m.funcs@);
         crate::model::model_wf::lemma_con_env(sm, cv, stg, cs[a], ks[c], c, m);
         assert(crate::slot::lower_types::has_ty(m.contracts@[c].expr, crate::slot::lower_types::lenv(ks[c]), Seq::empty(), crate::kernel::typing::ETy::Bool));
     }
@@ -274,6 +288,7 @@ fn lower_consts(sm: &SModel, cx: &mut LowerCtx) -> (r: Result<Ghost<Seq<SVal>>, 
         model_typed(*sm),
         consts_match(*sm, old(cx).consts@),
     ensures
+        final(cx).kfuncs == old(cx).kfuncs,
         r matches Ok(cv) ==> {
             &&& init_cx(*sm, cv@, *final(cx))
             &&& cv@.len() == sm.consts@.len()
@@ -288,6 +303,7 @@ fn lower_consts(sm: &SModel, cx: &mut LowerCtx) -> (r: Result<Ghost<Seq<SVal>>, 
         invariant
             i <= sm.consts@.len(),
             init_cx(*sm, cv, *cx),
+            cx.kfuncs == old(cx).kfuncs,
             cv.len() == i,
             forall|q: int| 0 <= q < i ==> #[trigger] const_at(*sm, cv, q),
             model_typed(*sm),
@@ -354,9 +370,12 @@ fn lower_actions(
         old(cx).enums == sx.enums,
         old(cx).states == sx.states,
         old(cx).consts == sx.consts,
+        old(cx).funcs == sx.funcs,
+        old(cx).calls == sx.calls,
+        old(cx).kfuncs == sx.kfuncs,
         !old(cx).next,
         old(cx).out is None,
-        ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+        ctx_is(sx, *sm, cv, stg, Seq::empty(), false, None),
         enums@ == sm.enums@,
         model_typed(*sm),
         old(cx).consts@.len() == sm.consts@.len(),
@@ -366,6 +385,9 @@ fn lower_actions(
         final(cx).enums == sx.enums,
         final(cx).states == sx.states,
         final(cx).consts == sx.consts,
+        final(cx).funcs == sx.funcs,
+        final(cx).calls == sx.calls,
+        final(cx).kfuncs == sx.kfuncs,
         !final(cx).next,
         final(cx).out is None,
         r matches Ok((actions, cs)) ==> {
@@ -374,6 +396,7 @@ fn lower_actions(
             &&& forall|q: int|
                 0 <= q < actions@.len() ==> #[trigger] crate::model::action_lower::act_typed(actions@[q], crate::slot::lower_types::lenv(cs@[q]))
             &&& forall|q: int| 0 <= q < actions@.len() ==> #[trigger] action_at(*sm, cv, stg, cs@[q], q, actions@[q])
+            &&& forall|q: int| 0 <= q < actions@.len() ==> (#[trigger] cs@[q]).kfuncs == sx.kfuncs
         },
         r matches Err(e) ==> user_err(e) || (type_err(e) && !model_typed(*sm)),
 {
@@ -386,14 +409,18 @@ fn lower_actions(
             cx.enums == sx.enums,
             cx.states == sx.states,
             cx.consts == sx.consts,
+            cx.funcs == sx.funcs,
+            cx.calls == sx.calls,
+            cx.kfuncs == sx.kfuncs,
             !cx.next,
             cx.out is None,
-            ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+            ctx_is(sx, *sm, cv, stg, Seq::empty(), false, None),
             enums@ == sm.enums@,
             actions@.len() == a,
             forall|q: int| 0 <= q < a ==> #[trigger] crate::model::action_lower::act_typed(actions@[q], crate::slot::lower_types::lenv(cs[q])),
             cs.len() == a,
             forall|q: int| 0 <= q < a ==> #[trigger] action_at(*sm, cv, stg, cs[q], q, actions@[q]),
+            forall|q: int| 0 <= q < a ==> (#[trigger] cs[q]).kfuncs == sx.kfuncs,
             model_typed(*sm),
             cx.consts@.len() == sm.consts@.len(),
             consts_match(*sm, cx.consts@),
@@ -416,6 +443,8 @@ fn lower_actions(
         cx.args = la;
         proof {
             lemma_state_ctx(*sm, cv, *cx, stys(sa.args@));
+            assert(crate::slot::lower_types::kfuncs_match(sx));
+            assert(crate::slot::lower_types::kfuncs_match(*cx));
             crate::model::model_wf::lemma_cx_tok(*cx, cv, stys(sm.states@), stys(sa.args@));
         }
         let act = lower_action(sa, cx, a)?;
@@ -430,6 +459,11 @@ fn lower_actions(
             assert forall|q: int| 0 <= q < a + 1 implies #[trigger] crate::model::action_lower::act_typed(actions@[q], crate::slot::lower_types::lenv(cs[q])) by {
                 if q < a {
                     assert(actions@[q] == a0[q]);
+                    assert(cs[q] == cs0[q]);
+                }
+            }
+            assert forall|q: int| 0 <= q < a + 1 implies (#[trigger] cs[q]).kfuncs == sx.kfuncs by {
+                if q < a {
                     assert(cs[q] == cs0[q]);
                 }
             }
@@ -452,8 +486,11 @@ fn lower_contracts(
         old(cx).enums == sx.enums,
         old(cx).states == sx.states,
         old(cx).consts == sx.consts,
+        old(cx).funcs == sx.funcs,
+        old(cx).calls == sx.calls,
+        old(cx).kfuncs == sx.kfuncs,
         old(cx).next,
-        ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+        ctx_is(sx, *sm, cv, stg, Seq::empty(), false, None),
         enums@ == sm.enums@,
         model_typed(*sm),
         old(cx).consts@.len() == sm.consts@.len(),
@@ -463,12 +500,16 @@ fn lower_contracts(
         final(cx).enums == sx.enums,
         final(cx).states == sx.states,
         final(cx).consts == sx.consts,
+        final(cx).funcs == sx.funcs,
+        final(cx).calls == sx.calls,
+        final(cx).kfuncs == sx.kfuncs,
         r matches Ok((contracts, ks)) ==> {
             &&& contracts@.len() == sm.contracts@.len()
             &&& ks@.len() == sm.contracts@.len()
             &&& forall|q: int|
                 0 <= q < contracts@.len() ==> #[trigger] crate::slot::lower_types::has_ty(contracts@[q].expr, crate::slot::lower_types::lenv(ks@[q]), Seq::empty(), crate::kernel::typing::ETy::Bool)
             &&& forall|q: int| 0 <= q < contracts@.len() ==> #[trigger] contract_at(*sm, cv, stg, ks@[q], q, contracts@[q])
+            &&& forall|q: int| 0 <= q < contracts@.len() ==> (#[trigger] ks@[q]).kfuncs == sx.kfuncs
         },
         r matches Err(e) ==> user_err(e) || (type_err(e) && !model_typed(*sm)),
 {
@@ -481,13 +522,17 @@ fn lower_contracts(
             cx.enums == sx.enums,
             cx.states == sx.states,
             cx.consts == sx.consts,
+            cx.funcs == sx.funcs,
+            cx.calls == sx.calls,
+            cx.kfuncs == sx.kfuncs,
             cx.next,
-            ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+            ctx_is(sx, *sm, cv, stg, Seq::empty(), false, None),
             enums@ == sm.enums@,
             contracts@.len() == k,
             ks.len() == k,
             forall|q: int| 0 <= q < k ==> #[trigger] crate::slot::lower_types::has_ty(contracts@[q].expr, crate::slot::lower_types::lenv(ks[q]), Seq::empty(), crate::kernel::typing::ETy::Bool),
             forall|q: int| 0 <= q < k ==> #[trigger] contract_at(*sm, cv, stg, ks[q], q, contracts@[q]),
+            forall|q: int| 0 <= q < k ==> (#[trigger] ks[q]).kfuncs == sx.kfuncs,
             model_typed(*sm),
             cx.consts@.len() == sm.consts@.len(),
             consts_match(*sm, cx.consts@),
@@ -516,6 +561,8 @@ fn lower_contracts(
         };
         proof {
             lemma_state_ctx(*sm, cv, *cx, stys(sa.args@));
+            assert(crate::slot::lower_types::kfuncs_match(sx));
+            assert(crate::slot::lower_types::kfuncs_match(*cx));
             crate::model::model_wf::lemma_cx_tok(*cx, cv, stys(sm.states@), stys(sa.args@));
             assert(out_sty(*sa) == match cx.out {
                 Some(t) => Some(sty(t)),
@@ -539,6 +586,11 @@ fn lower_contracts(
             assert forall|q: int| 0 <= q < k + 1 implies #[trigger] crate::slot::lower_types::has_ty(contracts@[q].expr, crate::slot::lower_types::lenv(ks[q]), Seq::empty(), crate::kernel::typing::ETy::Bool) by {
                 if q < k {
                     assert(contracts@[q] == k0[q]);
+                    assert(ks[q] == ks0[q]);
+                }
+            }
+            assert forall|q: int| 0 <= q < k + 1 implies (#[trigger] ks[q]).kfuncs == sx.kfuncs by {
+                if q < k {
                     assert(ks[q] == ks0[q]);
                 }
             }
@@ -673,6 +725,9 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
         next: false,
         out: None,
         consts: Vec::new(),
+        funcs: copy_sigs(&sm.funcs),
+        calls: 0,
+        kfuncs: Ghost(Seq::empty()),
     };
     // 定数
     proof {
@@ -682,6 +737,23 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
     let ghost cv = _cv@;
     // 初期値の候補の直積
     let ps = init_products(sm, &cx, Ghost(cv))?;
+    // 関数
+    let _skel = skeleton(&sm.funcs, &enums);
+    let ghost skel = _skel@;
+    cx.kfuncs = Ghost(skel.take(0));
+    proof {
+        assert(skel_ok(skel, cx.funcs@, sm.enums@)) by {
+            assert(sigs_view(cx.funcs@).len() == cx.funcs@.len());
+            assert(fsigs(sm.funcs@).len() == sm.funcs@.len());
+            assert forall|g: int| 0 <= g < skel.len() implies #[trigger] sig_slots(cx.funcs@[g], skel[g], sm.enums@) by {
+                assert(sigs_view(cx.funcs@)[g] == fsigs(sm.funcs@)[g]);
+            }
+        }
+        assert(fn_cx_is(cx, *sm, cv, 0, skel));
+    }
+    let kfs = lower_funcs(sm, &mut cx, Ghost(skel), Ghost(cv))?;
+    cx.calls = sm.funcs.len();
+    cx.kfuncs = Ghost(kfs@);
     // 状態を参照できる文脈
     proof {
         assert(consts_rel(cx.consts@, cv, sm.enums@));
@@ -690,7 +762,18 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
     cx.states = Some(st);
     let ghost sx = cx;
     proof {
-        assert(ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None));
+        assert(sigs_view(cx.funcs@) == fsigs(sm.funcs@));
+        assert(funcs_low(*sm, cv, cx.kfuncs@));
+        assert(crate::slot::lower_types::kfuncs_match(cx)) by {
+            assert(skel_ok(skel, cx.funcs@, sm.enums@));
+            assert(sigs_view(cx.funcs@).len() == cx.funcs@.len());
+            assert forall|g: int| 0 <= g < cx.calls implies #[trigger] sig_slots(cx.funcs@[g], cx.kfuncs@[g], sm.enums@) by {
+                assert(sig_slots(cx.funcs@[g], skel[g], sm.enums@));
+            }
+        }
+        assert(consts_rel(cx.consts@, cv, sm.enums@));
+        assert(cx.states matches Some(s) && s@ == stg);
+        assert(ctx_is(sx, *sm, cv, stg, Seq::empty(), false, None));
         assert(layouts_at(cx.args@, Seq::<STy>::empty(), sm.enums@));
         assert(tys_ok(Seq::<STy>::empty(), sm.enums@));
         lemma_state_ctx(*sm, cv, cx, Seq::empty());
@@ -706,7 +789,7 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
         },
     };
     let ghost psg = ps@;
-    let inits = match filter_inits(ps, &cc, &st_tys) {
+    let inits = match filter_inits(ps, &cc, &st_tys, &kfs) {
         Ok(f) => f,
         Err(f) => return Err(LowerError::Constraint(f)),
     };
@@ -725,8 +808,11 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
     cx.next = true;
     let (contracts, _ks) = lower_contracts(sm, &mut cx, &enums, Ghost(cv), Ghost(stg), Ghost(sx))?;
     let ghost ks = _ks@;
-    let m = RawModel { enums, state_types: st_tys, inits, actions, invariants, contracts, terminal, funcs: Vec::new() };
+    let m = RawModel { enums, state_types: st_tys, inits, actions, invariants, contracts, terminal, funcs: kfs };
     proof {
+        assert(m.funcs@ =~= sx.kfuncs@);
+        assert forall|q: int| 0 <= q < cs.len() implies (#[trigger] cs[q]).kfuncs@ == m.funcs@ by {}
+        assert forall|q: int| 0 <= q < ks.len() implies (#[trigger] ks[q]).kfuncs@ == m.funcs@ by {}
         lemma_stys(sm.states@);
         lemma_init_ok(*sm, cv, m, stg, sx, psg, cc);
         assert forall|a: int| 0 <= a < cs.len() implies #[trigger] action_low(*sm, cv, m, stg, cs[a], a) by {

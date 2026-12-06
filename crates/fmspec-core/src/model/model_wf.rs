@@ -273,7 +273,7 @@ pub open spec fn wf_frame(m: RawModel) -> bool {
     &&& forall|i: int| 0 <= i < m.inits@.len() ==> state_ok(m, (#[trigger] m.inits@[i])@)
     &&& forall|a: int| 0 <= a < m.actions@.len() ==> #[trigger] action_frame(m, a)
     &&& forall|c: int| 0 <= c < m.contracts@.len() ==> (#[trigger] m.contracts@[c]).action < m.actions@.len()
-    &&& m.funcs@.len() == 0
+    &&& crate::kernel::typing::funcs_wf(m.enums@, m.funcs@)
 }
 
 /// [`crate::model::model_lower::lower_model`] が組み立てたモデルは、式の型以外で整形式である。
@@ -286,7 +286,7 @@ pub proof fn lemma_model_frame(
     ks: Seq<LowerCtx>,
 )
     requires
-        m.funcs@.len() == 0,
+        crate::kernel::typing::funcs_wf(m.enums@, m.funcs@),
         sm_wf(sm),
         model_typed(sm),
         m.enums@ == sm.enums@,
@@ -353,6 +353,7 @@ pub proof fn lemma_cx_tok(cx: LowerCtx, cv: Seq<SVal>, ts: Seq<STy>, ats: Seq<ST
         layouts_at(cx.states->Some_0@, ts, cx.enums@),
         layouts_at(cx.args@, ats, cx.enums@),
         crate::model::srel::consts_rel(cx.consts@, cv, cx.enums@),
+        crate::slot::lower_types::kfuncs_match(cx),
     ensures
         crate::slot::lower_types::cx_tok(cx),
 {
@@ -442,8 +443,8 @@ pub proof fn lemma_model_wf(m: RawModel)
 /// 状態変数だけを参照できる文脈の型検査の文脈は、不変条件の文脈である。
 pub proof fn lemma_inv_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, sx: LowerCtx, m: RawModel)
     requires
-        m.funcs@.len() == 0,
-        crate::model::lower_spec::ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
+        crate::model::lower_spec::ctx_is(sx, sm, cv, stg, Seq::empty(), false, None),
         layouts_at(stg, stys(sm.states@), sm.enums@),
         m.enums@ == sm.enums@,
         m.state_types@ == slot_tys_seq(stys(sm.states@), sm.enums@),
@@ -453,14 +454,13 @@ pub proof fn lemma_inv_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, sx: Lowe
     lemma_layout_tys_eq(stg, stys(sm.states@), sm.enums@);
     assert(crate::slot::lower_ctx::layout_tys(sx.args@) =~= Seq::<STy>::empty());
     assert(slot_tys_seq(Seq::<STy>::empty(), sm.enums@) =~= Seq::<Type>::empty());
-    assert(m.funcs@ =~= Seq::<crate::kernel::model::Func>::empty());
     lemma_same_env(crate::slot::lower_types::lenv(sx), crate::kernel::typing::inv_tyenv(m));
 }
 
 /// 操作の文脈の型検査の文脈は、下ろした操作の文脈である。
 pub proof fn lemma_act_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, cx: LowerCtx, a: int, m: RawModel)
     requires
-        m.funcs@.len() == 0,
+        cx.kfuncs@ == m.funcs@,
         0 <= a < m.actions@.len(),
         action_at(sm, cv, stg, cx, a, m.actions@[a]),
         layouts_at(stg, stys(sm.states@), sm.enums@),
@@ -471,7 +471,6 @@ pub proof fn lemma_act_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, cx: Lowe
 {
     lemma_layout_tys_eq(stg, stys(sm.states@), sm.enums@);
     lemma_layout_tys_eq(cx.args@, crate::value::smodel::s_arg_tys(sm, a), sm.enums@);
-    assert(m.funcs@ =~= Seq::<crate::kernel::model::Func>::empty());
     lemma_same_env(crate::slot::lower_types::lenv(cx), crate::kernel::typing::act_tyenv(m, a));
 }
 
@@ -486,7 +485,7 @@ pub proof fn lemma_con_env(
     m: RawModel,
 )
     requires
-        m.funcs@.len() == 0,
+        kx.kfuncs@ == m.funcs@,
         0 <= k < sm.contracts@.len(),
         k < m.contracts@.len(),
         m.contracts@[k].action == sm.contracts@[k].action,
@@ -503,7 +502,6 @@ pub proof fn lemma_con_env(
     lemma_layout_tys_eq(stg, stys(sm.states@), sm.enums@);
     lemma_layout_tys_eq(kx.args@, crate::value::smodel::s_arg_tys(sm, a), sm.enums@);
     assert(crate::model::action_lower::out_ok(sm.actions@[a].output, cx, m.actions@[a].output));
-    assert(m.funcs@ =~= Seq::<crate::kernel::model::Func>::empty());
     lemma_same_env(crate::slot::lower_types::lenv(kx), crate::kernel::typing::con_tyenv(m, a));
 }
 

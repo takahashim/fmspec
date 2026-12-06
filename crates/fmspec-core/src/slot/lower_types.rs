@@ -361,7 +361,7 @@ pub open spec fn lenv(cx: LowerCtx) -> TyEnv {
             Some(t) => Some(ety_of(slot_tys(crate::value::encoding::sty(t), cx.enums@)[0])),
             None => None,
         },
-        funcs: Seq::empty(),
+        funcs: cx.kfuncs@,
     }
 }
 
@@ -591,6 +591,20 @@ pub open spec fn cx_tok(cx: LowerCtx) -> bool {
     &&& cx.states matches Some(st) ==> crate::slot::lower_ctx::layouts_at(st@, layout_tys(st@), cx.enums@)
     &&& crate::slot::lower_ctx::layouts_at(cx.args@, layout_tys(cx.args@), cx.enums@)
     &&& consts_typed(cx)
+    &&& kfuncs_match(cx)
+}
+
+/// 中核の型付けで使う関数の表は、呼べる関数の分だけあり、引数と結果の型は関数の型のスロットの型である。
+pub open spec fn kfuncs_match(cx: LowerCtx) -> bool {
+    &&& cx.calls <= cx.funcs@.len()
+    &&& cx.kfuncs@.len() == cx.calls
+    &&& forall|g: int| 0 <= g < cx.calls ==> #[trigger] sig_slots(cx.funcs@[g], cx.kfuncs@[g], cx.enums@)
+}
+
+/// 中核の関数 `f` の引数と結果の型は、関数の型 `s` のスロットの型である。
+pub open spec fn sig_slots(s: crate::value::source::Sig, f: crate::kernel::model::Func, enums: Seq<i64>) -> bool {
+    &&& f.params@ == slot_tys_seq(crate::value::encoding::stys(s.params@), enums)
+    &&& f.rets@ == slot_tys(crate::value::encoding::sty(s.ret), enums)
 }
 
 /// 外側の局所変数の型 `outer` の下で単独に評価する式についての前提。

@@ -559,6 +559,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
         invariants: invariants.items,
         contracts: contracts.items,
         terminal,
+        funcs: Vec::new(),
     };
     let mut names = Names {
         model: model_name,

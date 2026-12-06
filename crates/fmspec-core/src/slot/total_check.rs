@@ -448,7 +448,7 @@ pub fn check_lim(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
         | TExpr::Const(_) | TExpr::None(_) => true,
         TExpr::Let(_, _) | TExpr::Quant(_, _, _) => check_lim_bind(e, s, lt),
         TExpr::Fold(_, _) | TExpr::Tuple(_) | TExpr::Record(_, _) | TExpr::SetLit(_, _) | TExpr::ListLit(_, _, _)
-        | TExpr::MapLit(_, _, _) => check_lim_coll(e, s, lt),
+        | TExpr::MapLit(_, _, _) | TExpr::Call(_, _) => check_lim_coll(e, s, lt),
         _ => check_lim_kids(e, s, lt),
     }
 }
@@ -457,7 +457,8 @@ pub fn check_lim(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
 fn check_lim_kids(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
     requires
         !(e is Lit || e is Var || e is Next || e is Arg || e is Out || e is Local || e is Const || e is None || e is Let
-            || e is Quant || e is Fold || e is Tuple || e is Record || e is SetLit || e is ListLit || e is MapLit),
+            || e is Quant || e is Fold || e is Tuple || e is Record || e is SetLit || e is ListLit || e is MapLit
+            || e is Call),
         here_ok(*e, scope_view(s), xtys(old(lt)@)),
     ensures
         final(lt)@ == old(lt)@,
@@ -547,7 +548,7 @@ fn check_lim_bind(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
 /// 部分式の列を持つ式。
 fn check_lim_coll(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
     requires
-        e is Fold || e is Tuple || e is Record || e is SetLit || e is ListLit || e is MapLit,
+        e is Fold || e is Tuple || e is Record || e is SetLit || e is ListLit || e is MapLit || e is Call,
         here_ok(*e, scope_view(s), xtys(old(lt)@)),
     ensures
         final(lt)@ == old(lt)@,
@@ -555,7 +556,8 @@ fn check_lim_coll(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
     decreases e, 1nat,
 {
     match e {
-        TExpr::Fold(_, es) | TExpr::Tuple(es) | TExpr::Record(_, es) | TExpr::SetLit(_, es) | TExpr::ListLit(_, _, es) => {
+        TExpr::Fold(_, es) | TExpr::Tuple(es) | TExpr::Record(_, es) | TExpr::SetLit(_, es) | TExpr::ListLit(_, _, es)
+        | TExpr::Call(_, es) => {
             proof {
                 assert(decreases_to!(*e => *es));
             }

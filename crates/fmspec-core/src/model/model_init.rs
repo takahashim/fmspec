@@ -25,6 +25,8 @@ use crate::model::lower_spec::{ctx_is, init_ok, init_src, prop_low};
 #[cfg(verus_keep_ghost)]
 use crate::model::model_safe::lemma_prop;
 #[cfg(verus_keep_ghost)]
+use crate::model::model_total::fsigs;
+#[cfg(verus_keep_ghost)]
 use crate::model::model_total::{const_ctx, consts_match, lemma_const_ctx, model_typed, styped};
 #[cfg(verus_keep_ghost)]
 use crate::model::srel::{consts_rel, lemma_code_in, lemma_rel_codes, rel};
@@ -45,6 +47,8 @@ use crate::value::encoding::{enc, enc_seq, lemma_stys, lemma_width_pos, member, 
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{to_xty, wf_stypes};
 use crate::value::encoding::{SType, SVal};
+#[cfg(verus_keep_ghost)]
+use crate::value::infer::sigs_view;
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::smalls;
 use crate::value::smodel::SModel;
@@ -307,6 +311,8 @@ pub open spec fn init_cx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx) -> bool {
     &&& !cx.next
     &&& cx.out is None
     &&& consts_rel(cx.consts@, cv, sm.enums@)
+    &&& cx.calls == 0
+    &&& sigs_view(cx.funcs@) == fsigs(sm.funcs@)
 }
 
 pub(crate) proof fn lemma_init_top(sm: SModel, cv: Seq<SVal>, cx: LowerCtx)
@@ -315,6 +321,7 @@ pub(crate) proof fn lemma_init_top(sm: SModel, cv: Seq<SVal>, cx: LowerCtx)
     ensures
         top_ok(cx, empty_env(), s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None), Seq::empty(), 0),
 {
+    reveal(crate::slot::preserve::funcs_rel);
     assert(layouts_ok(cx.args@, Seq::<SVal>::empty(), Seq::<Type>::empty(), Seq::<i64>::empty(), sm.enums@));
 }
 
@@ -609,8 +616,8 @@ pub(crate) proof fn lemma_prod_step(
     }
 }
 
-/// 状態 `y` の環境。
-pub open spec fn st_env(tys: Seq<Type>, y: Seq<i64>) -> Env {
+/// 状態 `y` の環境。関数の表 `fs` の関数を呼べる。
+pub open spec fn st_env(tys: Seq<Type>, fs: Seq<Func>, y: Seq<i64>) -> Env {
     Env {
         st_tys: tys,
         arg_tys: Seq::empty(),
@@ -618,30 +625,37 @@ pub open spec fn st_env(tys: Seq<Type>, y: Seq<i64>) -> Env {
         args: Seq::empty(),
         post: Seq::empty(),
         out: None,
-        funcs: Seq::empty(),
-        cur: 0,
+        funcs: fs,
+        cur: fs.len(),
         bound: 0,
     }
 }
 
 /// 状態 `y` は初期条件 `cc` を満たす。
-pub open spec fn keep(cc: Option<Expr>, tys: Seq<Type>, y: Seq<i64>) -> bool {
+pub open spec fn keep(cc: Option<Expr>, tys: Seq<Type>, fs: Seq<Func>, y: Seq<i64>) -> bool {
     match cc {
         None => true,
-        Some(c) => prop_spec(c, st_env(tys, y)) == Ok::<bool, ErrKind>(true),
+        Some(c) => prop_spec(c, st_env(tys, fs, y)) == Ok::<bool, ErrKind>(true),
     }
 }
 
+/// 初期条件の評価の、関数の呼び出しの入れ子の深さの上限。
+pub const INIT_EVAL_DEPTH: u64 = 256;
+
+/// 初期条件の1つの状態での評価の、関数の呼び出しの回数の上限。
+pub const INIT_EVAL_CALLS: u64 = 10_000_000;
+
 /// 初期条件を満たす状態だけを、順に残す。評価に失敗すれば、その理由を返す。
-pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>) -> (r: Result<Vec<Vec<i64>>, Fault>)
+/// 関数の呼び出しの予算が尽きたら、`Fault::Budget` で失敗する。
+pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>, funcs: &Vec<Func>) -> (r: Result<Vec<Vec<i64>>, Fault>)
     ensures
-        r matches Ok(f) ==> forall|y: Seq<i64>| #[trigger] in_cert(f@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, y),
-        r matches Err(f) ==> f is Eval,
+        r matches Ok(f) ==> forall|y: Seq<i64>| #[trigger] in_cert(f@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, funcs@, y),
+        r matches Err(f) ==> f is Eval || f is Budget,
 {
     let c = match cc {
         None => {
             proof {
-                assert forall|y: Seq<i64>| #[trigger] in_cert(ps@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, y) by {}
+                assert forall|y: Seq<i64>| #[trigger] in_cert(ps@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, funcs@, y) by {}
             }
             return Ok(ps);
         },
@@ -649,7 +663,6 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
     };
     let none_t: Vec<Type> = Vec::new();
     let none_v: Vec<i64> = Vec::new();
-    let no_f: Vec<Func> = Vec::new();
     let mut f: Vec<Vec<i64>> = Vec::new();
     let mut p = 0;
     while p < ps.len()
@@ -658,9 +671,8 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
             *cc == Some(*c),
             none_t@ == Seq::<Type>::empty(),
             none_v@ == Seq::<i64>::empty(),
-            no_f@ == Seq::<Func>::empty(),
-            forall|y: Seq<i64>| #[trigger] in_cert(f@, y) ==> in_cert(ps@, y) && keep(*cc, tys@, y),
-            forall|p0: int| 0 <= p0 < p && keep(*cc, tys@, ps@[p0]@) ==> in_cert(f@, #[trigger] ps@[p0]@),
+            forall|y: Seq<i64>| #[trigger] in_cert(f@, y) ==> in_cert(ps@, y) && keep(*cc, tys@, funcs@, y),
+            forall|p0: int| 0 <= p0 < p && keep(*cc, tys@, funcs@, ps@[p0]@) ==> in_cert(f@, #[trigger] ps@[p0]@),
         decreases ps@.len() - p,
     {
         let ctx = Ctx {
@@ -670,16 +682,19 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
             args: &none_v,
             post: &none_v,
             out: None,
-            funcs: &no_f,
-            cur: 0,
+            funcs: funcs,
+            cur: funcs.len(),
             bound: 0,
         };
         proof {
-            assert(ctx@ =~= st_env(tys@, ps@[p as int]@));
+            assert(ctx@ =~= st_env(tys@, funcs@, ps@[p as int]@));
         }
-        // 関数の表は空なので、評価を打ち切ることはない。
-        let mut st = EvalState::new(0, 0);
-        match eval_prop(c, &ctx, &mut st) {
+        let mut st = EvalState::new(INIT_EVAL_DEPTH, INIT_EVAL_CALLS);
+        let r = eval_prop(c, &ctx, &mut st);
+        if st.aborted {
+            return Err(Fault::Budget);
+        }
+        match r {
             Err(k) => return Err(Fault::Eval(k)),
             Ok(false) => {},
             Ok(true) => {
@@ -692,7 +707,7 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
                         let k = choose|k: int| 0 <= k < o.len() && #[trigger] o[k]@ == y;
                         assert(f@[k]@ == y);
                     }
-                    assert forall|y: Seq<i64>| #[trigger] in_cert(f@, y) implies in_cert(ps@, y) && keep(*cc, tys@, y) by {
+                    assert forall|y: Seq<i64>| #[trigger] in_cert(f@, y) implies in_cert(ps@, y) && keep(*cc, tys@, funcs@, y) by {
                         let k = choose|k: int| 0 <= k < f@.len() && #[trigger] f@[k]@ == y;
                         if k < o.len() {
                             assert(o[k]@ == y);
@@ -705,8 +720,8 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
         p += 1;
     }
     proof {
-        assert forall|y: Seq<i64>| #[trigger] in_cert(f@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, y) by {
-            if in_cert(ps@, y) && keep(*cc, tys@, y) {
+        assert forall|y: Seq<i64>| #[trigger] in_cert(f@, y) <==> in_cert(ps@, y) && keep(*cc, tys@, funcs@, y) by {
+            if in_cert(ps@, y) && keep(*cc, tys@, funcs@, y) {
                 let k = choose|k: int| 0 <= k < ps@.len() && #[trigger] ps@[k]@ == y;
             }
         }
@@ -736,15 +751,15 @@ pub(crate) proof fn lemma_init_ok(
     requires
         sm.inits@.len() == sm.states@.len(),
         prod_ok(sm, cv, sm.states@.len() as int, ps),
-        forall|y: Seq<i64>| #[trigger] in_cert(m.inits@, y) <==> in_cert(ps, y) && keep(cc, m.state_types@, y),
+        forall|y: Seq<i64>| #[trigger] in_cert(m.inits@, y) <==> in_cert(ps, y) && keep(cc, m.state_types@, m.funcs@, y),
         constraint_low(sm, sx, cc),
-        ctx_is(sx, sm.enums@, cv, st, Seq::empty(), false, None),
+        ctx_is(sx, sm, cv, st, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
         layouts_at(st, s_state_tys(sm), sm.enums@),
         wf_stypes(s_state_tys(sm), sm.enums@),
         smalls(s_state_tys(sm)),
         m.state_types@ == slot_tys_seq(s_state_tys(sm), sm.enums@),
         m.enums@ == sm.enums@,
-        m.funcs@.len() == 0,
     ensures
         init_ok(sm, cv, m, st),
 {
@@ -756,7 +771,7 @@ pub(crate) proof fn lemma_init_ok(
     assert forall|s: Seq<SVal>, y: Seq<i64>| combo(sm, cv, n, s) && y == codes(enc_seq(s, ts, enums)) implies {
         &&& #[trigger] rel(st, s, m.state_types@, y, enums)
         &&& members(s, ts, enums)
-        &&& (keep(cc, m.state_types@, y) <==> match sm.constraint {
+        &&& (keep(cc, m.state_types@, m.funcs@, y) <==> match sm.constraint {
             None => true,
             Some(e) => s_prop(sm, cv, e, s) == Ok::<bool, ErrKind>(true),
         })
@@ -769,8 +784,7 @@ pub(crate) proof fn lemma_init_ok(
         match (sm.constraint, cc) {
             (Some(e), Some(c)) => {
                 lemma_prop(sm, cv, m, st, sx, e, c, s, y);
-                assert(m.funcs@ =~= Seq::<Func>::empty());
-                assert(inv_env(m, y) == st_env(m.state_types@, y));
+                assert(inv_env(m, y) == st_env(m.state_types@, m.funcs@, y));
             },
             _ => {},
         }

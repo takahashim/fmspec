@@ -80,6 +80,9 @@ fn lower(w: usize, n: usize) -> Vec<Expr> {
         next: false,
         out: None,
         consts: vec![],
+        funcs: vec![],
+        calls: 0,
+        kfuncs: vstd::prelude::Ghost::assume_new(),
     };
     let st = SType::Tuple((0..w).map(|_| SType::Int(-100, 100)).collect());
     lower_stored(&nested(w, n), &cx, &st, 0).ok().expect("下ろせる")

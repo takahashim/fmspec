@@ -16,11 +16,12 @@
 //!
 //! 下ろしの正しさは、下ろした中核の式の評価が、この意味論の値の符号化になることとして述べる。
 
+pub use crate::kernel::eval::FAIL_NOT_DECREASING;
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{binop_spec, ErrKind};
 use crate::kernel::model::{BinOp, Value};
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{keys_or_zero, member, sty, STy};
+use crate::value::encoding::{keys_or_zero, member, sty, stys, STy};
 use crate::value::encoding::{SType, SVal};
 #[cfg(verus_keep_ghost)]
 use crate::value::keys::{domain, rank};
@@ -139,6 +140,22 @@ pub enum TExpr {
     Push(SType, usize, Box<TExpr>, Box<TExpr>),
     Pop(Box<TExpr>),
     Shift(Box<TExpr>),
+    /// 関数の番号と、引数の式。
+    Call(usize, Vec<TExpr>),
+}
+
+/// 関数の型。引数の型と戻り値の型。
+pub struct Sig {
+    pub params: Vec<SType>,
+    pub ret: SType,
+}
+
+/// 関数。本体と減少量は、引数を局所変数（引数の順に0から）として参照し、状態、操作の引数、出力を参照しない。
+pub struct SFunc {
+    pub sig: Sig,
+    /// 減少量。Int の式。
+    pub measure: TExpr,
+    pub body: TExpr,
 }
 
 /// 式を評価する環境。状態、引数、出力、定数は値で持つ。`enums` は各列挙型のラベルの数。
@@ -149,6 +166,32 @@ pub struct SEnv {
     pub out: Option<SVal>,
     pub consts: Seq<SVal>,
     pub enums: Seq<i64>,
+    /// 関数の表。
+    pub funcs: Seq<SFunc>,
+    /// 評価している関数の番号。関数の外では関数の数（定数の式では0）。
+    pub cur: nat,
+    /// 関数の外では使わない。関数の中では、減少量を評価しているなら0、本体を評価しているなら、その呼び出しの減少量に1を足した値。
+    pub bound: nat,
+}
+
+/// 関数 `g` の減少量（`bound` が0）か本体を評価する環境。状態、引数、出力を持たない。
+pub open spec fn func_senv(env: SEnv, g: nat, bound: nat) -> SEnv {
+    SEnv {
+        pre: Seq::empty(),
+        args: Seq::empty(),
+        post: Seq::empty(),
+        out: None,
+        consts: env.consts,
+        enums: env.enums,
+        funcs: env.funcs,
+        cur: g,
+        bound,
+    }
+}
+
+/// 呼び出せる関数。自分より前の関数か、本体の中での自分自身。
+pub open spec fn s_callable(env: SEnv, g: usize) -> bool {
+    g < env.funcs.len() && (g < env.cur || (g == env.cur && env.bound > 0))
 }
 
 // ---- 値の変換 ----
@@ -242,7 +285,7 @@ pub open spec fn select_bits(dom: Seq<SVal>, bits: Seq<bool>) -> Seq<SVal>
 
 /// 式の意味論。`ls` は局所変数の値で、`Let` と量化が末尾に積む。
 pub open spec fn eval_src(e: TExpr, env: SEnv, ls: Seq<SVal>) -> Result<SVal, ErrKind>
-    decreases e, 0nat,
+    decreases env.cur, env.bound, e, 1nat,
 {
     let enums = env.enums;
     match e {
@@ -585,12 +628,77 @@ pub open spec fn eval_src(e: TExpr, env: SEnv, ls: Seq<SVal>) -> Result<SVal, Er
             Ok(_) => Err(ErrKind::TypeMismatch),
             Err(k) => Err(k),
         },
+        TExpr::Call(g, args) => if s_callable(env, g) {
+            match eval_args(stys(env.funcs[g as int].sig.params@), args@, env, ls) {
+                Err(k) => Err(k),
+                Ok(vs) => call_src(e, env, vs),
+            }
+        } else {
+            Err(ErrKind::Unbound)
+        },
+    }
+}
+
+/// 呼び出しの式 `e` の、引数の値 `vs` での値。減少量を評価して検査し、本体を評価して、値が戻り値の型に属することを確かめる。
+pub open spec fn call_src(e: TExpr, env: SEnv, vs: Seq<SVal>) -> Result<SVal, ErrKind>
+    decreases env.cur, env.bound, e, 0nat,
+{
+    match e {
+        TExpr::Call(g, _) => if s_callable(env, g) {
+            let f = env.funcs[g as int];
+            match eval_src(f.measure, func_senv(env, g as nat, 0), vs) {
+                Err(k) => Err(k),
+                Ok(SVal::Int(m)) => if m < 0 || (g == env.cur && m + 1 >= env.bound) {
+                    fail(FAIL_NOT_DECREASING)
+                } else {
+                    match eval_src(f.body, func_senv(env, g as nat, (m + 1) as nat), vs) {
+                        Err(k) => Err(k),
+                        Ok(v) => if member(v, sty(f.sig.ret), env.enums) {
+                            Ok(v)
+                        } else {
+                            fail(FAIL_NOT_IN_DOMAIN)
+                        },
+                    }
+                },
+                Ok(_) => Err(ErrKind::TypeMismatch),
+            }
+        } else {
+            Err(ErrKind::Unbound)
+        },
+        _ => Err(ErrKind::Unbound),
+    }
+}
+
+/// 引数の式の列を左から評価し、各値が引数の型 `ps` に属することを確かめる。属さなければ `FAIL_NOT_IN_DOMAIN`。
+pub open spec fn eval_args(ps: Seq<STy>, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<Seq<SVal>, ErrKind>
+    decreases env.cur, env.bound, es, 1nat,
+{
+    if es.len() == 0 {
+        if ps.len() == 0 {
+            Ok(Seq::empty())
+        } else {
+            Err(ErrKind::TypeMismatch)
+        }
+    } else if ps.len() != es.len() {
+        Err(ErrKind::TypeMismatch)
+    } else {
+        match eval_args(ps.drop_last(), es.drop_last(), env, ls) {
+            Err(k) => Err(k),
+            Ok(vs) => match eval_src(es.last(), env, ls) {
+                Err(k) => Err(k),
+                Ok(v) => if member(v, ps.last(), env.enums) {
+                    Ok(vs.push(v))
+                } else {
+                    fail(FAIL_NOT_IN_DOMAIN)
+                },
+            },
+        }
     }
 }
 
 /// `all`（`all` が真）と `any`。左から評価し、`all` と異なる値が出た時点でその値を返す。
 pub open spec fn eval_fold(all: bool, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<bool, ErrKind>
-    decreases es, 1nat,
+    decreases env.cur, env.bound, es, 1nat,
 {
     if es.len() == 0 {
         Ok(all)
@@ -608,7 +716,7 @@ pub open spec fn eval_fold(all: bool, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) 
 
 /// 式の列を左から評価する。
 pub open spec fn eval_seq(es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<Seq<SVal>, ErrKind>
-    decreases es, 1nat,
+    decreases env.cur, env.bound, es, 1nat,
 {
     if es.len() == 0 {
         Ok(Seq::empty())
@@ -625,7 +733,7 @@ pub open spec fn eval_seq(es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<Se
 
 /// 要素の式の列を左から評価し、各要素が型 `t` に属することを確かめる。
 pub open spec fn eval_elements(t: STy, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<Seq<SVal>, ErrKind>
-    decreases es, 1nat,
+    decreases env.cur, env.bound, es, 1nat,
 {
     if es.len() == 0 {
         Ok(Seq::empty())
@@ -646,7 +754,7 @@ pub open spec fn eval_elements(t: STy, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>)
 
 /// Setのリテラルの要素を左から評価し、空のSetに順に加える。
 pub open spec fn eval_set_items(t: STy, es: Seq<TExpr>, env: SEnv, ls: Seq<SVal>) -> Result<Seq<bool>, ErrKind>
-    decreases es, 1nat,
+    decreases env.cur, env.bound, es, 1nat,
 {
     if es.len() == 0 {
         Ok(Seq::new(keys_or_zero(t, env.enums), |_i: int| false))
@@ -670,7 +778,7 @@ pub open spec fn eval_map_items(kt: STy, vt: STy, items: Seq<Item>, env: SEnv, l
     Seq<Option<SVal>>,
     ErrKind,
 >
-    decreases items, 1nat,
+    decreases env.cur, env.bound, items, 1nat,
 {
     if items.len() == 0 {
         Ok(Seq::new(keys_or_zero(kt, env.enums), |_i: int| None))
@@ -734,7 +842,7 @@ pub enum QState {
 /// 本体の値が `all` と異なった時点で値が決まり、残りを評価しない。
 /// 本体の評価が失敗したら、最初の失敗を保留して、残りをたどる。
 pub open spec fn eval_qstate(all: bool, xs: Seq<SVal>, body: TExpr, env: SEnv, ls: Seq<SVal>) -> QState
-    decreases body, xs.len() + 1,
+    decreases env.cur, env.bound, body, xs.len() + 2,
 {
     if xs.len() == 0 {
         QState::Open

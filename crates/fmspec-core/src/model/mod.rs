@@ -2,6 +2,7 @@
 //!
 //! - [`srel`]：中核の符号の列と値の列の対応（`rel`）
 //! - [`action_lower`]：操作の下ろし
+//! - [`func_lower`]：関数の下ろし
 //! - [`lower_error`]：モデルの下ろしが返す誤り（`LowerError`）
 //! - [`model_lower`]：モデル全体の下ろし
 //! - [`model_init`]：初期状態の計算（定数と初期値の評価、候補の直積、初期条件）
@@ -11,6 +12,7 @@
 //! - [`model_wf`]：下ろしたモデルの整形式性
 
 pub mod action_lower;
+pub mod func_lower;
 pub mod lower_error;
 pub mod lower_spec;
 pub mod model_init;

@@ -19,7 +19,7 @@ use crate::kernel::step::{act_env, all_disabled, step_spec, Step};
 #[cfg(verus_keep_ghost)]
 use crate::model::action_lower::{lemma_step, lemma_step_off, out_ok, out_rel, step_rel};
 #[cfg(verus_keep_ghost)]
-use crate::model::lower_spec::{action_low, contract_low, ctx_is, init_src, model_ok, prop_low};
+use crate::model::lower_spec::{action_low, contract_low, ctx_is, init_src, lemma_funcs_rel, model_ok, prop_low};
 #[cfg(verus_keep_ghost)]
 use crate::model::srel::{arg_vals, canon_from, consts_rel, lemma_canon_rel, lemma_code_in};
 #[cfg(verus_keep_ghost)]
@@ -91,7 +91,8 @@ proof fn lemma_env_act(
     xs: Seq<i64>,
 )
     requires
-        ctx_is(cx, sm.enums@, cv, st, cx.args@, false, None),
+        ctx_is(cx, sm, cv, st, cx.args@, false, None),
+        cx.kfuncs@ == m.funcs@,
         0 <= a < m.actions@.len(),
         rel(st, p, m.state_types@, ps, sm.enums@),
         layouts_ok(cx.args@, vs, m.actions@[a].domains@, xs, sm.enums@),
@@ -99,17 +100,20 @@ proof fn lemma_env_act(
         env_rel(cx, act_env(m, a, xs, ps), s_env(sm, cv, p, vs, Seq::empty(), None)),
 {
     lemma_consts_env(cx, cv, sm.enums@);
+    lemma_funcs_rel(sm, cv, cx, act_env(m, a, xs, ps), s_env(sm, cv, p, vs, Seq::empty(), None));
 }
 
 /// 状態の性質の環境の対応。
 proof fn lemma_env_inv(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>, sx: LowerCtx, s: Seq<SVal>, y: Seq<i64>)
     requires
-        ctx_is(sx, sm.enums@, cv, st, Seq::empty(), false, None),
+        ctx_is(sx, sm, cv, st, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
         rel(st, s, m.state_types@, y, sm.enums@),
     ensures
         env_rel(sx, inv_env(m, y), s_env(sm, cv, s, Seq::empty(), Seq::empty(), None)),
 {
     lemma_consts_env(sx, cv, sm.enums@);
+    lemma_funcs_rel(sm, cv, sx, inv_env(m, y), s_env(sm, cv, s, Seq::empty(), Seq::empty(), None));
     assert(layouts_ok(sx.args@, Seq::<SVal>::empty(), Seq::<Type>::empty(), Seq::<i64>::empty(), sm.enums@));
 }
 
@@ -126,7 +130,8 @@ pub proof fn lemma_prop(
     y: Seq<i64>,
 )
     requires
-        ctx_is(sx, sm.enums@, cv, st, Seq::empty(), false, None),
+        ctx_is(sx, sm, cv, st, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
         rel(st, s, m.state_types@, y, sm.enums@),
         prop_low(e, sx, c),
     ensures
@@ -177,6 +182,7 @@ proof fn lemma_con(
     let se = s_env(sm, cv, p, vs, t, o);
     lemma_layouts_same(cs[a].args@, kx.args@, s_arg_tys(sm, a), vs, m.actions@[a].domains@, xs, enums);
     lemma_consts_env(kx, cv, enums);
+    lemma_funcs_rel(sm, cv, kx, env, se);
     let so = sm.actions@[a].output;
     let mo = m.actions@[a].output;
     assert(out_ok(so, cs[a], mo));

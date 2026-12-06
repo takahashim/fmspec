@@ -11,24 +11,24 @@ use crate::slot::lower_ctx::LowerCtx;
 #[cfg(verus_keep_ghost)]
 use crate::slot::lower_ctx::{layout_at, layout_tys, layouts_at, lemma_layout_end, Constant, Layout};
 #[cfg(verus_keep_ghost)]
-use crate::slot::total::{const_tys, cx_wf, layout_wf, lim_ok, ok_s, sctx};
+use crate::slot::total::{const_tys, cx_wf, layout_wf, lim_ok, ok_s, sctx, sig_wf};
 use crate::slot::total_check::{cap_s, check_lim, lim_s_exec};
 #[cfg(verus_keep_ghost)]
 use crate::slot::total_check::{capped, lemma_capped_add};
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{lemma_enc_len, lemma_stys, member, sty, stys, to_xty, width, STy, SVal};
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{width_sum, xty, xtys, XTy};
+use crate::value::encoding::{to_xtys, width_sum, xty, xtys, XTy};
 use crate::value::encoding::{SType, XType};
 use crate::value::infer::{check, Scope};
 #[cfg(verus_keep_ghost)]
-use crate::value::infer::{ir_type_of, scope_view, SCtx};
+use crate::value::infer::{ir_type_of, scope_view, sigs_view, SCtx};
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::lim;
 #[cfg(verus_keep_ghost)]
 use crate::value::smodel::SAction;
 use crate::value::smodel::SModel;
-use crate::value::source::TExpr;
+use crate::value::source::{SFunc, Sig, TExpr};
 use crate::value::stype_exec::{copy_stype, wf_stype_exec, xtype_eq};
 use vstd::prelude::*;
 
@@ -43,7 +43,12 @@ pub open spec fn const_tys_s(sm: SModel, n: int) -> Seq<STy> {
     Seq::new(n as nat, |j: int| sty(sm.consts@[j].ty))
 }
 
-/// 定数 `n` 個までを参照できる、状態のない文脈（定数と初期値）。
+/// 関数の型の列。
+pub open spec fn fsigs(fs: Seq<SFunc>) -> Seq<(Seq<STy>, STy)> {
+    Seq::new(fs.len(), |g: int| (stys(fs[g].sig.params@), sty(fs[g].sig.ret)))
+}
+
+/// 定数 `n` 個までを参照できる、状態のない文脈（定数と初期値）。関数を呼べない。
 pub open spec fn const_ctx(sm: SModel, n: int) -> SCtx {
     SCtx {
         enums: sm.enums@,
@@ -52,6 +57,8 @@ pub open spec fn const_ctx(sm: SModel, n: int) -> SCtx {
         next: false,
         out: None,
         consts: const_tys_s(sm, n),
+        funcs: fsigs(sm.funcs@),
+        calls: 0,
     }
 }
 
@@ -64,7 +71,40 @@ pub open spec fn st_ctx(sm: SModel, args: Seq<STy>, next: bool, out: Option<STy>
         next,
         out,
         consts: const_tys_s(sm, sm.consts@.len() as int),
+        funcs: fsigs(sm.funcs@),
+        calls: sm.funcs@.len(),
     }
+}
+
+/// 関数の本体と減少量の文脈。状態、操作の引数、出力を持たず、番号が `calls` より小さい関数を呼べる。
+pub open spec fn fn_ctx(sm: SModel, calls: nat) -> SCtx {
+    SCtx {
+        enums: sm.enums@,
+        states: None,
+        args: Seq::empty(),
+        next: false,
+        out: None,
+        consts: const_tys_s(sm, sm.consts@.len() as int),
+        funcs: fsigs(sm.funcs@),
+        calls,
+    }
+}
+
+/// 局所変数の型 `lt` の文脈で、式が型 `x` を持ち、大きさの条件を満たす。
+pub open spec fn styped_in(e: TExpr, c: SCtx, lt: Seq<XTy>, x: XTy) -> bool {
+    ir_type_of(e, c, lt) == Some(x) && lim_ok(e, c, lt)
+}
+
+/// 関数 `g` の型が整形式で大きさの条件を満たし、減少量は Int、本体は戻り値の型を持つ。
+/// 本体と減少量は、引数を局所変数として参照する。
+pub open spec fn func_typed(sm: SModel, g: int) -> bool {
+    let f = sm.funcs@[g];
+    let ps = stys(f.sig.params@);
+    let lt = to_xtys(ps);
+    &&& tys_ok(ps, sm.enums@)
+    &&& tys_ok(seq![sty(f.sig.ret)], sm.enums@)
+    &&& styped_in(f.measure, fn_ctx(sm, g as nat), lt, XTy::Int)
+    &&& styped_in(f.body, fn_ctx(sm, (g + 1) as nat), lt, to_xty(sty(f.sig.ret)))
 }
 
 pub open spec fn out_sty(sa: SAction) -> Option<STy> {
@@ -119,6 +159,7 @@ pub open spec fn model_typed(sm: SModel) -> bool {
     &&& forall|i: int| 0 <= i < sm.invariants@.len() ==> styped(#[trigger] sm.invariants@[i], sc, XTy::Bool)
     &&& sm.terminal matches Some(t) ==> styped(t, sc, XTy::Bool)
     &&& forall|a: int| 0 <= a < sm.actions@.len() ==> #[trigger] action_typed(sm, a)
+    &&& forall|g: int| 0 <= g < sm.funcs@.len() ==> #[trigger] func_typed(sm, g)
     &&& forall|k: int|
         0 <= k < sm.contracts@.len() ==> (#[trigger] sm.contracts@[k]).action < sm.actions@.len() && styped(
             sm.contracts@[k].expr,
@@ -264,6 +305,8 @@ pub fn check_model(sm: &SModel) -> (r: bool)
         next: false,
         out: None,
         consts: copy_stypes(&ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: 0,
     };
     proof {
         assert(stys(Seq::<SType>::empty()) =~= Seq::<STy>::empty());
@@ -300,6 +343,8 @@ pub fn check_model(sm: &SModel) -> (r: bool)
         next: false,
         out: None,
         consts: copy_stypes(&ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: sm.funcs.len(),
     };
     proof {
         assert(scope_view(&ss) == st_ctx(*sm, Seq::empty(), false, None));
@@ -328,6 +373,20 @@ pub fn check_model(sm: &SModel) -> (r: bool)
             return false;
         },
         None => {},
+    }
+    // 関数
+    let mut g = 0;
+    while g < sm.funcs.len()
+        invariant
+            g <= sm.funcs@.len(),
+            stys(ctys@) == const_tys_s(*sm, sm.consts@.len() as int),
+            forall|q: int| 0 <= q < g ==> #[trigger] func_typed(*sm, q),
+        decreases sm.funcs.len() - g,
+    {
+        if !check_func(sm, g, &ctys) {
+            return false;
+        }
+        g += 1;
     }
     // 操作
     let mut a = 0;
@@ -381,6 +440,8 @@ pub fn check_model(sm: &SModel) -> (r: bool)
                 None => None,
             },
             consts: copy_stypes(&ctys),
+            funcs: copy_sigs(&sm.funcs),
+            calls: sm.funcs.len(),
         };
         proof {
             assert(scope_view(&cs) == st_ctx(*sm, stys(sa.args@), true, out_sty(*sa)));
@@ -391,6 +452,137 @@ pub fn check_model(sm: &SModel) -> (r: bool)
         k += 1;
     }
     true
+}
+
+/// 関数の型を写す。
+pub fn copy_sigs(fs: &Vec<SFunc>) -> (r: Vec<Sig>)
+    ensures
+        sigs_view(r@) == fsigs(fs@),
+{
+    let mut out: Vec<Sig> = Vec::new();
+    let mut i = 0;
+    while i < fs.len()
+        invariant
+            i <= fs.len(),
+            out@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> stys((#[trigger] out@[j]).params@) == stys(fs@[j].sig.params@) && sty(out@[j].ret) == sty(
+                    fs@[j].sig.ret,
+                ),
+        decreases fs.len() - i,
+    {
+        out.push(Sig { params: copy_stypes(&fs[i].sig.params), ret: copy_stype(&fs[i].sig.ret) });
+        i += 1;
+    }
+    proof {
+        assert(sigs_view(out@) =~= fsigs(fs@));
+    }
+    out
+}
+
+/// 局所変数の型 `lt` の文脈で、式が型 `want` を持ち、大きさの条件を満たすか。
+fn check_expr_in(e: &TExpr, s: &Scope, lt: &mut Vec<XType>, want: &XType) -> (r: bool)
+    ensures
+        final(lt)@ == old(lt)@,
+        r == styped_in(*e, scope_view(s), xtys(old(lt)@), xty(*want)),
+{
+    let ok = match check(e, s, lt) {
+        Some(x) => xtype_eq(&x, want),
+        None => false,
+    };
+    ok && check_lim(e, s, lt)
+}
+
+/// 引数の型の、式の型の列。
+fn param_xtypes(ps: &Vec<SType>) -> (r: Vec<XType>)
+    ensures
+        xtys(r@) == to_xtys(stys(ps@)),
+{
+    let mut out: Vec<XType> = Vec::new();
+    let mut i = 0;
+    proof {
+        assert(xtys(out@) =~= to_xtys(stys(ps@.take(0))));
+    }
+    while i < ps.len()
+        invariant
+            i <= ps.len(),
+            xtys(out@) == to_xtys(stys(ps@.take(i as int))),
+        decreases ps.len() - i,
+    {
+        let ghost before = out@;
+        out.push(crate::value::stype_exec::to_xtype(&ps[i]));
+        proof {
+            let ys = ps@.take(i + 1);
+            assert(out@.drop_last() == before);
+            assert(ys.drop_last() =~= ps@.take(i as int));
+            assert(ys.last() == ps@[i as int]);
+            assert(stys(ys) == stys(ys.drop_last()).push(sty(ys.last())));
+            assert(stys(ys).drop_last() =~= stys(ps@.take(i as int)));
+            assert(stys(ys).last() == sty(ps@[i as int]));
+            assert(to_xtys(stys(ys)) == to_xtys(stys(ys).drop_last()).push(to_xty(stys(ys).last())));
+            assert(xtys(out@) == xtys(before).push(xty(out@.last())));
+        }
+        i += 1;
+    }
+    proof {
+        assert(ps@.take(ps@.len() as int) =~= ps@);
+    }
+    out
+}
+
+/// 関数 `g` が [`func_typed`] を満たすか。
+fn check_func(sm: &SModel, g: usize, ctys: &Vec<SType>) -> (r: bool)
+    requires
+        g < sm.funcs@.len(),
+        stys(ctys@) == const_tys_s(*sm, sm.consts@.len() as int),
+    ensures
+        r == func_typed(*sm, g as int),
+{
+    let f = &sm.funcs[g];
+    let enums = &sm.enums;
+    if !tys_ok_exec(&f.sig.params, enums) {
+        return false;
+    }
+    let rets = vec![copy_stype(&f.sig.ret)];
+    proof {
+        lemma_stys(rets@);
+        assert(stys(rets@) =~= seq![sty(f.sig.ret)]);
+    }
+    if !tys_ok_exec(&rets, enums) {
+        return false;
+    }
+    let mut lt = param_xtypes(&f.sig.params);
+    let ms = Scope {
+        enums: copy_vec(enums),
+        states: None,
+        args: Vec::new(),
+        next: false,
+        out: None,
+        consts: copy_stypes(ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: g,
+    };
+    proof {
+        assert(stys(Seq::<SType>::empty()) =~= Seq::<STy>::empty());
+        assert(scope_view(&ms) == fn_ctx(*sm, g as nat));
+    }
+    if !check_expr_in(&f.measure, &ms, &mut lt, &XType::Int) {
+        return false;
+    }
+    let bs = Scope {
+        enums: copy_vec(enums),
+        states: None,
+        args: Vec::new(),
+        next: false,
+        out: None,
+        consts: copy_stypes(ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: g + 1,
+    };
+    proof {
+        assert(scope_view(&bs) == fn_ctx(*sm, (g + 1) as nat));
+    }
+    check_expr_in(&f.body, &bs, &mut lt, &crate::value::stype_exec::to_xtype(&f.sig.ret))
 }
 
 /// 定数 `i` の式が型を持ち、大きさの条件を満たすか。
@@ -413,6 +605,8 @@ fn check_const(sm: &SModel, i: usize, ctys: &Vec<SType>) -> (r: bool)
         next: false,
         out: None,
         consts: copy_stypes(ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: 0,
     };
     proof {
         assert(stys(Seq::<SType>::empty()) =~= Seq::<STy>::empty());
@@ -490,6 +684,8 @@ fn check_action(sm: &SModel, a: usize, ctys: &Vec<SType>, st: &Vec<SType>) -> (r
         next: false,
         out: None,
         consts: copy_stypes(ctys),
+        funcs: copy_sigs(&sm.funcs),
+        calls: sm.funcs.len(),
     };
     proof {
         assert(scope_view(&s) == st_ctx(*sm, stys(sa.args@), false, None));
@@ -632,11 +828,14 @@ pub proof fn lemma_const_ctx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx)
         cx.out is None,
         consts_rel(cx.consts@, cv, sm.enums@),
         consts_match(sm, cx.consts@),
+        sigs_view(cx.funcs@) == fsigs(sm.funcs@),
+        cx.calls == 0,
     ensures
         cx_wf(cx),
         sctx(cx) == const_ctx(sm, cx.consts@.len() as int),
 {
     lemma_consts_wf(sm, cv, cx.consts@);
+    lemma_sigs_wf(sm, cx);
     assert(layout_tys(cx.args@) =~= Seq::<STy>::empty());
 }
 
@@ -653,6 +852,8 @@ pub proof fn lemma_state_ctx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx, ats: Seq<S
         consts_match(sm, cx.consts@),
         cx.consts@.len() == sm.consts@.len(),
         cx.out matches Some(t) ==> scalar_s(sty(t)) && ok_s(sty(t), sm.enums@),
+        sigs_view(cx.funcs@) == fsigs(sm.funcs@),
+        cx.calls == sm.funcs@.len(),
     ensures
         cx_wf(cx),
         sctx(cx) == st_ctx(
@@ -666,8 +867,48 @@ pub proof fn lemma_state_ctx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx, ats: Seq<S
         ),
 {
     lemma_consts_wf(sm, cv, cx.consts@);
+    lemma_sigs_wf(sm, cx);
     lemma_layouts_wf(cx.states->Some_0@, stys(sm.states@), sm.enums@);
     lemma_layouts_wf(cx.args@, ats, sm.enums@);
+}
+
+/// 型の付くモデルの関数の型は整形式である。
+pub proof fn lemma_sigs_wf(sm: SModel, cx: LowerCtx)
+    requires
+        model_typed(sm),
+        cx.enums@ == sm.enums@,
+        sigs_view(cx.funcs@) == fsigs(sm.funcs@),
+    ensures
+        cx.funcs@.len() == sm.funcs@.len(),
+        forall|g: int| 0 <= g < cx.funcs@.len() ==> #[trigger] sig_wf(cx.funcs@[g], cx.enums@),
+{
+    assert(sigs_view(cx.funcs@).len() == cx.funcs@.len());
+    assert forall|g: int| 0 <= g < cx.funcs@.len() implies #[trigger] sig_wf(cx.funcs@[g], cx.enums@) by {
+        assert(sigs_view(cx.funcs@)[g] == fsigs(sm.funcs@)[g]);
+        assert(func_typed(sm, g));
+        lemma_sig_wf(sm, cx.funcs@[g], g);
+    }
+}
+
+proof fn lemma_sig_wf(sm: SModel, s: Sig, g: int)
+    requires
+        0 <= g < sm.funcs@.len(),
+        func_typed(sm, g),
+        stys(s.params@) == stys(sm.funcs@[g].sig.params@),
+        sty(s.ret) == sty(sm.funcs@[g].sig.ret),
+    ensures
+        sig_wf(s, sm.enums@),
+{
+    let f = sm.funcs@[g];
+    lemma_stys(s.params@);
+    assert forall|i: int| 0 <= i < s.params@.len() implies #[trigger] ok_s(sty(s.params@[i]), sm.enums@) by {
+        assert(stys(s.params@)[i] == sty(s.params@[i]));
+    }
+    assert(seq![sty(f.sig.ret)][0] == sty(s.ret));
+    assert(seq![sty(f.sig.ret)].drop_last() =~= Seq::<STy>::empty());
+    assert(seq![sty(f.sig.ret)].last() == sty(s.ret));
+    reveal_with_fuel(width_sum, 2);
+    assert(width_sum(seq![sty(f.sig.ret)], sm.enums@) == width(sty(s.ret), sm.enums@));
 }
 
 /// 局所変数のない文脈で、式が型 `x` を持ち、大きさの条件を満たす。
