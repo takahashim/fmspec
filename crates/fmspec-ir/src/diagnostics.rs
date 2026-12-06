@@ -134,7 +134,10 @@ pub(crate) fn describe(reason: &InvalidModel, names: &Names) -> String {
             )
         }
         InvalidModel::NoInitial => "初期状態がありません".to_string(),
-        InvalidModel::Func(g) => format!("{} 番目の関数の型、減少量、本体のいずれかが不正です", g + 1),
+        InvalidModel::Func(g) => format!(
+            "関数 {:?} の型、減少量、本体のいずれかが不正です",
+            names.functions.get(*g).map(String::as_str).unwrap_or("?")
+        ),
         InvalidModel::Initial(_) => "初期値が状態変数の型の範囲外です".to_string(),
         InvalidModel::Params(a) => format!("操作 {:?} の引数の個数が不正です", action(a)),
         InvalidModel::Domain(a, d) => {

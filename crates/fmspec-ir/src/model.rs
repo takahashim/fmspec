@@ -85,6 +85,8 @@ pub struct Names {
     pub state_offsets: Vec<usize>,
     pub state_sources: Vec<Option<Source>>,
     pub actions: Vec<ActionNames>,
+    /// 関数の名前。`TExpr::Call` の番号はこの表の添字である。
+    pub functions: Vec<String>,
     pub invariants: Vec<String>,
     pub invariant_sources: Vec<Option<Source>>,
     pub contracts: Vec<String>,
@@ -566,6 +568,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     };
     let mut names = Names {
         model: model_name,
+        functions: sigs.iter().map(|f| f.name.clone()).collect(),
         enums,
         states: states.names,
         state_offsets: state_layouts.iter().map(|l| l.offset).collect(),
