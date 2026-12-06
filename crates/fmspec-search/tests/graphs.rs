@@ -57,6 +57,7 @@ fn graph(n: i64, edges: &[(i64, i64)], bad: &[i64]) -> CheckedModel {
         invariants,
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -304,6 +305,7 @@ fn a_larger_state_space_is_explored_completely() {
         invariants: vec![],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     let m = validate(raw).unwrap();
     let o = run(&m, false, None);
@@ -588,6 +590,7 @@ fn graph_with_args(n: i64, edges: &[(i64, i64)], bad: &[i64]) -> CheckedModel {
         invariants,
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -714,6 +717,7 @@ fn adder(bound: i64) -> CheckedModel {
         invariants: vec![Expr::Bin(BinOp::Lt, Box::new(Expr::Var(0)), Box::new(int(bound)))],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -884,6 +888,7 @@ fn wide() -> CheckedModel {
         )))],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -944,6 +949,7 @@ fn add_with_choice(guard: Expr, contracts: Vec<Contract>) -> CheckedModel {
         invariants: vec![],
         contracts,
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }

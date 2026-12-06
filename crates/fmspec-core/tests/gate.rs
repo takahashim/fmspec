@@ -5,7 +5,7 @@ use fmspec_core::kernel::checked::{validate, CheckedModel};
 use fmspec_core::kernel::eval::ErrKind;
 use fmspec_core::kernel::evidence::{Certificate, Claim, Evidence, Limit, Reject, TraceStep};
 use fmspec_core::kernel::gate::{decide, decide_raw, CertCheck, VerdictKind, VerdictOutcome};
-use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, Output, RawModel, Type, Update, Value};
+use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, Func, Output, RawModel, Type, Update, Value};
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::{Enumerated, Site, StepR};
 use fmspec_core::kernel::typing::InvalidModel;
@@ -44,6 +44,7 @@ fn base() -> RawModel {
             expr: bin(BinOp::Eq, Expr::Out, Expr::Next(0)),
         }],
         terminal: Some(bin(BinOp::Eq, Expr::Var(0), int(3))),
+        funcs: vec![],
     }
 }
 
@@ -713,6 +714,7 @@ fn apply_computes_one_transition_where_enumeration_fails() {
         invariants: vec![],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     let m = validate(raw).expect("整形式のモデル");
     // 列挙は最初の引数 d = 0 で評価エラーになる。
@@ -752,5 +754,96 @@ fn the_search_api_rejects_bad_input_instead_of_panicking() {
     assert_eq!(
         m.contracts(&all(false), 0, &vec![0], &vec![1], &vec![1], &Some(2)),
         Some((0, Ok(false)))
+    );
+}
+
+/// `sum(n) = if n == 0 then 0 else n + sum(n - 1)`。減少量は `n`。
+fn sum_func() -> Func {
+    let rec = Expr::Let(
+        Box::new(bin(BinOp::Sub, Expr::Local(0), int(1))),
+        Box::new(Expr::Call(
+            0,
+            1,
+            Box::new(bin(BinOp::Add, Expr::Local(0), Expr::Local(2))),
+        )),
+    );
+    Func {
+        params: vec![Type::Int(0, 3)],
+        rets: vec![Type::Int(0, 6)],
+        measure: Expr::Local(0),
+        body: vec![Expr::Ite(
+            Box::new(bin(BinOp::Eq, Expr::Local(0), int(0))),
+            Box::new(int(0)),
+            Box::new(rec),
+        )],
+    }
+}
+
+/// 不変条件 `sum(x) <= k` を持つモデル。
+fn with_sum(k: i64) -> RawModel {
+    let mut m = base();
+    m.funcs = vec![sum_func()];
+    m.invariants = vec![Expr::Let(
+        Box::new(Expr::Var(0)),
+        Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Le, Expr::Local(1), int(k))))),
+    )];
+    m
+}
+
+#[test]
+fn certificates_are_checked_through_function_calls() {
+    let full = Evidence::Certificate(Certificate {
+        conditions: all(false),
+        states: vec![vec![0], vec![1], vec![2], vec![3]],
+    });
+    let m = validate(with_sum(6)).expect("整形式のモデル");
+    assert_eq!(decide(&m, &all(false), &full).kind(), VerdictKind::Verified);
+    // sum(3) = 6 なので、sum(x) <= 5 は状態3で成立しない。
+    let m = validate(with_sum(5)).expect("整形式のモデル");
+    assert_eq!(
+        decide(&m, &all(false), &full).reject(),
+        Some(Reject::InvariantNotHeld(3, 0))
+    );
+}
+
+#[test]
+fn ill_typed_functions_are_invalid() {
+    let bad = |f: fn(&mut Func)| {
+        invalid(|m| {
+            *m = with_sum(6);
+            f(&mut m.funcs[0]);
+        })
+    };
+    // 減少量が Int でない。
+    assert_eq!(
+        bad(|f| f.measure = Expr::Const(Value::Bool(true))),
+        InvalidModel::Func(0)
+    );
+    // 減少量の中で自分を呼ぶ。
+    assert_eq!(
+        bad(|f| f.measure = Expr::Call(0, 1, Box::new(Expr::Local(1)))),
+        InvalidModel::Func(0)
+    );
+    // 本体の型が結果の型と合わない。
+    assert_eq!(
+        bad(|f| f.body = vec![Expr::Const(Value::Bool(true))]),
+        InvalidModel::Func(0)
+    );
+    // 本体が結果の個数に足りない。
+    assert_eq!(bad(|f| f.rets.push(Type::Bool)), InvalidModel::Func(0));
+    // 後ろの関数は呼べない。
+    let later = invalid(|m| {
+        *m = with_sum(6);
+        m.funcs[0].body = vec![Expr::Call(1, 1, Box::new(Expr::Local(1)))];
+        m.funcs.push(sum_func());
+    });
+    assert_eq!(later, InvalidModel::Func(0));
+    // 未定義の関数を呼ぶ不変条件。
+    assert_eq!(
+        invalid(|m| {
+            *m = with_sum(6);
+            m.funcs.clear();
+        }),
+        InvalidModel::Invariant(0)
     );
 }

@@ -18,6 +18,7 @@ fn size(e: &Expr) -> usize {
         | Expr::Out
         | Expr::Local(_)
         | Expr::Fail(_, _) => 1,
+        Expr::Call(_, _, k) => 1 + size(k),
         Expr::Not(a) | Expr::Code(a) | Expr::Forall(_, _, _, a) | Expr::Exists(_, _, _, a) => 1 + size(a),
         Expr::Bin(_, a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Implies(a, b) | Expr::Let(a, b) => {
             1 + size(a) + size(b)
@@ -94,6 +95,9 @@ fn nested_ite_lowers_correctly() {
                 args: &no_vals,
                 post: &no_vals,
                 out: None,
+                funcs: &Vec::new(),
+                cur: 0,
+                bound: 0,
             };
             let got: Vec<i64> = out
                 .iter()

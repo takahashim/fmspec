@@ -15,7 +15,7 @@
 //! [`crate::kernel::cert`] にある。
 
 #[cfg(verus_keep_ghost)]
-use crate::kernel::eval::{as_bool, decode, eval_l, eval_spec, lookup, quant_l, Env, ErrKind};
+use crate::kernel::eval::{as_bool, call_l, decode, eval_l, eval_spec, func_env, lookup, quant_l, Env, ErrKind};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::{Action, Expr, Output, RawModel, Type, Update, Value};
 #[cfg(verus_keep_ghost)]
@@ -58,6 +58,7 @@ pub open spec fn rename(e: Expr, p: Seq<usize>) -> Expr
         Expr::Forall(ty, lo, hi, b) => Expr::Forall(ty, lo, hi, Box::new(rename(*b, p))),
         Expr::Exists(ty, lo, hi, b) => Expr::Exists(ty, lo, hi, Box::new(rename(*b, p))),
         Expr::Code(a) => Expr::Code(Box::new(rename(*a, p))),
+        Expr::Call(g, n, k) => Expr::Call(g, n, Box::new(rename(*k, p))),
         _ => e,
     }
 }
@@ -87,6 +88,9 @@ pub open spec fn env_sw(e1: Env, e2: Env, p: Seq<usize>) -> bool {
     &&& e2.arg_tys == e1.arg_tys
     &&& e2.args == e1.args
     &&& e2.out == e1.out
+    &&& e2.funcs == e1.funcs
+    &&& e2.cur == e1.cur
+    &&& e2.bound == e1.bound
     &&& perm_ok(p, e1.st_tys)
     &&& seq_sw(e1.pre, e2.pre, p)
     &&& ((e1.post.len() == 0 && e2.post.len() == 0) || seq_sw(e1.post, e2.post, p))
@@ -162,6 +166,31 @@ pub proof fn lemma_rename_eval(e: Expr, p: Seq<usize>, e1: Env, e2: Env, ls: Seq
         },
         Expr::Code(a) => {
             lemma_rename_eval(*a, p, e1, e2, ls);
+        },
+        Expr::Call(_, _, k) => {
+            lemma_rename_call(e, p, e1, e2, ls);
+            match call_l(e, e1, ls) {
+                Ok(rs) => {
+                    lemma_rename_eval(*k, p, e1, e2, ls + rs);
+                },
+                Err(_) => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+/// 呼び出しの結果は、入れ替えの影響を受けない。関数の本体と減少量は、状態を持たない環境で評価するからである。
+proof fn lemma_rename_call(e: Expr, p: Seq<usize>, e1: Env, e2: Env, ls: Seq<Value>)
+    requires
+        env_sw(e1, e2, p),
+        e is Call,
+    ensures
+        call_l(rename(e, p), e2, ls) == call_l(e, e1, ls),
+{
+    match e {
+        Expr::Call(g, _, _) => {
+            assert(forall|m: nat| func_env(e1, g as nat, m) == #[trigger] func_env(e2, g as nat, m));
         },
         _ => {},
     }

@@ -1,7 +1,7 @@
 //! Evaluator の演算ごとの意味論、型エラー、境界値（仕様書 §14 の表）。
 
 use fmspec_core::kernel::eval::{eval, eval_prop, Ctx, ErrKind};
-use fmspec_core::kernel::model::{BinOp, Expr, Type, Value};
+use fmspec_core::kernel::model::{BinOp, Expr, Func, Type, Value};
 
 fn int(x: i64) -> Expr {
     Expr::Const(Value::Int(x))
@@ -27,6 +27,9 @@ fn run(e: &Expr) -> Result<Value, ErrKind> {
         args: &args,
         post: &post,
         out: Some(Value::Int(9)),
+        funcs: &Vec::new(),
+        cur: 0,
+        bound: 0,
     };
     eval(e, &ctx)
 }
@@ -60,6 +63,9 @@ fn unbound_references_fail() {
         args: &vals,
         post: &vals,
         out: None,
+        funcs: &Vec::new(),
+        cur: 0,
+        bound: 0,
     };
     assert_eq!(eval(&Expr::Out, &ctx), Err(ErrKind::Unbound));
 }
@@ -148,6 +154,9 @@ fn operators_reject_operands_of_the_wrong_type() {
         args: &vals,
         post: &vals,
         out: None,
+        funcs: &Vec::new(),
+        cur: 0,
+        bound: 0,
     };
     assert_eq!(eval_prop(&int(1), &ctx), Err(ErrKind::TypeMismatch));
 }
@@ -306,4 +315,88 @@ fn code_and_fail() {
         run(&bin(BinOp::Add, Expr::Fail(Type::Int(0, 1), 3), overflow())),
         Err(ErrKind::Failed(3))
     );
+}
+
+/// `sum(n) = if n == 0 then 0 else n + sum(n - 1)`。減少量は `n`。
+fn sum_func(measure: Expr) -> Func {
+    let rec = Expr::Let(
+        Box::new(bin(BinOp::Sub, Expr::Local(0), int(1))),
+        Box::new(Expr::Call(
+            0,
+            1,
+            Box::new(bin(BinOp::Add, Expr::Local(0), Expr::Local(2))),
+        )),
+    );
+    Func {
+        params: vec![Type::Int(0, 10)],
+        rets: vec![Type::Int(0, 100)],
+        measure,
+        body: vec![Expr::Ite(
+            Box::new(bin(BinOp::Eq, Expr::Local(0), int(0))),
+            Box::new(int(0)),
+            Box::new(rec),
+        )],
+    }
+}
+
+/// 関数表 `funcs` のもとで、局所変数 `[x]` に関数 `g` を適用した結果を返す。
+fn call(funcs: &Vec<Func>, g: usize, x: i64) -> Result<Value, ErrKind> {
+    let (tys, vals): (Vec<Type>, Vec<i64>) = (vec![], vec![]);
+    let ctx = Ctx {
+        st_tys: &tys,
+        arg_tys: &tys,
+        pre: &vals,
+        args: &vals,
+        post: &vals,
+        out: None,
+        funcs,
+        cur: funcs.len(),
+        bound: 0,
+    };
+    eval(
+        &Expr::Let(Box::new(int(x)), Box::new(Expr::Call(g, 1, Box::new(Expr::Local(1))))),
+        &ctx,
+    )
+}
+
+#[test]
+fn recursive_call_evaluates_body() {
+    let funcs = vec![sum_func(Expr::Local(0))];
+    assert_eq!(call(&funcs, 0, 0), Ok(Value::Int(0)));
+    assert_eq!(call(&funcs, 0, 4), Ok(Value::Int(10)));
+    assert_eq!(call(&funcs, 0, 10), Ok(Value::Int(55)));
+}
+
+#[test]
+fn call_fails_when_measure_does_not_decrease() {
+    // 減少量が定数だと、自分への呼び出しで減少しない。
+    let funcs = vec![sum_func(int(5))];
+    assert_eq!(call(&funcs, 0, 0), Ok(Value::Int(0)));
+    assert_eq!(call(&funcs, 0, 2), Err(ErrKind::Failed(7)));
+    // 減少量が負なら、最初の呼び出しで失敗する。
+    let funcs = vec![sum_func(bin(BinOp::Sub, Expr::Local(0), int(1)))];
+    assert_eq!(call(&funcs, 0, 0), Err(ErrKind::Failed(7)));
+    // 減少量が Int でなければ型の誤り。
+    let funcs = vec![sum_func(Expr::Const(Value::Bool(true)))];
+    assert_eq!(call(&funcs, 0, 0), Err(ErrKind::TypeMismatch));
+}
+
+#[test]
+fn call_to_undefined_function_or_missing_argument_is_unbound() {
+    let funcs = vec![sum_func(Expr::Local(0))];
+    assert_eq!(call(&funcs, 1, 0), Err(ErrKind::Unbound));
+    let (tys, vals): (Vec<Type>, Vec<i64>) = (vec![], vec![]);
+    let ctx = Ctx {
+        st_tys: &tys,
+        arg_tys: &tys,
+        pre: &vals,
+        args: &vals,
+        post: &vals,
+        out: None,
+        funcs: &funcs,
+        cur: 1,
+        bound: 0,
+    };
+    // 局所変数が引数の個数に足りない。
+    assert_eq!(eval(&Expr::Call(0, 1, Box::new(int(0))), &ctx), Err(ErrKind::Unbound));
 }

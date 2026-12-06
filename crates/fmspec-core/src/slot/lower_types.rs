@@ -361,6 +361,7 @@ pub open spec fn lenv(cx: LowerCtx) -> TyEnv {
             Some(t) => Some(ety_of(slot_tys(crate::value::encoding::sty(t), cx.enums@)[0])),
             None => None,
         },
+        funcs: Seq::empty(),
     }
 }
 

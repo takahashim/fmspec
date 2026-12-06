@@ -5,7 +5,7 @@ use crate::kernel::eval::{code_of, eval_l, eval_spec, prop_spec, Env, ErrKind};
 use crate::kernel::eval::{eval, eval_prop, Ctx};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::RawModel;
-use crate::kernel::model::{Expr, Type, Value};
+use crate::kernel::model::{Expr, Func, Type, Value};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::semantics::inv_env;
 #[cfg(verus_keep_ghost)]
@@ -65,6 +65,9 @@ pub open spec fn empty_env() -> Env {
         args: Seq::empty(),
         post: Seq::empty(),
         out: None,
+        funcs: Seq::empty(),
+        cur: 0,
+        bound: 0,
     }
 }
 
@@ -92,7 +95,18 @@ pub(crate) fn eval_slots(out: &Vec<Expr>, tys: &Vec<Type>, enums: &Vec<i64>) -> 
     }
     let none_t: Vec<Type> = Vec::new();
     let none_v: Vec<i64> = Vec::new();
-    let ctx = Ctx { st_tys: &none_t, arg_tys: &none_t, pre: &none_v, args: &none_v, post: &none_v, out: None };
+    let no_f: Vec<Func> = Vec::new();
+    let ctx = Ctx {
+        st_tys: &none_t,
+        arg_tys: &none_t,
+        pre: &none_v,
+        args: &none_v,
+        post: &none_v,
+        out: None,
+        funcs: &no_f,
+        cur: 0,
+        bound: 0,
+    };
     proof {
         assert(ctx@ =~= empty_env());
     }
@@ -595,7 +609,17 @@ pub(crate) proof fn lemma_prod_step(
 
 /// 状態 `y` の環境。
 pub open spec fn st_env(tys: Seq<Type>, y: Seq<i64>) -> Env {
-    Env { st_tys: tys, arg_tys: Seq::empty(), pre: y, args: Seq::empty(), post: Seq::empty(), out: None }
+    Env {
+        st_tys: tys,
+        arg_tys: Seq::empty(),
+        pre: y,
+        args: Seq::empty(),
+        post: Seq::empty(),
+        out: None,
+        funcs: Seq::empty(),
+        cur: 0,
+        bound: 0,
+    }
 }
 
 /// 状態 `y` は初期条件 `cc` を満たす。
@@ -623,6 +647,7 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
     };
     let none_t: Vec<Type> = Vec::new();
     let none_v: Vec<i64> = Vec::new();
+    let no_f: Vec<Func> = Vec::new();
     let mut f: Vec<Vec<i64>> = Vec::new();
     let mut p = 0;
     while p < ps.len()
@@ -631,11 +656,22 @@ pub(crate) fn filter_inits(ps: Vec<Vec<i64>>, cc: &Option<Expr>, tys: &Vec<Type>
             *cc == Some(*c),
             none_t@ == Seq::<Type>::empty(),
             none_v@ == Seq::<i64>::empty(),
+            no_f@ == Seq::<Func>::empty(),
             forall|y: Seq<i64>| #[trigger] in_cert(f@, y) ==> in_cert(ps@, y) && keep(*cc, tys@, y),
             forall|p0: int| 0 <= p0 < p && keep(*cc, tys@, ps@[p0]@) ==> in_cert(f@, #[trigger] ps@[p0]@),
         decreases ps@.len() - p,
     {
-        let ctx = Ctx { st_tys: tys, arg_tys: &none_t, pre: &ps[p], args: &none_v, post: &none_v, out: None };
+        let ctx = Ctx {
+            st_tys: tys,
+            arg_tys: &none_t,
+            pre: &ps[p],
+            args: &none_v,
+            post: &none_v,
+            out: None,
+            funcs: &no_f,
+            cur: 0,
+            bound: 0,
+        };
         proof {
             assert(ctx@ =~= st_env(tys@, ps@[p as int]@));
         }
@@ -704,6 +740,7 @@ pub(crate) proof fn lemma_init_ok(
         smalls(s_state_tys(sm)),
         m.state_types@ == slot_tys_seq(s_state_tys(sm), sm.enums@),
         m.enums@ == sm.enums@,
+        m.funcs@.len() == 0,
     ensures
         init_ok(sm, cv, m, st),
 {
@@ -728,6 +765,7 @@ pub(crate) proof fn lemma_init_ok(
         match (sm.constraint, cc) {
             (Some(e), Some(c)) => {
                 lemma_prop(sm, cv, m, st, sx, e, c, s, y);
+                assert(m.funcs@ =~= Seq::<Func>::empty());
                 assert(inv_env(m, y) == st_env(m.state_types@, y));
             },
             _ => {},

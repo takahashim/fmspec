@@ -27,6 +27,9 @@ pub enum ErrKind {
     Failed(i64),
 }
 
+/// 関数の呼び出しの失敗の番号。減少量が負か、自分への呼び出しの減少量が呼び出し元の減少量より小さくない。
+pub const FAIL_NOT_DECREASING: i64 = 7;
+
 /// 式を評価する環境。状態と引数は符号化列で持つ。
 pub struct Env {
     pub st_tys: Seq<Type>,
@@ -35,6 +38,46 @@ pub struct Env {
     pub args: Seq<i64>,
     pub post: Seq<i64>,
     pub out: Option<Value>,
+    /// 関数の表。
+    pub funcs: Seq<Func>,
+    /// 評価している関数の番号。関数の外では関数の数。
+    pub cur: nat,
+    /// 関数の外では使わない。関数の中では、減少量を評価しているなら0、本体を評価しているなら、その呼び出しの減少量に1を足した値。
+    pub bound: nat,
+}
+
+/// 関数 `g` の減少量（`bound` が0）か本体を評価する環境。状態、引数、出力を持たない。
+pub open spec fn func_env(env: Env, g: nat, bound: nat) -> Env {
+    Env {
+        st_tys: Seq::empty(),
+        arg_tys: Seq::empty(),
+        pre: Seq::empty(),
+        args: Seq::empty(),
+        post: Seq::empty(),
+        out: None,
+        funcs: env.funcs,
+        cur: g,
+        bound,
+    }
+}
+
+/// 呼び出せる関数。自分より前の関数か、本体の中での自分自身。
+pub open spec fn callable(env: Env, g: usize) -> bool {
+    g < env.funcs.len() && (g < env.cur || (g == env.cur && env.bound > 0))
+}
+
+/// 減少量の検査に失敗する。負か、自分への呼び出しで呼び出し元の減少量より小さくない。
+pub open spec fn not_decreasing(env: Env, g: usize, m: i64) -> bool {
+    m < 0 || (g == env.cur && m + 1 >= env.bound)
+}
+
+/// 本体を評価した後の局所変数から、最後の `n` 個の値（結果）を取り出す。
+pub open spec fn results(fl: Seq<Value>, n: nat) -> Result<Seq<Value>, ErrKind> {
+    if n <= fl.len() {
+        Ok(fl.subrange(fl.len() - n, fl.len() as int))
+    } else {
+        Err(ErrKind::Unbound)
+    }
 }
 
 pub open spec fn decode(ty: Type, x: i64) -> Value {
@@ -145,8 +188,12 @@ pub open spec fn code_of(v: Value) -> i64 {
 }
 
 /// 式の意味論。評価した部分式のエラーだけが伝播する（仕様書 §4.2）。`ls` は局所変数の値。
+///
+/// 関数の呼び出しは、引数を評価し、引数の値で減少量を評価して検査し、本体を評価する。
+/// 停止性の根拠は（評価している関数, 減少量に1を足した値, 式）の辞書式の順序である。
+/// 呼び出せるのは自分より前の関数と、本体の中での自分自身で、自分への呼び出しは減少量が小さくなければ失敗する。
 pub open spec fn eval_l(e: Expr, env: Env, ls: Seq<Value>) -> Result<Value, ErrKind>
-    decreases e, 0int,
+    decreases env.cur, env.bound, e, 2int,
 {
     match e {
         Expr::Const(v) => Ok(v),
@@ -213,6 +260,54 @@ pub open spec fn eval_l(e: Expr, env: Env, ls: Seq<Value>) -> Result<Value, ErrK
             Ok(v) => Ok(Value::Int(code_of(v))),
         },
         Expr::Fail(_, k) => Err(ErrKind::Failed(k)),
+        Expr::Call(_, _, k) => match call_l(e, env, ls) {
+            Err(x) => Err(x),
+            Ok(rs) => eval_l(*k, env, ls + rs),
+        },
+    }
+}
+
+/// 呼び出しの式 `e` の結果の値の列。引数は局所変数 `ls` の末尾の値である。
+pub open spec fn call_l(e: Expr, env: Env, ls: Seq<Value>) -> Result<Seq<Value>, ErrKind>
+    decreases env.cur, env.bound, e, 1int,
+{
+    match e {
+        Expr::Call(g, n, _) => if n <= ls.len() && callable(env, g) {
+            let vs = ls.subrange(ls.len() - n, ls.len() as int);
+            let f = env.funcs[g as int];
+            match eval_l(f.measure, func_env(env, g as nat, 0), vs) {
+                Err(x) => Err(x),
+                Ok(Value::Int(m)) => if not_decreasing(env, g, m) {
+                    Err(ErrKind::Failed(FAIL_NOT_DECREASING))
+                } else {
+                    match eval_steps(f.body@, func_env(env, g as nat, (m + 1) as nat), vs) {
+                        Err(x) => Err(x),
+                        Ok(fl) => results(fl, f.rets@.len()),
+                    }
+                },
+                Ok(_) => Err(ErrKind::TypeMismatch),
+            }
+        } else {
+            Err(ErrKind::Unbound)
+        },
+        _ => Err(ErrKind::Unbound),
+    }
+}
+
+/// 式の列を先頭から順に評価し、値を局所変数に積む。積み終えた局所変数を返す。
+pub open spec fn eval_steps(es: Seq<Expr>, env: Env, ls: Seq<Value>) -> Result<Seq<Value>, ErrKind>
+    decreases env.cur, env.bound, es, 1int,
+{
+    if es.len() == 0 {
+        Ok(ls)
+    } else {
+        match eval_steps(es.drop_last(), env, ls) {
+            Err(x) => Err(x),
+            Ok(l) => match eval_l(es.last(), env, l) {
+                Err(x) => Err(x),
+                Ok(v) => Ok(l.push(v)),
+            },
+        }
     }
 }
 
@@ -231,7 +326,7 @@ pub open spec fn quant_l(
     hi: int,
     pend: Option<ErrKind>,
 ) -> Result<Value, ErrKind>
-    decreases body, hi - x + 1,
+    decreases env.cur, env.bound, body, hi - x + 3,
 {
     if x > hi {
         match pend {
@@ -272,6 +367,9 @@ pub struct Ctx<'a> {
     pub args: &'a Vec<i64>,
     pub post: &'a Vec<i64>,
     pub out: Option<Value>,
+    pub funcs: &'a Vec<Func>,
+    pub cur: usize,
+    pub bound: u64,
 }
 
 impl<'a> Ctx<'a> {
@@ -283,6 +381,9 @@ impl<'a> Ctx<'a> {
             args: self.args@,
             post: self.post@,
             out: self.out,
+            funcs: self.funcs@,
+            cur: self.cur as nat,
+            bound: self.bound as nat,
         }
     }
 }
@@ -511,11 +612,12 @@ pub fn eval(e: &Expr, c: &Ctx) -> (r: Result<Value, ErrKind>)
 }
 
 /// 局所変数 `ls` の下で式を評価する。結果は意味論 `eval_l` と一致する。
+#[verifier::loop_isolation(false)]
 fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>)
     ensures
         r == eval_l(*e, c@, old(ls)@),
         final(ls)@ == old(ls)@,
-    decreases e, 0int,
+    decreases c.cur, c.bound, e, 0int,
 {
     match e {
         Expr::Const(v) => Ok(*v),
@@ -589,6 +691,151 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<Value, ErrKind>
             Ok(v) => Ok(Value::Int(code_exec(&v))),
         },
         Expr::Fail(_, k) => Err(ErrKind::Failed(*k)),
+        Expr::Call(g, n, k) => {
+            let n = *n;
+            if n > ls.len() {
+                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
+                return Err(ErrKind::Unbound);
+            }
+            let ghost vs0 = ls@.subrange(ls@.len() - n, ls@.len() as int);
+            let g = *g;
+            if !(g < c.funcs.len() && (g < c.cur || (g == c.cur && c.bound > 0))) {
+                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
+                return Err(ErrKind::Unbound);
+            }
+            let f = &c.funcs[g];
+            let no_t: Vec<Type> = Vec::new();
+            let no_i: Vec<i64> = Vec::new();
+            let mc = Ctx {
+                st_tys: &no_t,
+                arg_tys: &no_t,
+                pre: &no_i,
+                args: &no_i,
+                post: &no_i,
+                out: None,
+                funcs: c.funcs,
+                cur: g,
+                bound: 0,
+            };
+            assert(mc@ == func_env(c@, g as nat, 0));
+            let mut fl: Vec<Value> = Vec::new();
+            let mut i = ls.len() - n;
+            while i < ls.len()
+                invariant
+                    ls.len() - n <= i <= ls.len(),
+                    n <= ls@.len(),
+                    vs0 == ls@.subrange(ls@.len() - n, ls@.len() as int),
+                    fl@ == ls@.subrange(ls@.len() - n, i as int),
+                decreases ls.len() - i,
+            {
+                fl.push(ls[i]);
+                i = i + 1;
+                assert(fl@ =~= ls@.subrange(ls@.len() - n, i as int));
+            }
+            assert(fl@ =~= vs0);
+            let m = match eval_in(&f.measure, &mc, &mut fl) {
+                Err(x) => {
+                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
+                    return Err(x);
+                },
+                Ok(Value::Int(m)) => m,
+                Ok(_) => {
+                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::TypeMismatch));
+                    return Err(ErrKind::TypeMismatch);
+                },
+            };
+            if m < 0 || (g == c.cur && (m as u64) + 1 >= c.bound) {
+                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_DECREASING)));
+                return Err(ErrKind::Failed(FAIL_NOT_DECREASING));
+            }
+            let bc = Ctx {
+                st_tys: &no_t,
+                arg_tys: &no_t,
+                pre: &no_i,
+                args: &no_i,
+                post: &no_i,
+                out: None,
+                funcs: c.funcs,
+                cur: g,
+                bound: (m as u64) + 1,
+            };
+            assert(bc@ == func_env(c@, g as nat, (m + 1) as nat));
+            assert(fl@ == vs0);
+            match eval_steps_in(&f.body, f.body.len(), &bc, &mut fl) {
+                Err(x) => {
+                    assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
+                    assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
+                    return Err(x);
+                },
+                Ok(()) => {},
+            }
+            assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
+            let nr = f.rets.len();
+            if nr > fl.len() {
+                assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(ErrKind::Unbound));
+                return Err(ErrKind::Unbound);
+            }
+            let ghost ls0 = ls@;
+            let ghost rs = fl@.subrange(fl@.len() - nr, fl@.len() as int);
+            let n0 = ls.len();
+            let mut j = fl.len() - nr;
+            while j < fl.len()
+                invariant
+                    nr <= fl@.len(),
+                    fl.len() - nr <= j <= fl.len(),
+                    n0 == ls0.len(),
+                    ls@ == ls0 + fl@.subrange(fl@.len() - nr, j as int),
+                decreases fl.len() - j,
+            {
+                ls.push(fl[j]);
+                j = j + 1;
+                assert(ls@ =~= ls0 + fl@.subrange(fl@.len() - nr, j as int));
+            }
+            assert(ls@ =~= ls0 + rs);
+            assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs));
+            let r = eval_in(k, c, ls);
+            while ls.len() > n0
+                invariant
+                    n0 <= ls@.len(),
+                    ls@.subrange(0, n0 as int) == ls0,
+                decreases ls.len(),
+            {
+                ls.pop();
+            }
+            assert(ls@ =~= ls0);
+            r
+        },
+    }
+}
+
+/// 本体の先頭 `n` 個の式を順に評価し、値を局所変数 `ls` に積む。結果は意味論 `eval_steps` と一致する。
+fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>) -> (r: Result<(), ErrKind>)
+    requires
+        n <= es@.len(),
+    ensures
+        match r {
+            Ok(_) => eval_steps(es@.subrange(0, n as int), c@, old(ls)@) == Ok::<Seq<Value>, ErrKind>(final(ls)@),
+            Err(x) => eval_steps(es@.subrange(0, n as int), c@, old(ls)@) == Err::<Seq<Value>, ErrKind>(x),
+        },
+    decreases c.cur, c.bound, es@, n,
+{
+    let ghost sub = es@.subrange(0, n as int);
+    let ghost ls0 = ls@;
+    if n == 0 {
+        return Ok(());
+    }
+    assert(sub.drop_last() =~= es@.subrange(0, n - 1));
+    assert(sub.last() == es@[n - 1]);
+    match eval_steps_in(es, n - 1, c, ls) {
+        Err(x) => return Err(x),
+        Ok(()) => {},
+    }
+    match eval_in(&es[n - 1], c, ls) {
+        Err(x) => Err(x),
+        Ok(v) => {
+            ls.push(v);
+            Ok(())
+        },
     }
 }
 
@@ -601,7 +848,7 @@ fn quant(all: bool, ty: &Type, lo: i64, hi: i64, body: &Expr, c: &Ctx, ls: &mut 
     ensures
         r == quant_l(all, *ty, *body, c@, old(ls)@, lo as int, hi as int, None),
         final(ls)@ == old(ls)@,
-    decreases body, 1int,
+    decreases c.cur, c.bound, body, 1int,
 {
     // 束縛する値の場所を局所変数の列の末尾に積み、値を置き換えながら本体を評価する。最後に降ろして元に戻す。
     let ghost ls0 = ls@;

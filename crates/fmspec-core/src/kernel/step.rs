@@ -41,6 +41,9 @@ pub open spec fn act_env(m: RawModel, a: int, args: Seq<i64>, s: Seq<i64>) -> En
         args: args,
         post: Seq::empty(),
         out: None,
+        funcs: m.funcs@,
+        cur: m.funcs@.len(),
+        bound: 0,
     }
 }
 
@@ -138,7 +141,7 @@ fn step_with(m: &RawModel, a: usize, args: &Vec<i64>, s: &Vec<i64>, ls: &mut Vec
 {
     let act = &m.actions[a];
     let empty: Vec<i64> = Vec::new();
-    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre: s, args, post: &empty, out: None };
+    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre: s, args, post: &empty, out: None, funcs: &m.funcs, cur: m.funcs.len(), bound: 0 };
     let ghost env = act_env(*m, a as int, args@, s@);
     assert(ctx@ == env) by {
         assert(empty@ =~= Seq::<i64>::empty());

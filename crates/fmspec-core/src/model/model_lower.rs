@@ -725,7 +725,7 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
     cx.next = true;
     let (contracts, _ks) = lower_contracts(sm, &mut cx, &enums, Ghost(cv), Ghost(stg), Ghost(sx))?;
     let ghost ks = _ks@;
-    let m = RawModel { enums, state_types: st_tys, inits, actions, invariants, contracts, terminal };
+    let m = RawModel { enums, state_types: st_tys, inits, actions, invariants, contracts, terminal, funcs: Vec::new() };
     proof {
         lemma_stys(sm.states@);
         lemma_init_ok(*sm, cv, m, stg, sx, psg, cc);

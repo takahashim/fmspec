@@ -54,6 +54,8 @@ fn expr_cost(e: &Expr) -> u64 {
         Expr::Forall(_, lo, hi, body) | Expr::Exists(_, lo, hi, body) => range_len(*lo, *hi)
             .saturating_mul(expr_cost(body).saturating_add(1))
             .saturating_add(1),
+        // 関数の本体の評価回数は引数の値で変わるので、前もって見積もれない。上限なしとして扱う。
+        Expr::Call(_, _, _) => u64::MAX,
     }
 }
 

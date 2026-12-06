@@ -33,6 +33,13 @@ pub struct TyEnv {
     pub next: bool,
     /// 参照できる出力の型。
     pub out: Option<ETy>,
+    /// 呼び出せる関数。関数の表の先頭の部分である。
+    pub funcs: Seq<Func>,
+}
+
+/// 型の列の、式の型の列。
+pub open spec fn etys(tys: Seq<Type>) -> Seq<ETy> {
+    tys.map_values(|ty: Type| ety_of(ty))
 }
 
 pub open spec fn ety_of(ty: Type) -> ETy {
@@ -107,7 +114,7 @@ pub open spec fn both_bool(x: Option<ETy>, y: Option<ETy>) -> Option<ETy> {
 
 /// 型規則。すべての枝を検査する。型が付かなければ `None`。`lt` は局所変数の型。
 pub open spec fn type_l(e: Expr, t: TyEnv, lt: Seq<ETy>) -> Option<ETy>
-    decreases e,
+    decreases e, 0int,
 {
     match e {
         Expr::Const(v) => const_ety(t.enums, v),
@@ -171,7 +178,54 @@ pub open spec fn type_l(e: Expr, t: TyEnv, lt: Seq<ETy>) -> Option<ETy>
         } else {
             None
         },
+        Expr::Call(g, n, k) => if g < t.funcs.len() && n <= lt.len() && lt.subrange(lt.len() - n, lt.len() as int)
+            == etys(t.funcs[g as int].params@) {
+            type_l(*k, t, lt + etys(t.funcs[g as int].rets@))
+        } else {
+            None
+        },
     }
+}
+
+/// 式の列 `es` を順に局所変数に積んだ後の、局所変数の型。型が付かなければ `None`。
+pub open spec fn steps_type(es: Seq<Expr>, t: TyEnv, lt: Seq<ETy>) -> Option<Seq<ETy>>
+    decreases es,
+{
+    if es.len() == 0 {
+        Some(lt)
+    } else {
+        match steps_type(es.drop_last(), t, lt) {
+            None => None,
+            Some(l) => match type_l(es.last(), t, l) {
+                None => None,
+                Some(x) => Some(l.push(x)),
+            },
+        }
+    }
+}
+
+/// 関数の本体と減少量の文脈。状態、引数、出力を持たず、先頭の `n` 個の関数を呼べる。
+pub open spec fn func_tyenv(enums: Seq<i64>, fs: Seq<Func>, n: int) -> TyEnv {
+    TyEnv { enums, st_tys: Seq::empty(), arg_tys: Seq::empty(), next: false, out: None, funcs: fs.take(n) }
+}
+
+/// 関数の表 `fs` の `g` 番目の関数が整形式である。減少量は Int で、それより前の関数だけを呼ぶ。
+/// 本体は自分とそれより前の関数を呼び、最後の値の型が結果の型である。
+pub open spec fn func_wf(enums: Seq<i64>, fs: Seq<Func>, g: int) -> bool {
+    let f = fs[g];
+    let ps = etys(f.params@);
+    &&& types_ok(enums, f.params@)
+    &&& types_ok(enums, f.rets@)
+    &&& type_l(f.measure, func_tyenv(enums, fs, g), ps) == Some(ETy::Int)
+    &&& match steps_type(f.body@, func_tyenv(enums, fs, g + 1), ps) {
+        None => false,
+        Some(l) => f.rets@.len() <= l.len() && l.subrange(l.len() - f.rets@.len(), l.len() as int) == etys(f.rets@),
+    }
+}
+
+/// 関数の表のすべての関数が整形式である。
+pub open spec fn funcs_wf(enums: Seq<i64>, fs: Seq<Func>) -> bool {
+    forall|g: int| 0 <= g < fs.len() ==> #[trigger] func_wf(enums, fs, g)
 }
 
 /// 局所変数のない文脈での型規則。
@@ -189,11 +243,21 @@ pub struct TyCtx<'a> {
     pub arg_tys: &'a Vec<Type>,
     pub next: bool,
     pub out: Option<ETy>,
+    /// 関数の表。先頭の `nf` 個を呼べる。
+    pub funcs: &'a Vec<Func>,
+    pub nf: usize,
 }
 
 impl<'a> TyCtx<'a> {
     pub open spec fn view(&self) -> TyEnv {
-        TyEnv { enums: self.enums@, st_tys: self.st_tys@, arg_tys: self.arg_tys@, next: self.next, out: self.out }
+        TyEnv {
+            enums: self.enums@,
+            st_tys: self.st_tys@,
+            arg_tys: self.arg_tys@,
+            next: self.next,
+            out: self.out,
+            funcs: self.funcs@.take(self.nf as int),
+        }
     }
 }
 
@@ -326,7 +390,9 @@ fn copy_etys(v: &Vec<ETy>) -> (r: Vec<ETy>)
 }
 
 /// 式の型を求める。結果は型規則 `type_of_spec` と一致する。
-pub fn type_of(e: &Expr, t: &TyCtx) -> (r: Option<ETy>)
+fn type_of(e: &Expr, t: &TyCtx) -> (r: Option<ETy>)
+    requires
+        t.nf <= t.funcs@.len(),
     ensures
         r == type_of_spec(*e, t@),
 {
@@ -345,10 +411,13 @@ fn with_ety(lt: &Vec<ETy>, x: ETy) -> (r: Vec<ETy>)
 }
 
 /// 局所変数の型 `lt` の下で式の型を求める。結果は型規則 `type_l` と一致する。
+#[verifier::loop_isolation(false)]
 fn type_in(e: &Expr, t: &TyCtx, lt: &Vec<ETy>) -> (r: Option<ETy>)
+    requires
+        t.nf <= t.funcs@.len(),
     ensures
         r == type_l(*e, t@, lt@),
-    decreases e,
+    decreases e, 0int,
 {
     match e {
         Expr::Const(v) => const_ety_exec(t.enums, v),
@@ -408,6 +477,52 @@ fn type_in(e: &Expr, t: &TyCtx, lt: &Vec<ETy>) -> (r: Option<ETy>)
         } else {
             None
         },
+        Expr::Call(g, n, k) => {
+            if *g >= t.nf || *n > lt.len() {
+                return None;
+            }
+            let f = &t.funcs[*g];
+            assert(t@.funcs[*g as int] == *f);
+            let ps = etys_exec(&f.params);
+            let ln = lt.len();
+            let base = ln - *n;
+            if *n != ps.len() {
+                return None;
+            }
+            let mut j: usize = 0;
+            while j < *n
+                invariant
+                    j <= *n,
+                    ln == lt@.len(),
+                    base + *n == ln,
+                    ps@.len() == *n,
+                    forall|i: int| 0 <= i < j ==> lt@[base + i] == #[trigger] ps@[i],
+                decreases *n - j,
+            {
+                if !ety_eq(&lt[base + j], &ps[j]) {
+                    assert(lt@.subrange(base as int, lt@.len() as int)[j as int] != ps@[j as int]);
+                    assert(lt@.subrange(base as int, lt@.len() as int) != ps@);
+                    return None;
+                }
+                j = j + 1;
+            }
+            assert(lt@.subrange(base as int, lt@.len() as int) =~= ps@);
+            let mut l2 = copy_etys(lt);
+            let rt = etys_exec(&f.rets);
+            let mut j: usize = 0;
+            while j < rt.len()
+                invariant
+                    j <= rt@.len(),
+                    l2@ == lt@ + rt@.take(j as int),
+                decreases rt@.len() - j,
+            {
+                l2.push(rt[j]);
+                j = j + 1;
+                assert(l2@ =~= lt@ + rt@.take(j as int));
+            }
+            assert(rt@.take(rt@.len() as int) =~= rt@);
+            type_in(k, t, &l2)
+        },
     }
 }
 
@@ -427,12 +542,19 @@ pub open spec fn types_ok(enums: Seq<i64>, tys: Seq<Type>) -> bool {
 
 /// 不変条件と終端条件の文脈。
 pub open spec fn inv_tyenv(m: RawModel) -> TyEnv {
-    TyEnv { enums: m.enums@, st_tys: m.state_types@, arg_tys: Seq::empty(), next: false, out: None }
+    TyEnv { enums: m.enums@, st_tys: m.state_types@, arg_tys: Seq::empty(), next: false, out: None, funcs: m.funcs@ }
 }
 
 /// guard、更新式、出力式の文脈。
 pub open spec fn act_tyenv(m: RawModel, a: int) -> TyEnv {
-    TyEnv { enums: m.enums@, st_tys: m.state_types@, arg_tys: m.actions@[a].domains@, next: false, out: None }
+    TyEnv {
+        enums: m.enums@,
+        st_tys: m.state_types@,
+        arg_tys: m.actions@[a].domains@,
+        next: false,
+        out: None,
+        funcs: m.funcs@,
+    }
 }
 
 pub open spec fn out_ety(m: RawModel, a: int) -> Option<ETy> {
@@ -450,6 +572,7 @@ pub open spec fn con_tyenv(m: RawModel, a: int) -> TyEnv {
         arg_tys: m.actions@[a].domains@,
         next: true,
         out: out_ety(m, a),
+        funcs: m.funcs@,
     }
 }
 
@@ -508,6 +631,7 @@ pub open spec fn wf(m: RawModel) -> bool {
     &&& forall|i: int| 0 <= i < m.invariants@.len() ==> #[trigger] invariant_wf(m, i)
     &&& forall|c: int| 0 <= c < m.contracts@.len() ==> #[trigger] contract_wf(m, c)
     &&& terminal_wf(m)
+    &&& funcs_wf(m.enums@, m.funcs@)
 }
 
 /// IR検証でモデルを拒否した理由。添字は該当する定義を指す。
@@ -539,6 +663,8 @@ pub enum InvalidModel {
     Contract(usize),
     /// 終端条件が Bool 式でない、または未定義の参照を含む。
     Terminal,
+    /// 関数の型、減少量、本体が不正。
+    Func(usize),
 }
 
 fn type_ok_exec(enums: &Vec<i64>, ty: &Type) -> (r: bool)
@@ -599,7 +725,16 @@ fn check_action(m: &RawModel, a: usize) -> (r: Result<(), InvalidModel>)
         },
         None => {},
     }
-    let t = TyCtx { enums: &m.enums, st_tys: &m.state_types, arg_tys: &act.domains, next: false, out: None };
+    let t = TyCtx {
+        enums: &m.enums,
+        st_tys: &m.state_types,
+        arg_tys: &act.domains,
+        next: false,
+        out: None,
+        funcs: &m.funcs,
+        nf: m.funcs.len(),
+    };
+    assert(m.funcs@.take(m.funcs@.len() as int) =~= m.funcs@);
     assert(t@ == act_tyenv(*m, a as int));
     if !is_bool(&type_of(&act.guard, &t)) {
         return Err(InvalidModel::Guard(a));
@@ -654,6 +789,125 @@ fn check_action(m: &RawModel, a: usize) -> (r: Result<(), InvalidModel>)
     Ok(())
 }
 
+fn etys_exec(tys: &Vec<Type>) -> (r: Vec<ETy>)
+    ensures
+        r@ == etys(tys@),
+{
+    let mut r: Vec<ETy> = Vec::new();
+    let mut i: usize = 0;
+    while i < tys.len()
+        invariant
+            i <= tys@.len(),
+            r@ == etys(tys@).take(i as int),
+        decreases tys@.len() - i,
+    {
+        r.push(ety_of_exec(&tys[i]));
+        i = i + 1;
+        assert(r@ =~= etys(tys@).take(i as int));
+    }
+    assert(etys(tys@).take(tys@.len() as int) =~= etys(tys@));
+    r
+}
+
+/// 式の列 `es` の先頭 `n` 個を順に局所変数に積んだ後の、局所変数の型を求める。結果は `steps_type` と一致する。
+fn steps_type_in(es: &Vec<Expr>, n: usize, t: &TyCtx, lt: &Vec<ETy>) -> (r: Option<Vec<ETy>>)
+    requires
+        n <= es@.len(),
+        t.nf <= t.funcs@.len(),
+    ensures
+        match r {
+            Some(l) => steps_type(es@.subrange(0, n as int), t@, lt@) == Some(l@),
+            None => steps_type(es@.subrange(0, n as int), t@, lt@) is None,
+        },
+    decreases n,
+{
+    let ghost se = es@.subrange(0, n as int);
+    if n == 0 {
+        return Some(copy_etys(lt));
+    }
+    assert(se.drop_last() =~= es@.subrange(0, n - 1));
+    assert(se.last() == es@[n - 1]);
+    match steps_type_in(es, n - 1, t, lt) {
+        None => None,
+        Some(mut l) => match type_in(&es[n - 1], t, &l) {
+            None => None,
+            Some(x) => {
+                l.push(x);
+                Some(l)
+            },
+        },
+    }
+}
+
+/// 関数 `g` が整形式かを検査する。
+#[verifier::loop_isolation(false)]
+fn check_func(m: &RawModel, g: usize) -> (r: bool)
+    requires
+        g < m.funcs@.len(),
+    ensures
+        r == func_wf(m.enums@, m.funcs@, g as int),
+{
+    let f = &m.funcs[g];
+    if check_types(&m.enums, &f.params).is_some() || check_types(&m.enums, &f.rets).is_some() {
+        return false;
+    }
+    let no_t: Vec<Type> = Vec::new();
+    let ps = etys_exec(&f.params);
+    let t0 = TyCtx { enums: &m.enums, st_tys: &no_t, arg_tys: &no_t, next: false, out: None, funcs: &m.funcs, nf: g };
+    assert(t0@ == func_tyenv(m.enums@, m.funcs@, g as int));
+    if !is_ety(&type_in(&f.measure, &t0, &ps), &ETy::Int) {
+        return false;
+    }
+    assert(g < m.funcs.len());
+    let t1 = TyCtx {
+        enums: &m.enums,
+        st_tys: &no_t,
+        arg_tys: &no_t,
+        next: false,
+        out: None,
+        funcs: &m.funcs,
+        nf: g + 1,
+    };
+    assert(t1@ == func_tyenv(m.enums@, m.funcs@, g + 1));
+    let r = steps_type_in(&f.body, f.body.len(), &t1, &ps);
+    assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
+    let l = match r {
+        None => {
+            return false;
+        },
+        Some(l) => l,
+    };
+    let nr = f.rets.len();
+    let ln = l.len();
+    if nr > ln {
+        return false;
+    }
+    let base = ln - nr;
+    let ghost want = etys(f.rets@);
+    let mut j: usize = 0;
+    while j < nr
+        invariant
+            j <= nr,
+            nr == f.rets@.len(),
+            ln == l@.len(),
+            base + nr == ln,
+            want == etys(f.rets@),
+            forall|i: int| 0 <= i < j ==> l@[base + i] == #[trigger] want[i],
+        decreases nr - j,
+    {
+        if !ety_eq(&l[base + j], &ety_of_exec(&f.rets[j])) {
+            assert(want[j as int] == ety_of(f.rets@[j as int]));
+            assert(l@.subrange(base as int, l@.len() as int)[j as int] != want[j as int]);
+            assert(l@.subrange(base as int, l@.len() as int) != want);
+            return false;
+        }
+        assert(want[j as int] == ety_of(f.rets@[j as int]));
+        j = j + 1;
+    }
+    assert(l@.subrange(base as int, l@.len() as int) =~= want);
+    true
+}
+
 /// モデルの整形式性を検査する。`Ok` を返すのは、モデルが整形式であるとき、かつそのときに限る。
 #[verifier::loop_isolation(false)]
 pub fn validate_raw(m: &RawModel) -> (r: Result<(), InvalidModel>)
@@ -693,6 +947,18 @@ pub fn validate_raw(m: &RawModel) -> (r: Result<(), InvalidModel>)
         }
         i = i + 1;
     }
+    let mut g: usize = 0;
+    while g < m.funcs.len()
+        invariant
+            g <= m.funcs@.len(),
+            forall|j: int| 0 <= j < g ==> #[trigger] func_wf(m.enums@, m.funcs@, j),
+        decreases m.funcs@.len() - g,
+    {
+        if !check_func(m, g) {
+            return Err(InvalidModel::Func(g));
+        }
+        g = g + 1;
+    }
     let mut a: usize = 0;
     while a < m.actions.len()
         invariant
@@ -711,7 +977,16 @@ pub fn validate_raw(m: &RawModel) -> (r: Result<(), InvalidModel>)
     }
     let empty: Vec<Type> = Vec::new();
     assert(empty@ =~= Seq::<Type>::empty());
-    let t = TyCtx { enums: &m.enums, st_tys: &m.state_types, arg_tys: &empty, next: false, out: None };
+    let t = TyCtx {
+        enums: &m.enums,
+        st_tys: &m.state_types,
+        arg_tys: &empty,
+        next: false,
+        out: None,
+        funcs: &m.funcs,
+        nf: m.funcs.len(),
+    };
+    assert(m.funcs@.take(m.funcs@.len() as int) =~= m.funcs@);
     assert(t@ == inv_tyenv(*m));
     let mut i: usize = 0;
     while i < m.invariants.len()
@@ -743,7 +1018,15 @@ pub fn validate_raw(m: &RawModel) -> (r: Result<(), InvalidModel>)
             Some(o) => Some(ety_of_exec(&o.ty)),
             None => None,
         };
-        let ct = TyCtx { enums: &m.enums, st_tys: &m.state_types, arg_tys: &act.domains, next: true, out };
+        let ct = TyCtx {
+            enums: &m.enums,
+            st_tys: &m.state_types,
+            arg_tys: &act.domains,
+            next: true,
+            out,
+            funcs: &m.funcs,
+            nf: m.funcs.len(),
+        };
         assert(ct@ == con_tyenv(*m, con.action as int));
         if !is_bool(&type_of(&con.expr, &ct)) {
             assert(!contract_wf(*m, c as int));
@@ -784,6 +1067,10 @@ pub open spec fn env_ok(env: Env, t: TyEnv) -> bool {
             None => false,
         },
     }
+    &&& t.funcs.len() <= env.funcs.len()
+    &&& t.funcs == env.funcs.take(t.funcs.len() as int)
+    &&& (t.funcs.len() <= env.cur || (t.funcs.len() == env.cur + 1 && env.bound > 0))
+    &&& funcs_wf(t.enums, env.funcs)
 }
 
 /// 型の付いた式の評価で起きうる失敗。オーバーフロー、0による除算、`Expr::Fail` の失敗である。
@@ -860,7 +1147,7 @@ pub proof fn lemma_type_sound_l(e: Expr, t: TyEnv, env: Env, ls: Seq<Value>, lt:
         type_l(e, t, lt) is Some,
     ensures
         typed_result(t.enums, eval_l(e, env, ls), type_l(e, t, lt).unwrap()),
-    decreases e, 0int,
+    decreases env.cur, env.bound, e, 2int,
 {
     match e {
         Expr::Const(v) => {},
@@ -920,6 +1207,132 @@ pub proof fn lemma_type_sound_l(e: Expr, t: TyEnv, env: Env, ls: Seq<Value>, lt:
             lemma_type_sound_l(*a, t, env, ls, lt);
         },
         Expr::Fail(_, _) => {},
+        Expr::Call(g, n, k) => {
+            lemma_call_sound(e, t, env, ls, lt);
+            match call_l(e, env, ls) {
+                Err(_) => {},
+                Ok(rs) => {
+                    let rt = etys(t.funcs[g as int].rets@);
+                    lemma_locals_concat(t.enums, ls, lt, rs, rt);
+                    lemma_type_sound_l(*k, t, env, ls + rs, lt + rt);
+                },
+            }
+        },
+    }
+}
+
+/// 呼び出しの型健全性。型の付いた呼び出しの結果は、結果の型の値の列になるか、`eval_failure` の失敗になる。
+proof fn lemma_call_sound(e: Expr, t: TyEnv, env: Env, ls: Seq<Value>, lt: Seq<ETy>)
+    requires
+        env_ok(env, t),
+        locals_ok(t.enums, ls, lt),
+        e is Call,
+        type_l(e, t, lt) is Some,
+    ensures
+        match call_l(e, env, ls) {
+            Ok(rs) => locals_ok(t.enums, rs, etys(t.funcs[e->Call_0 as int].rets@)),
+            Err(k) => eval_failure(k),
+        },
+    decreases env.cur, env.bound, e, 1int,
+{
+    match e {
+        Expr::Call(g, n, _) => {
+            let f = t.funcs[g as int];
+            assert(f == env.funcs[g as int]);
+            assert(callable(env, g));
+            assert(func_wf(t.enums, env.funcs, g as int));
+            let vs = ls.subrange(ls.len() - n, ls.len() as int);
+            let ps = etys(f.params@);
+            assert(locals_ok(t.enums, vs, ps)) by {
+                assert forall|i: int| 0 <= i < vs.len() implies val_has(t.enums, #[trigger] vs[i], ps[i]) by {
+                    assert(vs[i] == ls[ls.len() - n + i]);
+                    assert(ps[i] == lt.subrange(lt.len() - n, lt.len() as int)[i]);
+                }
+            }
+            let t0 = func_tyenv(t.enums, env.funcs, g as int);
+            let e0 = func_env(env, g as nat, 0);
+            assert(env_ok(e0, t0)) by {
+                assert(env.funcs.take(g as int).len() == g);
+            }
+            lemma_type_sound_l(f.measure, t0, e0, vs, ps);
+            match eval_l(f.measure, e0, vs) {
+                Ok(Value::Int(m)) => if !not_decreasing(env, g, m) {
+                    let t1 = func_tyenv(t.enums, env.funcs, g + 1);
+                    let e1 = func_env(env, g as nat, (m + 1) as nat);
+                    assert(env_ok(e1, t1)) by {
+                        assert(env.funcs.take(g + 1).len() == g + 1);
+                    }
+                    lemma_steps_sound(f.body@, t1, e1, vs, ps);
+                    match eval_steps(f.body@, e1, vs) {
+                        Err(_) => {},
+                        Ok(fl) => {
+                            let l = steps_type(f.body@, t1, ps).unwrap();
+                            let nr = f.rets@.len();
+                            let rs = fl.subrange(fl.len() - nr, fl.len() as int);
+                            let rt = etys(f.rets@);
+                            assert(rt.len() == nr);
+                            assert(locals_ok(t.enums, rs, rt)) by {
+                                assert forall|i: int| 0 <= i < rs.len() implies val_has(t.enums, #[trigger] rs[i], rt[i]) by {
+                                    assert(rs[i] == fl[fl.len() - nr + i]);
+                                    assert(rt[i] == l.subrange(l.len() - nr, l.len() as int)[i]);
+                                }
+                            }
+                        },
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_locals_concat(enums: Seq<i64>, ls: Seq<Value>, lt: Seq<ETy>, rs: Seq<Value>, rt: Seq<ETy>)
+    requires
+        locals_ok(enums, ls, lt),
+        locals_ok(enums, rs, rt),
+    ensures
+        locals_ok(enums, ls + rs, lt + rt),
+{
+    assert forall|i: int| 0 <= i < (ls + rs).len() implies val_has(enums, #[trigger] (ls + rs)[i], (lt + rt)[i]) by {
+        if i < ls.len() {
+            assert((ls + rs)[i] == ls[i]);
+            assert((lt + rt)[i] == lt[i]);
+        } else {
+            assert((ls + rs)[i] == rs[i - ls.len()]);
+            assert((lt + rt)[i] == rt[i - lt.len()]);
+        }
+    }
+}
+
+/// 本体の型健全性。型の付いた式の列を順に積むと、局所変数は `steps_type` の型に従うか、`eval_failure` の失敗になる。
+proof fn lemma_steps_sound(es: Seq<Expr>, t: TyEnv, env: Env, ls: Seq<Value>, lt: Seq<ETy>)
+    requires
+        env_ok(env, t),
+        locals_ok(t.enums, ls, lt),
+        steps_type(es, t, lt) is Some,
+    ensures
+        match eval_steps(es, env, ls) {
+            Ok(fl) => locals_ok(t.enums, fl, steps_type(es, t, lt).unwrap()),
+            Err(k) => eval_failure(k),
+        },
+    decreases env.cur, env.bound, es, 1int,
+{
+    if es.len() > 0 {
+        lemma_steps_sound(es.drop_last(), t, env, ls, lt);
+        match eval_steps(es.drop_last(), env, ls) {
+            Err(_) => {},
+            Ok(l) => {
+                let lt1 = steps_type(es.drop_last(), t, lt).unwrap();
+                lemma_type_sound_l(es.last(), t, env, l, lt1);
+                match eval_l(es.last(), env, l) {
+                    Err(_) => {},
+                    Ok(v) => {
+                        lemma_locals_push(t.enums, l, lt1, v, type_l(es.last(), t, lt1).unwrap());
+                    },
+                }
+            },
+        }
     }
 }
 
@@ -946,7 +1359,7 @@ proof fn lemma_quant_sound(
         pend matches Some(k) ==> eval_failure(k),
     ensures
         typed_result(t.enums, quant_l(all, ty, body, env, ls, x, hi as int, pend), ETy::Bool),
-    decreases body, hi - x + 1,
+    decreases env.cur, env.bound, body, hi - x + 3,
 {
     if x <= hi {
         let d = decode(ty, x as i64);
@@ -1063,6 +1476,7 @@ pub proof fn lemma_step_typed(m: RawModel, a: int, args: Seq<i64>, s: Seq<i64>)
     let env = act_env(m, a, args, s);
     let t = act_tyenv(m, a);
     assert(action_wf(m, a));
+    assert(m.funcs@.take(m.funcs@.len() as int) =~= m.funcs@);
     assert(env_ok(env, t));
     lemma_prop_typed(m.actions@[a].guard, t, env);
     lemma_updates_typed(m, a, env, 0, s);

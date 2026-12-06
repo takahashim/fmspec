@@ -44,6 +44,9 @@ pub open spec fn inv_env(m: RawModel, s: Seq<i64>) -> Env {
         args: Seq::empty(),
         post: Seq::empty(),
         out: None,
+        funcs: m.funcs@,
+        cur: m.funcs@.len(),
+        bound: 0,
     }
 }
 
@@ -76,6 +79,9 @@ pub open spec fn con_env(m: RawModel, a: int, pre: Seq<i64>, args: Seq<i64>, pos
         args: args,
         post: post,
         out: out_value(m, a, o),
+        funcs: m.funcs@,
+        cur: m.funcs@.len(),
+        bound: 0,
     }
 }
 
@@ -214,7 +220,7 @@ pub(crate) fn eval_invariant(m: &RawModel, i: usize, s: &Vec<i64>) -> (r: Result
 {
     let no_tys: Vec<Type> = Vec::new();
     let no_vals: Vec<i64> = Vec::new();
-    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None };
+    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None, funcs: &m.funcs, cur: m.funcs.len(), bound: 0 };
     assert(ctx@ == inv_env(*m, s@)) by {
         assert(no_tys@ =~= Seq::<Type>::empty());
         assert(no_vals@ =~= Seq::<i64>::empty());
@@ -238,6 +244,9 @@ pub fn eval_terminal(m: &RawModel, s: &Vec<i64>) -> (r: Result<bool, ErrKind>)
                 args: &no_vals,
                 post: &no_vals,
                 out: None,
+                funcs: &m.funcs,
+                cur: m.funcs.len(),
+                bound: 0,
             };
             assert(ctx@ == inv_env(*m, s@)) by {
                 assert(no_tys@ =~= Seq::<Type>::empty());
@@ -268,7 +277,7 @@ pub(crate) fn eval_contract(
             (Some(out), Some(x)) => Some(decode_value(&out.ty, *x)),
             _ => None,
         };
-        let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre, args, post, out };
+        let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre, args, post, out, funcs: &m.funcs, cur: m.funcs.len(), bound: 0 };
         assert(ctx@ == con_env(*m, con.action as int, pre@, args@, post@, *o));
         eval_prop(&con.expr, &ctx)
     } else {

@@ -579,6 +579,7 @@ pub open spec fn pure_below(e: Expr, n: nat) -> bool
         Expr::Let(_, _) => false,
         Expr::Forall(_, _, _, _) => false,
         Expr::Exists(_, _, _, _) => false,
+        Expr::Call(_, _, _) => false,
         _ => true,
     }
 }
@@ -681,6 +682,7 @@ pub fn pure_exec(e: &Expr, n: usize) -> (r: bool)
         Expr::Let(_, _) => false,
         Expr::Forall(_, _, _, _) => false,
         Expr::Exists(_, _, _, _) => false,
+        Expr::Call(_, _, _) => false,
         _ => true,
     }
 }

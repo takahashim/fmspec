@@ -5,7 +5,7 @@
 
 use crate::kernel::evidence::{Certificate, Claim, Evidence, RefClaim, RefEvidence, TraceStep};
 use crate::kernel::gate::Verdict;
-use crate::kernel::model::{Action, Contract, Expr, Output, RawModel, Update};
+use crate::kernel::model::{Action, Contract, Expr, Func, Output, RawModel, Update};
 use crate::kernel::refine::RefVerdict;
 use crate::kernel::semantics::Conditions;
 use crate::kernel::step::{Enumerated, Transition};
@@ -34,6 +34,7 @@ impl PartialEq for Expr {
                 t == u && l == m && h == i && a == b
             }
             (Fail(t, k), Fail(u, l)) => t == u && k == l,
+            (Call(g, a, k), Call(h, b, l)) => g == h && a == b && k == l,
             _ => false,
         }
     }
@@ -60,6 +61,7 @@ impl fmt::Debug for Expr {
             Exists(t, l, h, a) => write!(f, "Exists({t:?}, {l}, {h}, {a:?})"),
             Code(a) => write!(f, "Code({a:?})"),
             Fail(t, k) => write!(f, "Fail({t:?}, {k})"),
+            Call(g, n, k) => write!(f, "Call({g}, {n}, {k:?})"),
         }
     }
 }
@@ -113,6 +115,18 @@ impl Clone for RawModel {
             invariants: self.invariants.clone(),
             contracts: self.contracts.clone(),
             terminal: self.terminal.clone(),
+            funcs: self.funcs.clone(),
+        }
+    }
+}
+
+impl Clone for Func {
+    fn clone(&self) -> Self {
+        Func {
+            params: self.params.clone(),
+            rets: self.rets.clone(),
+            measure: self.measure.clone(),
+            body: self.body.clone(),
         }
     }
 }

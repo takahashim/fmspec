@@ -221,7 +221,7 @@ pub(crate) fn map_state(b: &RawModel, a: &RawModel, f: &Vec<Expr>, s: &Vec<i64>)
     }
     let no_tys: Vec<Type> = Vec::new();
     let no_vals: Vec<i64> = Vec::new();
-    let ctx = Ctx { st_tys: &b.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None };
+    let ctx = Ctx { st_tys: &b.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None, funcs: &b.funcs, cur: b.funcs.len(), bound: 0 };
     assert(ctx@ == inv_env(*b, s@)) by {
         assert(no_tys@ =~= Seq::<Type>::empty());
         assert(no_vals@ =~= Seq::<i64>::empty());
