@@ -12,9 +12,7 @@ use fmspec_core::kernel::evidence::Claim;
 use fmspec_ir::{
     claim_to_json, output_to_json, output_value_from_json, state_to_json, value_from_json, value_to_json, Model,
 };
-use fmspec_search::{
-    EvalBudget, InputCheck, Inputs, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput,
-};
+use fmspec_search::{InputCheck, Inputs, ModelError, NextInput, Observed, PossibleOutcome, Seen, SeenOutput};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -304,7 +302,7 @@ impl Session {
                 wire.inject_slots(),
                 seed,
                 size(max),
-                EvalBudget::default(),
+                crate::options::eval_budget(map)?,
             );
             Ok(Session {
                 wire,

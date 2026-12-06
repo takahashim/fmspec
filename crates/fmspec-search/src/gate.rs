@@ -126,6 +126,15 @@ fn same_conditions(a: &Conditions, b: &Conditions) -> bool {
     a.actions == b.actions && a.invariants == b.invariants && a.contracts == b.contracts && a.deadlock == b.deadlock
 }
 
+/// 判定ゲートが検査の途中で打ち切った（評価の予算が尽きた）なら、証拠を `Unavailable`（打ち切った理由）に置き換える。
+/// 打ち切った証拠は検査を終えていないので、報告に証拠として載せない。
+fn gave_up_inside(verdict: Verdict, evidence: Evidence) -> (Verdict, Evidence) {
+    match verdict.limit() {
+        Some(limit) => (verdict, Evidence::Unavailable(limit)),
+        None => (verdict, evidence),
+    }
+}
+
 /// 証拠を判定ゲートで検査する。検査を打ち切ったときは、証拠を `Unavailable`（打ち切った理由）に置き換えて返す。
 ///
 /// 検査条件の違う証明書は、見積もりも区切りもせずに判定ゲートへ渡す。判定ゲートは検査条件を比べてから検査するので、
@@ -147,7 +156,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         return given_up(Limit::CheckBudget);
     }
     let Evidence::Certificate(cert) = &evidence else {
-        return (decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
+        return gave_up_inside(decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
     };
     let chunk = usize::try_from((CHUNK_COST / state_cost(model, cond).max(1)).max(1)).unwrap_or(usize::MAX);
     let mut check = match CertCheck::start(model, cond, cert) {
@@ -156,7 +165,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
     };
     loop {
         if let Some(verdict) = check.advance(chunk, &mut opts.eval.state()) {
-            return (verdict, evidence);
+            return gave_up_inside(verdict, evidence);
         }
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {
             return (check.stop(limit), Evidence::Unavailable(limit));

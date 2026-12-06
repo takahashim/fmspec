@@ -65,6 +65,10 @@ const USAGE: &str = "\
   --attempts N           試す候補（ステップの削除と引数の変更）の数の上限（既定 10000）
   --max-time-ms N        縮小の時間の上限。上限に達したら、それまでに判定ゲートが受理したトレースを返す
 
+評価の予算（validate 以外。上限に達した評価は、結果を出せなかったもの（inconclusive、理由 eval_budget）になる）:
+  --max-eval-depth N     関数の呼び出しの入れ子の深さの上限（既定 256、4096 以下）
+  --max-eval-calls N     1つの式の評価での、関数の呼び出しの回数の上限（既定 10000000）
+
 共通:
   --json                 結果を機械可読のJSONで出力する
   -h, --help             この使い方を表示する
@@ -72,7 +76,7 @@ const USAGE: &str = "\
 ";
 
 /// fmspec-api に渡す、値を取るオプション。[フラグ, オプションのキー, 種類]。
-const VALUED: [(&str, &str, Kind); 11] = [
+const VALUED: [(&str, &str, Kind); 13] = [
     ("--max-states", "max_states", Kind::Count(1)),
     ("--max-depth", "max_depth", Kind::Count(0)),
     ("--max-time-ms", "max_time_ms", Kind::Count(0)),
@@ -84,7 +88,12 @@ const VALUED: [(&str, &str, Kind); 11] = [
     ("--actions", "actions", Kind::Names),
     ("--invariants", "invariants", Kind::Names),
     ("--contracts", "contracts", Kind::Names),
+    ("--max-eval-depth", "max_eval_depth", Kind::Count(1)),
+    ("--max-eval-calls", "max_eval_calls", Kind::Count(1)),
 ];
+
+/// 評価の予算のフラグ。式を評価するコマンド（`validate` 以外）は、どれも受け付ける。
+const EVAL_FLAGS: [&str; 2] = ["--max-eval-depth", "--max-eval-calls"];
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -163,7 +172,10 @@ fn parse_args(command: &str, allowed: &[&str], conditions: bool, args: &[String]
             return Err(format!("未知のオプション {arg}"));
         }
         // コマンドが使わないオプションを拒否する。黙って無視すると、指定が効いたと誤解させる。
-        if !allowed.contains(&arg) && !(conditions && CONDITION_FLAGS.contains(&arg)) {
+        if !allowed.contains(&arg)
+            && !(conditions && CONDITION_FLAGS.contains(&arg))
+            && !(command != "validate" && EVAL_FLAGS.contains(&arg))
+        {
             return Err(format!("{command} は {arg} を受け付けません"));
         }
         // 重ねた指定の後のほうだけを使うと、順序で結果が変わり、前の指定が効いたと誤解させる。

@@ -8,7 +8,7 @@ use crate::options::{conditions, count, deadline, max_states, nested_object, opt
 use crate::report::inconsistency_report;
 use crate::Interrupt;
 use fmspec_ir::{args_to_json, state_to_json, Model};
-use fmspec_search::{explore, test_paths as search_paths, EvalBudget, GraphOptions};
+use fmspec_search::{explore, test_paths as search_paths, GraphOptions};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -85,7 +85,7 @@ pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
             max_states: max_states(map)?,
             interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
             deadline: deadline(map)?,
-            eval: EvalBudget::default(),
+            eval: crate::options::eval_budget(map)?,
         };
         let g = explore(model.checked(), &cond, &limits);
         // 探索器の内部の不整合で集めきれなかったグラフは、分母にしない。
@@ -153,7 +153,7 @@ pub fn test_paths(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<V
             max_states: max_states(map)?,
             interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
             deadline: deadline(map)?,
-            eval: EvalBudget::default(),
+            eval: crate::options::eval_budget(map)?,
         };
         let found = search_paths(model.checked(), &cond, &slots, max_steps, &limits);
         if let Some(inconsistency) = &found.graph.inconsistency {

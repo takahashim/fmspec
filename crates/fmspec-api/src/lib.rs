@@ -19,7 +19,7 @@ use fmspec_core::kernel::gate::decide;
 use fmspec_core::kernel::gate::VerdictKind;
 use fmspec_ir::{read_certificate, read_trace, LoadError};
 use fmspec_search::{
-    check as search_check, check_sym, judge, sample, shrink as search_shrink, EvalBudget, ShrinkOptions, SimOptions,
+    check as search_check, check_sym, judge, sample, shrink as search_shrink, ShrinkOptions, SimOptions,
 };
 use options::{
     bfs_options, conditions, count, deadline, flag, gate_options, optional_flag, options_only, options_with_conditions,
@@ -145,7 +145,7 @@ pub fn simulate(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
             max_steps: size(max_steps),
             interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
             deadline: deadline(map)?,
-            eval: EvalBudget::default(),
+            eval: crate::options::eval_budget(map)?,
         };
         let started = Instant::now();
         let sampled = sample(model.checked(), &cond, &sim);
@@ -281,7 +281,7 @@ pub fn shrink(model: &Model, trace: &str, opts: &Value, interrupt: Interrupt) ->
                 attempts: size(attempts),
                 interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
                 deadline,
-                eval: EvalBudget::default(),
+                eval: crate::options::eval_budget(map)?,
             },
         );
         let summary = ShrinkSummary {
@@ -290,7 +290,12 @@ pub fn shrink(model: &Model, trace: &str, opts: &Value, interrupt: Interrupt) ->
             stopped: result.stopped,
         };
         let shrunk = Evidence::Trace(trace.start.clone(), result.steps, trace.claim.clone());
-        let verdict = decide(model.checked(), cond, &shrunk, &mut EvalBudget::default().state());
+        let verdict = decide(
+            model.checked(),
+            cond,
+            &shrunk,
+            &mut crate::options::eval_budget(map)?.state(),
+        );
         let judged = Judged {
             cond,
             evidence: &shrunk,

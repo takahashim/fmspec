@@ -43,6 +43,6 @@ pub fn refine(r: &Refinement, opts: &Value, interrupt: Interrupt) -> Result<Valu
             &r.mapping,
             &opts,
         );
-        Ok(report::refine_report(r, &cond, &outcome))
+        Ok(report::refine_report(r, &cond, &outcome, opts.eval))
     })
 }

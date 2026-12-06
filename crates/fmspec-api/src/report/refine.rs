@@ -23,13 +23,13 @@ fn status_name(status: &RefStatus) -> &'static str {
 }
 
 /// 抽象モデルの状態の値。写像の評価が失敗すれば `null`。
-fn mapped_json(r: &Refinement, state: &[i64]) -> Value {
+fn mapped_json(r: &Refinement, state: &[i64], eval: EvalBudget) -> Value {
     match map_state_of(
         r.concrete.checked(),
         r.abstract_model.checked(),
         &r.mapping,
         &state.to_vec(),
-        &mut EvalBudget::default().state(),
+        &mut eval.state(),
     ) {
         Mapped::Ok(x) => state_to_json(&r.abstract_model, &x),
         _ => Value::Null,
@@ -68,7 +68,7 @@ fn claim_json(r: &Refinement, claim: &RefClaim, steps: &[TraceStep]) -> Value {
     }
 }
 
-fn trace_json(r: &Refinement, start: &[i64], steps: &[TraceStep]) -> Value {
+fn trace_json(r: &Refinement, start: &[i64], steps: &[TraceStep], eval: EvalBudget) -> Value {
     let b = &r.concrete;
     let steps_json: Vec<Value> = steps
         .iter()
@@ -80,13 +80,13 @@ fn trace_json(r: &Refinement, start: &[i64], steps: &[TraceStep]) -> Value {
                 "choices": choices,
                 "output": output_to_json(b, st.action, st.output),
                 "state": state_to_json(b, &st.state),
-                "abstract": mapped_json(r, &st.state),
+                "abstract": mapped_json(r, &st.state, eval),
             })
         })
         .collect();
     json!({
         "initial": state_to_json(b, start),
-        "initial_abstract": mapped_json(r, start),
+        "initial_abstract": mapped_json(r, start, eval),
         "steps": steps_json,
     })
 }
@@ -108,7 +108,7 @@ pub(crate) fn describe_refinement(r: &Refinement) -> Value {
 }
 
 /// 詳細化の検査結果のJSON。
-pub(crate) fn refine_report(r: &Refinement, cond: &Conditions, outcome: &RefOutcome) -> Value {
+pub(crate) fn refine_report(r: &Refinement, cond: &Conditions, outcome: &RefOutcome, eval: EvalBudget) -> Value {
     let mut body = identity(r, status_name(&outcome.status));
     body["engine_version"] = json!(ENGINE_VERSION);
     body["ir_version"] = json!(IR_VERSION);
@@ -120,7 +120,7 @@ pub(crate) fn refine_report(r: &Refinement, cond: &Conditions, outcome: &RefOutc
         }
         RefEvidence::Trace(start, steps, claim) => {
             body["property"] = claim_json(r, claim, steps);
-            body["trace"] = trace_json(r, start, steps);
+            body["trace"] = trace_json(r, start, steps, eval);
         }
         RefEvidence::Unavailable(limit) => {
             body["reason"] = json!(limit_name(*limit));

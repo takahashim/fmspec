@@ -185,3 +185,38 @@ fn exhausting_the_evaluation_budget_is_inconclusive() {
     let r = run(&ir);
     assert_eq!(r["status"], "inconclusive", "{r}");
 }
+
+#[test]
+fn the_evaluation_budget_can_be_raised_or_lowered() {
+    let deep = json!({"name": "deep", "expr": {"ge": [call("sum_to", json!([{"int": 300}])), {"int": 0}]}});
+    let ir = counter(json!([sum_to(300, 50_000, json!({"local": "n"}))]), 1, json!([deep]));
+    let m = model(&ir);
+    let r = check(&m, &json!({"certificate": true, "max_eval_depth": 400}), None).unwrap();
+    assert_eq!(r["status"], "verified", "{r}");
+    let again = verify_certificate(&m, &r["certificate"].to_string(), &json!({"max_eval_depth": 400}), None).unwrap();
+    assert_eq!(again["status"], "verified", "{again}");
+    // 既定の予算では、同じ証明書も検査を終えられない。
+    let short = verify_certificate(&m, &r["certificate"].to_string(), &json!({}), None).unwrap();
+    assert_eq!(short["status"], "inconclusive", "{short}");
+    assert_eq!(short["reason"], "eval_budget", "{short}");
+    let r = check(&m, &json!({"max_eval_calls": 100, "max_eval_depth": 400}), None).unwrap();
+    assert_eq!(r["status"], "inconclusive", "{r}");
+    assert_eq!(r["reason"], "eval_budget", "{r}");
+}
+
+#[test]
+fn evaluation_budget_options_are_validated() {
+    let ir = counter(
+        json!([sum_to(10, 100, json!({"local": "n"}))]),
+        10,
+        json!([closed_form()]),
+    );
+    let m = model(&ir);
+    for opts in [
+        json!({"max_eval_depth": 0}),
+        json!({"max_eval_depth": 4097}),
+        json!({"max_eval_calls": 0}),
+    ] {
+        assert!(check(&m, &opts, None).is_err(), "{opts}");
+    }
+}
