@@ -1,0 +1,187 @@
+//! 再帰的な関数のモデル検査。呼び出し、減少量の検査、戻り値の型の検査、評価の予算を確かめる。
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use fmspec_api::{check, load, replay, verify_certificate, Model};
+use serde_json::{json, Value};
+
+fn model(ir: &Value) -> Model {
+    load(&ir.to_string()).unwrap_or_else(|e| panic!("モデルを読み込めません: {e}"))
+}
+
+fn run(ir: &Value) -> Value {
+    check(&model(ir), &json!({"certificate": true}), None).unwrap()
+}
+
+/// 証明書を検査し直し、トレースを再生し直す。
+fn recheck(ir: &Value, result: &Value) {
+    let m = model(ir);
+    match result["status"].as_str().unwrap() {
+        "verified" => {
+            let cert = result["certificate"].to_string();
+            let again = verify_certificate(&m, &cert, &json!({}), None).unwrap();
+            assert_eq!(again["status"], "verified", "{again}");
+        }
+        "violated" | "error" => {
+            let again = replay(&m, &result["trace"].to_string());
+            assert_eq!(again["status"], result["status"], "{again}");
+        }
+        s => panic!("想定しない結果 {s}"),
+    }
+}
+
+/// 0 から n までの和。
+fn sum_to(max: i64, ret_max: i64, measure: Value) -> Value {
+    json!({
+        "name": "sum_to",
+        "params": [{"name": "n", "type": {"int": {"min": 0, "max": max}}}],
+        "returns": {"int": {"min": 0, "max": ret_max}},
+        "decreases": measure,
+        "body": {"ite": [
+            {"eq": [{"local": "n"}, {"int": 0}]},
+            {"int": 0},
+            {"add": [{"local": "n"}, {"call": {"fn": "sum_to", "args": [{"sub": [{"local": "n"}, {"int": 1}]}]}}]}
+        ]}
+    })
+}
+
+/// 状態 `x` を 0 から `top` まで1ずつ増やすモデル。
+fn counter(funcs: Value, top: i64, invariants: Value) -> Value {
+    json!({
+        "ir_version": 1,
+        "name": "m",
+        "functions": funcs,
+        "states": [{"name": "x", "type": {"int": {"min": 0, "max": top}}, "initial": {"int": 0}}],
+        "actions": [{
+            "name": "inc", "params": [], "choices": [],
+            "guard": {"lt": [{"var": 0}, {"int": top}]},
+            "updates": [{"target": 0, "expr": {"add": [{"var": 0}, {"int": 1}]}}]
+        }],
+        "invariants": invariants
+    })
+}
+
+fn call(f: &str, args: Value) -> Value {
+    json!({"call": {"fn": f, "args": args}})
+}
+
+fn closed_form() -> Value {
+    json!({"name": "closed_form", "expr": {"eq": [
+        {"mul": [call("sum_to", json!([{"var": 0}])), {"int": 2}]},
+        {"mul": [{"var": 0}, {"add": [{"var": 0}, {"int": 1}]}]}
+    ]}})
+}
+
+#[test]
+fn recursive_function_satisfies_its_closed_form() {
+    let ir = counter(
+        json!([sum_to(10, 100, json!({"local": "n"}))]),
+        10,
+        json!([closed_form()]),
+    );
+    let r = run(&ir);
+    assert_eq!(r["status"], "verified", "{r}");
+    assert_eq!(r["search"]["visited_states"], 11);
+    recheck(&ir, &r);
+}
+
+#[test]
+fn recursive_function_value_can_violate_an_invariant() {
+    let small = json!({"name": "small", "expr": {"lt": [call("sum_to", json!([{"var": 0}])), {"int": 50}]}});
+    let ir = counter(
+        json!([sum_to(10, 100, json!({"local": "n"}))]),
+        10,
+        json!([closed_form(), small]),
+    );
+    let r = run(&ir);
+    assert_eq!(r["status"], "violated", "{r}");
+    assert_eq!(r["property"]["name"], "small");
+    assert_eq!(r["trace"]["steps"].as_array().unwrap().len(), 10);
+    recheck(&ir, &r);
+}
+
+#[test]
+fn a_measure_that_does_not_decrease_is_an_error() {
+    let ir = counter(json!([sum_to(10, 100, json!({"int": 5}))]), 10, json!([closed_form()]));
+    let r = run(&ir);
+    assert_eq!(r["status"], "error", "{r}");
+    assert_eq!(r["property"]["error"], json!({"kind": "not_decreasing"}));
+    recheck(&ir, &r);
+}
+
+#[test]
+fn a_result_outside_the_return_type_is_an_error() {
+    let ir = counter(
+        json!([sum_to(10, 40, json!({"local": "n"}))]),
+        10,
+        json!([closed_form()]),
+    );
+    let r = run(&ir);
+    assert_eq!(r["status"], "error", "{r}");
+    assert_eq!(r["property"]["error"], json!({"kind": "not_in_domain"}));
+    // sum_to(9) = 45 が初めて 40 を超える。
+    assert_eq!(r["trace"]["steps"].as_array().unwrap().len(), 9);
+    recheck(&ir, &r);
+}
+
+#[test]
+fn an_argument_outside_the_parameter_type_is_an_error() {
+    // x が 11 になると、引数が型 int(0..10) に属さない。
+    let ir = counter(
+        json!([sum_to(10, 100, json!({"local": "n"}))]),
+        11,
+        json!([closed_form()]),
+    );
+    let r = run(&ir);
+    assert_eq!(r["status"], "error", "{r}");
+    assert_eq!(r["property"]["error"], json!({"kind": "not_in_domain"}));
+    recheck(&ir, &r);
+}
+
+#[test]
+fn a_function_can_call_an_earlier_function() {
+    let twice = json!({
+        "name": "twice_sum",
+        "params": [{"name": "n", "type": {"int": {"min": 0, "max": 10}}}],
+        "returns": {"int": {"min": 0, "max": 200}},
+        "decreases": {"int": 0},
+        "body": {"mul": [call("sum_to", json!([{"local": "n"}])), {"int": 2}]}
+    });
+    let inv = json!({"name": "twice", "expr": {"eq": [
+        call("twice_sum", json!([{"var": 0}])),
+        {"mul": [{"var": 0}, {"add": [{"var": 0}, {"int": 1}]}]}
+    ]}});
+    let ir = counter(json!([sum_to(10, 100, json!({"local": "n"})), twice]), 10, json!([inv]));
+    let r = run(&ir);
+    assert_eq!(r["status"], "verified", "{r}");
+    recheck(&ir, &r);
+}
+
+#[test]
+fn calls_to_later_or_unknown_functions_are_rejected() {
+    // 先の関数から後の関数は呼べない。
+    let first = json!({
+        "name": "first",
+        "params": [{"name": "n", "type": {"int": {"min": 0, "max": 10}}}],
+        "returns": {"int": {"min": 0, "max": 100}},
+        "decreases": {"int": 0},
+        "body": call("sum_to", json!([{"local": "n"}]))
+    });
+    let ir = counter(json!([first, sum_to(10, 100, json!({"local": "n"}))]), 10, json!([]));
+    assert!(load(&ir.to_string()).is_err());
+    let ir = counter(
+        json!([]),
+        10,
+        json!([{"name": "u", "expr": {"eq": [call("nope", json!([])), {"int": 0}]}}]),
+    );
+    assert!(load(&ir.to_string()).is_err());
+}
+
+#[test]
+fn exhausting_the_evaluation_budget_is_inconclusive() {
+    // 300 段の再帰は、既定の深さの上限 256 を超える。
+    let deep = json!({"name": "deep", "expr": {"ge": [call("sum_to", json!([{"int": 300}])), {"int": 0}]}});
+    let ir = counter(json!([sum_to(300, 50_000, json!({"local": "n"}))]), 1, json!([deep]));
+    let r = run(&ir);
+    assert_eq!(r["status"], "inconclusive", "{r}");
+}

@@ -163,7 +163,7 @@ pub(crate) fn bfs_options<'a>(
 ) -> Result<BfsOptions<'a>, String> {
     Ok(BfsOptions {
         max_states: max_states(map)?,
-        interrupt,
+        interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
         max_check_cost,
         max_depth: count(map, "max_depth", 0)?.map(size),
         deadline: deadline(map)?,
@@ -179,7 +179,7 @@ pub(crate) fn gate_options<'a>(
 ) -> Result<GateOptions<'a>, String> {
     Ok(GateOptions {
         max_cost: count(map, "max_check_cost", 0)?,
-        interrupt,
+        interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
         deadline,
         eval: EvalBudget::default(),
     })

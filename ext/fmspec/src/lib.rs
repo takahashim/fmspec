@@ -22,7 +22,7 @@ use nupur::string::ReadError;
 use nupur::typed::{Birth, Payload, TypedType};
 use nupur::{function, method};
 use serde_json::Value as Json;
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -118,14 +118,17 @@ where
         )]
         let (result, stopped) = nupur::gvl::without_gvl_cancellable(ruby, move |cancel| {
             // 探索が中断要求を受け取ったか。受け取らずに終わった探索の結果は、中断要求に影響されていない。
-            let stopped = Cell::new(false);
+            // 探索は評価のスレッドで動くので、記録は `Sync` な値に置く。
+            let stopped = AtomicBool::new(false);
             let interrupt = || {
                 let requested = cancel.requested();
-                stopped.set(stopped.get() || requested);
+                if requested {
+                    stopped.store(true, Ordering::Relaxed);
+                }
                 requested
             };
             let result = fmspec_api::to_text(run(opts, Some(&interrupt)));
-            (result, stopped.get())
+            (result, stopped.load(Ordering::Relaxed))
         })?;
         // ここに来たのは、中断要求がなかったか、Ruby が割り込みを処理して例外が発生しなかった場合である。
         if !stopped {

@@ -12,6 +12,7 @@ mod options;
 mod refine;
 mod report;
 mod session;
+mod stack;
 
 use fmspec_core::kernel::evidence::Evidence;
 use fmspec_core::kernel::gate::decide;
@@ -29,13 +30,23 @@ use serde_json::{json, Value};
 use std::time::Instant;
 
 pub use coverage::{coverage, test_paths};
-pub use fmspec_ir::{load, load_refinement, Model, Refinement};
+pub use fmspec_ir::{Model, Refinement};
 pub use human::human;
 pub use refine::{describe_refinement, refine};
 pub use session::Session;
 
+/// IRのJSONを読み込む。初期条件の評価は関数を呼べるので、評価のスレッドで読む。
+pub fn load(json: &str) -> Result<Model, LoadError> {
+    stack::run(|| fmspec_ir::load(json))
+}
+
+/// 詳細化のJSONを読み込む。
+pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
+    stack::run(|| fmspec_ir::load_refinement(json))
+}
+
 /// 中断要求の問い合わせ。真を返したら、探索か証明書の検査を打ち切って `inconclusive` を返す。
-pub type Interrupt<'a> = Option<&'a dyn Fn() -> bool>;
+pub type Interrupt<'a> = Option<&'a (dyn Fn() -> bool + Sync)>;
 
 /// 結果をJSON文字列にする。オプションの誤りは、結果と同じ形（`status` が `usage_error`）で表す。
 pub fn to_text(result: Result<Value, String>) -> String {
@@ -76,70 +87,76 @@ pub fn check_invariant_ast(records: &str, ir: &str) -> Value {
 /// `max_check_cost`（判定ゲートが証拠の検査にかける評価回数の上限）、
 /// `certificate`（真なら、受理された証明書を結果に含める）。
 pub fn check(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    let map = options_with_conditions(
-        opts,
-        &[
-            "max_states",
-            "max_depth",
-            "max_time_ms",
-            "max_check_cost",
-            "certificate",
-            "symmetry",
-        ],
-    )?;
-    let cond = conditions(model, map)?;
-    let symmetry = optional_flag(map, "symmetry")?;
-    let use_symmetry = !model.names.symmetry.is_empty() && symmetry != Some(false);
-    let max_check_cost = count(map, "max_check_cost", 0)?;
-    // オプションの誤りは、探索を始める前にすべて見つける。
-    let want_certificate = flag(map, "certificate")?;
-    let opts = bfs_options(map, interrupt, max_check_cost)?;
-    let outcome = if use_symmetry {
-        if max_check_cost.is_some() || want_certificate {
-            return Err("対称性による削減を使う検査では、max_check_cost と certificate を指定できません".to_string());
-        }
-        check_sym(model.checked(), &cond, &model.names.symmetry, &opts).map_err(|i| {
-            format!(
-                "宣言した対称性が成り立ちません（{}番目の入れ替え）。ブロックを入れ替えると、モデルの操作、不変条件、遷移契約、終端条件が対応しません",
-                i + 1
-            )
-        })?
-    } else {
-        search_check(model.checked(), &cond, &opts)
-    };
-    let outputs = CheckOutputs {
-        symmetry: use_symmetry,
-        certificate: want_certificate,
-    };
-    Ok(report::check_report(model, &cond, &outcome, outputs))
+    crate::stack::run(|| {
+        let map = options_with_conditions(
+            opts,
+            &[
+                "max_states",
+                "max_depth",
+                "max_time_ms",
+                "max_check_cost",
+                "certificate",
+                "symmetry",
+            ],
+        )?;
+        let cond = conditions(model, map)?;
+        let symmetry = optional_flag(map, "symmetry")?;
+        let use_symmetry = !model.names.symmetry.is_empty() && symmetry != Some(false);
+        let max_check_cost = count(map, "max_check_cost", 0)?;
+        // オプションの誤りは、探索を始める前にすべて見つける。
+        let want_certificate = flag(map, "certificate")?;
+        let opts = bfs_options(map, interrupt, max_check_cost)?;
+        let outcome = if use_symmetry {
+            if max_check_cost.is_some() || want_certificate {
+                return Err(
+                    "対称性による削減を使う検査では、max_check_cost と certificate を指定できません".to_string(),
+                );
+            }
+            check_sym(model.checked(), &cond, &model.names.symmetry, &opts).map_err(|i| {
+                format!(
+                    "宣言した対称性が成り立ちません（{}番目の入れ替え）。ブロックを入れ替えると、モデルの操作、不変条件、遷移契約、終端条件が対応しません",
+                    i + 1
+                )
+            })?
+        } else {
+            search_check(model.checked(), &cond, &opts)
+        };
+        let outputs = CheckOutputs {
+            symmetry: use_symmetry,
+            certificate: want_certificate,
+        };
+        Ok(report::check_report(model, &cond, &outcome, outputs))
+    })
 }
 
 /// ランダムシミュレーションでモデルを検査する。
 ///
 /// オプションは、検査条件、`seed`（既定は0）、`traces`（既定は100）、`max_steps`（既定は100）、`max_time_ms`。
 pub fn simulate(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    let map = options_with_conditions(opts, &["seed", "traces", "max_steps", "max_time_ms"])?;
-    let cond = conditions(model, map)?;
-    let seed = count(map, "seed", 0)?.unwrap_or(0);
-    let traces = count(map, "traces", 1)?.unwrap_or(100);
-    let max_steps = count(map, "max_steps", 0)?.unwrap_or(100);
-    let sim = SimOptions {
-        seed,
-        traces: size(traces),
-        max_steps: size(max_steps),
-        interrupt,
-        deadline: deadline(map)?,
-        eval: EvalBudget::default(),
-    };
-    let started = Instant::now();
-    let sampled = sample(model.checked(), &cond, &sim);
-    Ok(report::simulation_report(
-        model,
-        &cond,
-        &sim,
-        &sampled,
-        started.elapsed(),
-    ))
+    crate::stack::run(|| {
+        let map = options_with_conditions(opts, &["seed", "traces", "max_steps", "max_time_ms"])?;
+        let cond = conditions(model, map)?;
+        let seed = count(map, "seed", 0)?.unwrap_or(0);
+        let traces = count(map, "traces", 1)?.unwrap_or(100);
+        let max_steps = count(map, "max_steps", 0)?.unwrap_or(100);
+        let sim = SimOptions {
+            seed,
+            traces: size(traces),
+            max_steps: size(max_steps),
+            interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
+            deadline: deadline(map)?,
+            eval: EvalBudget::default(),
+        };
+        let started = Instant::now();
+        let sampled = sample(model.checked(), &cond, &sim);
+        Ok(report::simulation_report(
+            model,
+            &cond,
+            &sim,
+            &sampled,
+            started.elapsed(),
+        ))
+    })
 }
 
 /// 別のモデルに対する証拠を読むことを許すオプション（仕様書 §10）。
@@ -155,24 +172,26 @@ pub fn verify_certificate(
     opts: &Value,
     interrupt: Interrupt,
 ) -> Result<Value, String> {
-    let map = options_with_conditions(opts, &["max_check_cost", "max_time_ms", ALLOW_OTHER_MODEL])?;
-    let cond = conditions(model, map)?;
-    let gate = gate_options(map, interrupt, deadline(map)?)?;
-    let loaded = match read_certificate(model, certificate, flag(map, ALLOW_OTHER_MODEL)?) {
-        Ok(loaded) => loaded,
-        Err(e) => return Ok(report::unreadable_evidence(model, &e)),
-    };
-    let (verdict, evidence) = judge(model.checked(), &cond, Evidence::Certificate(loaded.evidence), &gate);
-    let provenance = Provenance {
-        seed: None,
-        other_model_digest: loaded.other_model_digest,
-    };
-    let judged = Judged {
-        cond: &cond,
-        evidence: &evidence,
-        verdict: &verdict,
-    };
-    Ok(report::evidence_report(model, &judged, &provenance))
+    crate::stack::run(|| {
+        let map = options_with_conditions(opts, &["max_check_cost", "max_time_ms", ALLOW_OTHER_MODEL])?;
+        let cond = conditions(model, map)?;
+        let gate = gate_options(map, interrupt, deadline(map)?)?;
+        let loaded = match read_certificate(model, certificate, flag(map, ALLOW_OTHER_MODEL)?) {
+            Ok(loaded) => loaded,
+            Err(e) => return Ok(report::unreadable_evidence(model, &e)),
+        };
+        let (verdict, evidence) = judge(model.checked(), &cond, Evidence::Certificate(loaded.evidence), &gate);
+        let provenance = Provenance {
+            seed: None,
+            other_model_digest: loaded.other_model_digest,
+        };
+        let judged = Judged {
+            cond: &cond,
+            evidence: &evidence,
+            verdict: &verdict,
+        };
+        Ok(report::evidence_report(model, &judged, &provenance))
+    })
 }
 
 /// 提示されたトレースを、トレースに記録された検査条件で再生する。`replay_with` をオプションなしで呼ぶのと同じ。
@@ -187,26 +206,28 @@ pub fn replay(model: &Model, trace: &str) -> Value {
 /// `inconclusive` とする）と `allow_other_model`（`verify_certificate` と同じ）。
 /// 判定ゲートはトレースを区切らずに検査するので、時間の上限と中断要求は受け付けない。
 pub fn replay_with(model: &Model, trace: &str, opts: &Value) -> Result<Value, String> {
-    let map = options_only(opts, &["max_check_cost", ALLOW_OTHER_MODEL])?;
-    let gate = trace_gate_options(map)?;
-    let loaded = match read_trace(model, trace, flag(map, ALLOW_OTHER_MODEL)?) {
-        Ok(loaded) => loaded,
-        Err(e) => return Ok(report::unreadable_evidence(model, &e)),
-    };
-    let trace = loaded.evidence;
-    let cond = trace.conditions.clone();
-    let evidence = Evidence::Trace(trace.start, trace.steps, trace.claim);
-    let (verdict, evidence) = judge(model.checked(), &cond, evidence, &gate);
-    let provenance = Provenance {
-        seed: trace.seed,
-        other_model_digest: loaded.other_model_digest,
-    };
-    let judged = Judged {
-        cond: &cond,
-        evidence: &evidence,
-        verdict: &verdict,
-    };
-    Ok(report::evidence_report(model, &judged, &provenance))
+    crate::stack::run(|| {
+        let map = options_only(opts, &["max_check_cost", ALLOW_OTHER_MODEL])?;
+        let gate = trace_gate_options(map)?;
+        let loaded = match read_trace(model, trace, flag(map, ALLOW_OTHER_MODEL)?) {
+            Ok(loaded) => loaded,
+            Err(e) => return Ok(report::unreadable_evidence(model, &e)),
+        };
+        let trace = loaded.evidence;
+        let cond = trace.conditions.clone();
+        let evidence = Evidence::Trace(trace.start, trace.steps, trace.claim);
+        let (verdict, evidence) = judge(model.checked(), &cond, evidence, &gate);
+        let provenance = Provenance {
+            seed: trace.seed,
+            other_model_digest: loaded.other_model_digest,
+        };
+        let judged = Judged {
+            cond: &cond,
+            evidence: &evidence,
+            verdict: &verdict,
+        };
+        Ok(report::evidence_report(model, &judged, &provenance))
+    })
 }
 
 /// 縮小で試す候補の数の、既定の上限。
@@ -224,55 +245,57 @@ const DEFAULT_SHRINK_ATTEMPTS: u64 = 10_000;
 /// 時間の上限か中断要求に達したら縮小を打ち切り、それまでに判定ゲートが受理した候補を返す
 /// （`shrink.limit` は `max_time_ms` か `interrupted`）。
 pub fn shrink(model: &Model, trace: &str, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    let map = options_only(opts, &["attempts", "max_time_ms", "max_check_cost", ALLOW_OTHER_MODEL])?;
-    let attempts = count(map, "attempts", 1)?.unwrap_or(DEFAULT_SHRINK_ATTEMPTS);
-    let deadline = deadline(map)?;
-    let gate = trace_gate_options(map)?;
-    let loaded = match read_trace(model, trace, flag(map, ALLOW_OTHER_MODEL)?) {
-        Ok(loaded) => loaded,
-        Err(e) => return Ok(report::unreadable_evidence(model, &e)),
-    };
-    let trace = loaded.evidence;
-    let provenance = Provenance {
-        seed: trace.seed,
-        other_model_digest: loaded.other_model_digest,
-    };
-    let cond = &trace.conditions;
-    // 元のトレースを判定ゲートに渡す。縮小の起点に使うので、トレースの部分は手元に残す。
-    let evidence = Evidence::Trace(trace.start.clone(), trace.steps.clone(), trace.claim.clone());
-    let (verdict, evidence) = judge(model.checked(), cond, evidence, &gate);
-    if !matches!(verdict.kind(), VerdictKind::Violated | VerdictKind::Error) {
+    crate::stack::run(|| {
+        let map = options_only(opts, &["attempts", "max_time_ms", "max_check_cost", ALLOW_OTHER_MODEL])?;
+        let attempts = count(map, "attempts", 1)?.unwrap_or(DEFAULT_SHRINK_ATTEMPTS);
+        let deadline = deadline(map)?;
+        let gate = trace_gate_options(map)?;
+        let loaded = match read_trace(model, trace, flag(map, ALLOW_OTHER_MODEL)?) {
+            Ok(loaded) => loaded,
+            Err(e) => return Ok(report::unreadable_evidence(model, &e)),
+        };
+        let trace = loaded.evidence;
+        let provenance = Provenance {
+            seed: trace.seed,
+            other_model_digest: loaded.other_model_digest,
+        };
+        let cond = &trace.conditions;
+        // 元のトレースを判定ゲートに渡す。縮小の起点に使うので、トレースの部分は手元に残す。
+        let evidence = Evidence::Trace(trace.start.clone(), trace.steps.clone(), trace.claim.clone());
+        let (verdict, evidence) = judge(model.checked(), cond, evidence, &gate);
+        if !matches!(verdict.kind(), VerdictKind::Violated | VerdictKind::Error) {
+            let judged = Judged {
+                cond,
+                evidence: &evidence,
+                verdict: &verdict,
+            };
+            return Ok(report::evidence_report(model, &judged, &provenance));
+        }
+        let result = search_shrink(
+            model.checked(),
+            cond,
+            &trace.start,
+            &trace.steps,
+            &trace.claim,
+            &ShrinkOptions {
+                attempts: size(attempts),
+                interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
+                deadline,
+                eval: EvalBudget::default(),
+            },
+        );
+        let summary = ShrinkSummary {
+            original_steps: trace.steps.len(),
+            attempts: result.attempts,
+            stopped: result.stopped,
+        };
+        let shrunk = Evidence::Trace(trace.start.clone(), result.steps, trace.claim.clone());
+        let verdict = decide(model.checked(), cond, &shrunk, &mut EvalBudget::default().state());
         let judged = Judged {
             cond,
-            evidence: &evidence,
+            evidence: &shrunk,
             verdict: &verdict,
         };
-        return Ok(report::evidence_report(model, &judged, &provenance));
-    }
-    let result = search_shrink(
-        model.checked(),
-        cond,
-        &trace.start,
-        &trace.steps,
-        &trace.claim,
-        &ShrinkOptions {
-            attempts: size(attempts),
-            interrupt,
-            deadline,
-            eval: EvalBudget::default(),
-        },
-    );
-    let summary = ShrinkSummary {
-        original_steps: trace.steps.len(),
-        attempts: result.attempts,
-        stopped: result.stopped,
-    };
-    let shrunk = Evidence::Trace(trace.start.clone(), result.steps, trace.claim.clone());
-    let verdict = decide(model.checked(), cond, &shrunk, &mut EvalBudget::default().state());
-    let judged = Judged {
-        cond,
-        evidence: &shrunk,
-        verdict: &verdict,
-    };
-    Ok(report::shrink_report(model, &judged, &provenance, &summary))
+        Ok(report::shrink_report(model, &judged, &provenance, &summary))
+    })
 }
