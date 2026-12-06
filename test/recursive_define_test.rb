@@ -128,6 +128,15 @@ class RecursiveDefineTest < Minitest::Test
     assert_raises(ArgumentError) { model.check(max_eval_depth: 0) }
   end
 
+  # examples/recursion/longest_match.rb：字句解析の1歩は決定的で、トークンは位置の順に並ぶ。
+  def test_the_longest_match_example_is_verified
+    path = File.expand_path("../examples/recursion/longest_match.rb", __dir__)
+    model = eval(File.read(path), TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
+    assert_equal %w[matches], model.to_ir.fetch("functions").map { |f| f["name"] }
+    result = model.check(deadlock: true)
+    assert_equal :verified, result.status, result.to_s
+  end
+
   def test_composition_prefixes_the_functions
     part = Fmspec.define(:part) do
       define(:depth, n: int(0..3), returns: int(0..3)) do |n|

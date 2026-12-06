@@ -547,6 +547,7 @@ end
 
 減少量 `r * 7 + (j - i)` は、子の節点への呼び出し（節点の番号が減る）でも、`star` の自分への呼び出し（区間が短くなる）でも減る。
 表が「子の番号は親より小さい」を破れば、減少量の検査が評価エラーとして報告する。
+この定義で字句解析の1歩（最長一致）を書いた例が、`examples/recursion/longest_match.rb` にある。
 設計は [plans/recursive_define.md](plans/recursive_define.md) にある。
 
 ### 書けない構文
