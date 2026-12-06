@@ -331,3 +331,38 @@ fn inputs_are_checked_only_after_the_initial_observation() {
     assert_eq!(invalid, json!({"status": "invalid"}));
     assert_eq!(session.next_input().unwrap()["status"], "input");
 }
+
+#[test]
+fn inputs_lists_every_input_valid_in_all_candidates() {
+    let mut session = Session::new(orders(), &json!({})).unwrap();
+    assert_eq!(
+        session.inputs().unwrap_err(),
+        "初期観測を渡す前に、入力は列挙できません"
+    );
+
+    // 注入しない内部選択は入力に含めない。
+    let mut session = started(json!({"actions": ["pay"]}));
+    let listed = session.inputs().unwrap();
+    assert_eq!(listed["status"], "inputs", "{listed}");
+    let actions: Vec<Value> = listed["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["args"]["id"].clone())
+        .collect();
+    assert_eq!(actions, vec![json!(0), json!(1)], "{listed}");
+
+    // 注入する内部選択は、値ごとに別の入力になる。
+    let mut session = started(json!({"actions": ["pay"], "inject": {"pay": ["ok"]}}));
+    let listed = session.inputs().unwrap();
+    assert_eq!(listed["inputs"].as_array().unwrap().len(), 4, "{listed}");
+    // 列挙しても候補集合は変わらず、照合は続く。
+    assert_eq!(session.next_input().unwrap()["status"], "input");
+
+    // 候補ごとに有効な入力が違えば、共通の入力はない。
+    let mut session = Session::new(latch(), &json!({"observe": []})).unwrap();
+    assert_eq!(session.start(&json!({})).unwrap()["status"], "continue");
+    let listed = session.inputs().unwrap();
+    assert_eq!(listed["status"], "no_common_input", "{listed}");
+    assert_eq!(listed["candidates"], 2, "{listed}");
+}
