@@ -25,7 +25,8 @@
 //! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、Record の値、`Set[...]`、`nil`、状態変数と定数の参照、括弧、
 //! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
-//! 量化（`forall`、`exists`）である。複合型のメソッドと `min`、`max` も含む。
+//! 量化（`forall`、`exists`）、定数の参照 `const(:名前)`、再帰的な定義の呼び出し（[`fn_call_rel`]）である。
+//! 複合型のメソッドと `min`、`max` も含む。
 //! ブロックの引数でも操作の外側の名前でもないローカル変数と、Ruby の定数は、宣言の記録に添えた構築時の値
 //! （`"values": [{"name", "value"}]`、値はリテラルの節点か、要素がリテラルの Set `{"set": [...]}`）に対応する
 //! （[`built_rel`]）。
@@ -1055,9 +1056,20 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                             ys,
                             cx,
                         )),
-                        None => function_key(name) matches Some((key, n)) && args.len() == n && (ir_op(e, key) matches Some(
-                            ys,
-                        ) && args_rel(at(b, "arguments"@), ys, cx)),
+                        None => match function_key(name) {
+                            Some((key, n)) => args.len() == n && (ir_op(e, key) matches Some(ys) && args_rel(
+                                at(b, "arguments"@),
+                                ys,
+                                cx,
+                            )),
+                            // const(:名前) は、定数 {"const": 名前}
+                            None => if name == "const"@ {
+                                args.len() == 1 && (symbol_of(args[0]) matches Some(c) && index_of(cx.consts, c) is Some
+                                    && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(c)))
+                            } else {
+                                fn_call_rel(b, name, e, cx)
+                            },
+                        },
                     },
                 }
             } else {
@@ -1083,6 +1095,23 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
     } else {
         iter_rel(b, e, cx)
     }
+}
+
+/// 受け手のない `f(a, ...)` は、再帰的な定義の呼び出し `{"call": {"fn": "f", "args": [a, ...]}}` を表す。
+/// 名前が式の関数（`ite` など）でない呼び出しに限る。呼ばれる関数がソースの再帰的な定義に対応することは、
+/// 宣言の記録の側で確かめる（`function` の記録と [`func_decl_rel`]、IRのどの関数にも記録があること）。
+pub open spec fn fn_call_rel(b: Json, name: Seq<char>, e: Json, cx: AstCtx) -> bool
+    decreases b, 2nat,
+    via fn_call_rel_dec
+{
+    one(e) matches Some((k, o)) && k == "call"@ && (get(o, "fn"@) matches Some(fj) && str_of(fj) == Some(name)) && get(
+        o,
+        "args"@,
+    ) is Some && (arr(at(o, "args"@)) matches Some(ys) && get(b, "arguments"@) is Some && args_rel(
+        at(b, "arguments"@),
+        ys,
+        cx,
+    ))
 }
 
 /// 量化 `forall(範囲) { |x| 本体 }`（`exists` も同じ）は、IRの式
@@ -1298,6 +1327,11 @@ pub open spec fn args_rel(j: Json, es: Seq<Json>, cx: AstCtx) -> bool
     via args_rel_dec
 {
     arr(j) matches Some(xs) && xs.len() == es.len() && forall|i: int| 0 <= i < xs.len() ==> ast_rel(#[trigger] xs[i], es[i], cx)
+}
+
+#[via_fn]
+proof fn fn_call_rel_dec(b: Json, name: Seq<char>, e: Json, cx: AstCtx) {
+    lemma_get_dec(b);
 }
 
 #[via_fn]
@@ -2142,11 +2176,86 @@ pub open spec fn kind_of(d: Json) -> Option<Seq<char>> {
     }
 }
 
+/// IRの、名前 `name` の関数（最初に見つかったもの）。
+pub open spec fn function_of(ir: Json, name: Seq<char>) -> Option<Json> {
+    match (index_of(names_in(ir, "functions"@), name), opt_arr(ir, "functions"@)) {
+        (Some(i), Some(xs)) => Some(xs[i]),
+        _ => None,
+    }
+}
+
+/// 再帰的な定義の本体 `decreases(減少量) { 式 }` の、減少量の式と、式のブロック。
+pub open spec fn decreases_parts(t: Json) -> Option<(Json, Json)> {
+    match one(t) {
+        Some((k, c)) => if k == "call"@ && get(c, "receiver"@) == Some(Json::Null) && get(c, "safe_navigation"@) == Some(
+            Json::Bool(false),
+        ) && get(c, "name"@) is Some && str_of(at(c, "name"@)) == Some("decreases"@) && get(c, "block"@) is Some && get(
+            c,
+            "arguments"@,
+        ) is Some {
+            match arr(at(c, "arguments"@)) {
+                Some(xs) => if xs.len() == 1 {
+                    Some((xs[0], at(c, "block"@)))
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 再帰的な定義の引数。量化の束縛変数と同じく、IRの同じ名前の局所変数を指す。
+pub open spec fn fn_bound(p: Seq<char>) -> Bound {
+    Bound { name: p, process: p, id: 0, number: false, quant: true, ir: p }
+}
+
+/// 再帰的な定義の本体を読む文脈。状態も外側の名前もなく、引数 `ps` と定数 `consts` だけを参照できる。
+pub open spec fn fn_cx(ps: Seq<Seq<char>>, consts: Seq<Seq<char>>) -> AstCtx {
+    AstCtx {
+        param: Seq::empty(),
+        states: Seq::empty(),
+        consts,
+        procs: Seq::empty(),
+        counts: Seq::empty(),
+        binds: ps.map_values(|p: Seq<char>| fn_bound(p)),
+        params: Seq::empty(),
+        locals: Seq::empty(),
+        choices: Seq::empty(),
+        post: Seq::empty(),
+        vnames: Seq::empty(),
+        vals: Seq::empty(),
+        phases: Seq::empty(),
+        pname: Seq::empty(),
+        pid: 0,
+        pparam: Seq::empty(),
+        plocals: Seq::empty(),
+    }
+}
+
+/// 再帰的な定義の記録 `{"kind": "function", "name", "parameters": [引数の名前, ...], "body": decreases(減少量) { 式 }}` は、
+/// IRの同じ名前の関数に対応する。引数の名前の列がIRの関数の引数の名前の列と等しく、減少量と式が、引数をIRの同じ名前の
+/// 局所変数とする文脈（[`fn_cx`]）で、IRの関数の `decreases` と `body` を表す。
+/// 引数と戻り値の型は照らさない（操作の引数の型と同じく、構築時のRubyの値から作る）。
+pub open spec fn func_decl_rel(d: Json, ir: Json) -> bool {
+    function_of(ir, name_of(d)) matches Some(f) && (get(d, "parameters"@) matches Some(pj) && str_list(pj) matches Some(ps)
+        && names_in(f, "params"@) == ps && (get(d, "body"@) matches Some(bd) && decreases_parts(bd) matches Some((m, blk))
+        && get(f, "decreases"@) is Some && get(f, "body"@) is Some && ast_rel(
+        m,
+        at(f, "decreases"@),
+        fn_cx(ps, names_in(ir, "constants"@)),
+    ) && gblock_rel(blk, at(f, "body"@), fn_cx(ps, names_in(ir, "constants"@)))))
+}
+
 /// 宣言の記録は、記録が指すIRに対応する。
 ///
 /// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
 /// - 操作の guard、更新式、出力 `{"kind", "name", "scope", ...}`：IRの同じ名前の操作に対応する（[`act_rel`]）
 /// - 遷移契約：[`contract_rel`]
+/// - 再帰的な定義 `{"kind": "function", "name", "parameters", "body"}`：IRの同じ名前の関数に対応する（[`func_decl_rel`]）
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {
@@ -2162,6 +2271,8 @@ pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<
         )
     } else if kind_of(d) == Some("contract"@) {
         contract_rel(d, ir, procs, counts)
+    } else if kind_of(d) == Some("function"@) {
+        func_decl_rel(d, ir)
     } else {
         get(d, "block"@) is Some && (decl_target(d, ir) matches Some(e) && block_rel(
             at(d, "block"@),
