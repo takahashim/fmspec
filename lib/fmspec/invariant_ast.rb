@@ -75,6 +75,7 @@ module Fmspec
                                         "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
                     when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
                     when "map" then [record["name"], "写像 #{record['name']}"]
+                    when "function" then [[:function, record["name"]], "再帰的な定義 #{record['name']}"]
                     else [record.fetch("name"), "不変条件 #{record['name']}"]
                     end
         if status == "mismatch"
@@ -220,6 +221,13 @@ module Fmspec
       end
     end
 
+    # 再帰的な定義（docs/plans/recursive_define.md）。展開せず、IR の関数 `ir` になる。`types` は引数の名前から型へ
+    # （定義の引数の順）、`returns` は戻り値の型。`record` は中核に渡す宣言の記録
+    # {"kind" => "function", "name", "parameters", "body"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの射影。
+    Function = Struct.new(:name, :index, :types, :returns, :ir, :record) do
+      def parameters = types.keys
+    end
+
     # `Builder#define` から呼ぶ。ブロックを特定し、引数と本体を確かめて、定義を返す。本体の式は、使う位置で変換する。
     #
     # 本体は閉じている。参照できるのは、定義の引数と、本体の中のブロックの引数だけで、Ruby の定数は Set[...] の
@@ -232,7 +240,7 @@ module Fmspec
         position = at.location
         raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
       end
-      if Compiler::FUNCTIONS.key?(name)
+      if Compiler::FUNCTIONS.key?(name) || name == Compiler::DECREASES
         fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
       end
       fail_at.(node, "#{name} は型の名前なので、定義の名前にできません") if Compiler::TYPE_NAMES.include?(name)
@@ -246,6 +254,48 @@ module Fmspec
 
       closed!(statements.first, parameters, parameters, fail_at)
       Definition.new(name, index, parameters, statements.first, false)
+    end
+
+    # `Builder#define` から、引数の型と戻り値の型を書いた定義について呼ぶ。ブロックを特定し、本体
+    # `decreases(減少量) { 式 }` を変換して、再帰的な定義を返す。`types` は引数の名前から型へ、`returns` は戻り値の型。
+    #
+    # 本体と減少量は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数だけである。
+    # 本体からは、自分自身とそれより前の定義を、減少量からは、それより前の定義だけを呼べる。
+    def function(builder:, name:, types:, returns:, block:, location:, snapshot:, index:)
+      where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
+      what = "定義 #{name}"
+      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define)
+      fail_at = lambda do |at, message|
+        position = at.location
+        raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
+      end
+      if Compiler::FUNCTIONS.key?(name) || name == Compiler::DECREASES
+        fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
+      end
+      fail_at.(node, "#{name} は型の名前なので、定義の名前にできません") if Compiler::TYPE_NAMES.include?(name)
+      fail_at.(node, "#{name} は定義済みです") if builder.ast_definition(name)
+
+      parameters = definition_parameters(node) or
+        fail_at.(node, "定義のブロックは、通常の位置引数だけを受け取ります（例: |c, m|）")
+      unless parameters == types.keys
+        fail_at.(node, "ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（#{types.keys.join(', ')}）")
+      end
+      # 量化の束縛変数は、IR で _数字 の名前の局所変数になる。引数の局所変数と重ならないようにする。
+      if (fresh = parameters.find { |parameter| parameter.match?(/\A_\d+\z/) })
+        fail_at.(node, "引数の名前 #{fresh} は、量化の変数の名前と重なるので使えません。別の名前にします")
+      end
+      statements = node.body.is_a?(Prism::StatementsNode) ? node.body.body : [node.body].compact
+      fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
+
+      closed!(statements.first, parameters, parameters, fail_at)
+      compiler = Compiler.new(builder, block.source_location.first, what)
+      measure, body = compiler.function_body(node, name, index, types, returns)
+      ir = { "name" => name.to_s,
+             "params" => types.map { |parameter, type| { "name" => parameter.to_s, "type" => type.to_ir } },
+             "returns" => returns.to_ir, "decreases" => measure.node, "body" => body.node }
+      record = { "kind" => "function", "name" => name.to_s, "parameters" => parameters.map(&:to_s),
+                 "body" => Projection.node(statements.first) }
+      Function.new(name, index, types, returns, ir, record)
     end
 
     # 定義のブロックの引数の名前。通常の位置引数でなければ nil。
@@ -650,6 +700,8 @@ module Fmspec
         end
 
         arguments = call.arguments&.arguments || []
+        # 再帰的な定義の引数と戻り値の型は、キーワード引数に書き、Ruby の式として評価する（構文木の変換の対象ではない）。
+        arguments = arguments[0, 1] if method == :define && arguments.length == 2 && arguments[1].is_a?(Prism::KeywordHashNode)
         first = arguments.first
         unless arguments.length == 1 && first.is_a?(Prism::SymbolNode) && first.unescaped
           raise BuildError, "#{head}: #{method} の引数は、#{NAMED.fetch(method)}のシンボルリテラル1つです"
@@ -690,6 +742,8 @@ module Fmspec
     # | Set[a, ...] | set | 受け手は定数 Set だけ。要素は書いた順に並ぶ |
     # | nil | none | 値のない Option |
     # | 名前(a, ...) | define の定義の本体の式 | 本体の引数の参照を、呼び出しの引数の式として変換する |
+    # | 名前(a, ...)（再帰的な定義） | call | 引数は定義の引数の型、結果は戻り値の型 |
+    # | const(:名前) | const | 宣言の型 |
     #
     # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）、
     # nil（値のない Option）は、それだけでは型が決まらない。
@@ -722,7 +776,9 @@ module Fmspec
       TYPE_NAMES = %i[int bool option].freeze
       FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
                     all: :junction, any: :junction,
-                    min: :extremum, max: :extremum }.freeze
+                    min: :extremum, max: :extremum, const: :constant_reference }.freeze
+      # 再帰的な定義の本体の最も外側にだけ書ける呼び出し。定義の名前にはできない。
+      DECREASES = :decreases
       # プロセスのインスタンスをたどる書き方。
       ITERATIONS = %i[all? any? count].freeze
       # 式を受け手にする、引数のない述語。
@@ -751,7 +807,7 @@ module Fmspec
         Prism::SelfNode => "self は使えません"
       }.freeze
       VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
-                   "ite、implies、some、min、max、all、any、forall、exists、[]、some?、none?、include?、empty?、" \
+                   "ite、implies、some、min、max、all、any、forall、exists、const、[]、some?、none?、include?、empty?、" \
                    "size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、" \
                    "union、intersection、difference、subset? です"
 
@@ -787,6 +843,8 @@ module Fmspec
         @arguments = nil
         # 定義の本体を変換している間の、その定義の番号。本体からは、それより前の定義だけを呼べる。
         @limit = nil
+        # 再帰的な定義の本体を変換している間の、その定義 [名前, 番号, 引数の型, 戻り値の型]。本体から自分自身を呼べる。
+        @function = nil
       end
 
       # 読んだ構築時の値。名前（文字列）から、リテラルの射影（中核の受理文法のJSON）へ。
@@ -805,6 +863,28 @@ module Fmspec
 
         value = expression(body)
         checked(block) { value.expect(:bool, "#{@what} の本体") }
+      end
+
+      # 再帰的な定義のブロック `block` の本体 `decreases(減少量) { 式 }` を、[減少量の Int の式, 戻り値の型の式] に変換する。
+      # 引数は、IR の同じ名前の局所変数になる。
+      def function_body(block, name, index, types, returns)
+        @parameter = nil
+        types.each { |parameter, type| @bound[parameter] = Expr.new({ "local" => parameter.to_s }, type.kind) }
+        @open = types.keys
+        call = body_of(block)
+        unless call.is_a?(Prism::CallNode) && call.name == :decreases && call.receiver.nil? && !call.safe_navigation?
+          fail_at(call, "再帰的な定義の本体は、decreases(減少量) { 式 } の形にします")
+        end
+        inner = call.block
+        fail_at(call, "decreases には、本体の式のブロックを直接付けます") unless inner.is_a?(Prism::BlockNode)
+        fail_at(inner, "decreases のブロックは引数を取りません") unless inner.parameters.nil?
+
+        measure = arguments(call, 1, block: true).first
+        @function = [name, index, types, returns]
+        @limit = index
+        measure = checked(measure) { expression(measure).expect(:int, "定義 #{name} の減少量") }
+        @limit = index + 1
+        [measure, typed(body_of(inner), returns.kind, "定義 #{name} の本体")]
       end
 
       # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
@@ -1186,7 +1266,10 @@ module Fmspec
         return instance_reference(node) if instance_reference?(node)
         return instance_variable_reference(node) if instance_variable_reference?(node)
         return iteration(node) if iteration?(node)
+        return function_call(node, *@function) if node.receiver.nil? && @function && name == @function.first
         if node.receiver.nil? && (definition = @builder.ast_definition(name))
+          return function_call(node, definition.name, definition.index, definition.types, definition.returns) if definition.is_a?(Function)
+
           return definition_call(node, definition)
         end
         return function(node) if node.receiver.nil?
@@ -1236,11 +1319,24 @@ module Fmspec
         value
       end
 
+      # 再帰的な定義の呼び出し `名前(引数, ...)`。IR の関数の呼び出しになる。引数は、定義の引数の型の式にする。
+      def function_call(node, name, index, types, returns)
+        if @limit && index >= @limit
+          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます。減少量からは自分自身も呼べません（#{name}）")
+        end
+        fail_at(node, "定義 #{name} の呼び出しにブロックは渡せません") if node.block
+        arguments = arguments(node, types.length).zip(types).map do |argument, (parameter, type)|
+          typed(argument, type.kind, "定義 #{name} の引数 #{parameter}").node
+        end
+        Expr.new({ "call" => { "fn" => name.to_s, "args" => arguments } }, returns.kind)
+      end
+
       # 展開で名前が捕まらないこと（中核の `hygienic`）。射影の上で、中核と同じ展開をして確かめる。
+      # 再帰的な定義は展開しないので、展開する定義の列に入れない。
       def hygienic!(node)
         definitions = @builder.ast_definitions
         definitions = definitions.first(@limit) if @limit
-        Expansion.expand(Projection.node(node), definitions.map(&:projection))
+        Expansion.expand(Projection.node(node), definitions.grep(Definition).map(&:projection))
       rescue Expansion::Capture => e
         fail_at(node, "定義 #{e.definition} を展開すると、ブロックの引数 #{e.name} が、引数の式の名前 #{e.name} を捕まえます。" \
                       "ブロックの引数を別の名前にします")
@@ -1404,6 +1500,7 @@ module Fmspec
       end
 
       def function(node)
+        fail_at(node, "decreases は、再帰的な定義の本体の最も外側にだけ書けます") if node.name == DECREASES
         handler = FUNCTIONS[node.name]
         return send(handler, node) if handler
 
@@ -1448,6 +1545,16 @@ module Fmspec
       def some(node)
         value = convert_node(arguments(node, 1).first)
         value.is_a?(Expr) ? Functions.some(value) : SomeLiteral.new(value, node)
+      end
+
+      # 定数の参照 `const(:名前)`。IR の const になる。
+      def constant_reference(node)
+        symbol = arguments(node, 1).first
+        unless symbol.is_a?(Prism::SymbolNode) && symbol.unescaped
+          fail_at(node, "const の引数は、定数の名前のシンボルリテラルです（例: const(:limit)）")
+        end
+
+        checked(node) { @builder.ast_constant(symbol.unescaped.to_sym) }
       end
 
       # `forall(範囲) { |x| 式 }` と `exists(範囲) { |x| 式 }`。ブロックは実行せず、本体を束縛変数の式とともに変換する。

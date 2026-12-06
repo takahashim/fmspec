@@ -86,6 +86,8 @@ constant :menu, set_of(item), Set[:apple, :bread]
 ```
 
 定数は、式ブロックの中で状態変数と同じように `s.名前` で参照できる。
+`const(:名前)` とも書ける。
+状態を受け取らない再帰的な定義の本体（「再帰的な定義」）では、定数を `const(:名前)` で参照する。
 状態変数、定数、`ghost`、プロセスの `local` の名前は、式ブロックで `s.名前` と書けるもの（`s.名前` が引数のないメソッド呼び出し1つになるもの）にする。
 `:"job[0].pc"` や `:"a.b"` のような名前は、宣言のときに `Fmspec::BuildError` になる（このような名前は、プロセスと移行の展開が作る状態変数に使う）。
 複合型の定数は、型を添えて `constant(名前, 型, 値)` と書く。
@@ -300,6 +302,7 @@ terminal { |s| s.sold == s.capacity }
 |---|---|---|
 | `invariant(:名前)`、`terminal`、`initially` | 状態 `\|s\|` | Bool |
 | `define(:名前)` | 定義の引数 `\|a, b\|` | 呼び出した位置で決まる |
+| `define(:名前, 引数: 型, ..., returns: 型)` | 定義の引数 `\|a, b\|` | `returns` の型。本体は `decreases(減少量) { 式 }` |
 | 公開引数の `domain` | 状態と、それより前の公開引数 `\|s, a\|` | SetかList |
 | `guard`、`accept_if`、`goto(:行き先)` | なし | Bool |
 | `update(:状態変数)` | なし | 状態変数の型 |
@@ -319,6 +322,7 @@ terminal { |s| s.sold == s.capacity }
 |---|---|
 | 整数リテラル、`true`、`false` | 値。整数は符号付き64ビットの範囲内 |
 | `s.名前` | 状態変数か定数 |
+| `const(:名前)` | 定数 |
 | `(式)` | 内側の式 |
 | `a + b`、`a - b`、`a * b`、`-a` | 整数の演算。64ビット整数に収まらなければ評価エラー |
 | `a / b`、`a % b` | 床除算と、その剰余（Rubyの整数と同じ）。`b` が0なら評価エラー |
@@ -332,7 +336,7 @@ terminal { |s| s.sold == s.capacity }
 | `some(x)` | 値 `x` を持つOption |
 | `x[k]` など、複合型のメソッド | 「複合型の式」 |
 | `forall(範囲) { \|x\| 式 }`、`exists(範囲) { \|x\| 式 }` | 量化（「量化」） |
-| `名前(x, ...)` | `define` で定義した式（「式の定義」） |
+| `名前(x, ...)` | `define` で定義した式（「式の定義」）か、再帰的な定義の呼び出し（「再帰的な定義」） |
 | `s.プロセス[番号].名前`、`s.プロセス.all? { \|w, i\| 式 }`、`any?`、`count` | プロセスのインスタンスの状態（「並行するプロセス」） |
 | `s.移行.phase`、`s.移行.during(:段階, ...)`、`s.移行.reached(:段階)` | 移行の段階（「移行」） |
 
@@ -482,10 +486,67 @@ end
 ```
 
 - 本体は式1つで、閉じている。参照できるのは、定義の引数と、本体の中のブロックの引数（量化の束縛変数など）だけである。状態は、`s.in` のような状態変数の値を引数で渡す。Rubyの定数は、`Set[...]` の `Set` だけを書ける。
-- 本体からは、それより前に定義したものだけを呼べる。自分自身は呼べない。
+- 本体からは、それより前に定義したものだけを呼べる。自分自身は呼べない。自分自身を呼ぶには、再帰的な定義にする。
 - 本体の中のブロックの引数は、定義の引数とも、呼び出しの引数の式に現れる名前とも重ならないようにする。重なると、展開で名前が捕まるので拒否する（`forall(:node) { |j| other(j) }` の `other` の本体が `|j|` を束縛する場合など）。
-- 定義の名前は、`ite` や `forall` のような式の関数の名前と、`int`、`bool`、`option` のような型の名前にはできない。同じ名前を2度定義することもできない。
+- 定義の名前は、`ite`、`forall`、`const`、`decreases` のような式の関数の名前と、`int`、`bool`、`option` のような型の名前にはできない。同じ名前を2度定義することもできない。
 - 定義の引数の式や let の本体の量化が、展開で定義の本体の量化の中に入るとき、両方の束縛変数の名前が同じなら拒否する（`f(f(true))` で、`f` の本体が `forall(:color) { |c| a }` の場合など）。
+
+### 再帰的な定義
+
+引数の型をキーワード引数に、戻り値の型を `returns:` に書いた `define` は、**再帰的な定義**になる。
+本体は `decreases(減少量) { 式 }` の形にし、本体からは自分自身を呼べる。
+型の書き方は、操作の公開引数と同じである。
+ブロックの引数は、型を書いた引数と同じ名前を同じ順に書く。
+
+```ruby
+# List の i 番目以降の要素の和。
+define(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
+  decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+end
+
+invariant(:small_total) { |s| sum_from(s.queue, 0) <= 20 }
+```
+
+式の定義と違い、再帰的な定義は展開しない。
+IRの関数（[ir.md](ir.md) の「関数」）になり、呼び出しはIRの `call` になる。
+呼び出しは、引数を評価し、引数の型に属するかを確かめてから本体を評価し、結果が戻り値の型に属するかを確かめる。
+属さなければ評価エラー（`not_in_domain`）になる。
+
+- 本体と減少量は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数だけである。状態は、引数で渡す。
+- 本体からは、自分自身と、それより前の定義を呼べる。減少量からは、それより前の定義だけを呼べる。
+- 減少量はIntの式である。本体から自分自身を呼ぶたびに、呼び出し先の減少量が0以上で、呼び出し元の減少量より小さいことを確かめる。満たさなければ評価エラー（`not_decreasing`）になる。他の定義を呼ぶときは確かめない。
+- 呼び出しの値は、引数の値と定数だけで決まる。
+- 引数の名前に、`_10` のような `_` と数字だけの名前は使えない（IRの量化の変数の名前と重なる）。
+
+減少量の検査は、評価が止まることを、呼び出しの入れ子の深さの上限なしに保証する。
+それでも、深い再帰や呼び出しの多い評価は時間がかかるので、1つの式の評価にかける量を、検査のオプション `max_eval_depth:`（呼び出しの入れ子の深さ、既定 256、4096 まで）と `max_eval_calls:`（呼び出しの回数、既定 1000万）で抑える。
+超えると、結果は `:inconclusive`（理由は `:eval_budget`）になる（[ir.md](ir.md) の「式の評価の予算」）。
+
+正規表現の言語のように、モデルを通して変わらない表を引く定義は、表を定数にして、本体から `const(:名前)` で参照する。
+
+```ruby
+kind = enum(:kind, :empty, :byte, :cat, :alt, :star)
+node = record(kind: kind, c: int(0..255), a: int(0..7), b: int(0..7))
+constant :re, list_of(node, max: 8), RE_TABLE # 節点の子の番号は親より小さい
+bytes = list_of(int(0..255), max: 6)
+
+# inp の区間 [i, j) が、表の r 番目の節点の言語に属するか。
+define(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
+  decreases(r * 7 + (j - i)) do
+    ite(const(:re)[r][:kind] == :empty, i == j,
+    ite(const(:re)[r][:kind] == :byte, j == i + 1 && inp[i] == const(:re)[r][:c],
+    ite(const(:re)[r][:kind] == :cat,
+        exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) },
+    ite(const(:re)[r][:kind] == :alt,
+        matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j),
+        i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }))))
+  end
+end
+```
+
+減少量 `r * 7 + (j - i)` は、子の節点への呼び出し（節点の番号が減る）でも、`star` の自分への呼び出し（区間が短くなる）でも減る。
+表が「子の番号は親より小さい」を破れば、減少量の検査が評価エラーとして報告する。
+設計は [plans/recursive_define.md](plans/recursive_define.md) にある。
 
 ### 書けない構文
 
@@ -541,6 +602,7 @@ load path
 - 構築時の値は、IRがその値のリテラルであることを確かめる。
 - let の式は、宣言の構文木の参照に代入してから（定義の展開より前に）IRと照らす。
 - 式ブロックで使った定義は、その記録で宣言の構文木を展開し、展開した木とIRを照らす。
+- 再帰的な定義は、本体の記録をIRの同じ名前の関数の本体と減少量と照らす。呼び出しはIRの `call` と名前で照らし、IRのどの関数にも同じ名前の再帰的な定義の記録があることを確かめる。
 - プロセスの状態（`s.worker[0].pc`、`s.worker.all? { ... }` など）を含む宣言では、インスタンスの数がモデルの状態変数と合うことと、ステップの中のインスタンスの番号がIRの操作の名前（`worker[1].a1`）の番号と合うことを確かめる。
 - 移行の段階を含む宣言では、段階の列をIRの段階の列挙型と照らしてから、`reached` の対応を確かめる。
 
@@ -556,6 +618,7 @@ load path
 | guard、更新式、出力 | `[:guard, "操作の名前"]`、`[:update, "操作の名前", "状態変数の名前"]`、`[:output, "操作の名前"]` |
 | ステップの条件のある `goto` | `[:goto, "操作の名前"]` |
 | 遷移契約 | `[:contract, "遷移契約の名前"]` |
+| 再帰的な定義 | `[:function, "定義の名前"]` |
 
 設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
 
@@ -987,6 +1050,9 @@ Workers.check(symmetry: false)     # 削減しない
 | `replay(トレース, max_check_cost: nil, allow_other_model: false)` | トレースの再生 |
 | `shrink(トレース, attempts: nil, max_time_ms: nil, max_check_cost: nil, allow_other_model: false)` | モデル違反のトレースの縮小 |
 
+どのメソッドも、式の評価の予算 `max_eval_depth:` と `max_eval_calls:` を受け付ける（「再帰的な定義」）。
+証明書の検査とトレースの再生では、検査したときと同じか大きい予算を渡す。小さい予算では、同じ証拠の検査も `:inconclusive` になりうる。
+
 `max_check_cost:` は、判定ゲートが証拠の検査にかける評価回数の上限である（[ir.md](ir.md) の「証拠の検査の資源上限と中断」）。
 検査の見積もりが上限を超えると、結果は `:inconclusive`（理由は `:max_check_cost`）になる。
 
@@ -1033,7 +1099,7 @@ Ruby は、例外を伴わない割り込み（子プロセスの終了による
 | `property` | 違反した性質、または評価エラーの箇所。定義のソース位置を含む |
 | `trace` | 違反または評価エラーに至るトレース（`steps`、`states`、`initial`） |
 | `certificate` | `check(certificate: true)` で受理された証明書 |
-| `reason` | `:inconclusive` の理由。`:max_states`、`:max_depth`、`:max_time_ms`、`:max_check_cost`。Ruby からの割り込みは例外として伝わり、例外を伴わない割り込みでは探索をやり直すので、エンジンの理由 `:interrupted` は Ruby からは返らない |
+| `reason` | `:inconclusive` の理由。`:max_states`、`:max_depth`、`:max_time_ms`、`:max_check_cost`、`:eval_budget`。Ruby からの割り込みは例外として伝わり、例外を伴わない割り込みでは探索をやり直すので、エンジンの理由 `:interrupted` は Ruby からは返らない |
 | `rejected` | 判定ゲートが証拠を拒否した理由（`:rejected` と、証拠を拒否した `:internal_error`） |
 | `evidence_model_digest` | `allow_other_model: true` で別のモデルに対する証拠を扱ったときの、証拠の digest |
 | `inconsistency` | 探索器の内部の不整合の内容（証拠を生成できなかった `:internal_error`） |

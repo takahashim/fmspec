@@ -46,9 +46,12 @@ module Fmspec
     #   actions、invariants、contracts   対象の名前の配列。省略時はすべて
     #   certificate     真なら、受理された証明書を結果に含める
     #   symmetry        偽なら、宣言した対称性による削減を使わない（既定は、宣言があれば使う）
+    #   max_eval_depth  再帰的な定義の呼び出しの入れ子の深さの上限（1〜4096、既定 256）。超える場合は :inconclusive
+    #   max_eval_calls  1つの式の評価での、再帰的な定義の呼び出しの回数の上限（既定 1000万）。超える場合は :inconclusive
     def check(max_states: nil, max_depth: nil, max_time_ms: nil, max_check_cost: nil, certificate: false, symmetry: nil,
-              **conditions)
+              max_eval_depth: nil, max_eval_calls: nil, **conditions)
       options = condition_options(conditions)
+      eval_options(options, max_eval_depth, max_eval_calls)
       options["symmetry"] = symmetry unless symmetry.nil?
       options["max_states"] = max_states if max_states
       options["max_depth"] = max_depth if max_depth
@@ -59,21 +62,26 @@ module Fmspec
     end
 
     # ランダムシミュレーション（仕様書 §9）。成功は :sampled で、網羅性の主張はない。
-    # seed を省略すると無作為に選び、結果に記録する。`max_time_ms` は check と同じ。
-    def simulate(traces: 100, max_steps: 100, seed: nil, max_time_ms: nil, **conditions)
+    # seed を省略すると無作為に選び、結果に記録する。`max_time_ms`、`max_eval_depth`、`max_eval_calls` は check と同じ。
+    def simulate(traces: 100, max_steps: 100, seed: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil,
+                 **conditions)
       options = condition_options(conditions)
+      eval_options(options, max_eval_depth, max_eval_calls)
       options.merge!("traces" => traces, "max_steps" => max_steps, "seed" => seed || Random.new_seed % (2**64))
       options["max_time_ms"] = max_time_ms if max_time_ms
       result(native.simulate(JSON.generate(options)))
     end
 
-    # 証明書（Hash またはJSON文字列）を、指定の検査条件で検査する。`max_check_cost` と `max_time_ms` は check と同じ。
+    # 証明書（Hash またはJSON文字列）を、指定の検査条件で検査する。`max_check_cost`、`max_time_ms`、`max_eval_depth`、
+    # `max_eval_calls` は check と同じ。
     #
     #   allow_other_model  真なら、model_digest が違う（別のモデルに対する）証明書も、このモデルの名前と型で読んで検査する。
     #                      偽（既定）なら、別のモデルに対する証明書は :rejected（読めない証拠）になる
-    def verify_certificate(certificate, max_check_cost: nil, max_time_ms: nil, allow_other_model: false, **conditions)
+    def verify_certificate(certificate, max_check_cost: nil, max_time_ms: nil, allow_other_model: false,
+                           max_eval_depth: nil, max_eval_calls: nil, **conditions)
       certificate = JSON.generate(certificate) unless certificate.is_a?(String)
       options = condition_options(conditions)
+      eval_options(options, max_eval_depth, max_eval_calls)
       options["max_check_cost"] = max_check_cost if max_check_cost
       options["max_time_ms"] = max_time_ms if max_time_ms
       options["allow_other_model"] = true if allow_other_model
@@ -81,10 +89,11 @@ module Fmspec
     end
 
     # トレース（Trace、Hash、またはJSON文字列）を、記録された検査条件で再生する。
-    # `max_check_cost` と `allow_other_model` は verify_certificate と同じ。
+    # `max_check_cost`、`allow_other_model`、`max_eval_depth`、`max_eval_calls` は verify_certificate と同じ。
     # 判定ゲートはトレースを区切らずに検査するので、時間の上限は受け付けず、割り込みは検査を終えてから伝わる。
-    def replay(trace, max_check_cost: nil, allow_other_model: false)
+    def replay(trace, max_check_cost: nil, allow_other_model: false, max_eval_depth: nil, max_eval_calls: nil)
       options = {}
+      eval_options(options, max_eval_depth, max_eval_calls)
       options["max_check_cost"] = max_check_cost if max_check_cost
       options["allow_other_model"] = true if allow_other_model
       result(native.replay(trace_json(trace), JSON.generate(options)))
@@ -94,8 +103,10 @@ module Fmspec
     # `attempts` は試す候補の数の上限、`max_time_ms` は縮小の時間の上限で、達したら縮小を打ち切り、
     # それまでに判定ゲートが受理したトレースを返す（`Result#shrink` に打ち切ったことを記録する）。
     # `max_check_cost` は元のトレースの検査の上限で、`allow_other_model` は verify_certificate と同じ。
-    def shrink(trace, attempts: nil, max_time_ms: nil, max_check_cost: nil, allow_other_model: false)
+    def shrink(trace, attempts: nil, max_time_ms: nil, max_check_cost: nil, allow_other_model: false,
+               max_eval_depth: nil, max_eval_calls: nil)
       options = {}
+      eval_options(options, max_eval_depth, max_eval_calls)
       options["attempts"] = attempts if attempts
       options["max_time_ms"] = max_time_ms if max_time_ms
       options["max_check_cost"] = max_check_cost if max_check_cost
@@ -259,6 +270,13 @@ module Fmspec
       options["max_candidates"] = max_candidates if max_candidates
       TestRun.new(self, native, binding, cases: cases, steps: steps, seed: seed || Random.new_seed % (2**64),
                                          shrink: shrink, shrink_runs: shrink_runs, options: options)
+    end
+
+    # 式の評価の予算（docs/ir.md の「式の評価の予算」）。省略したものは既定の値になる。
+    def eval_options(options, max_eval_depth, max_eval_calls)
+      options["max_eval_depth"] = max_eval_depth if max_eval_depth
+      options["max_eval_calls"] = max_eval_calls if max_eval_calls
+      options
     end
 
     def condition_options(conditions)

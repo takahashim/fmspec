@@ -101,6 +101,7 @@ module Fmspec
     def ast_process?(_name) = false
     def ast_migration?(_name) = false
     def ast_definition(_name) = nil
+    def ast_constant(name) = raise(BuildError, "写像の式からは定数 #{name} を参照できません")
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
 

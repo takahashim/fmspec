@@ -44,6 +44,8 @@ module Fmspec
       @ast_records = []
       # define の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
       @ast_definitions = []
+      # 再帰的な定義の IR の関数（宣言した順）。
+      @functions = []
       @contracts = []
       @terminal = nil
       @initially = nil
@@ -299,16 +301,42 @@ module Fmspec
     #
     #   define(:ready) { |c| c[:rdy] == c[:ack] }
     #   action(:send) { |s| guard { ready(s.in) } }
+    #
+    # 引数の型をキーワード引数に、戻り値の型を `returns:` に書いた定義は、再帰的な定義になる
+    # （docs/plans/recursive_define.md）。展開せず、IR の関数になる。本体は `decreases(減少量) { 式 }` の形で、
+    # 自分自身とそれより前の定義を呼べる。呼び出しのたびに、減少量が0以上で、呼び出し元より小さいことを検査する。
+    # 本体からは、定義の引数のほかに、定数を `const(:名前)` で参照できる。
+    #
+    #   define(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
+    #     decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+    #   end
     def define(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "定義 #{name}: #{where}: ブロックが必要です" unless block
-      unless name.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです"
+      unless name.is_a?(Symbol) && rest.empty?
+        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです（再帰的な定義では、引数と戻り値の型をキーワード引数に加えます）"
       end
 
-      @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
-                                              snapshot: @ast_snapshot, index: @ast_definitions.length)
+      index = @ast_definitions.length
+      if options.empty?
+        @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
+                                                snapshot: @ast_snapshot, index: index)
+        return nil
+      end
+
+      returns = options.fetch(:returns) do
+        raise BuildError, "定義 #{name}: #{where}: 再帰的な定義には、戻り値の型を returns: に書きます"
+      end
+      types = options.except(:returns).to_h do |parameter, type|
+        [parameter, Types.coerce(type, "定義 #{name} の引数 #{parameter}")]
+      end
+      function = InvariantAST.function(builder: self, name: name, types: types,
+                                       returns: Types.coerce(returns, "定義 #{name} の戻り値"),
+                                       block: block, location: location, snapshot: @ast_snapshot, index: index)
+      @ast_definitions << function
+      @functions << function.ir.merge("source" => source_of([location]))
+      @ast_records << [function.record, nil, nil]
       nil
     end
 
@@ -460,6 +488,13 @@ module Fmspec
       Process::Ref.new(self, process, @processes.fetch(process), "var").instance(id).reference(name, "var")
     end
 
+    # 構文木から作る式の、定数の参照 `const(:名前)`。
+    def ast_constant(name)
+      raise BuildError, "未定義の定数です: #{name}" unless @constants.key?(name)
+
+      ast_reference(name)
+    end
+
     # 状態変数か定数の名前か。
     def defined?(name) = @states.any? { |s| s[:name] == name.to_sym } || @constants.key?(name.to_sym)
 
@@ -510,6 +545,7 @@ module Fmspec
           record["leaf"] = position.zero? && @initially.nil?
         end
         record = record.merge(entry.slice("blocks", "scope", "target", "value", "action", "block", "values", "process",
+                                          "parameters", "body",
                                           "gotos", "lets", "index", "prefix"))
         # 移行の段階の列。式ブロックの s.移行.reached などが段階の順を使う。検査器はIRの列挙型 移行.phase と照らす。
         phases.empty? ? record : record.merge("phases" => phases)
@@ -518,8 +554,8 @@ module Fmspec
       # （docs/plans/ast_unification.md の「インスタンスの数」）。
       instances = @processes.map { |process, entry| { "name" => process.to_s, "count" => entry.fetch(:count) } }
       # 式ブロックの中で展開した define の定義。展開した定義の本体から呼ぶ定義も展開しているので、
-      # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。
-      definitions = @ast_definitions.select(&:used).map(&:projection)
+      # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。再帰的な定義は展開しないので入れない。
+      definitions = @ast_definitions.grep(InvariantAST::Definition).select(&:used).map(&:projection)
       InvariantAST.verify!(records, ir, instances: instances, definitions: definitions)
     end
 
@@ -574,6 +610,7 @@ module Fmspec
           { "name" => name.to_s, "type" => @constant_types.fetch(name).to_ir, "value" => value.node }
         end
       end
+      ir["functions"] = @functions unless @functions.empty?
       terminal = @terminal || processes_done
       ir["terminal"] = terminal if terminal
       ir["initial_constraint"] = @initially if @initially
