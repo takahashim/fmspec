@@ -19,9 +19,10 @@
 
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
-/* The two that run the caller's Ruby (`rb_funcallv`, `rb_yield`) only pass
- * the call on: the lint names each wrapper by the function it wraps, and the
- * sanctioned call of it is an `allow` where Nupur makes it. */
+/* The ones that run the caller's Ruby (those `runs_callers_ruby` names: a
+ * call of a method, `respond_to?`, a yield) only pass the call on: the lint
+ * names each wrapper by the function it wraps, and the sanctioned call of it
+ * is an `allow` where Nupur makes it. */
 #![cfg_attr(
     dylint_lib = "nupur_lints",
     expect(
@@ -201,7 +202,6 @@ raising! {
     fn rb_obj_reveal(obj: Value, klass: Value) -> Value;
     fn rb_range_beg_len(range: Value, begp: *mut core::ffi::c_long, lenp: *mut core::ffi::c_long, len: core::ffi::c_long, err: core::ffi::c_int) -> Value;
     fn rb_respond_to(obj: Value, mid: ID) -> core::ffi::c_int;
-    fn rb_ractor_make_shareable(obj: Value) -> Value;
     fn rb_range_values(range: Value, begp: *mut Value, endp: *mut Value, exclp: *mut core::ffi::c_int) -> core::ffi::c_int;
     fn rb_str_dup(str_: Value) -> Value;
     fn rb_str_encode(str_: Value, to: Value, ecflags: core::ffi::c_int, ecopts: Value) -> Value;
@@ -215,6 +215,7 @@ raising! {
     fn rb_undef_alloc_func(klass: Value);
     fn rb_utf8_str_new(ptr: *const core::ffi::c_char, len: core::ffi::c_long) -> Value;
     fn rb_yield(val: Value) -> Value;
+    fn rb_yield_values2(argc: core::ffi::c_int, argv: *const Value) -> Value;
 }
 
 /// `rb_exc_raise`, inside the protection: raise `exc`. Raises, by design.

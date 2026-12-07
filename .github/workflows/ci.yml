@@ -5,7 +5,7 @@
 #   tlc    rake test:tlc（TLA+ に変換したモデルを TLC で検査した結果との比較）
 #   rails  rake test:rails。PostgreSQL を立てて、分離レベル別のテストも skip させない
 #   verus  rake verus:proof（中核の証明、信頼する項目、公開関数の前提条件、使われない use）
-#   nupur  rake nupur:upstream、nupur:lint（Makiri の固定コミットと nupur_lints）
+#   nupur  rake nupur:upstream、nupur:lint（Nupur の固定コミットと nupur_lints）
 #
 # 変異と assert(false) の検査（rake verus:mutants）は、変種ごとに crate 全体を検証し直すので数時間かかる。
 # CI では回さず、証明を変えたときに手元で、変えたファイルに絞って実行する（VERUS_MUTANTS_FILES）。
@@ -174,14 +174,14 @@ jobs:
         with:
           ruby-version: ${{ env.RUBY_VERSION }}
       - run: gem install --no-document rake
-      - name: Checkout Makiri
+      - name: Checkout Nupur
         run: |
           commit=$(ruby -e 'puts File.read("rakelib/nupur.rake")[/^NUPUR_COMMIT = "(\h+)"/, 1]')
-          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/makiri "$RUNNER_TEMP/makiri"
-          git -C "$RUNNER_TEMP/makiri" checkout --quiet "$commit"
-          echo "MAKIRI=$RUNNER_TEMP/makiri" >> "$GITHUB_ENV"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/nupur "$RUNNER_TEMP/nupur"
+          git -C "$RUNNER_TEMP/nupur" checkout --quiet "$commit"
+          echo "NUPUR=$RUNNER_TEMP/nupur" >> "$GITHUB_ENV"
           # nupur_lints が固定する nightly と、rustc のプラグインに要るコンポーネント。
-          (cd "$RUNNER_TEMP/makiri/ext/makiri/rust/lints" && rustup toolchain install)
-      - run: cargo install --locked cargo-dylint dylint-link
+          (cd "$RUNNER_TEMP/nupur/lints" && rustup toolchain install)
+      - run: cargo install --locked cargo-dylint@6.3.0 dylint-link@6.3.0
       - run: rake nupur:upstream
       - run: rake nupur:lint

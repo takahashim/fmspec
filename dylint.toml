@@ -1,4 +1,4 @@
-# Makiri の nupur_lints（rake nupur:lint）に伝える、このワークスペースの事実。
+# Nupur の nupur_lints（rake nupur:lint）に伝える、このワークスペースの事実。
 [nupur_lints]
 # 拡張のlib名。
 extension = "fmspec"
