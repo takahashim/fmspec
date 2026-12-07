@@ -2,7 +2,7 @@
 //!
 //! 呼び出しは、引数を左から順に lower して型に属することを確かめ（[`args_ok`]）、
 //! 結果のスロットごとに、引数のスロットを `let` で積んでから中核の呼び出しを評価する束縛を置く（[`call_binds`]）。
-//! 中核の呼び出しの値は、呼び出しの枠より前の枠での関数の評価の対応（[`frame_ok`]）から、値の上の呼び出しの値の符号化になる。
+//! 中核の呼び出しの値は、呼び出しの枠より前の枠での関数の評価の対応（[`frame_ok`]）から、値の意味論での呼び出しの値の符号化になる。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{call_l, callable, eval_l, func_env, not_decreasing, Env, ErrKind, FAIL_NOT_DECREASING};
@@ -230,7 +230,7 @@ pub proof fn lemma_args_step(
 
 // ---- 呼び出し ----
 
-/// 中核の呼び出しの値は、値の上の呼び出しの値の符号化である。引数は局所変数 `l` の後ろに積んだ、引数の値の符号化である。
+/// 中核の呼び出しの値は、値の意味論での呼び出しの値の符号化である。引数は局所変数 `l` の後ろに積んだ、引数の値の符号化である。
 #[verifier::spinoff_prover]
 pub proof fn lemma_call_core(
     e: TExpr,

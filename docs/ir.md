@@ -23,7 +23,7 @@ IRの互換性ポリシーは未定である。
 
 ## モデル
 
-モデルは次のキーを持つオブジェクトである。
+モデルは次のキーからなるオブジェクトである。
 未知のキーは拒否する。
 
 | キー | 必須 | 内容 |
@@ -73,7 +73,7 @@ digestはIRの書き方を正規化しないので、意味が同じでも書き
 {"id": 0, "name": "n", "type": {"int": {"min": 0, "max": 3}}, "initial_in": [{"int": 0}, {"int": 2}]}
 ```
 
-操作は次のキーを持つ。
+操作のキーは次のとおりである。
 
 | キー | 内容 |
 |---|---|
@@ -84,7 +84,7 @@ digestはIRの書き方を正規化しないので、意味が同じでも書き
 | `updates` | 更新の配列。`{"target", "expr"}`。`target` は状態変数の添字 |
 | `output` | 出力。`{"type", "expr"}`。省略時は無出力 |
 
-次の例は、同じ公開入力が内部選択に応じて `success` または `forbidden` を返す操作と、`success` を要求する遷移契約を持つ。
+次の例は、同じ公開入力が内部選択に応じて `success` または `forbidden` を返す操作と、`success` を要求する遷移契約からなる。
 
 ```json
 {
@@ -120,7 +120,7 @@ digestはIRの書き方を正規化しないので、意味が同じでも書き
 ### 関数
 
 関数は、引数の値から値を計算する名前付きの式で、自分自身を呼べる（再帰）。
-次のキーを持つ。
+キーは次のとおりである。
 
 | キー | 内容 |
 |---|---|
@@ -616,11 +616,11 @@ seedは再生には使わない。
 | `{"error", "site": "guard" \| "update" \| "output", "action", "args", "choices"}` | 末尾の状態で、操作と引数の適用が指定の箇所で失敗。`update` では `target` に状態変数名を書く |
 
 `claim` が持てるキーは、表の各行に書いたキーだけである（`update` では `target` と `slot` も持てる）。
-`violation` の主張と `error` の主張は排他で、`violation` と `error` や `site` を両方持つ主張は、未知のキーを持つ形式の誤りとする。
+`violation` の主張と `error` の主張は排他で、`violation` と `error` や `site` を両方持つ主張は、未知のキーがある形式の誤りとする。
 `args` と `choices` は、ステップと同じく省略すると `{}` とする。
 `error` は `{"kind": 種類}` で、種類は「評価の順序と失敗」の表のとおりである。
 `error` が持てるキーは、`kind` と、範囲外更新の `value` と `type`、番号で書いた失敗（`{"kind": "failed", "code": 番号}`）の `code` である。
-範囲外更新は `{"kind": "out_of_range", "value": 5, "type": {...}}` で、範囲外の値と、その値を置こうとした整数の型を持つ。
+範囲外更新は `{"kind": "out_of_range", "value": 5, "type": {...}}` で、範囲外の値と、その値を置こうとした整数の型が入る。
 `type` は表示用で、読み込み時には使わない。
 複数のスロットを持つ状態変数の範囲外更新では、`claim` の `slot` に、範囲外の整数のスロットの位置（状態変数の中で0から数える）を書く。
 `slot` を省略すると、状態変数の最初のスロットとする。0以上の整数でない値は形式の誤りとする。
@@ -679,7 +679,7 @@ JSONとして読めない証拠と、版（`certificate_version`、`trace_versio
 
 ## 詳細化
 
-詳細化の検査（[dsl.md](dsl.md) の「詳細化の検査」）の文書は、2つのモデルと写像を持つ。
+詳細化の検査（[dsl.md](dsl.md) の「詳細化の検査」）の文書は、2つのモデルと写像からなる。
 
 ```json
 {"ir_version": 1, "name": "counter_refines_atomic",
@@ -687,7 +687,7 @@ JSONとして読めない証拠と、版（`certificate_version`、`trace_versio
  "mapping": [{"state": "count", "expr": 式}, {"state": "finished", "expr": 式}]}
 ```
 
-`mapping` には、抽象モデルの状態変数ごとに1つ、`concrete` の状態の上の式を書く（不変条件と同じ文脈で、`var` だけを参照できる）。
+`mapping` には、抽象モデルの状態変数ごとに1つ、`concrete` の状態を参照する式を書く（不変条件と同じ文脈で、`var` だけを参照できる）。
 式の型は、その状態変数の型である。
 読み込むときは、両方のモデルの列挙型を、`concrete` の列挙型に `abstract` にしかないものを続けた列に揃える。
 同じ名前でラベルの違う列挙型は誤りである。
@@ -731,19 +731,19 @@ CLIでは `fmspec refine 文書.json [--max-states N] [--max-depth N] [--max-tim
 カバレッジとテスト経路の結果（`coverage`、`test_paths`）も、グラフを集める途中で不整合を見つけたら、
 `status` を `internal_error` とし、`model`、`model_digest`、`engine_version`、`inconsistency`、`message` だけを返す。
 
-`simulate --json` の結果は、`search` と `gate` の代わりに `simulation` を持つ。
+`simulate --json` の結果は、`search` と `gate` の代わりに `simulation` が入る。
 `simulation` はシミュレータの報告で、`seed`、`traces`、`max_steps`、`prng`、`completed_traces`、`steps`、`time_ms` からなる。
 違反も評価エラーも見つからなければ `status` は `sampled` で、指定したサンプルの検査を完了したことだけを表す。
 見つかった場合の `status`、`property`、`trace` は `check` と同じで、トレースの `seed` にシミュレーションのseedを記録する。
 
-`verify-certificate`、`replay`、`shrink` の結果は同じ形で、`search`、`gate`、`strategy` を持たない。
+`verify-certificate`、`replay`、`shrink` の結果は同じ形で、`search`、`gate`、`strategy` は入らない。
 `shrink` の結果は、縮小したときに `original_steps` と `shrink`（縮小器の報告）を加える。
 `allow_other_model` で別のモデルに対する証拠を扱った結果は、`evidence_model_digest` を加える（「別のモデルに対する証拠」を参照）。
-提示された証拠を判定ゲートが拒否した場合の `status` は `rejected` で、`rejected` に拒否の理由（`reason` と `message`）を持つ。
+提示された証拠を判定ゲートが拒否した場合の `status` は `rejected` で、`rejected` に拒否の理由（`reason` と `message`）が入る。
 証拠を読めなかった場合（形式の誤りか、`allow_other_model` がない場合の `model_digest` の不一致）も `status` は `rejected` で、`rejected` の `reason` は `unreadable` である。
 このときは検査条件を読めていないので、`ir_version` と `conditions` を付けない。
 
-CLIの `validate` の結果の `status` は `valid` で、モデルの名前と digest、状態変数、操作、不変条件、遷移契約の数を持つ。
+CLIの `validate` の結果の `status` は `valid` で、モデルの名前と digest、状態変数、操作、不変条件、遷移契約の数が入る。
 結果を返せなかった場合は、`status` と `message` だけを返す。
 `status` は、IRを読み込めなければ `invalid_model`、引数やオプションの誤りなら `usage_error`、ファイルを読めなければ `input_error`、証明書やトレースを書き出せなければ `output_error` である。
 

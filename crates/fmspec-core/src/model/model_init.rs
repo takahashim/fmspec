@@ -149,7 +149,7 @@ pub(crate) fn eval_slots(out: &Vec<Expr>, tys: &Vec<Type>, enums: &Vec<i64>) -> 
     Ok((vals, cs))
 }
 
-/// 評価したスロットがどれもスロットの型の値なら、値の上の評価は型に属する値で、スロットはその符号化である。
+/// 評価したスロットがどれもスロットの型の値なら、値の意味論での評価は型に属する値で、スロットはその符号化である。
 pub(crate) proof fn lemma_stored_val(
     src: Result<SVal, ErrKind>,
     out: Seq<Expr>,
@@ -738,7 +738,7 @@ pub open spec fn constraint_low(sm: SModel, sx: LowerCtx, cc: Option<Expr>) -> b
     }
 }
 
-/// 候補の組の直積から初期条件で選んだ中核の初期状態は、値の上の初期状態と対応する。
+/// 候補の組の直積から初期条件で選んだ中核の初期状態は、値の意味論での初期状態と対応する。
 pub(crate) proof fn lemma_init_ok(
     sm: SModel,
     cv: Seq<SVal>,

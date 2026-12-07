@@ -631,7 +631,7 @@ class InvariantAstCheckTest < Minitest::Test
     usage = /移行 flag の段階は、flag.phase、flag.during\(:段階, ...\)、flag.reached\(:段階\) で参照します/
     cases = {
       "移行そのもの" => [usage, "s.flag == :on"],
-      "知らない語彙" => [usage, "s.flag.phases == :on"],
+      "知らない書き方" => [usage, "s.flag.phases == :on"],
       "reached の引数が2つ" => [usage, "s.flag.reached(:half, :on)"],
       "during の引数がない" => [usage, "s.flag.during"],
       "シンボルでない引数" => [usage, "s.flag.during(s.x)"],

@@ -1,4 +1,4 @@
-//! 型（`SType`、`XType`）の上の実行関数。複製、比較、値の数、整形式性、幅。対応する仕様は `encoding` にある。
+//! 型（`SType`、`XType`）を扱う実行関数。複製、比較、値の数、整形式性、幅。対応する仕様は `encoding` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{keys, keys_or_zero, keys_product, lemma_stys, lemma_stys_ext, lemma_to_xtys};

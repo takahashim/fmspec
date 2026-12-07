@@ -3,7 +3,7 @@
 //! [`lower_model`] は、名前を解決したIRのモデル（[`SModel`]）を中核のモデルに lower する。
 //! 定数と初期値の候補は、lower した式を評価して値にする。
 //! 初期状態は、状態変数ごとの候補の符号を整列して重複を除き、その直積から初期条件を満たすものを残す。
-//! lowering が成功すれば、中核のモデルの安全性は値の上のモデルの安全性と一致する（[`lowers_model`]）。
+//! lowering が成功すれば、中核のモデルの安全性は、名前を解決したモデルの値の意味論での安全性と一致する（[`lowers_model`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::ErrKind;
@@ -281,7 +281,7 @@ pub fn lower_model(sm: &SModel) -> (r: Result<RawModel, LowerError>)
     }
 }
 
-/// 定数を宣言の順に評価して、文脈 `cx` の定数に加える。値の上の定数の値の列を ghost で返す。
+/// 定数を宣言の順に評価して、文脈 `cx` の定数に加える。値の意味論での定数の値の列を ghost で返す。
 fn lower_consts(sm: &SModel, cx: &mut LowerCtx) -> (r: Result<Ghost<Seq<SVal>>, LowerError>)
     requires
         init_cx(*sm, Seq::empty(), *old(cx)),
@@ -674,7 +674,7 @@ fn lower_props(sm: &SModel, cx: &LowerCtx) -> (r: Result<(Vec<Expr>, Option<Expr
 }
 
 /// モデル全体を中核のモデルに lower し、写像 `maps` の各式をスロットごとの式に lower して、つないだ列を返す。
-/// 写像の式の意味保存は、ここでは述べない。判定ゲートの定理は、lower した中核の式について述べる。
+/// 写像の式の意味保存は、ここでは述べない。判定ゲートの定理が扱うのは、lower した中核の式である。
 pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, Vec<Expr>), LowerError>)
     ensures
         r matches Ok((m, _)) ==> lowers_model(*sm, m),

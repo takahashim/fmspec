@@ -211,7 +211,7 @@ class CheckTest < Minitest::Test
     assert_equal :violated, new.replay(replayed.trace).status
     assert_equal :violated, new.shrink(trace, allow_other_model: true).status
 
-    # 判定は今のモデルに対して行う。guard のあるモデルでは、この反例はたどれない。
+    # 判定は今のモデルで行う。guard のあるモデルでは、この反例はたどれない。
     guarded = TestModels.tickets.replay(trace, allow_other_model: true)
     assert_equal [:rejected, "step_mismatch"], [guarded.status, guarded.rejected["reason"]]
 

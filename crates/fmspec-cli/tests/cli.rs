@@ -325,7 +325,7 @@ fn evidence_for_another_model_can_be_carried_over_when_accepted() {
         assert_eq!(body["model_digest"], model["model_digest"]);
         assert_eq!(body["evidence_model_digest"], found["model_digest"]);
     }
-    // 縮小して書き出したトレースは今のモデルの digest を持つので、指定なしで再生できる。
+    // 縮小して書き出したトレースは今のモデルの digest を記録しているので、指定なしで再生できる。
     let (code, _) = f.json(&[
         "shrink",
         "changed.json",

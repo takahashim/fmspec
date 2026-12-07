@@ -19,7 +19,7 @@ use std::fmt;
 pub enum TraceError {
     Json(String),
     Format(String),
-    /// 別のモデルに対して作成された。
+    /// 別のモデルで作成された。
     DigestMismatch {
         expected: String,
         found: String,

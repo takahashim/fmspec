@@ -8,7 +8,7 @@
 //! まだ lower していない本体を持てないので、引数と結果の型だけを持つ表（骨組み）の先頭を使う。
 //! 型付けは関数の引数と結果の型だけで決まるので（[`lemma_type_sigs`]）、lower した表でも同じ型が付く。
 //!
-//! lower した関数の表が値の上の関数を表すこと（[`funcs_low`]）は、停止性と同じ (関数の番号, 減少量) の順序の帰納法で示す（[`lemma_knot`]）。
+//! lower した関数の表が値の意味論での関数を表すこと（[`funcs_low`]）は、停止性と同じ (関数の番号, 減少量) の順序の帰納法で示す（[`lemma_knot`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, eval_steps, func_env, results, Env, ErrKind};
@@ -307,7 +307,7 @@ pub open spec fn param_slots(ps: Seq<STy>, i: int, enums: Seq<i64>) -> Seq<Expr>
     Seq::new(width(ps[i], enums), |j: int| Expr::Local((width_sum(ps.take(i), enums) + j) as usize))
 }
 
-/// 引数の束縛。値の上の局所変数 `i` は `i` 番目の引数である。
+/// 引数の束縛。値の意味論での局所変数 `i` は `i` 番目の引数である。
 pub open spec fn params_sc(sc: Seq<Bound>, ps: Seq<STy>, enums: Seq<i64>) -> bool {
     &&& sc.len() == ps.len()
     &&& width_sum(ps, enums) < usize::MAX
@@ -494,7 +494,7 @@ pub open spec fn func_ty_at(sm: SModel, g: int, kf: Func, cm: LowerCtx, cb: Lowe
     }
 }
 
-/// 値の上の関数の外の環境。
+/// 値の意味論での、関数の外の環境。
 pub open spec fn top_senv(sm: SModel, cv: Seq<SVal>) -> SEnv {
     s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None)
 }
@@ -561,7 +561,7 @@ proof fn lemma_frame_ctx(
     assert(crate::slot::preserve::layouts_ok(cx.args@, se.args, env.arg_tys, env.args, enums));
 }
 
-/// lower した関数の表は、値の上の関数を表す。枠 (g, b) の帰納法による。
+/// lower した関数の表は、値の意味論での関数を表す。枠 (g, b) の帰納法による。
 pub proof fn lemma_knot(
     sm: SModel,
     cv: Seq<SVal>,
@@ -620,7 +620,7 @@ pub proof fn lemma_knot(
     }
 }
 
-/// lower した関数の表は、値の上の関数を表す。
+/// lower した関数の表は、値の意味論での関数を表す。
 pub proof fn lemma_funcs_low(
     sm: SModel,
     cv: Seq<SVal>,
@@ -1079,7 +1079,7 @@ fn lower_func(
     Ok((kf, Ghost((cm, cb, sc0))))
 }
 
-/// 関数を順に lower する。lower した関数の表は、値の上の関数を表し、型が付く。
+/// 関数を順に lower する。lower した関数の表は、値の意味論での関数を表し、型が付く。
 pub(crate) fn lower_funcs(
     sm: &SModel,
     cx: &mut LowerCtx,

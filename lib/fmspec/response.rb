@@ -22,7 +22,7 @@ module Fmspec
   # 数えるステップが起きなければ、期限は来ない。数えるステップが起き続けることや、環境が応答することは
   # モデルの仮定で、`counting` とモデルの guard で明示する。一般的な非有界活性や公平性は保証しない。
   module Response
-    # `responds` のブロックの中の語彙。
+    # `responds` のブロックの中で使えるメソッド。
     class Body
       # 定義した trigger と response。`{actions:, expr:, defined:}`。
       # `ast_records` は、trigger と response の [宣言の記録, ブロックの射影, 構築時の値] の列。

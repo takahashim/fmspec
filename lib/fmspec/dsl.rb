@@ -50,7 +50,7 @@ end
 #
 #   Tickets.check(max_states: 10_000).verified?
 module Fmspec
-  # 仕様を定義する。ブロックの中の語彙は Fmspec::Builder にある。
+  # 仕様を定義する。ブロックの中で使うメソッドは Fmspec::Builder にある。
   # 返すモデルはブロックを保持し、`Model#with` で定数を上書きして作り直せる。
   def self.define(name, &block)
     raise BuildError, "Fmspec.define にはブロックが必要です" unless block
@@ -66,7 +66,7 @@ module Fmspec
   end
 
   # モデルを合成する（仕様書 §12.5）。キーワードの名前が、各モデルの名前空間の接頭辞になる。
-  # ブロックの中の語彙（sync、invariant、terminal、initially など）は Fmspec::Composer にある。
+  # ブロックの中で使うメソッド（sync、invariant、terminal、initially など）は Fmspec::Composer にある。
   #
   #   Shop = Fmspec.compose(:shop, cart: Cart, stock: Stock) do
   #     sync :checkout, cart: :pay, stock: :ship
@@ -81,7 +81,7 @@ module Fmspec
   end
 
   # 詳細化の検査を定義する。ブロックの中の `map(状態変数) { |s| 式 }` で、抽象モデルの状態変数ごとに、
-  # 具体モデルの状態 `s` の上の式を書く（Fmspec::Refinement）。
+  # 具体モデルの状態 `s` を参照する式を書く（Fmspec::Refinement）。
   #
   #   Fmspec.refinement(:counter_refines_atomic, concrete: Counter, abstract: Atomic) do
   #     map(:count) { |s| s.count }

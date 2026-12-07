@@ -6,7 +6,7 @@ DBの変更、Active Jobのキュー、時刻をテストケースの中に閉�
 設計の背景は[設計仕様書](ruby_model_checker_spec.md)§12にある。
 
 仕様が表すのは、利用者が書いた有限の状態と遷移である。
-DBの分離レベルやロック、決済APIの振る舞いは仕様の上の仮定であり、fmspecがそれらの意味論を保証するわけではない。
+DBの分離レベルやロック、決済APIの振る舞いは仕様が置く仮定であり、fmspecがそれらの意味論を保証するわけではない。
 テストの成功は有限回の照合の成功で、Railsアプリケーション全体の正しさの証明ではない。
 
 ## 外部環境を仕様に書く
@@ -78,7 +78,7 @@ end
 Checkout.test(binding, cases: 300, steps: 12).assert_passed!
 ```
 
-`Fmspec::Rails.bind` のブロックの語彙は `Model#bind` と同じである。
+`Fmspec::Rails.bind` のブロックで使えるメソッドは `Model#bind` と同じである。
 `setup`、`teardown`、`command`、`observe` のブロックは、テストケースの実行環境である `Fmspec::Rails::Context` を受け取る。
 `setup` は省略できる。
 
@@ -253,7 +253,7 @@ end
 ## 代表例と変異
 
 `fmspec-rails/test` に、注文の決済のRailsアプリケーションと、その適合性検査がある。
-アプリケーションは、リクエスト（決済の開始、取消）、Active Jobによる決済と再試行、決済APIからのWebhookを持つ。
+アプリケーションは、リクエスト（決済の開始、取消）、Active Jobによる決済と再試行、決済APIからのWebhookからなる。
 
 テストは、正しい実装が適合することに加えて、次の変異を検出することを確かめている。
 

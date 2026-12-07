@@ -811,7 +811,7 @@ pub open spec fn out_ok(so: Option<SOutput>, cx: LowerCtx, mo: Option<Output>) -
     }
 }
 
-/// 値の上の出力と、中核の出力の符号の対応。
+/// 値の意味論での出力と、中核の出力の符号の対応。
 pub open spec fn out_rel(so: Option<SOutput>, o: Option<SVal>, y: Option<i64>, enums: Seq<i64>) -> bool {
     match (o, y) {
         (None, None) => so is None,
@@ -871,7 +871,7 @@ pub(crate) proof fn lemma_out(so: Option<SOutput>, cx: LowerCtx, m: RawModel, a:
     }
 }
 
-/// 中核のguard `g` は、引数が正規形でなければ偽で、正規形なら値の上のguardと同じ真偽になる。
+/// 中核のguard `g` は、引数が正規形でなければ偽で、正規形なら値の意味論でのguardと同じ真偽になる。
 pub open spec fn guard_ok(sa: SAction, cx: LowerCtx, g: Expr) -> bool {
     let doms = slot_tys_seq(stys(sa.args@), cx.enums@);
     &&& forall|env: Env|
@@ -997,7 +997,7 @@ pub(crate) fn push_block(ups: &mut Vec<Update>, off: usize, out: &Vec<Expr>) -> 
     true
 }
 
-/// 値の上の遷移の結果と、中核の遷移の結果の対応。
+/// 値の意味論での遷移の結果と、中核の遷移の結果の対応。
 pub open spec fn step_rel(
     ss: SStep,
     cs: Step,
@@ -1029,7 +1029,7 @@ pub proof fn lemma_step_off(sa: SAction, m: RawModel, a: int, cx: LowerCtx, ps: 
     assert(eval_spec(m.actions@[a].guard, env) == Ok::<Value, ErrKind>(Value::Bool(false)));
 }
 
-/// 値の列を表す状態と引数での遷移は、値の上の遷移に対応する。
+/// 値の列を表す状態と引数での遷移は、値の意味論での遷移に対応する。
 pub proof fn lemma_step(
     sm: SModel,
     cv: Seq<SVal>,

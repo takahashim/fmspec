@@ -557,7 +557,7 @@ pub proof fn lemma_binds_push(outer: Seq<ETy>, binds: Seq<Expr>, t: TyEnv, e: Ex
 
 // ---- lowering の文脈の型 ----
 
-/// 局所変数の束縛（値の上の局所変数）のスロットは、式の型のスロットの型を持つ。
+/// 局所変数の束縛（値の意味論での局所変数）のスロットは、式の型のスロットの型を持つ。
 pub open spec fn sc_typed(sc: Seq<crate::slot::lower_ctx::Bound>, cx: LowerCtx, lt: Seq<ETy>) -> bool {
     forall|i: int|
         0 <= i < sc.len() ==> #[trigger] typed(

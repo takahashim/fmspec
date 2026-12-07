@@ -144,18 +144,18 @@ pub open spec fn ctx_is(
     &&& crate::slot::lower_types::kfuncs_match(cx)
 }
 
-/// 中核の式 `c` は、値の上の式 `e` を文脈 `cx` で lower したものである。
+/// 中核の式 `c` は、IRの式 `e` を文脈 `cx` で lower したものである。
 pub open spec fn prop_low(e: TExpr, cx: LowerCtx, c: Expr) -> bool {
     forall|env: Env, se: SEnv|
         #[trigger] env_rel(cx, env, se) ==> prop_result(eval_src(e, se, Seq::empty()), eval_l(c, env, Seq::empty()))
 }
 
-/// 符号の列 `y` は、値の上のある初期状態を表す。
+/// 符号の列 `y` は、値の意味論での初期状態の1つを表す。
 pub open spec fn init_src(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, tys: Seq<Type>, y: Seq<i64>) -> bool {
     exists|s: Seq<SVal>| s_init(sm, cv, s) && #[trigger] rel(st, s, tys, y, sm.enums@)
 }
 
-/// 中核の初期状態は、値の上の初期状態を表し、値の上の初期状態は、どれかの中核の初期状態に表される。
+/// 中核の初期状態は、値の意味論での初期状態を表し、値の意味論での初期状態は、どれかの中核の初期状態に表される。
 pub open spec fn init_ok(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>) -> bool {
     &&& forall|k: int| 0 <= k < m.inits@.len() ==> #[trigger] init_src(sm, cv, st, m.state_types@, m.inits@[k]@)
     &&& forall|s: Seq<SVal>|

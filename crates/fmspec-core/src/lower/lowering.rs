@@ -2,7 +2,7 @@
 //!
 //! 複合型の値は、[`crate::value::encoding`] の配置に従ってスロットの列で表す。式は、スロットごとの中核の式に lower する。
 //!
-//! 部分式の評価の順序と打ち切りは、値の上の意味論（[`crate::value::source::eval_src`]）と一致させる。
+//! 部分式の評価の順序と打ち切りは、値の意味論（[`crate::value::source::eval_src`]）と一致させる。
 //! そのために、lower した式は「束縛の列」（[`Block`]）と「スロットの式」の組で表す。
 //! 束縛は、評価の順に `let` で局所変数に束縛する式で、失敗しうる計算はすべてここに置く。
 //! スロットの式は失敗せず、束縛子（`let`、量化）も含まないので、どの深さで評価しても同じ値になる。
@@ -833,7 +833,7 @@ fn low_access(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block) ->
 
 /// 述語（guard、不変条件、遷移契約、終端条件）として lower する。
 ///
-/// 環境が対応するとき、lower した式の値は、値の上の意味論の値と一致する（失敗するなら同じ失敗）。
+/// 環境が対応するとき、lower した式の値は、値の意味論の値と一致する（失敗するなら同じ失敗）。
 pub fn lower_prop(e: &TExpr, cx: &LowerCtx) -> (r: Result<Expr, Fail>)
     ensures
         cx_wf(*cx) && ir_type_of(*e, sctx(*cx), Seq::empty()) == Some(XTy::Bool) && lim_ok(*e, sctx(*cx), Seq::empty())

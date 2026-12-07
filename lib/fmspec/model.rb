@@ -147,7 +147,7 @@ module Fmspec
       end
     end
 
-    # 実装との結合を宣言する（仕様書 §11.1）。ブロックの中の語彙は Fmspec::Binding にある。
+    # 実装との結合を宣言する（仕様書 §11.1）。ブロックの中で使うメソッドは Fmspec::Binding にある。
     def bind(&block) = Binding.new(self, &block)
 
     # 純粋な遷移関数の実装との結合（Fmspec::FunctionBinding）。`test_function` で検査する。

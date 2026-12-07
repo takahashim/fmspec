@@ -448,7 +448,7 @@ pub fn parse(json: &str) -> Result<(RawModel, Names, String), LoadError> {
     Ok((raw, names, canonical::digest(&root)))
 }
 
-/// 写像の1つの式（詳細化の検査）。`expr` を具体モデルの状態の上で評価し、型 `ty`（抽象モデルの状態変数の型のJSON）の値にする。
+/// 写像の1つの式（詳細化の検査）。`expr` を具体モデルの状態で評価し、型 `ty`（抽象モデルの状態変数の型のJSON）の値にする。
 /// `path` は誤りの報告に使う位置。
 pub(crate) struct MapSource<'a> {
     pub path: String,
@@ -609,7 +609,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     })
 }
 
-/// 値になったIRを読み込む。`maps` の式を、このモデルの状態の上の式として lower し、スロットごとの式の列を返す。
+/// 値になったIRを読み込む。`maps` の式を、このモデルの状態を参照する式として lower し、スロットごとの式の列を返す。
 pub(crate) fn parse_value(root: &Value, maps: &[MapSource]) -> Result<(RawModel, Names, Vec<Expr>), LoadError> {
     let Built {
         sm,

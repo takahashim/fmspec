@@ -16,7 +16,7 @@ require "prism"
 # 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
 # let の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
 module ConcreteDsl
-  # この解釈器が扱わない語彙（process、migration、responds、トレーシング版の式など）。
+  # この解釈器が扱わない書き方（process、migration、responds、トレーシング版の式など）。
   class Unsupported < StandardError; end
 
   # DSL が構築時に拒否するはずの書き方。

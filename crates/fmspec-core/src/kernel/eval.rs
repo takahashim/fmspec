@@ -707,7 +707,7 @@ pub open spec fn stays(a: EvalState, b: EvalState) -> bool {
     a.aborted ==> b.aborted
 }
 
-/// 実行時の環境。`view` が意味論の `Env` を与える。
+/// 実行時の環境。`view` が意味論の `Env` を返す。
 pub struct Ctx<'a> {
     pub st_tys: &'a Vec<Type>,
     pub arg_tys: &'a Vec<Type>,

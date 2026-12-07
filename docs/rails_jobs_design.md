@@ -43,7 +43,7 @@ class ChargeJob < ApplicationJob
 end
 ```
 
-| 語彙 | 意味 |
+| メソッド | 意味 |
 |---|---|
 | `checkpoint(ステップ)` | ここから、仕様のステップ `ステップ` が始まる。fmspecの補助の外（本番、普通のテスト）では何もしない |
 
