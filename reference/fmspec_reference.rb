@@ -355,8 +355,8 @@ module FmspecReference
     def call(body, env)
       name = body["fn"]
       f = @functions.fetch(name)
-      args = body["args"].map { |a| ev(a, env) }
-      locals = f["params"].zip(args).to_h { |p, v| [p["name"], element(p["type"], v)] }
+      # エンジンと同じく、引数を1つ評価するたびに型を確かめる。
+      locals = f["params"].zip(body["args"]).to_h { |p, a| [p["name"], element(p["type"], ev(a, env))] }
       measure = int(ev(f["decreases"], Env.new(nil, nil, nil, nil, nil, locals)))
       fail!("not_decreasing") if measure.negative?
       fail!("not_decreasing") if env.frame && env.frame[0] == name && measure >= env.frame[1]

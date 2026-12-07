@@ -45,24 +45,28 @@ impl EvalBudget {
         EvalState::new(self.max_depth, self.max_calls)
     }
 
-    /// 予算を満たし、このスレッドの見張りが中断要求か時間の上限で止める評価の状態。
-    /// 見張りがなければ [`EvalBudget::state`] と同じ。
-    pub fn watched_state(&self) -> EvalState {
-        match crate::stop::current_flag() {
-            Some(flag) => EvalState::with_stop(self.max_depth, self.max_calls, flag),
-            None => self.state(),
-        }
+    /// 予算を満たし、このスレッドの見張りが中断要求か時間の上限で止める評価の状態で `f` を評価する。
+    /// 見張りがなければ [`EvalBudget::state`] の状態で評価する。
+    pub fn watched<T>(&self, f: impl FnOnce(&mut EvalState) -> T) -> T {
+        crate::stop::during(|flag| {
+            let mut st = match flag {
+                Some(flag) => EvalState::with_stop(self.max_depth, self.max_calls, flag),
+                None => self.state(),
+            };
+            f(&mut st)
+        })
     }
 
     /// 見張られた評価の状態で `f` を評価する。予算が尽きるか、見張りが止めたら `Exhausted` を返す。
     pub(crate) fn run<T>(&self, f: impl FnOnce(&mut EvalState) -> T) -> Result<T, Exhausted> {
-        let mut st = self.watched_state();
-        let r = f(&mut st);
-        if st.aborted {
-            Err(Exhausted)
-        } else {
-            Ok(r)
-        }
+        self.watched(|st| {
+            let r = f(st);
+            if st.aborted {
+                Err(Exhausted)
+            } else {
+                Ok(r)
+            }
+        })
     }
 }
 

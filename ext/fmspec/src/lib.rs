@@ -118,6 +118,7 @@ where
         )]
         let (result, stopped) = nupur::gvl::without_gvl_cancellable(ruby, move |cancel| {
             // 探索が中断要求を受け取ったか。受け取らずに終わった探索の結果は、中断要求に影響されていない。
+            // fmspec-search の見張りも、評価が進んでいる間だけこれを問い合わせる（評価を終えた後には問い合わせない）。
             // 探索は評価のスレッドで動くので、記録は `Sync` な値に置く。
             let stopped = AtomicBool::new(false);
             let interrupt = || {

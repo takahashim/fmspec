@@ -313,3 +313,16 @@ fn the_time_limit_stops_a_long_certificate_check() {
         started.elapsed()
     );
 }
+
+/// 入れ子の深さの上限いっぱいの再帰も、評価のスレッドのスタックで足りる。
+#[test]
+fn recursion_up_to_the_maximum_depth_fits_on_the_stack() {
+    let deep = json!({"name": "deep", "expr": {"ge": [call("sum_to", json!([{"int": 4000}])), {"int": 0}]}});
+    let ir = counter(
+        json!([sum_to(4000, 8_002_000, json!({"local": "n"}))]),
+        1,
+        json!([deep]),
+    );
+    let r = check(&model(&ir), &json!({"max_eval_depth": 4096}), None).unwrap();
+    assert_eq!(r["status"], "verified", "{r}");
+}

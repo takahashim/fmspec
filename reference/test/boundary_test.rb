@@ -118,4 +118,18 @@ class BoundaryTest < Minitest::Test
     assert_equal "error", r["status"]
     assert_equal ["update", { "kind" => "overflow" }], [r["property"]["site"], r["property"]["error"]]
   end
+
+  # 呼び出しの引数は、1つ評価するたびに型を確かめる。1つ目の引数が型の外なら、2つ目の引数は評価しない。
+  def test_call_arguments_are_checked_one_at_a_time
+    f = { "name" => "f", "params" => [{ "name" => "n", "type" => { "int" => { "min" => 0, "max" => 3 } } },
+                                      { "name" => "x", "type" => { "int" => { "min" => 0, "max" => 9 } } }],
+          "returns" => { "bool" => {} }, "decreases" => { "int" => 0 }, "body" => T }
+    call = ->(first) { { "call" => { "fn" => "f", "args" => [{ "int" => first }, E] } } }
+    errors = [4, 0].map do |first|
+      r = reference(Models.big(call.(first)).merge("functions" => [f])).check
+      assert_equal "error", r["status"]
+      r["property"]["error"]["kind"]
+    end
+    assert_equal %w[not_in_domain overflow], errors
+  end
 end

@@ -250,7 +250,7 @@ pub fn refine(b: &CheckedModel, cb: &Conditions, a: &CheckedModel, f: &Vec<Expr>
     let started = Instant::now();
     // 証明書の検査は長く続きうるので、見張りで止める。トレースは時間の上限を過ぎても検査を終える。
     let (verdict, evidence) = if let RefEvidence::Certificate(_) = &evidence {
-        let verdict = decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.watched_state());
+        let verdict = opts.eval.watched(|st| decide_refinement(b, cb, a, f, &evidence, st));
         match (verdict.limit(), stop_reason()) {
             (Some(Limit::EvalBudget), Some(limit)) => {
                 let evidence = RefEvidence::Unavailable(limit);

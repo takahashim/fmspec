@@ -1187,7 +1187,24 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
     }
 }
 
+/// 列の先頭 `k` 個の評価が失敗すれば、それより長い先頭の評価も同じく失敗する。
+proof fn lemma_steps_err(es: Seq<Expr>, env: Env, ls: Seq<Value>, k: int, m: int, x: ErrKind)
+    requires
+        0 <= k <= m <= es.len(),
+        eval_steps(es.subrange(0, k), env, ls) == Err::<Seq<Value>, ErrKind>(x),
+    ensures
+        eval_steps(es.subrange(0, m), env, ls) == Err::<Seq<Value>, ErrKind>(x),
+    decreases m - k,
+{
+    if m > k {
+        lemma_steps_err(es, env, ls, k, m - 1, x);
+        assert(es.subrange(0, m).drop_last() =~= es.subrange(0, m - 1));
+    }
+}
+
 /// 本体の先頭 `n` 個の式を順に評価し、値を局所変数 `ls` に積む。結果は意味論 `eval_steps` と一致する。
+/// 式ごとに再帰せずにループで評価するので、呼び出し1段で使うスタックは、本体の式の数によらない。
+#[verifier::loop_isolation(false)]
 fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Result<(), ErrKind>)
     requires
         n <= es@.len(),
@@ -1203,24 +1220,40 @@ fn eval_steps_in(es: &Vec<Expr>, n: usize, c: &Ctx, ls: &mut Vec<Value>, st: &mu
         },
     decreases c.cur, c.bound, es@, n,
 {
-    let ghost sub = es@.subrange(0, n as int);
     let ghost ls0 = ls@;
-    if n == 0 {
-        return Ok(());
+    let mut i: usize = 0;
+    assert(es@.subrange(0, 0) =~= Seq::<Expr>::empty());
+    while i < n
+        invariant
+            i <= n,
+            n <= es@.len(),
+            ls0 == old(ls)@,
+            memo_ok(c.funcs@, st.memo@),
+            stays(*old(st), *st),
+            c.funcs@.len() == 0 ==> st.aborted == old(st).aborted,
+            !st.aborted ==> st.depth == old(st).depth,
+            !st.aborted ==> eval_steps(es@.subrange(0, i as int), c@, ls0) == Ok::<Seq<Value>, ErrKind>(ls@),
+        decreases n - i,
+    {
+        let ghost sub = es@.subrange(0, i + 1);
+        assert(sub.drop_last() =~= es@.subrange(0, i as int));
+        assert(sub.last() == es@[i as int]);
+        match eval_in(&es[i], c, ls, st) {
+            Err(x) => {
+                proof {
+                    if !st.aborted {
+                        lemma_steps_err(es@, c@, ls0, i + 1, n as int, x);
+                    }
+                }
+                return Err(x);
+            },
+            Ok(v) => {
+                ls.push(v);
+            },
+        }
+        i = i + 1;
     }
-    assert(sub.drop_last() =~= es@.subrange(0, n - 1));
-    assert(sub.last() == es@[n - 1]);
-    match eval_steps_in(es, n - 1, c, ls, st) {
-        Err(x) => return Err(x),
-        Ok(()) => {},
-    }
-    match eval_in(&es[n - 1], c, ls, st) {
-        Err(x) => Err(x),
-        Ok(v) => {
-            ls.push(v);
-            Ok(())
-        },
-    }
+    Ok(())
 }
 
 /// 量化を評価する。結果は意味論 `quant_l` と一致する。

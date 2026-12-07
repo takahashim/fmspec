@@ -165,7 +165,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
     };
     loop {
         // 証明書の検査は長く続きうるので、区切りの中の評価も見張りで止める。見張りが止めたなら、理由を付け替える。
-        if let Some(verdict) = check.advance(chunk, &mut opts.eval.watched_state()) {
+        if let Some(verdict) = opts.eval.watched(|st| check.advance(chunk, st)) {
             if let (Some(Limit::EvalBudget), Some(limit)) = (verdict.limit(), stop_reason()) {
                 return (check.stop(limit), Evidence::Unavailable(limit));
             }

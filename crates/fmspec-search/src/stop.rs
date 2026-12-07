@@ -10,7 +10,7 @@
 use fmspec_core::kernel::eval::StopFlag;
 use fmspec_core::kernel::evidence::Limit;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,17 +26,33 @@ pub(crate) fn stopped(interrupt: Option<&dyn Fn() -> bool>, deadline: Option<Ins
     None
 }
 
-/// 見張りが中断要求と時間の上限を確かめる間隔。
+/// 見張りが中断要求を問い合わせる間隔。
 const WATCH_INTERVAL: Duration = Duration::from_millis(1);
 
-/// 評価の見張り。見張りのスレッドが、止めた理由を `reason` に書いてから旗を立てる。
-/// 見張りは、見張られた評価の状態を初めて作ったとき（`armed`）から、中断要求と時間の上限を確かめる。
-/// オプションの誤りのように評価を始めずに終わる呼び出しでは、中断要求を問い合わせない。
+/// 評価の見張り。止めるときは、止めた理由を `reason` に書いてから旗を立てる。
+///
+/// 中断要求は、見張られた評価（[`during`]）が進んでいる間（`armed` が正）だけ、見張りのスレッドが問い合わせる。
+/// 問い合わせが真を返したことを、呼び出し側は「中断要求が結果に効いた」と読むことがあるからである
+/// （native extension は、そのとき結果を捨てて探索をやり直す）。評価を終えた後に問い合わせると、
+/// 中断要求に影響されていない結果まで捨てさせてしまう。
+/// 時間の上限は、上限の時刻まで眠るタイマーのスレッドが見張る（[`set_deadline`]）。
 struct Watch {
     flag: Arc<StopFlag>,
-    armed: AtomicBool,
+    armed: AtomicUsize,
+    done: AtomicBool,
     reason: Mutex<Option<Limit>>,
     deadline: Mutex<Option<Instant>>,
+    timer: Mutex<Option<std::thread::Thread>>,
+}
+
+impl Watch {
+    /// 理由 `limit` で評価を止める。先に止めた理由があれば、それを残す。
+    fn stop(&self, limit: Limit) {
+        if let Ok(mut r) = self.reason.lock() {
+            r.get_or_insert(limit);
+        }
+        self.flag.set();
+    }
 }
 
 thread_local! {
@@ -45,78 +61,105 @@ thread_local! {
 }
 
 /// `f` を、中断要求 `interrupt` と、`f` の中で [`set_deadline`] で決めた時間の上限を見張りながら実行する。
-/// `f` の中で、探索と証拠の検査の評価（[`crate::EvalBudget`] の見張られた状態）は、中断要求か時間の上限に
+/// `f` の中で、探索と証拠の検査の評価（[`crate::EvalBudget::watched`]）は、中断要求か時間の上限に
 /// 達すると、呼び出しの区切りで打ち切られる。見張りのスレッドを作れなければ、見張らずに実行する
-/// （打ち切りは区切りごとの確かめだけになる）。
+/// （打ち切りは区切りごとの確かめだけになる）。中断要求がなければ、中断要求の見張りのスレッドは作らない。
 pub fn watch<R>(interrupt: Option<&(dyn Fn() -> bool + Sync)>, f: impl FnOnce() -> R) -> R {
     let w = Arc::new(Watch {
         flag: Arc::new(StopFlag::new()),
-        armed: AtomicBool::new(false),
+        armed: AtomicUsize::new(0),
+        done: AtomicBool::new(false),
         reason: Mutex::new(None),
         deadline: Mutex::new(None),
+        timer: Mutex::new(None),
     });
-    let done = AtomicBool::new(false);
     std::thread::scope(|s| {
-        let watcher = std::thread::Builder::new()
-            .name("fmspec-watch".to_owned())
-            .spawn_scoped(s, || {
-                while !done.load(Ordering::Acquire) {
-                    if !w.armed.load(Ordering::Acquire) {
-                        std::thread::park_timeout(WATCH_INTERVAL);
-                        continue;
-                    }
-                    let deadline = w.deadline.lock().ok().and_then(|d| *d);
-                    let interrupt = interrupt.map(|i| i as &dyn Fn() -> bool);
-                    if let Some(limit) = stopped(interrupt, deadline) {
-                        if let Ok(mut r) = w.reason.lock() {
-                            *r = Some(limit);
+        let watcher = interrupt.and_then(|interrupt| {
+            let w = &w;
+            std::thread::Builder::new()
+                .name("fmspec-watch".to_owned())
+                .spawn_scoped(s, move || {
+                    while !w.done.load(Ordering::Acquire) {
+                        if w.armed.load(Ordering::Acquire) > 0 && interrupt() {
+                            w.stop(Limit::Interrupted);
+                            return;
                         }
-                        w.flag.set();
-                        return;
+                        std::thread::park_timeout(WATCH_INTERVAL);
                     }
-                    std::thread::park_timeout(WATCH_INTERVAL);
-                }
-            })
-            .ok();
+                })
+                .ok()
+        });
         // `f` が panic しても、見張りを止めてからスコープを抜ける。
-        struct Finish<'a>(&'a AtomicBool, Option<&'a std::thread::Thread>);
+        struct Finish<'a>(&'a Watch, Option<&'a std::thread::Thread>);
         impl Drop for Finish<'_> {
             fn drop(&mut self) {
-                self.0.store(true, Ordering::Release);
+                self.0.done.store(true, Ordering::Release);
                 if let Some(t) = self.1 {
+                    t.unpark();
+                }
+                if let Some(t) = self.0.timer.lock().ok().and_then(|t| t.clone()) {
                     t.unpark();
                 }
                 CURRENT.with(|c| c.borrow_mut().take());
             }
         }
-        let _finish = Finish(&done, watcher.as_ref().map(|h| h.thread()));
-        if watcher.is_some() {
-            CURRENT.with(|c| *c.borrow_mut() = Some(Arc::clone(&w)));
-        }
+        let _finish = Finish(&w, watcher.as_ref().map(|h| h.thread()));
+        CURRENT.with(|c| *c.borrow_mut() = Some(Arc::clone(&w)));
         f()
     })
 }
 
-/// このスレッドの見張りに、時間の上限の時刻を知らせる。最初に知らせた時刻を使う。見張りがなければ何もしない。
+/// このスレッドの見張りに、時間の上限の時刻を知らせ、その時刻に評価を止めるタイマーを動かす。
+/// 最初に知らせた時刻を使う。見張りがないか、タイマーのスレッドを作れなければ何もしない。
 pub fn set_deadline(at: Option<Instant>) {
     let Some(at) = at else { return };
-    CURRENT.with(|c| {
-        if let Some(w) = c.borrow().as_ref() {
-            if let Ok(mut d) = w.deadline.lock() {
-                d.get_or_insert(at);
+    let Some(w) = CURRENT.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    let Ok(mut d) = w.deadline.lock() else { return };
+    if d.is_some() {
+        return;
+    }
+    *d = Some(at);
+    drop(d);
+    let timer = Arc::clone(&w);
+    let spawned = std::thread::Builder::new()
+        .name("fmspec-timer".to_owned())
+        .spawn(move || loop {
+            if timer.done.load(Ordering::Acquire) {
+                return;
             }
-        }
-    });
+            let now = Instant::now();
+            if now >= at {
+                timer.stop(Limit::MaxTime);
+                return;
+            }
+            std::thread::park_timeout(at - now);
+        });
+    let Ok(handle) = spawned else { return };
+    if let Ok(mut t) = w.timer.lock() {
+        *t = Some(handle.thread().clone());
+    }
+    // 見張りを終えてから時刻を置いたなら、タイマーを起こして終わらせる。
+    if w.done.load(Ordering::Acquire) {
+        handle.thread().unpark();
+    }
 }
 
-/// このスレッドの見張りの止める旗。見張りがなければ `None`。見張りに、確かめ始めるよう知らせる。
-pub(crate) fn current_flag() -> Option<Arc<StopFlag>> {
-    CURRENT.with(|c| {
-        c.borrow().as_ref().map(|w| {
-            w.armed.store(true, Ordering::Release);
-            Arc::clone(&w.flag)
-        })
-    })
+/// 見張られた評価の間、`f` に止める旗を渡して実行する。見張りがなければ `None` を渡す。
+pub(crate) fn during<T>(f: impl FnOnce(Option<Arc<StopFlag>>) -> T) -> T {
+    let Some(w) = CURRENT.with(|c| c.borrow().clone()) else {
+        return f(None);
+    };
+    struct Disarm<'a>(&'a Watch);
+    impl Drop for Disarm<'_> {
+        fn drop(&mut self) {
+            self.0.armed.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    w.armed.fetch_add(1, Ordering::AcqRel);
+    let _disarm = Disarm(&w);
+    f(Some(Arc::clone(&w.flag)))
 }
 
 /// 見張りが評価を止めたなら、その理由（中断要求か時間の上限）。
