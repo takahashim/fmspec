@@ -1,4 +1,4 @@
-//! 名前を解決したIRのモデルと、値の上の意味論（仕様書 §5）。
+//! 名前を解決したIRのモデルと、値の意味論（仕様書 §5）。
 //!
 //! [`SModel`] は、型付きの式の木（[`TExpr`]）で書いたモデルで、`fmspec-ir` が名前を解決して作る。
 //! 状態は状態変数ごとの値の列で、遷移、到達可能性、安全性は、
@@ -74,7 +74,7 @@ pub struct SModel {
     pub terminal: Option<TExpr>,
 }
 
-// ---- 値の上の意味論 ----
+// ---- 値の意味論 ----
 
 pub open spec fn s_env(
     sm: SModel,
@@ -194,7 +194,7 @@ pub open spec fn s_output(o: Option<SOutput>, env: SEnv) -> Option<Option<SVal>>
     }
 }
 
-/// 値の上の遷移の結果。
+/// 値の意味論での遷移の結果。
 pub ghost enum SStep {
     Disabled,
     Fail,
@@ -354,7 +354,7 @@ pub open spec fn s_state_safe(sm: SModel, cv: Seq<SVal>, c: Conditions, s: Seq<S
     &&& s_no_deadlock(sm, cv, c, s)
 }
 
-/// 値の上の安全性。到達できるすべての状態と有効な遷移が性質を満たし、評価エラーがない。
+/// 値の意味論での安全性。到達できるすべての状態と有効な遷移が性質を満たし、評価エラーがない。
 pub open spec fn s_safe(sm: SModel, cv: Seq<SVal>, c: Conditions) -> bool {
     forall|s: Seq<SVal>, n: nat| #[trigger] s_reach(sm, cv, c, s, n) ==> s_state_safe(sm, cv, c, s)
 }

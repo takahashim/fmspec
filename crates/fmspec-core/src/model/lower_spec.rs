@@ -1,4 +1,4 @@
-//! モデルの下ろしの結果の性質（仕様）。下ろした中核のモデルが、名前を解決したモデルのどの部分をどの文脈で下ろしたものか（`model_ok`、`action_at`、`contract_at` など）。証明は `model_safe` と `model_wf` にある。
+//! モデルの lowering の結果の性質（仕様）。lower した中核のモデルが、名前を解決したモデルのどの部分をどの文脈で lower したものか（`model_ok`、`action_at`、`contract_at` など）。証明は `model_safe` と `model_wf` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::func_env;
@@ -62,7 +62,7 @@ pub open spec fn kenv_of(kf: Seq<Func>) -> Env {
     }
 }
 
-/// 中核の関数の表 `kf` は、定数の値が `cv` のモデル `sm` の関数を下ろしたものである。どの枠でも関数の評価が対応する。
+/// 中核の関数の表 `kf` は、定数の値が `cv` のモデル `sm` の関数を lower したものである。どの枠でも関数の評価が対応する。
 pub open spec fn funcs_low(sm: SModel, cv: Seq<SVal>, kf: Seq<Func>) -> bool {
     &&& kf.len() == sm.funcs@.len()
     &&& forall|g: nat, b: nat| g < sm.funcs@.len() ==> #[trigger] frame_ok(kenv_of(kf), s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None), g, b)
@@ -121,7 +121,7 @@ pub proof fn lemma_funcs_rel(sm: SModel, cv: Seq<SVal>, cx: LowerCtx, env: Env, 
     }
 }
 
-/// 下ろしの文脈 `cx` の中身。関数は、モデル `sm` のすべての関数を呼べる。
+/// lowering の文脈 `cx` の中身。関数は、モデル `sm` のすべての関数を呼べる。
 pub open spec fn ctx_is(
     cx: LowerCtx,
     sm: SModel,
@@ -144,18 +144,18 @@ pub open spec fn ctx_is(
     &&& crate::slot::lower_types::kfuncs_match(cx)
 }
 
-/// 中核の式 `c` は、値の上の式 `e` を文脈 `cx` で下ろしたものである。
+/// 中核の式 `c` は、IRの式 `e` を文脈 `cx` で lower したものである。
 pub open spec fn prop_low(e: TExpr, cx: LowerCtx, c: Expr) -> bool {
     forall|env: Env, se: SEnv|
         #[trigger] env_rel(cx, env, se) ==> prop_result(eval_src(e, se, Seq::empty()), eval_l(c, env, Seq::empty()))
 }
 
-/// 符号の列 `y` は、値の上のある初期状態を表す。
+/// 符号の列 `y` は、値の意味論での初期状態の1つを表す。
 pub open spec fn init_src(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, tys: Seq<Type>, y: Seq<i64>) -> bool {
     exists|s: Seq<SVal>| s_init(sm, cv, s) && #[trigger] rel(st, s, tys, y, sm.enums@)
 }
 
-/// 中核の初期状態は、値の上の初期状態を表し、値の上の初期状態は、どれかの中核の初期状態に表される。
+/// 中核の初期状態は、値の意味論での初期状態を表し、値の意味論での初期状態は、どれかの中核の初期状態に表される。
 pub open spec fn init_ok(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>) -> bool {
     &&& forall|k: int| 0 <= k < m.inits@.len() ==> #[trigger] init_src(sm, cv, st, m.state_types@, m.inits@[k]@)
     &&& forall|s: Seq<SVal>|
@@ -163,20 +163,20 @@ pub open spec fn init_ok(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>
             0 <= k < m.inits@.len() && #[trigger] rel(st, s, m.state_types@, m.inits@[k]@, sm.enums@)
 }
 
-/// 操作 `a` の下ろし。文脈 `cx` は、状態 `st` と操作の引数の文脈である。
+/// 操作 `a` の lowering。文脈 `cx` は、状態 `st` と操作の引数の文脈である。
 pub open spec fn action_low(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>, cx: LowerCtx, a: int) -> bool {
     &&& cx.kfuncs@ == m.funcs@
     &&& action_at(sm, cv, st, cx, a, m.actions@[a])
 }
 
-/// 遷移契約 `k` の下ろし。文脈 `kx` は、遷移後の状態と出力も参照できる、操作の文脈である。
-/// 引数の位置は、操作の下ろしの文脈と同じである。
+/// 遷移契約 `k` の lowering。文脈 `kx` は、遷移後の状態と出力も参照できる、操作の文脈である。
+/// 引数の位置は、操作の lowering の文脈と同じである。
 pub open spec fn contract_low(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>, kx: LowerCtx, k: int) -> bool {
     &&& kx.kfuncs@ == m.funcs@
     &&& contract_at(sm, cv, st, kx, k, m.contracts@[k])
 }
 
-/// 中核のモデル `m` は、定数の値が `cv` のモデル `sm` を下ろしたものである。
+/// 中核のモデル `m` は、定数の値が `cv` のモデル `sm` を lower したものである。
 /// `st` は状態変数の位置、`cs` は操作ごとの文脈、`ks` は遷移契約ごとの文脈、`sx` は状態だけの文脈。
 pub open spec fn model_ok(
     sm: SModel,
@@ -213,7 +213,7 @@ pub open spec fn model_ok(
     &&& forall|k: int| 0 <= k < ks.len() ==> #[trigger] contract_low(sm, cv, m, st, ks[k], k)
 }
 
-/// 操作 `a` を文脈 `cx` で下ろした結果 `act` の性質。
+/// 操作 `a` を文脈 `cx` で lower した結果 `act` の性質。
 pub open spec fn action_at(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, cx: LowerCtx, a: int, act: Action) -> bool {
     let ts = s_arg_tys(sm, a);
     &&& ctx_is(cx, sm, cv, st, cx.args@, false, None)
@@ -223,7 +223,7 @@ pub open spec fn action_at(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, cx: Lower
     &&& act_ok(sm.actions@[a], cx, act)
 }
 
-/// 遷移契約 `k` を文脈 `kx` で下ろした結果 `con` の性質。
+/// 遷移契約 `k` を文脈 `kx` で lower した結果 `con` の性質。
 pub open spec fn contract_at(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, kx: LowerCtx, k: int, con: Contract) -> bool {
     let a = sm.contracts@[k].action as int;
     &&& con.action == sm.contracts@[k].action

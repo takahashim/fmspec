@@ -1,6 +1,6 @@
 //! モデル全体の型付けと大きさの条件（計画書 docs/plans/lowering_totality.md の手順5と手順7）。
 //!
-//! [`model_typed`] は、モデルの各式が、下ろしで使う文脈で型を持ち、大きさの条件を満たすことを表す。
+//! [`model_typed`] は、モデルの各式が、lowering で使う文脈で型を持ち、大きさの条件を満たすことを表す。
 //! [`check_model`] はそれを実行時に確かめる。
 
 use crate::kernel::state_enc::copy_vec;
@@ -137,7 +137,7 @@ pub open spec fn action_typed(sm: SModel, a: int) -> bool {
     )
 }
 
-/// モデルの各式が、下ろしで使う文脈で型を持ち、大きさの条件を満たす。
+/// モデルの各式が、lowering で使う文脈で型を持ち、大きさの条件を満たす。
 pub open spec fn model_typed(sm: SModel) -> bool {
     let enums = sm.enums@;
     let sc = st_ctx(sm, Seq::empty(), false, None);
@@ -736,7 +736,7 @@ fn check_action(sm: &SModel, a: usize, ctys: &Vec<SType>, st: &Vec<SType>) -> (r
 }
 
 
-// ---- 下ろしの文脈との対応（手順5） ----
+// ---- lowering の文脈との対応（手順5） ----
 
 /// 操作 `sa` の式が、状態を参照できる文脈 `c` で型を持ち、大きさの条件を満たす。
 pub open spec fn sa_typed(sa: SAction, c: SCtx) -> bool {
@@ -787,7 +787,7 @@ pub proof fn lemma_layouts_wf(ls: Seq<Layout>, ts: Seq<STy>, enums: Seq<i64>)
     assert(layout_tys(ls) =~= ts);
 }
 
-/// 下ろしの文脈の定数の型は、モデルの先頭の定数の型である。
+/// lowering の文脈の定数の型は、モデルの先頭の定数の型である。
 pub open spec fn consts_match(sm: SModel, cs: Seq<Constant>) -> bool {
     &&& cs.len() <= sm.consts@.len()
     &&& forall|q: int| 0 <= q < cs.len() ==> sty(#[trigger] cs[q].ty) == sty(sm.consts@[q].ty)
@@ -817,7 +817,7 @@ pub proof fn lemma_consts_wf(sm: SModel, cv: Seq<SVal>, cs: Seq<Constant>)
     assert(const_tys(cs) =~= const_tys_s(sm, cs.len() as int));
 }
 
-/// 定数と初期値を下ろす文脈は整形式で、型付けの文脈は [`const_ctx`] である。
+/// 定数と初期値を lower する文脈は整形式で、型付けの文脈は [`const_ctx`] である。
 pub proof fn lemma_const_ctx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx)
     requires
         model_typed(sm),

@@ -1,6 +1,6 @@
-//! ランダムに生成した型の合うIRを読み込み、`fmspec-ir` の検査を通るモデルを中核の型検査と下ろしも受理することを確かめる。
+//! ランダムに生成した型の合うIRを読み込み、`fmspec-ir` の検査を通るモデルを中核の型検査と lowering も受理することを確かめる。
 //!
-//! 中核の `lower_model` は、下ろしの前に `check_model`（型と大きさの条件）を確かめ、
+//! 中核の `lower_model` は、lowering の前に `check_model`（型と大きさの条件）を確かめ、
 //! 型の付くモデルでは内部の誤りを返さないことを検証済みである（計画書 docs/plans/lowering_totality.md）。
 //! このテストは、`fmspec-ir` の検査と `check_model` の条件が食い違わないことを確かめる。
 

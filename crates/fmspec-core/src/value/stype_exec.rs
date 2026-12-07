@@ -1,4 +1,4 @@
-//! 型（`SType`、`XType`）の上の実行関数。複製、比較、値の数、整形式性、幅。対応する仕様は `encoding` にある。
+//! 型（`SType`、`XType`）を扱う実行関数。複製、比較、値の数、整形式性、幅。対応する仕様は `encoding` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{keys, keys_or_zero, keys_product, lemma_stys, lemma_stys_ext, lemma_to_xtys};
@@ -945,7 +945,7 @@ pub(crate) fn fits_all(_parent: &XType, xs: &Vec<XType>, ts: &Vec<SType>) -> (r:
     true
 }
 
-/// 型の列の各型のスロットの位置。位置は、それより前の型の幅の和である（中核の下ろしの配置 `layouts_at` と同じ定義）。
+/// 型の列の各型のスロットの位置。位置は、それより前の型の幅の和である（中核の lowering の配置 `layouts_at` と同じ定義）。
 /// 幅の和が `usize` に収まらなければ `None`。
 pub fn slot_offsets(ts: &Vec<SType>, enums: &Vec<i64>) -> (r: Option<Vec<usize>>)
     ensures

@@ -20,7 +20,7 @@ module Fmspec
     def inspect = "#<Fmspec::Placeholder #{@what}>"
   end
 
-  # `Fmspec.define` のブロックの中の語彙。
+  # `Fmspec.define` のブロックの中で使えるメソッド。
   class Builder
     include TypeFunctions
 
@@ -196,7 +196,7 @@ module Fmspec
 
     # 並行するプロセス（仕様書 §12.4）。`count` 個のインスタンスを持つ。
     # ブロックはインスタンスごとに、インスタンスの番号（0から）を受け取って実行する普通の Ruby で、
-    # 中の語彙（local、step、on_crash）は Fmspec::Process::Body にある。
+    # 中で使うメソッド（local、step、on_crash）は Fmspec::Process::Body にある。
     #
     #   process :incr, count: 2 do
     #     local :seen, int(0..2), initial: 0
@@ -362,7 +362,7 @@ module Fmspec
       nil
     end
 
-    # 移行（仕様書 §12.5）。段階 `phases` を順に進む。ブロックの中の語彙（advance、holds）は
+    # 移行（仕様書 §12.5）。段階 `phases` を順に進む。ブロックの中で使うメソッド（advance、holds）は
     # Fmspec::Migration::Body にある。意味は Fmspec::Migration を参照。
     #
     #   migration :rename, phases: %i[initial dual_write backfilled contracted] do
@@ -411,7 +411,7 @@ module Fmspec
     end
 
     # 有界応答性（仕様書 §12.5）。トリガーが起きたら、数えるステップで `within` 以内に応答が起きる。
-    # ブロックの中の語彙（trigger、response）は Fmspec::Response::Body にある。意味は Fmspec::Response を参照。
+    # ブロックの中で使うメソッド（trigger、response）は Fmspec::Response::Body にある。意味は Fmspec::Response を参照。
     #
     #   counting     数えるステップの操作の名前の配列。省略時はすべての操作
     #   on_terminal  :violation（既定。果たされていない義務を残して終端状態に至れば違反）か :allowed
@@ -730,7 +730,7 @@ module Fmspec
     end
   end
 
-  # 操作のブロックの中の語彙。
+  # 操作のブロックの中で使えるメソッド。
   class ActionBuilder
     include TypeFunctions
 

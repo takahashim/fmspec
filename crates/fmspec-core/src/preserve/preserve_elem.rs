@@ -1,4 +1,4 @@
-//! 要素とキーの下ろし（`elem_lowers`、`elem_rank_lowers`）が意味を保存することの補題。SetとMapとListが共有する。
+//! 要素とキーの lowering（`elem_lowers`、`elem_rank_lowers`）が意味を保存することの補題。SetとMapとListが共有する。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, Env, ErrKind};
@@ -32,7 +32,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 要素の下ろしの正しさ。値が型に属さなければ `FAIL_NOT_IN_DOMAIN` で失敗する。
+/// 要素の lowering の正しさ。値が型に属さなければ `FAIL_NOT_IN_DOMAIN` で失敗する。
 pub open spec fn elem_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, st: STy, xs: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_src(e, se, sls) {
@@ -230,7 +230,7 @@ pub proof fn lemma_elem_rank(
     }
 }
 
-/// 要素の番号の下ろしの正しさ。値が型に属さなければ `FAIL_NOT_IN_DOMAIN` で失敗する。
+/// 要素の番号の lowering の正しさ。値が型に属さなければ `FAIL_NOT_IN_DOMAIN` で失敗する。
 pub open spec fn elem_rank_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, st: STy, x: Expr) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_src(e, se, sls) {

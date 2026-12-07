@@ -197,7 +197,7 @@ pub(crate) fn invalid(reason: InvalidModel, message: String) -> LoadError {
     LoadError::Invalid { reason, message }
 }
 
-/// 局所変数のない環境に置く値を名前解決する（初期値と定数）。値は中核の下ろしが評価する。
+/// 局所変数のない環境に置く値を名前解決する（初期値と定数）。値は中核の lowering が評価する。
 /// `what` は型の誤りのメッセージで、何の型が合わないかを言う。
 fn stored_tree(ctx: &Ctx, v: &Value, path: &str, st: &SType, what: &str) -> Result<TExpr, LoadError> {
     resolved(ctx.stored(v, path, st), |detail| LoadError::Schema {
@@ -339,7 +339,7 @@ fn parse_action(v: &Value, path: &str, a: usize, base: &Ctx, state_names: &[Stri
         };
         members.push(resolved(ctx.prop(&json!({"contains": [domain, me]}), &dpath), fail)?);
     }
-    // 正規形でない引数の組を無効にする判定は、中核の下ろしがこの guard の前に置く。
+    // 正規形でない引数の組を無効にする判定は、中核の lowering がこの guard の前に置く。
     let guard = if members.is_empty() {
         user_guard
     } else {
@@ -448,7 +448,7 @@ pub fn parse(json: &str) -> Result<(RawModel, Names, String), LoadError> {
     Ok((raw, names, canonical::digest(&root)))
 }
 
-/// 写像の1つの式（詳細化の検査）。`expr` を具体モデルの状態の上で評価し、型 `ty`（抽象モデルの状態変数の型のJSON）の値にする。
+/// 写像の1つの式（詳細化の検査）。`expr` を具体モデルの状態で評価し、型 `ty`（抽象モデルの状態変数の型のJSON）の値にする。
 /// `path` は誤りの報告に使う位置。
 pub(crate) struct MapSource<'a> {
     pub path: String,
@@ -609,7 +609,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     })
 }
 
-/// 値になったIRを読み込む。`maps` の式を、このモデルの状態の上の式として下ろし、スロットごとの式の列を返す。
+/// 値になったIRを読み込む。`maps` の式を、このモデルの状態を参照する式として lower し、スロットごとの式の列を返す。
 pub(crate) fn parse_value(root: &Value, maps: &[MapSource]) -> Result<(RawModel, Names, Vec<Expr>), LoadError> {
     let Built {
         sm,
@@ -619,7 +619,7 @@ pub(crate) fn parse_value(root: &Value, maps: &[MapSource]) -> Result<(RawModel,
         constants,
         init_paths,
     } = build(root, maps)?;
-    // 組み立てたモデルと名前の表が入力のIRと対応することを、中核の検証済みの検査で確かめてから下ろす。
+    // 組み立てたモデルと名前の表が入力のIRと対応することを、中核の検証済みの検査で確かめてから lower する。
     let lowered =
         lower_checked(&crate::ir_json::to_json(root), &ir_names, &sm, &smaps).ok_or_else(|| LoadError::Schema {
             path: "$".to_string(),
@@ -628,7 +628,7 @@ pub(crate) fn parse_value(root: &Value, maps: &[MapSource]) -> Result<(RawModel,
     let (mut raw, slots) = lowered.map_err(|e| match e {
         LowerError::Mapping(i) => LoadError::Schema {
             path: maps.get(i).map_or("$".to_string(), |m| m.path.clone()),
-            message: "内部エラー: 中核の下ろしが写像の式を受理しません".to_string(),
+            message: "内部エラー: 中核の lowering が写像の式を受理しません".to_string(),
         },
         e => lower_error(e, &names, &constants, &init_paths),
     })?;

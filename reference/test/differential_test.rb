@@ -179,7 +179,7 @@ class DifferentialTest < Minitest::Test
     end
   end
 
-  # 複合型、量化、let、除算を使うモデル。エンジンはスロットの列に下ろして検査し、参照実装は値をそのまま扱う。
+  # 複合型、量化、let、除算を使うモデル。エンジンはスロットの列に lower して検査し、参照実装は値をそのまま扱う。
   def test_random_composite_models
     statuses = Hash.new(0)
     errors = Hash.new(0)

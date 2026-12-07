@@ -1,6 +1,6 @@
-//! Listの演算の下ろしが意味を保存することの補題。
+//! Listの演算の lowering が意味を保存することの補題。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] にある。
+//! lowering の実装は [`crate::lower::lowering`] にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{binop_spec, eval_l, Env, ErrKind};
@@ -67,7 +67,7 @@ pub proof fn lemma_check(b0: Block, b1: Block, cond: Expr, code: i64, env: Env, 
     }
 }
 
-/// Listの式を下ろした結果を、環境ごとに取り出す。
+/// Listの式を lower した結果を、環境ごとに取り出す。
 pub proof fn lemma_list_env(
     a: TExpr,
     cx: LowerCtx,
@@ -787,7 +787,7 @@ pub proof fn lemma_items_drop_first(items: Seq<SVal>, st: STy, enums: Seq<i64>)
     }
 }
 
-/// Listのリテラルの要素を順に下ろすと、`out` は長さのスロットと要素のスロットの列を表す。
+/// Listのリテラルの要素を順に lower すると、`out` は長さのスロットと要素のスロットの列を表す。
 pub open spec fn listlit_ok(es: Seq<TExpr>, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, st: STy, n: i64, out: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_elements(st, es, se, sls) {

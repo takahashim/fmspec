@@ -817,7 +817,7 @@ class InvariantAstTest < Minitest::Test
     assert_equal({ "int" => 1 }, overridden.to_ir["constants"][0]["value"])
   end
 
-  # ---- v0 の後に足した語彙（含意、複合型、量化、プロセスの状態） ----
+  # ---- v0 の後に足した書き方（含意、複合型、量化、プロセスの状態） ----
 
   def test_added_vocabulary_matches_the_expected_ir
     model = composite do

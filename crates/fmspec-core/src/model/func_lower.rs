@@ -1,14 +1,14 @@
-//! 関数の下ろし。
+//! 関数の lowering。
 //!
-//! 関数ごとに、引数のスロットを局所変数の0から並べた位置に置き、減少量と本体を下ろす。
+//! 関数ごとに、引数のスロットを局所変数の0から並べた位置に置き、減少量と本体を lower する。
 //! 減少量は単独に評価できる Int の式に、本体は束縛の列に結果のスロットの式を続けた列にする。
 //! 本体の値が戻り値の型に属することは、結果のスロットを作るときに確かめる（属さなければ `FAIL_NOT_IN_DOMAIN`）。
 //!
-//! 下ろしの文脈の中核の関数の表（`kfuncs`）は型付けにだけ使う。関数 `g` を下ろすときには、
-//! まだ下ろしていない本体を持てないので、引数と結果の型だけを持つ表（骨組み）の先頭を使う。
-//! 型付けは関数の引数と結果の型だけで決まるので（[`lemma_type_sigs`]）、下ろした表でも同じ型が付く。
+//! lowering の文脈の中核の関数の表（`kfuncs`）は型付けにだけ使う。関数 `g` を lower するときには、
+//! まだ lower していない本体を持てないので、引数と結果の型だけを持つ表（骨組み）の先頭を使う。
+//! 型付けは関数の引数と結果の型だけで決まるので（[`lemma_type_sigs`]）、lower した表でも同じ型が付く。
 //!
-//! 下ろした関数の表が値の上の関数を表すこと（[`funcs_low`]）は、停止性と同じ (関数の番号, 減少量) の順序の帰納法で示す（[`lemma_knot`]）。
+//! lower した関数の表が値の意味論での関数を表すこと（[`funcs_low`]）は、停止性と同じ (関数の番号, 減少量) の順序の帰納法で示す（[`lemma_knot`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, eval_steps, func_env, results, Env, ErrKind};
@@ -307,7 +307,7 @@ pub open spec fn param_slots(ps: Seq<STy>, i: int, enums: Seq<i64>) -> Seq<Expr>
     Seq::new(width(ps[i], enums), |j: int| Expr::Local((width_sum(ps.take(i), enums) + j) as usize))
 }
 
-/// 引数の束縛。値の上の局所変数 `i` は `i` 番目の引数である。
+/// 引数の束縛。値の意味論での局所変数 `i` は `i` 番目の引数である。
 pub open spec fn params_sc(sc: Seq<Bound>, ps: Seq<STy>, enums: Seq<i64>) -> bool {
     &&& sc.len() == ps.len()
     &&& width_sum(ps, enums) < usize::MAX
@@ -397,7 +397,7 @@ pub proof fn lemma_params_typed(sc: Seq<Bound>, ps: Seq<STy>, cx: LowerCtx)
 
 // ---- 関数の文脈 ----
 
-/// 関数の減少量（`calls` が `g`）と本体（`calls` が `g + 1`）を下ろす文脈。状態、操作の引数、出力を持たない。
+/// 関数の減少量（`calls` が `g`）と本体（`calls` が `g + 1`）を lower する文脈。状態、操作の引数、出力を持たない。
 /// 中核の関数の表は、骨組み `skel` の先頭 `calls` 個である。
 pub open spec fn fn_cx_is(cx: LowerCtx, sm: SModel, cv: Seq<SVal>, calls: nat, skel: Seq<Func>) -> bool {
     &&& cx.enums@ == sm.enums@
@@ -453,9 +453,9 @@ pub proof fn lemma_fn_ctx(sm: SModel, cv: Seq<SVal>, cx: LowerCtx, calls: nat, s
     assert(crate::slot::lower_ctx::layouts_at(cx.args@, crate::slot::lower_ctx::layout_tys(cx.args@), enums));
 }
 
-// ---- 下ろした関数の正しさ ----
+// ---- lower した関数の正しさ ----
 
-/// 本体の下ろしの正しさ。下ろした列の評価の最後の `w` 個の値は、本体の値の符号化である。
+/// 本体の lowering の正しさ。lower した列の評価の最後の `w` 個の値は、本体の値の符号化である。
 pub open spec fn body_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, d: nat, steps: Seq<Expr>, w: nat, rt: STy) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == d ==> ret_result(
@@ -469,7 +469,7 @@ pub open spec fn body_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, d: nat, ste
         )
 }
 
-/// 関数 `g` を下ろした中核の関数 `kf` の正しさ。`cm` と `cb` は減少量と本体を下ろした文脈、`sc` は引数の束縛。
+/// 関数 `g` を lower した中核の関数 `kf` の正しさ。`cm` と `cb` は減少量と本体を lower した文脈、`sc` は引数の束縛。
 pub open spec fn func_low_at(sm: SModel, cv: Seq<SVal>, skel: Seq<Func>, g: int, kf: Func, cm: LowerCtx, cb: LowerCtx, sc: Seq<Bound>) -> bool {
     let f = sm.funcs@[g];
     let ps = stys(f.sig.params@);
@@ -483,7 +483,7 @@ pub open spec fn func_low_at(sm: SModel, cv: Seq<SVal>, skel: Seq<Func>, g: int,
     &&& body_lowers(f.body, cb, sc, d, kf.body@, kf.rets@.len(), sty(f.sig.ret))
 }
 
-/// 下ろした関数の型。減少量は Int、本体の最後の値は結果の型を持つ。
+/// lower した関数の型。減少量は Int、本体の最後の値は結果の型を持つ。
 pub open spec fn func_ty_at(sm: SModel, g: int, kf: Func, cm: LowerCtx, cb: LowerCtx) -> bool {
     let ps = stys(sm.funcs@[g].sig.params@);
     let pt = param_tys(ps, sm.enums@);
@@ -494,7 +494,7 @@ pub open spec fn func_ty_at(sm: SModel, g: int, kf: Func, cm: LowerCtx, cb: Lowe
     }
 }
 
-/// 値の上の関数の外の環境。
+/// 値の意味論での、関数の外の環境。
 pub open spec fn top_senv(sm: SModel, cv: Seq<SVal>) -> SEnv {
     s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None)
 }
@@ -561,7 +561,7 @@ proof fn lemma_frame_ctx(
     assert(crate::slot::preserve::layouts_ok(cx.args@, se.args, env.arg_tys, env.args, enums));
 }
 
-/// 下ろした関数の表は、値の上の関数を表す。枠 (g, b) の帰納法による。
+/// lower した関数の表は、値の意味論での関数を表す。枠 (g, b) の帰納法による。
 pub proof fn lemma_knot(
     sm: SModel,
     cv: Seq<SVal>,
@@ -620,7 +620,7 @@ pub proof fn lemma_knot(
     }
 }
 
-/// 下ろした関数の表は、値の上の関数を表す。
+/// lower した関数の表は、値の意味論での関数を表す。
 pub proof fn lemma_funcs_low(
     sm: SModel,
     cv: Seq<SVal>,
@@ -649,7 +649,7 @@ pub proof fn lemma_funcs_low(
     }
 }
 
-// ---- 下ろし ----
+// ---- lowering ----
 
 /// 引数の束縛と、引数のスロットの数。幅が `usize` に収まらなければ `Fail::Depth` で失敗する。
 fn param_bounds(params: &Vec<crate::value::encoding::SType>, enums: &Vec<i64>) -> (r: Result<(Vec<Bound>, usize), Fail>)
@@ -753,7 +753,7 @@ pub(crate) fn skeleton(fs: &Vec<SFunc>, enums: &Vec<i64>) -> (r: Vec<Func>)
     out
 }
 
-/// 下ろしの失敗を、モデルの下ろしの誤りにする。
+/// lowering の失敗を、モデルの lowering の誤りにする。
 fn lower_err(f: Fail) -> (r: LowerError)
     ensures
         f == Fail::Depth ==> r is Depth,
@@ -764,7 +764,7 @@ fn lower_err(f: Fail) -> (r: LowerError)
     }
 }
 
-/// 本体の下ろしの正しさ。束縛の列に結果のスロットを続けた列を評価すると、最後のスロットの値は本体の値の符号化である。
+/// 本体の lowering の正しさ。束縛の列に結果のスロットを続けた列を評価すると、最後のスロットの値は本体の値の符号化である。
 proof fn lemma_body_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, xs: Seq<Expr>, rt: STy, steps: Seq<Expr>, w: nat)
     requires
         elem_lowers(e, cx, sc, b0, b1, rt, xs),
@@ -821,7 +821,7 @@ proof fn lemma_body_type(cx: LowerCtx, b1: Block, xs: Seq<Expr>, rt: STy, steps:
     lemma_steps_pure_type(xs, etys(slot_tys(rt, cx.enums@)), tb, blt(b1, cx));
 }
 
-/// 関数 `g` の減少量を下ろす。
+/// 関数 `g` の減少量を lower する。
 fn lower_measure(
     e: &TExpr,
     cx: &LowerCtx,
@@ -862,7 +862,7 @@ fn lower_measure(
     }
 }
 
-/// 関数 `g` の本体を下ろす。束縛の列に結果のスロットを続けた列と、結果のスロットの数を返す。
+/// 関数 `g` の本体を lower する。束縛の列に結果のスロットを続けた列と、結果のスロットの数を返す。
 fn lower_body(
     e: &TExpr,
     ret: &crate::value::encoding::SType,
@@ -1013,7 +1013,7 @@ proof fn lemma_fn_cx_calls(cx0: LowerCtx, cx1: LowerCtx, sm: SModel, cv: Seq<SVa
 {
 }
 
-/// 関数 `g` を下ろす。文脈 `cx` の呼べる関数と中核の関数の表を、減少量と本体のそれぞれに合わせて置き換える。
+/// 関数 `g` を lower する。文脈 `cx` の呼べる関数と中核の関数の表を、減少量と本体のそれぞれに合わせて置き換える。
 #[verifier::spinoff_prover]
 fn lower_func(
     f: &SFunc,
@@ -1079,7 +1079,7 @@ fn lower_func(
     Ok((kf, Ghost((cm, cb, sc0))))
 }
 
-/// 関数を順に下ろす。下ろした関数の表は、値の上の関数を表し、型が付く。
+/// 関数を順に lower する。lower した関数の表は、値の意味論での関数を表し、型が付く。
 pub(crate) fn lower_funcs(
     sm: &SModel,
     cx: &mut LowerCtx,
@@ -1160,7 +1160,7 @@ pub(crate) fn lower_funcs(
     Ok(kfs)
 }
 
-/// 下ろした関数は整形式である。
+/// lower した関数は整形式である。
 proof fn lemma_func_wf(
     sm: SModel,
     cv: Seq<SVal>,

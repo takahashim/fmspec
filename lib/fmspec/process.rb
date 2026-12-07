@@ -16,7 +16,7 @@ module Fmspec
     RESERVED_STEPS = %i[done crash crashed crashes].freeze
     RESERVED_LOCALS = %i[pc done crash crashed crashes].freeze
 
-    # 仕様の定義の `process` のブロックの中の語彙。インスタンスごとに、インスタンスの番号を渡して実行する。
+    # 仕様の定義の `process` のブロックの中で使えるメソッド。インスタンスごとに、インスタンスの番号を渡して実行する。
     class Body
       include TypeFunctions
 
@@ -58,7 +58,7 @@ module Fmspec
         nil
       end
 
-      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じ語彙（guard、update、choose、
+      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じメソッド（guard、update、choose、
       # returns、accept_if、ensures など）に加えて、`goto` と `goto` を使える。公開引数は持たない。
       def step(name, &block)
         raise BuildError, "プロセス #{@name} のステップ #{name} にはブロックが必要です" unless block
@@ -136,7 +136,7 @@ module Fmspec
       def local?(name) = name.to_sym == :pc || @locals.include?(name.to_sym)
     end
 
-    # ステップのブロックの中の語彙。`action` の語彙に `goto` を加える。
+    # ステップのブロックの中で使えるメソッド。`action` のメソッドに `goto` を加える。
     class StepBuilder < ActionBuilder
       def initialize(scope, name, source, pc, following)
         super(scope, name, {}, source)
@@ -215,7 +215,7 @@ module Fmspec
       end
     end
 
-    # クラッシュの遷移の語彙。`on_crash` のブロックを、`action` の語彙のうち update、unchanged、choose、guard、
+    # クラッシュの遷移で使うメソッド。`on_crash` のブロックを、`action` のメソッドのうち update、unchanged、choose、guard、
     # ensures、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
     #
     # - `:abort` なら、プログラムカウンタを `:crashed` にする。

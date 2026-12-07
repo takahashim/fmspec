@@ -1,13 +1,13 @@
-//! モデルの下ろしが返す誤り（`LowerError`）と、その分類（利用者の誤りか、型の誤りか）。
+//! モデルの lowering が返す誤り（`LowerError`）と、その分類（利用者の誤りか、型の誤りか）。
 
 use crate::kernel::eval::ErrKind;
 use vstd::prelude::*;
 
 verus! {
 
-/// 下ろしの失敗の理由。
+/// lowering の失敗の理由。
 pub enum Fault {
-    /// 式を下ろせない（型が合わない、または参照が未定義）。
+    /// 式を lower できない（型が合わない、または参照が未定義）。
     Lower,
     /// 式の評価に失敗した。範囲外の値は `OutOfRange` である。
     Eval(ErrKind),
@@ -17,7 +17,7 @@ pub enum Fault {
     Budget,
 }
 
-/// 下ろしの失敗の場所。
+/// lowering の失敗の場所。
 pub enum LowerError {
     /// 状態変数の型が整形式でないか、符号化が大きすぎる。
     State(usize),

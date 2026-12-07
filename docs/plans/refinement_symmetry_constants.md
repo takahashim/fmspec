@@ -67,7 +67,7 @@ Tickets.sweep(capacity: 2..4).each { |values, result| puts "#{values} #{result.s
 
 ## 2. 詳細化の検査
 
-実装済み。中核は `crates/fmspec-core/src/kernel/refine.rs`（検査器、判定ゲート `decide_refinement`、補題）と `model_lower.rs` の `lower_model_map`（写像の下ろし）、
+実装済み。中核は `crates/fmspec-core/src/kernel/refine.rs`（検査器、判定ゲート `decide_refinement`、補題）と `model_lower.rs` の `lower_model_map`（写像の lowering）、
 読み込みは `crates/fmspec-ir/src/refinement.rs`、探索器は `crates/fmspec-search/src/refine.rs`、APIとCLIは `fmspec refine`、DSLは `Fmspec.refinement`（`lib/fmspec/refinement.rb`）である。
 使い方は [dsl.md](../dsl.md) の「詳細化の検査」、文書の形式は [ir.md](../ir.md) の「詳細化」、定理は [verification.md](../verification.md) にある。
 
@@ -81,7 +81,7 @@ Tickets.sweep(capacity: 2..4).each { |values, result| puts "#{values} #{result.s
 
 まだ行っていないこと：
 
-- 写像の式について、値の意味論との対応の証明（`lemma_safe` にあたるもの）。今の定理は、下ろした中核の式について述べる。
+- 写像の式について、値の意味論との対応の証明（`lemma_safe` にあたるもの）。今の定理が扱うのは、lower した中核の式である。
 - 出力と操作名の対応の照合。
 - 証拠の検査の資源上限（`max_check_cost`）。検査器は、具体モデルの遷移ごとに抽象モデルの遷移を列挙し直す。
 - 外部から提示した詳細化の証明書とトレースの検査（`verify-certificate` と `replay` にあたるもの）。
@@ -130,10 +130,10 @@ A 側の判定（A の証明書による `Verified`）と組み合わせると�
 - 違反側：B のトレースと、新しい主張 `RefinementInit`、`RefinementStep`、`MappingError`。トレース検査器は今と同じくトレースを再生し、末尾で主張を確かめる。`RefinementStep` は、最後の遷移の像が状態の変わらないステップでなく、A の後続のどれでもないことを確かめる。これは A の遷移列挙の完全性に依る（証明済み）。
 - f(s) で A の遷移列挙が評価エラーになる場合は、保守的に受理しない。B に到達可能な状態があっても、A がその状態で壊れているからである。
 
-**IRは、2つのモデルと写像を持つ新しい文書にする。**
-写像の式は B の状態の上で型を付け、結果の型は A の状態変数の型とする。
-下ろしは不変条件と同じ経路を使い、複合型の状態変数はスロットごとの式にする。
-下ろしの全域性の計画（[lowering_totality.md](lowering_totality.md)）の成果がそのまま使える。
+**IRは、2つのモデルと写像からなる新しい文書にする。**
+写像の式は B の状態を参照する式として型を付け、結果の型は A の状態変数の型とする。
+lowering は不変条件と同じ経路を使い、複合型の状態変数はスロットごとの式にする。
+lowering の全域性の計画（[lowering_totality.md](lowering_totality.md)）の成果がそのまま使える。
 
 ### 証明すること
 
@@ -144,7 +144,7 @@ A 側の判定（A の証明書による `Verified`）と組み合わせると�
 | Refinement Gate | `decide_refinement` は前提条件を持たず、`refinement_sound` を満たす | `gate.rs` の延長 |
 | 不変条件の移送 | `refines` と A の `safe` から、P ∘ f が B の到達可能な状態で成り立つ | 系として `refine.rs` |
 
-ソースの意味論との対応は、`lemma_safe`（`model_safe.rs`）と同じく、2つのモデルの下ろしの意味保存から得る。
+ソースの意味論との対応は、`lemma_safe`（`model_safe.rs`）と同じく、2つのモデルの lowering の意味保存から得る。
 写像の式の意味保存は、不変条件の意味保存と同じ補題で示せる見込みである。
 
 ### DSLの案
@@ -197,7 +197,7 @@ PaymentsRefinesLedger.check.verified?
 - デッドロック検査をするときは、終端条件が付け替えで変わらない。
 
 構文の一致から意味の対称性を導くのは、`lemma_rename_eval`（式の評価は、スロットの付け替えと、状態の入れ替えで可換）である。
-これは中核の式（下ろした後の式）についての補題で、値の意味論や列挙型を経由しない。
+これは中核の式（lower した後の式）についての補題で、値の意味論や列挙型を経由しない。
 当初の案で問題になった量化の評価順は、この設計では効かない（量化の本体の評価の順は変わらない）。量化の変更（案A）は、このPRで別に行った。
 
 代表元の証明書の検査（`kernel/cert.rs` の `check_sym_certificate`）は、通常の証明書と同じ `check_with_swaps` を使う。各状態の後続を遷移列挙で計算し直し、`canonicalize`（隣り合う入れ替えを、状態が辞書順で小さくなる限り施す）で代表元にして、証明書に含まれることを確かめる。
@@ -261,7 +261,7 @@ u1 と u2 を入れ替えた状態では、先に評価エラーに当たる。
 
 評価エラーになるかどうかと、成功したときの値は、たどる順に依らない。
 どの種類のエラーを報告するかは、たどる順に依る。
-対称性の定理は「評価エラーになるかどうか」と「成功したときの値」について述べればよく、エラーの種類までは要らない。
+対称性の定理が扱うのは「評価エラーになるかどうか」と「成功したときの値」だけでよく、エラーの種類までは要らない。
 
 この変更は、対称性を使わないモデルの判定も変える。
 今は評価エラーになる量化が、後ろに決まる値の要素を持つ場合、その値になる。
@@ -278,8 +278,8 @@ u1 と u2 を入れ替えた状態では、先に評価エラーに当たる。
 |---|---|
 | `crates/fmspec-core/src/kernel/eval.rs` | 中核の意味論 `quant_l` に保留中のエラーを持たせ、実行の `quant` をそれに合わせる |
 | `crates/fmspec-core/src/value/source.rs` | 値の意味論 `eval_quant`。畳み込みの状態を「未決」「決まった値」「保留中のエラー」の3つにする |
-| `crates/fmspec-core/src/preserve/preserve_quant.rs` | 下ろしの意味保存（`qprefix`、`lemma_qprefix_next`、`lemma_qprefix_stuck`、`lemma_qscan`）。止まるのは「決まった値」のときだけになる |
-| `crates/fmspec-core/src/kernel/typing.rs`、`lower/` の下ろし | `quant_l` を使う補題の更新 |
+| `crates/fmspec-core/src/preserve/preserve_quant.rs` | lowering の意味保存（`qprefix`、`lemma_qprefix_next`、`lemma_qprefix_stuck`、`lemma_qscan`）。止まるのは「決まった値」のときだけになる |
+| `crates/fmspec-core/src/kernel/typing.rs`、`lower/` の lowering | `quant_l` を使う補題の更新 |
 | `reference/`、`test/support/concrete_dsl.rb` | Rubyの参照実装、TLA+への変換（TLCとの比較テスト）、具体値での実行 |
 | `docs/ir.md` | 「量化」と「評価の順序と失敗」の節 |
 | テスト | 評価エラーの後ろに決まる値、決まる値のない評価エラー、複数の評価エラーを、`fmspec-api` のテストと、参照実装との比較テスト、TLCとの比較テストに加えた |
@@ -316,8 +316,8 @@ u1 と u2 を入れ替えた状態では、先に評価エラーに当たる。
 | Encoding Equivariance | 状態の符号化が置換と可換である。`enc(σ(v))` は、符号化列に対する置換の作用（スロットの入れ替えとラベルの付け替え、集合と写像の並べ直し）で `enc(v)` から得られる |
 | Reduced Certificate Soundness | 上の検査を受理し、モデルが対称なら、`safe(m, c)` が成り立つ |
 
-Semantic Symmetry は、中核の下ろした式ではなく、ソースの意味論（`source.rs`、`smodel.rs`）で示す。
-下ろした式には列挙型が残っておらず、置換を述べにくいからである。
+Semantic Symmetry は、中核の lower した式ではなく、ソースの意味論（`source.rs`、`smodel.rs`）で示す。
+lower した式には列挙型が残っておらず、置換を述べにくいからである。
 中核の安全性との対応は、`lemma_safe` で移す。
 Encoding Equivariance は、検査器がスロットの列の上で置換を計算するために要る。`encoding.rs` と `canon.rs` の延長になる。
 

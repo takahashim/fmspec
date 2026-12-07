@@ -3,7 +3,7 @@
 以前のDSL（トレーシング版）は、ブロックを Ruby で実行し、記号式のオブジェクトを組み立てて式を作っていた。
 今のDSLは、式を書いたブロック（式ブロック）を実行せず、Prism の構文木から式を作る。
 トレーシング版は削除したので、トレーシング版で書いた仕様は、この文書の対応に従って書き直す。
-今のDSLの語彙と制限は [dsl.md](dsl.md) に、設計と検証は [plans/ast_unification.md](plans/ast_unification.md) にある。
+今のDSLの書き方と制限は [dsl.md](dsl.md) に、設計と検証は [plans/ast_unification.md](plans/ast_unification.md) にある。
 
 ## 書き方を変えた理由
 
@@ -82,4 +82,4 @@
 
 IRが変わると、モデルの digest も変わる。
 書き直す前のモデルの証拠は、digest が一致しないので、そのままでは受け付けない。
-再利用するときは、新しいモデルに対して `allow_other_model` で再検査する（[plans/ast_unification.md](plans/ast_unification.md) の「証拠の互換性」）。
+再利用するときは、`allow_other_model` を指定して新しいモデルを再検査する（[plans/ast_unification.md](plans/ast_unification.md) の「証拠の互換性」）。

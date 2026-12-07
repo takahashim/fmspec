@@ -11,7 +11,7 @@ module Fmspec
   # 混在するバージョン、バックフィル、再試行は、普通の状態変数と操作で書き、段階を guard で参照する。
   # これは移行の手順のモデルであり、実DBの移行全体の正しさを証明するものではない。
   module Migration
-    # `migration` のブロックの中の語彙。
+    # `migration` のブロックの中で使えるメソッド。
     class Body
       # 定義した advance（段階から [ブロック, 位置]）と holds（[名前, 段階, ブロック, 位置] の配列）。
       attr_reader :advances, :invariants
@@ -23,7 +23,7 @@ module Fmspec
         @invariants = []
       end
 
-      # 段階 `phase` へ進む操作の中身。ブロックは `action` のブロックと同じ語彙で書く。公開引数は持たない。
+      # 段階 `phase` へ進む操作の中身。ブロックは `action` のブロックと同じメソッドで書く。公開引数は持たない。
       def advance(phase, &block)
         phase = phase.to_sym
         raise BuildError, "移行 #{@name}: advance にはブロックが必要です" unless block
@@ -49,7 +49,7 @@ module Fmspec
       end
     end
 
-    # 段階へ進む操作の語彙。`action` の語彙と同じで、guard と更新に段階の条件と更新を加える。
+    # 段階へ進む操作で使うメソッド。`action` のメソッドと同じで、guard と更新に段階の条件と更新を加える。
     class StepBuilder < ActionBuilder
       def initialize(model, name, source, phase, from, to)
         super(model, name, {}, source)

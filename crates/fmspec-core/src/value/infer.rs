@@ -7,8 +7,8 @@
 //! 要素の型の注釈は、実際の型と一致しなければならない。
 //!
 //! [`check`] は型検査器で、その結果が [`ir_type_of`] の値と一致することを証明してある（型が付く式を拒否しない）。
-//! 下ろしの前に、[`crate::model::model_total::check_model`] がモデル全体の式でこれと大きさの条件を確かめる。
-//! 型が付く式の下ろしが型の誤りで失敗しないこと（全域性）は [`crate::slot::total`] の仕様で述べる。
+//! lowering の前に、[`crate::model::model_total::check_model`] がモデル全体の式でこれと大きさの条件を確かめる。
+//! 型が付く式の lowering が型の誤りで失敗しないこと（全域性）は [`crate::slot::total`] の仕様で述べる。
 
 use crate::kernel::model::{BinOp, Value};
 #[cfg(verus_keep_ghost)]

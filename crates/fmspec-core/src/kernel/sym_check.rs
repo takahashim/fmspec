@@ -1,4 +1,4 @@
-//! 入れ替えが対称性であることの検査（`swap_maps`、`symmetry`）と、状態の正規化（`canonicalize`）。下ろした中核のモデルの式が、スロットの付け替えで写り合うかを構文として照合する。
+//! 入れ替えが対称性であることの検査（`swap_maps`、`symmetry`）と、状態の正規化（`canonicalize`）。lower した中核のモデルの式が、スロットの付け替えで写り合うかを構文として照合する。
 
 use crate::kernel::checked::CheckedModel;
 use crate::kernel::eval::value_eq;

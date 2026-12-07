@@ -1,6 +1,6 @@
-//! Mapの演算の下ろしが意味を保存することの補題。要素とキーの下ろしの補題は [`crate::preserve::preserve_elem`] にある。
+//! Mapの演算の lowering が意味を保存することの補題。要素とキーの lowering の補題は [`crate::preserve::preserve_elem`] にある。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] にある。
+//! lowering の実装は [`crate::lower::lowering`] にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, eval_l, Env, ErrKind};
@@ -163,7 +163,7 @@ pub proof fn lemma_put(
     }
 }
 
-/// Mapの更新の下ろし。
+/// Mapの更新の lowering。
 #[verifier::spinoff_prover]
 pub proof fn lemma_put_expr(
     e: TExpr,
@@ -558,7 +558,7 @@ pub proof fn lemma_delete(
     }
 }
 
-/// `Map#get` の下ろしの正しさ（[`crate::lower::lower_map::low_get`]）。
+/// `Map#get` の lowering の正しさ（[`crate::lower::lower_map::low_get`]）。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn lemma_get(

@@ -1,8 +1,8 @@
-//! 下ろしの全域性の仕様（計画書 docs/plans/lowering_totality.md の手順2〜4）。
+//! lowering の全域性の仕様（計画書 docs/plans/lowering_totality.md の手順2〜4）。
 //!
-//! 下ろしの文脈 [`LowerCtx`] と局所変数の束縛から、型付けの文脈 [`SCtx`] と局所変数の型を作る（[`sctx`]、[`bound_tys`]）。
+//! lowering の文脈 [`LowerCtx`] と局所変数の束縛から、型付けの文脈 [`SCtx`] と局所変数の型を作る（[`sctx`]、[`bound_tys`]）。
 //! 文脈が整形式で（[`cx_wf`]、[`sc_wf`]）、式に型が付き、式の部分の型が大きさの条件を満たすなら（[`lim_ok`]）、
-//! 下ろしは `Fail::Type` で失敗せず、型の幅だけの純粋なスロットを返す（[`low_post`]）。
+//! lowering は `Fail::Type` で失敗せず、型の幅だけの純粋なスロットを返す（[`low_post`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::Expr;
@@ -35,7 +35,7 @@ pub open spec fn bound_tys(sc: Seq<Bound>) -> Seq<XTy> {
     Seq::new(sc.len(), |i: int| xty(sc[i].ty))
 }
 
-/// 下ろしの文脈に対応する型付けの文脈。
+/// lowering の文脈に対応する型付けの文脈。
 pub open spec fn sctx(cx: LowerCtx) -> SCtx {
     SCtx {
         enums: cx.enums@,
@@ -72,7 +72,7 @@ pub open spec fn layout_wf(l: Layout, enums: Seq<i64>) -> bool {
     ok_s(sty(l.ty), enums) && l.offset + width(sty(l.ty), enums) <= usize::MAX
 }
 
-/// 下ろしの文脈が整形式である。出力はスカラーで、定数のスロットは型の幅だけある。
+/// lowering の文脈が整形式である。出力はスカラーで、定数のスロットは型の幅だけある。
 pub open spec fn cx_wf(cx: LowerCtx) -> bool {
     let enums = cx.enums@;
     &&& match cx.states {
@@ -355,9 +355,9 @@ pub proof fn lemma_items_ok_at(items: Seq<Item>, c: SCtx, bt: Seq<XTy>, kt: STy,
     reveal(items_ok);
 }
 
-// ---- 下ろしの前提と結論 ----
+// ---- lowering の前提と結論 ----
 
-/// 下ろしの全域性の前提。`n` は束縛の列の深さ。
+/// lowering の全域性の前提。`n` は束縛の列の深さ。
 pub open spec fn tpre(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, n: nat) -> bool {
     &&& cx_wf(cx)
     &&& sc_wf(sc, n, cx.enums@)
@@ -412,7 +412,7 @@ pub open spec fn scalar_x(t: XTy) -> bool {
     t is Bool || t is Int || t is Enum
 }
 
-/// 下ろしの全域性の結論。`Fail::Type` で失敗せず、成功したら型は `ir_type_of` の値で、スロットは深さ `m` で整形式である。
+/// lowering の全域性の結論。`Fail::Type` で失敗せず、成功したら型は `ir_type_of` の値で、スロットは深さ `m` で整形式である。
 pub open spec fn low_post(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, m: nat, r: Result<(XType, Vec<Expr>), Fail>) -> bool {
     match r {
         Err(f) => f == Fail::Depth,

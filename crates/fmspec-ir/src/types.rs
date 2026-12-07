@@ -183,7 +183,7 @@ impl SType {
 }
 
 /// 型の列の各型のスロットの位置。中核の [`slot_offsets`] で求める（位置は、それより前の型の幅の和で、
-/// 中核の下ろしの配置と同じ定義）。幅の和が `usize` に収まらなければ `None`。
+/// 中核の lowering の配置と同じ定義）。幅の和が `usize` に収まらなければ `None`。
 pub fn offsets(enums: &[EnumNames], types: &[SType]) -> Option<Vec<usize>> {
     let ts = types.iter().map(SType::core_stype).collect();
     slot_offsets(&ts, &label_counts(enums))

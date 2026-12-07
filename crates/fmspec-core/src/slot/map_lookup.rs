@@ -1,4 +1,4 @@
-//! Mapの参照の下ろし。Mapとキーは評価済みで、Mapはスロットの式の列、キーは番号を束縛した局所変数で受け取る。
+//! Mapの参照の lowering。Mapとキーは評価済みで、Mapはスロットの式の列、キーは番号を束縛した局所変数で受け取る。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, eval_l, Env, ErrKind};
@@ -257,7 +257,7 @@ pub open spec fn flat_slot_int(flat: Seq<Expr>, width: usize, column: int, rank:
     eval_l(flat[rank * (1 + width as int) + column], env, locals)
 }
 
-/// 下ろしたMapのスロットの列（行の順）から、列 `column` を取り出して選ぶ。
+/// lower したMapのスロットの列（行の順）から、列 `column` を取り出して選ぶ。
 pub fn select_flat_map_slot(
     flat: &Vec<Expr>, rows: usize, width: usize, column: usize, rank_local: usize, fallback: Expr,
 ) -> (out: Option<Expr>)
@@ -433,7 +433,7 @@ pub fn select_flat_map_check(flat: &Vec<Expr>, rows: usize, width: usize, rank_l
     Some(check)
 }
 
-/// `Map#get` の下ろしに使う、検査と値のスロットの式を作る。
+/// `Map#get` の lowering に使う、検査と値のスロットの式を作る。
 /// 値のスロットは順に並び、番号が範囲内のときに限って行を選ぶ。
 /// 呼び出し側が検査を先に束縛するので、キーがなければ値を評価する前に失敗する。
 pub fn select_flat_map_lookup(

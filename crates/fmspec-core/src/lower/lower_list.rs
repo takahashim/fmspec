@@ -1,4 +1,4 @@
-//! List のリテラル、所属、添字の参照、先頭と末尾、更新、追加と取り出しの下ろし。意味の保存は `preserve_list` にある。
+//! List のリテラル、所属、添字の参照、先頭と末尾、更新、追加と取り出しの lowering。意味の保存は `preserve_list` にある。
 
 use crate::kernel::expr_copy::copy_expr;
 use crate::kernel::model::{BinOp, Expr, Type, Value};

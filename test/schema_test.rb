@@ -36,7 +36,7 @@ class SchemaTest < Minitest::Test
     end
   end
 
-  # DSL の語彙をひととおり使う仕様。
+  # DSL の書き方をひととおり使う仕様。
   def everything
     Fmspec.define(:everything) do
       user = enum(:user, :ann, :bob)

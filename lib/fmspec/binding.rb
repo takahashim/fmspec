@@ -72,7 +72,7 @@ module Fmspec
       register(@observers, name, "observe", method, block) { |m| ->(context) { context.public_send(m) } }
     end
 
-    # 並行するプロセスの実装（仕様書 §12.4）。ブロックの中の語彙（setup、teardown、step）は Binding::Process にある。
+    # 並行するプロセスの実装（仕様書 §12.4）。ブロックの中で使うメソッド（setup、teardown、step）は Binding::Process にある。
     # インスタンスごとに専用のスレッドを立て、ステップをテストが選んだ順に1つずつ実行する（Fmspec::Scheduler）。
     # ステップが `timeout:` 秒以内に終わらなければ、そのケースは :inconclusive（理由は :step_timeout）になる。
     #
@@ -105,7 +105,7 @@ module Fmspec
       end
     end
 
-    # `process` のブロックの中の語彙。
+    # `process` のブロックの中で使えるメソッド。
     class Process
       attr_reader :steps, :setup_block, :teardown_block, :crash_handler
 

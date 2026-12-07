@@ -33,7 +33,7 @@ module Fmspec
     # テストケースの時刻の既定値。
     EPOCH = Time.utc(2026, 1, 1).freeze
 
-    # 仕様と Rails アプリケーションを結合する。ブロックの語彙は Fmspec::Binding と同じで、
+    # 仕様と Rails アプリケーションを結合する。ブロックで使えるメソッドは Fmspec::Binding と同じで、
     # setup、teardown、command、observe のブロックは Context を受け取る。
     #
     #   app        Rack アプリケーション。Context#get や #post の送り先

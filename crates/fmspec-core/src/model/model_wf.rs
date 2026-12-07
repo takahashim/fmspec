@@ -1,4 +1,4 @@
-//! 下ろしたモデルの整形式性（計画書 docs/plans/lowering_totality.md の手順6）。
+//! lower したモデルの整形式性（計画書 docs/plans/lowering_totality.md の手順6）。
 //!
 //! 手順6a：`wf` のうち式の型以外（スロットの型、初期状態、引数の数、代入先、出力の型）。
 //! 名前を解決したモデルが [`sm_wf`]（ラベルのない列挙型がなく、同じ操作の代入先が重ならず、
@@ -193,7 +193,7 @@ pub open spec fn action_frame(m: RawModel, a: int) -> bool {
     }
 }
 
-/// 下ろした操作は、式の型以外で整形式である。
+/// lower した操作は、式の型以外で整形式である。
 pub proof fn lemma_action_frame(sm: SModel, m: RawModel, a: int, cx: LowerCtx)
     requires
         sm_wf(sm),
@@ -345,7 +345,7 @@ pub proof fn lemma_layout_tys_eq(ls: Seq<Layout>, ts: Seq<STy>, enums: Seq<i64>)
     }
 }
 
-/// 状態と引数が型の列の位置で、定数が値の符号化なら、下ろしの文脈は型についての前提を満たす。
+/// 状態と引数が型の列の位置で、定数が値の符号化なら、lowering の文脈は型についての前提を満たす。
 pub proof fn lemma_cx_tok(cx: LowerCtx, cv: Seq<SVal>, ts: Seq<STy>, ats: Seq<STy>)
     requires
         crate::slot::total::cx_wf(cx),
@@ -457,7 +457,7 @@ pub proof fn lemma_inv_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, sx: Lowe
     lemma_same_env(crate::slot::lower_types::lenv(sx), crate::kernel::typing::inv_tyenv(m));
 }
 
-/// 操作の文脈の型検査の文脈は、下ろした操作の文脈である。
+/// 操作の文脈の型検査の文脈は、lower した操作の文脈である。
 pub proof fn lemma_act_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, cx: LowerCtx, a: int, m: RawModel)
     requires
         cx.kfuncs@ == m.funcs@,
@@ -474,7 +474,7 @@ pub proof fn lemma_act_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, cx: Lowe
     lemma_same_env(crate::slot::lower_types::lenv(cx), crate::kernel::typing::act_tyenv(m, a));
 }
 
-/// 遷移契約の文脈の型検査の文脈は、下ろした遷移契約の文脈である。
+/// 遷移契約の文脈の型検査の文脈は、lower した遷移契約の文脈である。
 pub proof fn lemma_con_env(
     sm: SModel,
     cv: Seq<SVal>,

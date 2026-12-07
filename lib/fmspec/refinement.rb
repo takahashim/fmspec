@@ -3,7 +3,7 @@
 module Fmspec
   # 詳細化の検査（docs/plans/refinement_symmetry_constants.md の2）。`Fmspec.refinement` が作る。
   #
-  # 具体モデルの状態から抽象モデルの状態への写像を、抽象モデルの状態変数ごとに、具体モデルの状態の上の式で書く。
+  # 具体モデルの状態から抽象モデルの状態への写像を、抽象モデルの状態変数ごとに、具体モデルの状態を参照する式で書く。
   # 検査は、具体モデルの初期状態が抽象モデルの初期状態に写り、具体モデルの到達可能な状態からの有効な遷移が、
   # 抽象モデルの遷移か、写した状態の変わらないステップに写ることを確かめる。活性と公平性の保存は扱わない。
   #
@@ -12,7 +12,7 @@ module Fmspec
   #   end
   #   CounterRefinesAtomic.check.refines?
   class Refinement
-    # 写像のブロックの中の語彙。
+    # 写像のブロックの中で使えるメソッド。
     class Builder
       def initialize(refinement)
         @refinement = refinement
@@ -146,7 +146,7 @@ module Fmspec
     private
 
     # 構文木から作った写像を、中核の検査で照らす。照らすIRは、具体モデルのIRの不変条件を、詳細化の文書の写像の式に
-    # 置き換えたものである（不変条件の名前は、抽象モデルの状態変数の名前）。写像の式は具体モデルの状態の上の式なので、
+    # 置き換えたものである（不変条件の名前は、抽象モデルの状態変数の名前）。写像の式は具体モデルの状態を参照する式なので、
     # 状態変数の添字は具体モデルのIRで決まる。
     def check_ast(ir)
       return {} if @ast_records.empty?

@@ -1,4 +1,4 @@
-//! 枝が束縛を持つ条件式を入れ子にしたときの、下ろした式の大きさ（docs/performance.md）。
+//! 枝が束縛を持つ条件式を入れ子にしたときの、lower した式の大きさ（docs/performance.md）。
 //!
 //! `cargo test -p fmspec-core --test lowering_size -- --nocapture` で、深さごとの大きさを表示する。
 
@@ -85,7 +85,7 @@ fn lower(w: usize, n: usize) -> Vec<Expr> {
         kfuncs: vstd::prelude::Ghost::assume_new(),
     };
     let st = SType::Tuple((0..w).map(|_| SType::Int(-100, 100)).collect());
-    lower_stored(&nested(w, n), &cx, &st, 0).ok().expect("下ろせる")
+    lower_stored(&nested(w, n), &cx, &st, 0).ok().expect("lower できる")
 }
 
 #[test]
@@ -129,12 +129,12 @@ fn nested_ite_size() {
             println!("w={w} n={n} size={total}");
         }
     }
-    // 幅4、深さ4の大きさ（docs/performance.md の表）。下ろし方を変えたら表を更新する。
+    // 幅4、深さ4の大きさ（docs/performance.md の表）。lowering の仕方を変えたら表を更新する。
     let total: usize = lower(4, 4).iter().map(size).sum();
     assert_eq!(total, 54468);
 }
 
-/// 下ろす時間。`cargo test -p fmspec-core --release --test lowering_size -- --ignored --nocapture` で表示する。
+/// lower する時間。`cargo test -p fmspec-core --release --test lowering_size -- --ignored --nocapture` で表示する。
 #[test]
 #[ignore]
 fn nested_ite_timing() {

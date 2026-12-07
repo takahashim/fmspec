@@ -1,21 +1,21 @@
-//! IRの型付き構文木を、中核の式に下ろす。
+//! IRの型付き構文木を、中核の式に lower する。
 //!
-//! 複合型の値は、[`crate::value::encoding`] の配置に従ってスロットの列で表す。式は、スロットごとの中核の式に下ろす。
+//! 複合型の値は、[`crate::value::encoding`] の配置に従ってスロットの列で表す。式は、スロットごとの中核の式に lower する。
 //!
-//! 部分式の評価の順序と打ち切りは、値の上の意味論（[`crate::value::source::eval_src`]）と一致させる。
-//! そのために、下ろした式は「束縛の列」（[`Block`]）と「スロットの式」の組で表す。
+//! 部分式の評価の順序と打ち切りは、値の意味論（[`crate::value::source::eval_src`]）と一致させる。
+//! そのために、lower した式は「束縛の列」（[`Block`]）と「スロットの式」の組で表す。
 //! 束縛は、評価の順に `let` で局所変数に束縛する式で、失敗しうる計算はすべてここに置く。
 //! スロットの式は失敗せず、束縛子（`let`、量化）も含まないので、どの深さで評価しても同じ値になる。
 //! 短絡する演算（`all`、`any`、`implies`、`ite`）と量化の本体は、評価する位置の深さで
-//! 独立に下ろし、外側の束縛の列には混ぜない。
+//! 独立に lower し、外側の束縛の列には混ぜない。
 //!
-//! 局所変数は外側から数えた添字で指すので、下ろした式は評価する深さに依存する。
+//! 局所変数は外側から数えた添字で指すので、lower した式は評価する深さに依存する。
 //! 束縛子を含む式は、作った深さでただちに束縛する。
 //!
-//! 下ろしは、型の合わない式や、長さの合わないスロットの列に対して `Fail::Type` を返し、
+//! lowering は、型の合わない式や、長さの合わないスロットの列に対して `Fail::Type` を返し、
 //! 束縛の深さが上限に達すると `Fail::Depth` を返す。
 //!
-//! 下ろしが意味を保存することの補題は、[`crate::slot::preserve`] と、式の種類ごとの `preserve_*.rs` にある。
+//! lowering が意味を保存することの補題は、[`crate::slot::preserve`] と、式の種類ごとの `preserve_*.rs` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, Env, ErrKind};
@@ -85,7 +85,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 下ろしの関数の事後条件。型が付き大きさの条件を満たす式なら型の誤りで失敗せず（`low_post`）、
+/// lowering の関数の事後条件。型が付き大きさの条件を満たす式なら型の誤りで失敗せず（`low_post`）、
 /// 文脈に型が付くならスロットの式に型が付き（`ty_post`）、束縛の列は伸びるだけで、局所変数の束縛は元に戻り、
 /// 結果のスロットは式の意味を表す（`lowers`）。
 pub open spec fn low_ok(
@@ -160,7 +160,7 @@ pub(crate) fn lit_type(v: &Value) -> (r: XType)
     }
 }
 
-/// 式を `blk` の中に下ろす。部分式の束縛は評価の順に `blk` に追加し、失敗しないスロットの式を返す。
+/// 式を `blk` の中に lower する。部分式の束縛は評価の順に `blk` に追加し、失敗しないスロットの式を返す。
 pub(crate) fn low(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
     requires
         old(blk).wf(),
@@ -190,7 +190,7 @@ pub(crate) fn low(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block
     }
 }
 
-/// 型 `want` のスカラーの式として下ろす。
+/// 型 `want` のスカラーの式として lower する。
 pub(crate) fn sub_scalar(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block, want: &XType) -> (r: Result<Expr, Fail>)
     requires
         old(blk).wf(),
@@ -219,7 +219,7 @@ pub(crate) fn sub_scalar(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mu
     Ok(x)
 }
 
-/// スカラー型の式として、深さ `depth` で単独に評価できるように下ろす。
+/// スカラー型の式として、深さ `depth` で単独に評価できるように lower する。
 pub(crate) fn scalar_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: usize, outer: Ghost<Seq<ETy>>) -> (r: Result<(XType, Expr), Fail>)
     ensures
         r is Ok ==> final(sc)@ == old(sc)@,
@@ -267,7 +267,7 @@ pub(crate) fn scalar_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: us
     Ok((t, x))
 }
 
-/// 述語として、深さ `depth` で単独に評価できるように下ろす。
+/// 述語として、深さ `depth` で単独に評価できるように lower する。
 pub(crate) fn bool_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: usize, outer: Ghost<Seq<ETy>>) -> (r: Result<Expr, Fail>)
     ensures
         r is Ok ==> final(sc)@ == old(sc)@,
@@ -831,9 +831,9 @@ fn low_access(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block) ->
     }
 }
 
-/// 述語（guard、不変条件、遷移契約、終端条件）として下ろす。
+/// 述語（guard、不変条件、遷移契約、終端条件）として lower する。
 ///
-/// 環境が対応するとき、下ろした式の値は、値の上の意味論の値と一致する（失敗するなら同じ失敗）。
+/// 環境が対応するとき、lower した式の値は、値の意味論の値と一致する（失敗するなら同じ失敗）。
 pub fn lower_prop(e: &TExpr, cx: &LowerCtx) -> (r: Result<Expr, Fail>)
     ensures
         cx_wf(*cx) && ir_type_of(*e, sctx(*cx), Seq::empty()) == Some(XTy::Bool) && lim_ok(*e, sctx(*cx), Seq::empty())

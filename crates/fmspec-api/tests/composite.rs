@@ -1,4 +1,4 @@
-//! 複合型、量化、let、除算のモデル検査。IRの下ろし方を、検査の結果とトレースで確かめる。
+//! 複合型、量化、let、除算のモデル検査。IRの lowering の仕方を、検査の結果とトレースで確かめる。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

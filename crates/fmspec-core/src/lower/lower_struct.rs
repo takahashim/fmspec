@@ -1,4 +1,4 @@
-//! Tuple、Record、Option の下ろし（`low_struct`）。意味の保存は `preserve_tuple` にある。
+//! Tuple、Record、Option の lowering（`low_struct`）。意味の保存は `preserve_tuple` にある。
 
 use crate::kernel::expr_copy::copy_expr;
 use crate::kernel::model::Expr;

@@ -1,8 +1,8 @@
-//! 関数の呼び出しの下ろし（[`crate::lower::lower_call`]）が意味を保存することの補題。
+//! 関数の呼び出しの lowering（[`crate::lower::lower_call`]）が意味を保存することの補題。
 //!
-//! 呼び出しは、引数を左から順に下ろして型に属することを確かめ（[`args_ok`]）、
+//! 呼び出しは、引数を左から順に lower して型に属することを確かめ（[`args_ok`]）、
 //! 結果のスロットごとに、引数のスロットを `let` で積んでから中核の呼び出しを評価する束縛を置く（[`call_binds`]）。
-//! 中核の呼び出しの値は、呼び出しの枠より前の枠での関数の評価の対応（[`frame_ok`]）から、値の上の呼び出しの値の符号化になる。
+//! 中核の呼び出しの値は、呼び出しの枠より前の枠での関数の評価の対応（[`frame_ok`]）から、値の意味論での呼び出しの値の符号化になる。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{call_l, callable, eval_l, func_env, not_decreasing, Env, ErrKind, FAIL_NOT_DECREASING};
@@ -115,7 +115,7 @@ pub proof fn lemma_lets_type(xs: Seq<Expr>, ys: Seq<ETy>, body: Expr, t: TyEnv, 
 
 // ---- 引数 ----
 
-/// 引数の式の列 `es` を、`b0` の後に型 `ps` の要素として下ろすと、`b1` までの束縛と、引数の符号化をつなげたスロット `out` になる。
+/// 引数の式の列 `es` を、`b0` の後に型 `ps` の要素として lower すると、`b1` までの束縛と、引数の符号化をつなげたスロット `out` になる。
 pub open spec fn args_ok(es: Seq<TExpr>, ps: Seq<STy>, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, out: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_args(ps, es, se, sls) {
@@ -230,7 +230,7 @@ pub proof fn lemma_args_step(
 
 // ---- 呼び出し ----
 
-/// 中核の呼び出しの値は、値の上の呼び出しの値の符号化である。引数は局所変数 `l` の後ろに積んだ、引数の値の符号化である。
+/// 中核の呼び出しの値は、値の意味論での呼び出しの値の符号化である。引数は局所変数 `l` の後ろに積んだ、引数の値の符号化である。
 #[verifier::spinoff_prover]
 pub proof fn lemma_call_core(
     e: TExpr,
@@ -481,7 +481,7 @@ pub proof fn lemma_call_bind_type(xs: Seq<Expr>, g: usize, d: nat, j: nat, w: na
     }
 }
 
-/// 呼び出しの下ろしの正しさ。引数を `b0` から `b1` までに下ろし、`b1` から `b2` までに結果の束縛を置く。
+/// 呼び出しの lowering の正しさ。引数を `b0` から `b1` までに lower し、`b1` から `b2` までに結果の束縛を置く。
 #[verifier::spinoff_prover]
 pub proof fn lemma_call_lowers(
     e: TExpr,

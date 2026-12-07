@@ -1,7 +1,7 @@
 //! 別のモデルに対する証拠を、明示的な指定（`allow_other_model`）で検査する（仕様書 §10）。
 //!
 //! 指定がなければ、`model_digest` が違う証拠は読めない証拠として拒否する。
-//! 指定があれば、証拠をこのモデルの名前と型で読み、判定ゲートがこのモデルに対して判定する。
+//! 指定があれば、証拠をそのモデルの名前と型で読み、判定ゲートがそのモデルに対して判定する。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -69,7 +69,7 @@ fn evidence_for_another_model_is_refused_unless_allowed() {
     assert_eq!(body["status"], "violated");
     assert_eq!(body["model_digest"], json!(new.digest));
     assert_eq!(body["evidence_model_digest"], json!(old.digest));
-    // 結果のトレースは、判定ゲートがこのモデルで受理したもので、このモデルの digest を持つ。
+    // 結果のトレースは、判定ゲートがこのモデルで受理したもので、このモデルの digest を記録している。
     assert_eq!(body["trace"]["model_digest"], json!(new.digest));
     assert_eq!(replay(&new, &body["trace"].to_string())["status"], "violated");
     assert_eq!(

@@ -18,7 +18,7 @@ module Fmspec
       def initialize(msg = "fmspec-rails がテストケースの終わりに perform を巻き戻すために上げた例外です") = super
     end
 
-    # ジョブの側の語彙（docs/rails_jobs_design.md §3）。ジョブのクラスに include する。
+    # ジョブの側で使うメソッド（docs/rails_jobs_design.md §3）。ジョブのクラスに include する。
     #
     #   class ChargeJob < ApplicationJob
     #     include Fmspec::Rails::Checkpoints

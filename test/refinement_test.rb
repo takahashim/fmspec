@@ -64,7 +64,7 @@ class RefinementTest < Minitest::Test
     end
   end
 
-  # 写像は、構文木から作る（map）。中核は、写像の式を具体モデルの状態の上の式として、構文木と照らす。
+  # 写像は、構文木から作る（map）。中核は、写像の式を具体モデルの状態を参照する式として、構文木と照らす。
   def refinement(concrete, abstract = ATOMIC, &block)
     return Fmspec.refinement(:r, concrete: concrete, abstract: abstract, &block) if block
 
@@ -248,7 +248,7 @@ class RefinementTest < Minitest::Test
     end.message)
   end
 
-  # 写像の式は、具体モデルの状態の上の式になる。状態変数の添字は具体モデルのIRで決まる。
+  # 写像の式は、具体モデルの状態を参照する式になる。状態変数の添字は具体モデルのIRで決まる。
   # 期待するIRは、書き換える前のトレーシング版の map が作ったIRと同じである。
   def test_map_ast_is_verified_and_lowers_to_the_mapping
     r = refinement(counter(locked: true))

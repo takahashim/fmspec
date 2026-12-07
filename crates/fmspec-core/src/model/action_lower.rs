@@ -1,4 +1,4 @@
-//! 操作の下ろし。名前を解決したIRの操作（`SAction`）を、中核の操作に下ろす。
+//! 操作の lowering。名前を解決したIRの操作（`SAction`）を、中核の操作に lower する。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, code_of, decode, eval_l, eval_spec, lookup, prop_spec, Env, ErrKind};
@@ -86,7 +86,7 @@ pub(crate) proof fn lemma_upd_pre(sa: SAction, cx: LowerCtx, u: int)
     lemma_width_pos(sty(st[su.var as int].ty), cx.enums@);
 }
 
-/// 操作を下ろす。guardの前に引数の正規形の判定を置き、代入は値のスロットごとの更新にする。
+/// 操作を lower する。guardの前に引数の正規形の判定を置き、代入は値のスロットごとの更新にする。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
 pub(crate) fn lower_action(sa: &SAction, cx: &LowerCtx, a: usize) -> (r: Result<Action, LowerError>)
@@ -615,7 +615,7 @@ pub(crate) proof fn lemma_rel_put(
     }
 }
 
-/// 1つの代入と、その下ろしの更新の列の対応。
+/// 1つの代入と、その lowering の更新の列の対応。
 pub(crate) proof fn lemma_block(
     su: SUpdate,
     cx: LowerCtx,
@@ -701,7 +701,7 @@ pub(crate) proof fn lemma_block(
     }
 }
 
-/// 代入の列と、その下ろしの更新の列の対応。
+/// 代入の列と、その lowering の更新の列の対応。
 pub(crate) proof fn lemma_upds(
     sups: Seq<SUpdate>,
     cx: LowerCtx,
@@ -790,7 +790,7 @@ pub(crate) proof fn lemma_apply_c(m: RawModel, a: int, env: Env, k: nat, acc: Se
     }
 }
 
-/// 出力の下ろし。出力の型はBool、Int、Enumのどれかで、中核の出力の型はそのスロットの型である。
+/// 出力の lowering。出力の型はBool、Int、Enumのどれかで、中核の出力の型はそのスロットの型である。
 pub open spec fn out_ok(so: Option<SOutput>, cx: LowerCtx, mo: Option<Output>) -> bool {
     match (so, mo) {
         (None, None) => true,
@@ -811,7 +811,7 @@ pub open spec fn out_ok(so: Option<SOutput>, cx: LowerCtx, mo: Option<Output>) -
     }
 }
 
-/// 値の上の出力と、中核の出力の符号の対応。
+/// 値の意味論での出力と、中核の出力の符号の対応。
 pub open spec fn out_rel(so: Option<SOutput>, o: Option<SVal>, y: Option<i64>, enums: Seq<i64>) -> bool {
     match (o, y) {
         (None, None) => so is None,
@@ -871,7 +871,7 @@ pub(crate) proof fn lemma_out(so: Option<SOutput>, cx: LowerCtx, m: RawModel, a:
     }
 }
 
-/// 中核のguard `g` は、引数が正規形でなければ偽で、正規形なら値の上のguardと同じ真偽になる。
+/// 中核のguard `g` は、引数が正規形でなければ偽で、正規形なら値の意味論でのguardと同じ真偽になる。
 pub open spec fn guard_ok(sa: SAction, cx: LowerCtx, g: Expr) -> bool {
     let doms = slot_tys_seq(stys(sa.args@), cx.enums@);
     &&& forall|env: Env|
@@ -883,7 +883,7 @@ pub open spec fn guard_ok(sa: SAction, cx: LowerCtx, g: Expr) -> bool {
         )
 }
 
-/// 中核の操作 `m` は、操作 `sa` を文脈 `cx` で下ろしたものである。
+/// 中核の操作 `m` は、操作 `sa` を文脈 `cx` で lower したものである。
 pub open spec fn act_ok(sa: SAction, cx: LowerCtx, m: Action) -> bool {
     &&& m.n_params == sa.n_params
     &&& m.domains@ == slot_tys_seq(stys(sa.args@), cx.enums@)
@@ -997,7 +997,7 @@ pub(crate) fn push_block(ups: &mut Vec<Update>, off: usize, out: &Vec<Expr>) -> 
     true
 }
 
-/// 値の上の遷移の結果と、中核の遷移の結果の対応。
+/// 値の意味論での遷移の結果と、中核の遷移の結果の対応。
 pub open spec fn step_rel(
     ss: SStep,
     cs: Step,
@@ -1014,7 +1014,7 @@ pub open spec fn step_rel(
     }
 }
 
-/// 正規形でない引数では、下ろした操作は無効である。
+/// 正規形でない引数では、lower した操作は無効である。
 pub proof fn lemma_step_off(sa: SAction, m: RawModel, a: int, cx: LowerCtx, ps: Seq<i64>, xs: Seq<i64>)
     requires
         0 <= a < m.actions@.len(),
@@ -1029,7 +1029,7 @@ pub proof fn lemma_step_off(sa: SAction, m: RawModel, a: int, cx: LowerCtx, ps: 
     assert(eval_spec(m.actions@[a].guard, env) == Ok::<Value, ErrKind>(Value::Bool(false)));
 }
 
-/// 値の列を表す状態と引数での遷移は、値の上の遷移に対応する。
+/// 値の列を表す状態と引数での遷移は、値の意味論での遷移に対応する。
 pub proof fn lemma_step(
     sm: SModel,
     cv: Seq<SVal>,

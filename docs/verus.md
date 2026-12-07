@@ -396,7 +396,7 @@ assert(q as int <= x) by (nonlinear_arith)
 ;
 ```
 
-（`eval.rs`）床除算と剰余の正しさの証明で使っている。
+（`eval.rs`）切り下げ除算と剰余の正しさの証明で使っている。
 `vstd` の補題（`lemma_fundamental_div_mod`、`lemma_mod_pos_bound` など）も使う。
 
 ### 展開の深さ：reveal_with_fuel
@@ -463,7 +463,7 @@ impl CheckedModel {
 
 - `#[verifier::type_invariant]` を付けた spec 関数は、その型の値が常に満たす条件である。値を作るとき、フィールドを書き換えるときに、Verusが確かめる。
 - `use_type_invariant(x)` を proof の中で呼ぶと、`x` が型不変条件を満たすことが使える。上の例では、`CheckedModel` の中のモデルが整形式であることを取り出している。
-- `closed spec fn view` は、外からの見え方を定める。外のモジュールは `cm@` でモデルについて述べられるが、フィールドには触れない。
+- `closed spec fn view` は、外からの見え方を定める。外のモジュールは `cm@` を使ってモデルについての性質を書けるが、フィールドには触れない。
 
 したがって、`decide` が受け取る `CheckedModel` は、必ず `validate` を通ったモデルである。
 `CertCheck` と `mbt::Session` も、同じ方法で、検査の途中の状態についての不変条件を保つ。

@@ -56,7 +56,7 @@ DSLの説明は [docs/dsl.md](docs/dsl.md) に、Railsアプリケーション�
 | `lib/` | Ruby DSL。仕様からIRを生成し、native extensionで検査する |
 | `ext/fmspec` | native extension。Nupurを通してRubyとやりとりする |
 | `crates/fmspec-core` | Verusで検証する中核。IR検証、Evaluator、遷移列挙、証明書とトレースの検査器、判定ゲート |
-| `crates/fmspec-ir` | IR、検査条件、証明書、トレースのJSON表現。複合型を中核の式に下ろす |
+| `crates/fmspec-ir` | IR、検査条件、証明書、トレースのJSON表現。複合型を中核の式に lower する |
 | `crates/fmspec-search` | 幅優先探索、シミュレータ、反例の縮小。証拠を生成するだけで、判定は判定ゲートが返す |
 | `crates/fmspec-api` | JSONレベルのAPI。CLIとnative extensionが共有する |
 | `crates/fmspec-cli` | `fmspec` コマンド |
@@ -84,7 +84,7 @@ target/debug/fmspec refine REFINEMENT.json --max-states 100000
 ```
 
 証明書とトレースは、作ったモデルの digest を持ち、digest が違うモデルでは読めない証拠として拒否する。
-`verify-certificate`、`replay`、`shrink` に `--allow-other-model` を付けると、別のモデルの証拠も今のモデルで読み、今のモデルに対して判定ゲートが検査する（モデルを変えた後に、以前の反例が再現するかを確かめる）。
+`verify-certificate`、`replay`、`shrink` に `--allow-other-model` を付けると、別のモデルの証拠も今のモデルで読み、今のモデルを判定ゲートが検査する（モデルを変えた後に、以前の反例が再現するかを確かめる）。
 
 `shrink` は、試す候補の数（`--attempts`、既定 10000）か時間（`--max-time-ms`）の上限に達したら縮小を打ち切り、それまでに判定ゲートが受理したトレースを返す（結果の `shrink` に打ち切ったことを記録する）。
 `replay` と `shrink` の `--max-check-cost` は、判定ゲートがトレースの検査にかける評価回数の上限である。
@@ -106,7 +106,7 @@ rake verus:mutants # 変異と assert(false) が証明に失敗することの�
 rake lint          # rustfmt と clippy
 rake nupur:check   # Nupurの写しが、記録した内容（vendor/nupur.sha256）と一致することの検査
 rake nupur:upstream # Nupurの写しが、Makiriの固定したコミットの内容と一致することの検査
-rake nupur:lint    # Makiriの nupur_lints を拡張に対して実行する
+rake nupur:lint    # Makiriの nupur_lints で拡張を検査する
 ```
 
 `rake test:tlc` は `rake test` に含めない。tla2tools.jar を環境変数 `TLA2TOOLS` で指定しなければ、固定したリリースを `tmp/tlc` に取得する。

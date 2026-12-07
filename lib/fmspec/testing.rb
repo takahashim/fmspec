@@ -379,7 +379,7 @@ module Fmspec
     end
   end
 
-  # テスト経路（`Model#test_paths` の結果）。操作列の配列で、経路を作った探索の報告を持つ。
+  # テスト経路（`Model#test_paths` の結果）。操作列の配列で、経路を作った探索の報告が付く。
   class TestPaths < Array
     # 経路で覆う対象（状態と入力の組で、有効な遷移があるもの）の数と、経路が覆った数。
     attr_reader :targets, :covered

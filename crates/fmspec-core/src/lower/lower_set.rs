@@ -1,4 +1,4 @@
-//! Set のリテラル、所属、要素の追加と削除、和と積と差の下ろし。意味の保存は `preserve_set` にある。
+//! Set のリテラル、所属、要素の追加と削除、和と積と差の lowering。意味の保存は `preserve_set` にある。
 
 use crate::kernel::expr_copy::copy_expr;
 #[cfg(verus_keep_ghost)]
