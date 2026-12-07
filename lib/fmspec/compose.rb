@@ -178,7 +178,9 @@ module Fmspec
         record["wrapped"] = parts_initial.empty? ? 0 : 1 if record["kind"] == "initial"
         record
       end
-      InvariantAST.verify!(records, ir)
+      # 中核は、IRのどの関数にも再帰的な定義の記録があることを求める。各モデルの関数は、そのモデルを作ったときに
+      # 照らしてあり、合成のブロックの式は関数を呼べないので、関数を除いたIRと照らす。
+      InvariantAST.verify!(records, ir.except("functions"))
     end
 
     # 各モデルの初期条件（接頭辞を付けたもの）。

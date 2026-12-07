@@ -150,6 +150,16 @@ class RecursiveDefineTest < Minitest::Test
     assert_equal %w[left.depth right.depth], composed.to_ir.fetch("functions").map { |f| f["name"] }
     assert_includes JSON.generate(composed.to_ir.fetch("functions")), '"fn":"right.depth"'
     assert_equal :verified, composed.check.status
+
+    # 合成のブロックの式と詳細化の写像は、関数を持つモデルの上でも、構文木とIRの対応を検査できる。
+    with_block = Fmspec.compose(:both, left: part, right: part) { invariant(:same_n) { |s| s.left.n >= 0 } }
+    assert_equal :verified, with_block.check.status
+    counter = Fmspec.define(:counter) do
+      state :n, int(0..3), initial: 0
+      action(:inc) { |s| guard { s.n < 3 }; update(:n) { s.n + 1 } }
+    end
+    refinement = Fmspec.refinement(:r, concrete: part, abstract: counter) { map(:n) { |s| s.n } }
+    assert_equal :refines, refinement.check(max_eval_depth: 4).status
   end
 
   def test_definition_errors_are_reported
