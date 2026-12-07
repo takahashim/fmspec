@@ -264,9 +264,18 @@ fn read(io: &Io, path: &str, json: bool) -> Result<String, Run> {
     (io.read)(path).map_err(|e| failure(json, "input_error", format!("{path}: {e}")))
 }
 
+/// 読み込めなかったことの結果。読み込みを実行できなかったなら `internal_error`、それ以外は `invalid_model`。
+fn load_failure(json: bool, path: &str, e: &fmspec_api::LoadError) -> Run {
+    let status = fmspec_api::load_error(e)["status"]
+        .as_str()
+        .unwrap_or("invalid_model")
+        .to_owned();
+    failure(json, &status, format!("{path}: {e}"))
+}
+
 fn load_model(io: &Io, path: &str, json: bool) -> Result<Model, Run> {
     let text = read(io, path, json)?;
-    fmspec_api::load(&text).map_err(|e| failure(json, "invalid_model", format!("{path}: {e}")))
+    fmspec_api::load(&text).map_err(|e| load_failure(json, path, &e))
 }
 
 fn write_file(io: &Io, path: &str, body: &Value, json: bool) -> Result<(), Run> {
@@ -424,7 +433,7 @@ fn cmd_refine(io: &Io, a: &Args) -> Result<Run, Run> {
         return Err(usage(a.json, "refine には詳細化の文書のファイルを1つ指定します"));
     };
     let text = read(io, path, a.json)?;
-    let r = fmspec_api::load_refinement(&text).map_err(|e| failure(a.json, "invalid_model", format!("{path}: {e}")))?;
+    let r = fmspec_api::load_refinement(&text).map_err(|e| load_failure(a.json, path, &e))?;
     let body = fmspec_api::refine(&r, &Value::Object(a.options.clone()), None).map_err(|e| usage(a.json, e))?;
     Ok(finish(a.json, body))
 }

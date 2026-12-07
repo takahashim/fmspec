@@ -131,7 +131,7 @@ pub fn bfs(model: &CheckedModel, cond: &Conditions, opts: &BfsOptions) -> Search
 }
 
 /// `bfs` の本体。遷移の列挙 `successors` を引数に取るのは、列挙の不整合を探索が返すことをテストするためである。
-/// 評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す。
+/// 評価の予算が尽きたら、証拠の代わりに `Unavailable(EvalBudget)` を返す（見張りが評価を止めたなら、その理由）。
 fn search<F>(model: &CheckedModel, cond: &Conditions, opts: &BfsOptions, successors: F) -> SearchResult
 where
     F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
@@ -139,7 +139,7 @@ where
     let mut stats = Stats::default();
     let evidence = match explore(model, cond, opts, successors, &mut stats) {
         Ok(evidence) => Ok(evidence),
-        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(crate::stop::abort_limit())),
         Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
     };
     SearchResult { evidence, stats }

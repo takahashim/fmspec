@@ -10,14 +10,23 @@
 //! 代わりに、評価を伴う API を、既定の予算の深さに十分なスタックを持つスレッドで実行する。
 //! スタックは仮想メモリの予約で、使った分だけが実際に割り当てられる。
 
+//!
+//! スレッドを作れなければ、評価をせずにエラーを返す。呼び出し側のスレッドで評価すると、スタックが足りずに
+//! プロセスごと落ちうるからである。
+//!
+//! 探索と証拠の検査を伴う API は [`run_watched`] を使い、評価のスレッドの中で、中断要求と時間の上限を見張る
+//! （`fmspec_search::stop::watch`）。
+
+use crate::Interrupt;
+use serde_json::Value;
 use std::sync::Mutex;
 
 /// 評価のスレッドのスタックの大きさ。
 const EVAL_STACK_BYTES: usize = 256 * 1024 * 1024;
 
-/// `f` を、評価のスレッドで実行する。スレッドを作れなければ、呼び出し側のスレッドで実行する。
+/// `f` を、評価のスレッドで実行する。スレッドを作れなければ、`f` を実行せずにエラーの文言を返す。
 /// `f` が panic すれば、呼び出し側のスレッドで panic を続ける。
-pub(crate) fn run<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+pub(crate) fn run<R: Send>(f: impl FnOnce() -> R + Send) -> Result<R, String> {
     let slot = Mutex::new(Some(f));
     let take = || slot.lock().ok().and_then(|mut g| g.take());
     let joined = std::thread::scope(|s| {
@@ -31,12 +40,32 @@ pub(crate) fn run<R: Send>(f: impl FnOnce() -> R + Send) -> R {
             .map(|h| h.join())
     });
     match joined {
-        Ok(Ok(Some(r))) => r,
+        Ok(Ok(Some(r))) => Ok(r),
         Ok(Err(payload)) => std::panic::resume_unwind(payload),
-        // スレッドを作れなかった。関数はまだ実行していない。
-        Ok(Ok(None)) | Err(_) => match take() {
-            Some(f) => f(),
-            None => unreachable!("評価の関数は1度だけ実行する"),
-        },
+        Ok(Ok(None)) => Err("式を評価するスレッドが、評価の関数を受け取れませんでした".to_owned()),
+        Err(e) => Err(format!(
+            "式を評価するスレッド（スタック {} MiB）を作れません: {e}",
+            EVAL_STACK_BYTES / (1024 * 1024)
+        )),
     }
+}
+
+/// [`run`] と同じく評価のスレッドで `f` を実行し、その中で中断要求 `interrupt` と時間の上限を見張る。
+/// 時間の上限は、`f` の中で `options::deadline` が見張りに知らせる。
+pub(crate) fn run_watched<R: Send>(interrupt: Interrupt, f: impl FnOnce() -> R + Send) -> Result<R, String> {
+    run(|| fmspec_search::stop::watch(interrupt, f))
+}
+
+/// 結果のJSONを返す API の評価を、評価のスレッドで実行する。スレッドを作れなければ、
+/// 結果の代わりに `internal_error` の報告を返す。
+pub(crate) fn evaluate(f: impl FnOnce() -> Result<Value, String> + Send) -> Result<Value, String> {
+    run(f).unwrap_or_else(|message| Ok(crate::report::no_eval_thread(&message)))
+}
+
+/// [`evaluate`] と同じく実行し、中断要求 `interrupt` と時間の上限を見張る（[`run_watched`]）。
+pub(crate) fn evaluate_watched(
+    interrupt: Interrupt,
+    f: impl FnOnce() -> Result<Value, String> + Send,
+) -> Result<Value, String> {
+    run_watched(interrupt, f).unwrap_or_else(|message| Ok(crate::report::no_eval_thread(&message)))
 }

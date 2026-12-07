@@ -250,3 +250,66 @@ fn remembered_values_keep_the_number_of_calls_small() {
     assert_eq!(short["status"], "inconclusive", "{short}");
     assert_eq!(short["reason"], "eval_budget", "{short}");
 }
+
+/// 不変条件が、`n + 1` の3乗通りの引数で関数を呼ぶモデル。引数がすべて違うので、覚えた値の表は効かない。
+fn many_calls(n: i64) -> Value {
+    let ty = json!({"int": {"min": 0, "max": n}});
+    let leaf = json!({
+        "name": "leaf",
+        "params": [{"name": "a", "type": ty}, {"name": "b", "type": ty}, {"name": "c", "type": ty}],
+        "returns": {"bool": {}},
+        "decreases": {"int": 0},
+        "body": {"ge": [{"add": [{"local": "a"}, {"add": [{"local": "b"}, {"local": "c"}]}]}, {"int": 0}]}
+    });
+    let body = call("leaf", json!([{"local": "i"}, {"local": "j"}, {"local": "k"}]));
+    let body = json!({"forall": {"name": "k", "type": ty, "body": body}});
+    let body = json!({"forall": {"name": "j", "type": ty, "body": body}});
+    let inv = json!({"name": "all", "expr": {"forall": {"name": "i", "type": ty, "body": body}}});
+    counter(json!([leaf]), 0, json!([inv]))
+}
+
+/// 呼び出しの多い1つの式の評価の途中でも、時間の上限と中断要求で打ち切る。
+#[test]
+fn the_time_limit_stops_a_long_evaluation() {
+    let m = model(&many_calls(4000));
+    let opts = json!({"max_time_ms": 100, "max_eval_calls": 1_000_000_000_000_u64});
+    let started = std::time::Instant::now();
+    let r = check(&m, &opts, None).unwrap();
+    assert_eq!(r["status"], "inconclusive", "{r}");
+    assert_eq!(r["reason"], "max_time_ms", "{r}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let started = std::time::Instant::now();
+    let interrupt = move || started.elapsed() > std::time::Duration::from_millis(100);
+    let r = check(&m, &json!({"max_eval_calls": 1_000_000_000_000_u64}), Some(&interrupt)).unwrap();
+    assert_eq!(r["status"], "inconclusive", "{r}");
+    assert_eq!(r["reason"], "interrupted", "{r}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// 証明書の検査も、1つの状態の検査の途中で時間の上限に達したら打ち切る。
+#[test]
+fn the_time_limit_stops_a_long_certificate_check() {
+    let light = model(&many_calls(3));
+    let r = check(&light, &json!({"certificate": true}), None).unwrap();
+    assert_eq!(r["status"], "verified", "{r}");
+    let heavy = model(&many_calls(4000));
+    let opts = json!({"max_time_ms": 100, "max_eval_calls": 1_000_000_000_000_u64, "allow_other_model": true});
+    let started = std::time::Instant::now();
+    let again = verify_certificate(&heavy, &r["certificate"].to_string(), &opts, None).unwrap();
+    assert_eq!(again["status"], "inconclusive", "{again}");
+    assert_eq!(again["reason"], "max_time_ms", "{again}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}

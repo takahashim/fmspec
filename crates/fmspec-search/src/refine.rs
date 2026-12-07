@@ -8,7 +8,7 @@ use crate::bfs::{BfsOptions, Stats};
 use crate::budget::Halt;
 use crate::check::Internal;
 use crate::inconsistency::{successors, Inconsistency};
-use crate::stop::stopped;
+use crate::stop::{stop_reason, stopped};
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::evidence::{Certificate, Claim, Limit, TraceStep};
 use fmspec_core::kernel::evidence::{RefClaim, RefEvidence};
@@ -79,7 +79,7 @@ fn search(
     let mut stats = Stats::default();
     let evidence = match explore(b, cb, a, f, opts, &mut stats) {
         Ok(evidence) => Ok(evidence),
-        Err(Halt::Exhausted) => Ok(RefEvidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Exhausted) => Ok(RefEvidence::Unavailable(crate::stop::abort_limit())),
         Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
     };
     (evidence, stats)
@@ -248,7 +248,25 @@ pub fn refine(b: &CheckedModel, cb: &Conditions, a: &CheckedModel, f: &Vec<Expr>
         Err(i) => (RefEvidence::Unavailable(Limit::Interrupted), Some(i)),
     };
     let started = Instant::now();
-    let verdict = decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.state());
+    // 証明書の検査は長く続きうるので、見張りで止める。トレースは時間の上限を過ぎても検査を終える。
+    let (verdict, evidence) = if let RefEvidence::Certificate(_) = &evidence {
+        let verdict = decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.watched_state());
+        match (verdict.limit(), stop_reason()) {
+            (Some(Limit::EvalBudget), Some(limit)) => {
+                let evidence = RefEvidence::Unavailable(limit);
+                (
+                    decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.state()),
+                    evidence,
+                )
+            }
+            _ => (verdict, evidence),
+        }
+    } else {
+        (
+            decide_refinement(b, cb, a, f, &evidence, &mut opts.eval.state()),
+            evidence,
+        )
+    };
     let gate_time = started.elapsed();
     let status = match inconsistency {
         Some(i) => RefStatus::InternalError(Internal::Inconsistent(i)),

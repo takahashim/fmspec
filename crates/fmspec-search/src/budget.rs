@@ -34,19 +34,29 @@ impl Default for EvalBudget {
     }
 }
 
-/// 評価の予算が尽きた。
+/// 評価の予算が尽きたか、見張りが評価を止めた（[`crate::stop::abort_limit`] が理由を区別する）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Exhausted;
 
 impl EvalBudget {
-    /// 予算を満たした評価の状態。判定ゲートに渡す。
+    /// 予算を満たした評価の状態。見張り（[`crate::stop::watch`]）では止まらない。
+    /// 見つけた反例のトレースの検査のように、時間の上限を過ぎても終えたい評価に使う。
     pub fn state(&self) -> EvalState {
         EvalState::new(self.max_depth, self.max_calls)
     }
 
-    /// 予算を満たした評価の状態で `f` を評価する。予算が尽きたら `Exhausted` を返す。
+    /// 予算を満たし、このスレッドの見張りが中断要求か時間の上限で止める評価の状態。
+    /// 見張りがなければ [`EvalBudget::state`] と同じ。
+    pub fn watched_state(&self) -> EvalState {
+        match crate::stop::current_flag() {
+            Some(flag) => EvalState::with_stop(self.max_depth, self.max_calls, flag),
+            None => self.state(),
+        }
+    }
+
+    /// 見張られた評価の状態で `f` を評価する。予算が尽きるか、見張りが止めたら `Exhausted` を返す。
     pub(crate) fn run<T>(&self, f: impl FnOnce(&mut EvalState) -> T) -> Result<T, Exhausted> {
-        let mut st = self.state();
+        let mut st = self.watched_state();
         let r = f(&mut st);
         if st.aborted {
             Err(Exhausted)

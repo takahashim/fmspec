@@ -72,7 +72,7 @@ fn parse_seen(v: Option<&Value>) -> Result<(HashSet<Vec<i64>>, Vec<TransitionCod
 /// `seen`（`{"states": [状態の符号], "transitions": [[状態の符号, 操作, 引数の符号]]}`）。
 /// グラフは対象の操作だけで決まるので、ほかの検査条件（`invariants`、`contracts`、`deadlock`）は受け付けない。
 pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_only(opts, &["actions", "max_states", "max_time_ms", "seen"])?;
         let cond = conditions(model, map)?;
         let (states, seen_transitions) = parse_seen(map.get("seen"))?;
@@ -143,7 +143,7 @@ pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
 /// オプションは、`actions`（対象の操作）、`max_states`、`max_time_ms`、`max_steps`（1経路の最大入力数、既定は20）、
 /// `inject`（セッションと同じ、注入する内部選択）。`coverage` と同じく、ほかの検査条件は受け付けない。
 pub fn test_paths(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_only(opts, &["actions", "max_states", "max_time_ms", "max_steps", "inject"])?;
         let cond = conditions(model, map)?;
         let max_steps = size(count(map, "max_steps", 1)?.unwrap_or(DEFAULT_MAX_STEPS));

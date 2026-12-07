@@ -247,7 +247,13 @@ module Fmspec
     def native
       @native ||= begin
         loaded = Native::Model.load(to_json)
-        raise InvalidModelError, JSON.parse(loaded).fetch("message") if loaded.is_a?(String)
+        if loaded.is_a?(String)
+          body = JSON.parse(loaded)
+          # 読み込みを実行できなかった（式を評価するスレッドを作れないなど）のは、モデルの誤りではない。
+          raise InternalError, body.fetch("message") if body["status"] == "internal_error"
+
+          raise InvalidModelError, body.fetch("message")
+        end
 
         loaded
       end

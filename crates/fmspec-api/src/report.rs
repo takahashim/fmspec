@@ -27,6 +27,11 @@ pub(crate) fn usage_error(message: &str) -> Value {
     json!({"status": "usage_error", "message": message})
 }
 
+/// 評価のスレッドを作れず、評価をしなかったことの報告。モデルの誤りでも使い方の誤りでもないので `internal_error` にする。
+pub(crate) fn no_eval_thread(message: &str) -> Value {
+    json!({"status": "internal_error", "message": message})
+}
+
 /// モデルの概要。IR検証を通ったことの報告に使う。
 pub(crate) fn describe(model: &Model) -> Value {
     json!({

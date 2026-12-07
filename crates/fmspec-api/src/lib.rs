@@ -17,7 +17,7 @@ mod stack;
 use fmspec_core::kernel::evidence::Evidence;
 use fmspec_core::kernel::gate::decide;
 use fmspec_core::kernel::gate::VerdictKind;
-use fmspec_ir::{read_certificate, read_trace, LoadError};
+use fmspec_ir::{read_certificate, read_trace};
 use fmspec_search::{
     check as search_check, check_sym, judge, sample, shrink as search_shrink, ShrinkOptions, SimOptions,
 };
@@ -30,19 +30,19 @@ use serde_json::{json, Value};
 use std::time::Instant;
 
 pub use coverage::{coverage, test_paths};
-pub use fmspec_ir::{Model, Refinement};
+pub use fmspec_ir::{LoadError, Model, Refinement};
 pub use human::human;
 pub use refine::{describe_refinement, refine};
 pub use session::Session;
 
 /// IRのJSONを読み込む。初期条件の評価は関数を呼べるので、評価のスレッドで読む。
 pub fn load(json: &str) -> Result<Model, LoadError> {
-    stack::run(|| fmspec_ir::load(json))
+    stack::run(|| fmspec_ir::load(json)).unwrap_or_else(|message| Err(LoadError::Unavailable(message)))
 }
 
 /// 詳細化のJSONを読み込む。
 pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
-    stack::run(|| fmspec_ir::load_refinement(json))
+    stack::run(|| fmspec_ir::load_refinement(json)).unwrap_or_else(|message| Err(LoadError::Unavailable(message)))
 }
 
 /// 中断要求の問い合わせ。真を返したら、探索か証明書の検査を打ち切って `inconclusive` を返す。
@@ -61,9 +61,14 @@ pub fn describe(model: &Model) -> Value {
     report::describe(model)
 }
 
-/// IRを読み込めなかったことの報告。
+/// IRを読み込めなかったことの報告。読み込みを実行できなかった（`LoadError::Unavailable`）なら `internal_error`、
+/// それ以外は `invalid_model` にする。
 pub fn load_error(e: &LoadError) -> Value {
-    json!({"status": "invalid_model", "message": e.to_string()})
+    let status = match e {
+        LoadError::Unavailable(_) => "internal_error",
+        _ => "invalid_model",
+    };
+    json!({"status": status, "message": e.to_string()})
 }
 
 /// 式ブロックを持つ宣言の記録（`{"declarations": [...]}`）の各記録が、IRの同じ名前の宣言に対応するかを、
@@ -87,7 +92,7 @@ pub fn check_invariant_ast(records: &str, ir: &str) -> Value {
 /// `max_check_cost`（判定ゲートが証拠の検査にかける評価回数の上限）、
 /// `certificate`（真なら、受理された証明書を結果に含める）。
 pub fn check(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_with_conditions(
             opts,
             &[
@@ -133,7 +138,7 @@ pub fn check(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value,
 ///
 /// オプションは、検査条件、`seed`（既定は0）、`traces`（既定は100）、`max_steps`（既定は100）、`max_time_ms`。
 pub fn simulate(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_with_conditions(opts, &["seed", "traces", "max_steps", "max_time_ms"])?;
         let cond = conditions(model, map)?;
         let seed = count(map, "seed", 0)?.unwrap_or(0);
@@ -172,7 +177,7 @@ pub fn verify_certificate(
     opts: &Value,
     interrupt: Interrupt,
 ) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_with_conditions(opts, &["max_check_cost", "max_time_ms", ALLOW_OTHER_MODEL])?;
         let cond = conditions(model, map)?;
         let gate = gate_options(map, interrupt, deadline(map)?)?;
@@ -206,7 +211,7 @@ pub fn replay(model: &Model, trace: &str) -> Value {
 /// `inconclusive` とする）と `allow_other_model`（`verify_certificate` と同じ）。
 /// 判定ゲートはトレースを区切らずに検査するので、時間の上限と中断要求は受け付けない。
 pub fn replay_with(model: &Model, trace: &str, opts: &Value) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate(|| {
         let map = options_only(opts, &["max_check_cost", ALLOW_OTHER_MODEL])?;
         let gate = trace_gate_options(map)?;
         let loaded = match read_trace(model, trace, flag(map, ALLOW_OTHER_MODEL)?) {
@@ -245,7 +250,7 @@ const DEFAULT_SHRINK_ATTEMPTS: u64 = 10_000;
 /// 時間の上限か中断要求に達したら縮小を打ち切り、それまでに判定ゲートが受理した候補を返す
 /// （`shrink.limit` は `max_time_ms` か `interrupted`）。
 pub fn shrink(model: &Model, trace: &str, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_only(opts, &["attempts", "max_time_ms", "max_check_cost", ALLOW_OTHER_MODEL])?;
         let attempts = count(map, "attempts", 1)?.unwrap_or(DEFAULT_SHRINK_ATTEMPTS);
         let deadline = deadline(map)?;

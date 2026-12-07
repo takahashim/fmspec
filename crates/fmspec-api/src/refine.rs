@@ -32,7 +32,7 @@ fn ref_conditions(model: &Model, opts: &Map<String, Value>) -> Result<Conditions
 /// オプションは、`actions`（具体モデルの対象の操作の名前の配列。省略時はすべて）、`max_states`、`max_depth`、`max_time_ms`。
 /// 抽象モデルの操作は、すべてを照合に使う。検査しない検査条件（`invariants`、`contracts`、`deadlock`）は受け付けない。
 pub fn refine(r: &Refinement, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    crate::stack::run(|| {
+    crate::stack::evaluate_watched(interrupt, || {
         let map = options_only(opts, &["actions", "max_states", "max_depth", "max_time_ms"])?;
         let cond = ref_conditions(&r.concrete, map)?;
         let opts = bfs_options(map, interrupt, None)?;

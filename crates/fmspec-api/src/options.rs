@@ -160,8 +160,11 @@ pub(crate) fn max_states(map: &Map<String, Value>) -> Result<Option<usize>, Stri
 
 /// 時間の上限 `max_time_ms`（0以上のミリ秒）を、呼び出した時刻からの期限にする。
 /// 時刻として表せないほど大きな値は、上限なしとする。
+/// 見張り（`stack::run_watched`）の中なら、見張りにも時刻を知らせる。
 pub(crate) fn deadline(map: &Map<String, Value>) -> Result<Option<Instant>, String> {
-    Ok(count(map, "max_time_ms", 0)?.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms))))
+    let at = count(map, "max_time_ms", 0)?.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    fmspec_search::stop::set_deadline(at);
+    Ok(at)
 }
 
 /// 真偽値のオプション。省略または `null` なら `None`。

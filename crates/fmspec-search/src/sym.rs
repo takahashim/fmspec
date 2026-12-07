@@ -8,7 +8,7 @@ use crate::bfs::{BfsOptions, Stats};
 use crate::budget::{EvalBudget, Exhausted, Halt};
 use crate::check::{inconsistent, status_of, Outcome};
 use crate::inconsistency::{successors, Inconsistency};
-use crate::stop::stopped;
+use crate::stop::{stop_reason, stopped};
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::eval::ErrKind;
 use fmspec_core::kernel::evidence::{Certificate, Claim, Evidence, Limit, TraceStep};
@@ -181,7 +181,7 @@ pub fn bfs_sym(
     let mut stats = Stats::default();
     let evidence = match explore(model, cond, sw, opts, &mut stats) {
         Ok(evidence) => Ok(evidence),
-        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(Limit::EvalBudget)),
+        Err(Halt::Exhausted) => Ok(Evidence::Unavailable(crate::stop::abort_limit())),
         Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
     };
     (evidence, stats)
@@ -314,7 +314,25 @@ pub fn check_sym(
     let mut outcome = match found {
         Ok(evidence) => {
             let started = Instant::now();
-            let verdict = decide_symmetric(model, cond, swaps, &evidence, &mut opts.eval.state());
+            // 証明書の検査は長く続きうるので、見張りで止める。トレースは時間の上限を過ぎても検査を終える。
+            let (verdict, evidence) = if let Evidence::Certificate(_) = &evidence {
+                let verdict = decide_symmetric(model, cond, swaps, &evidence, &mut opts.eval.watched_state());
+                match (verdict.limit(), stop_reason()) {
+                    (Some(Limit::EvalBudget), Some(limit)) => {
+                        let evidence = Evidence::Unavailable(limit);
+                        (
+                            decide_symmetric(model, cond, swaps, &evidence, &mut opts.eval.state()),
+                            evidence,
+                        )
+                    }
+                    _ => (verdict, evidence),
+                }
+            } else {
+                (
+                    decide_symmetric(model, cond, swaps, &evidence, &mut opts.eval.state()),
+                    evidence,
+                )
+            };
             Outcome {
                 status: status_of(&verdict),
                 verdict,

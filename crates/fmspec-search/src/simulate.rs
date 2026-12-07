@@ -11,7 +11,7 @@ use crate::claim::{contract_claim, deadlock_claim, invariant_claim, selected};
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
 use fmspec_core::kernel::checked::CheckedModel;
-use fmspec_core::kernel::evidence::{Claim, Evidence, Limit, TraceStep};
+use fmspec_core::kernel::evidence::{Claim, Evidence, TraceStep};
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::{Enumerated, Transition};
 use std::time::Instant;
@@ -90,7 +90,7 @@ where
     let mut stats = SimStats::default();
     let evidence = match sample_traces(model, cond, opts, successors, &mut stats) {
         Ok(evidence) => Ok(evidence),
-        Err(Halt::Exhausted) => Ok(Some(Evidence::Unavailable(Limit::EvalBudget))),
+        Err(Halt::Exhausted) => Ok(Some(Evidence::Unavailable(crate::stop::abort_limit()))),
         Err(Halt::Inconsistent(inconsistency)) => Err(inconsistency),
     };
     SimResult { evidence, stats }

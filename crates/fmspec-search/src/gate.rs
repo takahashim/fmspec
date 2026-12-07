@@ -8,7 +8,7 @@
 
 use crate::budget::EvalBudget;
 use crate::claim::selected;
-use crate::stop::stopped;
+use crate::stop::{stop_reason, stopped};
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::evidence::{Evidence, Limit};
 use fmspec_core::kernel::gate::{decide, CertCheck, Verdict};
@@ -164,7 +164,11 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         Err(verdict) => return (verdict, evidence),
     };
     loop {
-        if let Some(verdict) = check.advance(chunk, &mut opts.eval.state()) {
+        // 証明書の検査は長く続きうるので、区切りの中の評価も見張りで止める。見張りが止めたなら、理由を付け替える。
+        if let Some(verdict) = check.advance(chunk, &mut opts.eval.watched_state()) {
+            if let (Some(Limit::EvalBudget), Some(limit)) = (verdict.limit(), stop_reason()) {
+                return (check.stop(limit), Evidence::Unavailable(limit));
+            }
             return gave_up_inside(verdict, evidence);
         }
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {

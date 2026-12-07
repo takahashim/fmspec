@@ -169,6 +169,8 @@ pub enum LoadError {
     Schema { path: String, message: String },
     /// 中核のIR検証がモデルを拒否した。
     Invalid { reason: InvalidModel, message: String },
+    /// 読み込みを実行できなかった（式を評価するスレッドを作れないなど）。モデルの誤りではない。
+    Unavailable(String),
 }
 
 impl fmt::Display for LoadError {
@@ -177,6 +179,7 @@ impl fmt::Display for LoadError {
             LoadError::Json(message) => write!(f, "JSONとして読めません: {message}"),
             LoadError::Schema { path, message } => write!(f, "{path}: {message}"),
             LoadError::Invalid { message, .. } => write!(f, "{message}"),
+            LoadError::Unavailable(message) => write!(f, "{message}"),
         }
     }
 }

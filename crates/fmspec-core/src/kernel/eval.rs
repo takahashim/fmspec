@@ -6,8 +6,10 @@
 
 use crate::kernel::model::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
+use vstd::atomic_ghost::*;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::hash::{axiom_random_state_builds_valid_hashers, axiom_u64_obeys_hash_table_key_model};
@@ -374,13 +376,22 @@ pub open spec fn prop_spec(e: Expr, env: Env) -> Result<bool, ErrKind> {
 /// 表を引けた呼び出しは本体を評価せず、予算も使わない。表も、1つの式の評価を始めるたびに空にする。
 /// 式をまたいで残すと、表を引けるかどうかが前に評価した式によって変わり、同じ式に使う予算が、探索と証拠の検査で
 /// 食い違いうるからである。表の項目が意味論の値と等しいこと（[`memo_ok`]）は、評価器の中で保つ。
+///
+/// 止める旗（`stop`）があれば、表を引けなかった呼び出しの [`POLL_CALLS`] 回ごとに旗を読み、立っていれば
+/// 予算が尽きたときと同じく `aborted` を立てて評価を打ち切る。旗は評価の外（期限や中断を見張るスレッド）が立てる。
+/// 旗を立てる時刻は実行ごとに違うので、旗で打ち切った評価の結果は、予算で打ち切った評価と同じく使わない。
 pub struct EvalState {
     pub depth: u64,
     pub max_calls: u64,
     pub calls: u64,
     pub aborted: bool,
     pub memo: HashMap<u64, Vec<MemoEntry>>,
+    pub stop: Option<Arc<StopFlag>>,
+    pub poll: u64,
 }
+
+/// 止める旗を読む間隔（表を引けなかった呼び出しの回数）。
+pub const POLL_CALLS: u64 = 1024;
 
 impl EvalState {
     /// 入れ子の深さの上限 `depth` と、1つの式の評価での呼び出しの回数の上限 `calls` を持つ状態。
@@ -390,7 +401,74 @@ impl EvalState {
     {
         broadcast use axiom_u64_obeys_hash_table_key_model, axiom_random_state_builds_valid_hashers;
 
-        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new() }
+        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), stop: None, poll: 0 }
+    }
+
+    /// [`EvalState::new`] に、止める旗 `stop` を持たせた状態。
+    pub fn with_stop(depth: u64, calls: u64, stop: Arc<StopFlag>) -> (r: EvalState)
+        ensures
+            !r.aborted,
+    {
+        broadcast use axiom_u64_obeys_hash_table_key_model, axiom_random_state_builds_valid_hashers;
+
+        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), stop: Some(stop), poll: 0 }
+    }
+
+    /// 止める旗が立っているかを、[`POLL_CALLS`] 回に1回だけ読む。
+    fn stop_requested(&mut self) -> (r: bool)
+        ensures
+            final(self).depth == old(self).depth,
+            final(self).max_calls == old(self).max_calls,
+            final(self).calls == old(self).calls,
+            final(self).aborted == old(self).aborted,
+            final(self).memo == old(self).memo,
+    {
+        if self.poll > 0 {
+            self.poll = self.poll - 1;
+            return false;
+        }
+        self.poll = POLL_CALLS;
+        match &self.stop {
+            Some(flag) => flag.is_set(),
+            None => false,
+        }
+    }
+}
+
+struct_with_invariants!{
+    /// 評価を止める旗。どのスレッドからも立てられ、読める。一度立てた旗は下ろさない。
+    pub struct StopFlag {
+        flag: AtomicBool<_, (), _>,
+    }
+
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        invariant on flag with () is (v: bool, g: ()) {
+            true
+        }
+    }
+}
+
+impl StopFlag {
+    /// 立っていない旗。
+    pub fn new() -> (r: Self) {
+        StopFlag { flag: AtomicBool::new(Ghost(()), false, Tracked(())) }
+    }
+
+    /// 旗を立てる。
+    pub fn set(&self) {
+        proof {
+            use_type_invariant(self);
+        }
+        atomic_with_ghost!(&self.flag => store(true); ghost g => {});
+    }
+
+    /// 旗が立っているか。
+    pub fn is_set(&self) -> bool {
+        proof {
+            use_type_invariant(self);
+        }
+        atomic_with_ghost!(&self.flag => load(); ghost g => {})
     }
 }
 
@@ -985,7 +1063,8 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
                     }
                 },
                 None => {
-                    if st.calls == 0 || st.depth == 0 {
+                    // 打ち切った評価では、残りの呼び出しも評価しない。
+                    if st.aborted || st.calls == 0 || st.depth == 0 || st.stop_requested() {
                         st.aborted = true;
                         return Err(ErrKind::Unbound);
                     }
@@ -1199,6 +1278,12 @@ fn quant(
         assert(ls@ =~= ls0.push(decode(*ty, x as i64)));
         match to_bool(eval_in(body, c, ls, st)) {
             Err(k) => {
+                // 打ち切った評価の結果は使わないので、残りの要素を評価しない。
+                if st.aborted {
+                    ls.pop();
+                    assert(ls@ =~= ls0);
+                    return Err(k);
+                }
                 if pend.is_none() {
                     pend = Some(k);
                 }

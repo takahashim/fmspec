@@ -279,37 +279,35 @@ impl Session {
     /// `inject`（操作名から、注入する内部選択の名前の配列へのオブジェクト）、`max_candidates`。
     /// 照合はデッドロックを検査しないので、`deadlock` は受け付けない。
     pub fn new(model: Arc<Model>, opts: &Value) -> Result<Session, String> {
-        crate::stack::run(|| {
-            let map = options_only(
-                opts,
-                &[
-                    "actions",
-                    "invariants",
-                    "contracts",
-                    "seed",
-                    "observe",
-                    "inject",
-                    "max_candidates",
-                ],
-            )?;
-            let cond = conditions(&model, map)?;
-            let seed = count(map, "seed", 0)?.unwrap_or(0);
-            let max = count(map, "max_candidates", 1)?.unwrap_or(DEFAULT_MAX_CANDIDATES);
-            let wire = Wire::new(model, map)?;
-            let inner = fmspec_search::Session::new(
-                cond,
-                wire.observed_slots(),
-                wire.inject_slots(),
-                seed,
-                size(max),
-                crate::options::eval_budget(map)?,
-            );
-            Ok(Session {
-                wire,
-                inner,
-                started: false,
-                finished: false,
-            })
+        let map = options_only(
+            opts,
+            &[
+                "actions",
+                "invariants",
+                "contracts",
+                "seed",
+                "observe",
+                "inject",
+                "max_candidates",
+            ],
+        )?;
+        let cond = conditions(&model, map)?;
+        let seed = count(map, "seed", 0)?.unwrap_or(0);
+        let max = count(map, "max_candidates", 1)?.unwrap_or(DEFAULT_MAX_CANDIDATES);
+        let wire = Wire::new(model, map)?;
+        let inner = fmspec_search::Session::new(
+            cond,
+            wire.observed_slots(),
+            wire.inject_slots(),
+            seed,
+            size(max),
+            crate::options::eval_budget(map)?,
+        );
+        Ok(Session {
+            wire,
+            inner,
+            started: false,
+            finished: false,
         })
     }
 
@@ -362,7 +360,7 @@ impl Session {
 
     /// 初期観測を渡す。1つのセッションには1回だけ渡せる。
     pub fn start(&mut self, observation: &Value) -> Result<Value, String> {
-        crate::stack::run(|| {
+        crate::stack::evaluate(|| {
             if self.started {
                 return Err("初期観測はすでに渡しました".to_string());
             }
@@ -383,7 +381,7 @@ impl Session {
 
     /// 次の入力を問い合わせる。
     pub fn next_input(&mut self) -> Result<Value, String> {
-        crate::stack::run(|| {
+        crate::stack::evaluate(|| {
             self.going_on("初期観測を渡す前に、次の入力は選べません")?;
             let reply = match self.inner.next_input() {
                 NextInput::Input { action, params } => {
@@ -412,7 +410,7 @@ impl Session {
     /// 応答は `{"status": "inputs", "inputs": [...]}` で、有効な入力を持つ候補があるのに共通の入力がなければ
     /// `no_common_input`（照合は続く）、モデルの評価エラーなら `model_error`（照合を終える）である。
     pub fn inputs(&mut self) -> Result<Value, String> {
-        crate::stack::run(|| {
+        crate::stack::evaluate(|| {
             self.going_on("初期観測を渡す前に、入力は列挙できません")?;
             let reply = match self.inner.inputs() {
                 Inputs::Listed(common) => {
@@ -432,7 +430,7 @@ impl Session {
 
     /// 入力（`{"action", "args"}`）が全候補で有効かを確かめる。候補集合は変えないので、`invalid` でもセッションは続く。
     pub fn check_input(&mut self, input: &Value) -> Result<Value, String> {
-        crate::stack::run(|| {
+        crate::stack::evaluate(|| {
             self.going_on("初期観測を渡す前に、入力は確かめられません")?;
             let (action, params) = self.wire.input(input)?;
             let reply = match self.inner.check_input(action, &params) {
@@ -447,7 +445,7 @@ impl Session {
 
     /// 実装の応答（`{"action", "args", "output", "observation"}`）を渡す。
     pub fn observe(&mut self, report: &Value) -> Result<Value, String> {
-        crate::stack::run(|| {
+        crate::stack::evaluate(|| {
             self.going_on("初期観測を渡す前に、応答は渡せません")?;
             let (action, params) = self.wire.input(report)?;
             let observed = self.wire.response(action, report)?;
