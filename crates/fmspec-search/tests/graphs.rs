@@ -10,12 +10,12 @@ use fmspec_core::kernel::checked::{validate, CheckedModel};
 use fmspec_core::kernel::eval::ErrKind;
 use fmspec_core::kernel::evidence::{Claim, Evidence, Limit, TraceStep};
 use fmspec_core::kernel::gate::{decide, VerdictKind};
-use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, RawModel, Type, Update, Value};
+use fmspec_core::kernel::model::{Action, BinOp, Contract, Expr, Func, RawModel, Type, Update, Value};
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_core::kernel::step::Site;
 use fmspec_search::{
-    check, explore, sample, shrink, simulate, test_paths, BfsOptions, Outcome, ShrinkOptions, ShrinkStop, SimOptions,
-    Status,
+    check, check_sym, explore, sample, shrink, simulate, test_paths, BfsOptions, EvalBudget, GraphOptions, Outcome,
+    ShrinkOptions, ShrinkStop, SimOptions, Status,
 };
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -57,6 +57,7 @@ fn graph(n: i64, edges: &[(i64, i64)], bad: &[i64]) -> CheckedModel {
         invariants,
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -304,6 +305,7 @@ fn a_larger_state_space_is_explored_completely() {
         invariants: vec![],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     let m = validate(raw).unwrap();
     let o = run(&m, false, None);
@@ -413,6 +415,7 @@ fn simulations_follow_the_seed_like_an_independent_sampler() {
             max_steps: (seed % 9) as usize,
             interrupt: None,
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let (expected, completed, total) = expected_simulation(&inits, &edges, &bad, deadlock, &opts);
         let result = simulate(&m, &cond, &opts);
@@ -452,6 +455,7 @@ fn an_interrupt_request_stops_the_simulation() {
         max_steps: 10,
         interrupt: Some(&|| true),
         deadline: None,
+        eval: fmspec_search::EvalBudget::default(),
     };
     let sampled = sample(&m, &conditions(&m, false), &opts);
     let o = sampled.found.unwrap();
@@ -469,6 +473,7 @@ fn an_interrupt_request_stops_a_simulation_without_steps() {
         max_steps: 0,
         interrupt: Some(&|| true),
         deadline: None,
+        eval: fmspec_search::EvalBudget::default(),
     };
     let result = simulate(&m, &conditions(&m, false), &opts);
     assert!(matches!(
@@ -514,6 +519,7 @@ fn shrunk_traces_keep_the_claim_and_no_single_step_can_be_removed() {
             max_steps: 30,
             interrupt: None,
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let Ok(Some(Evidence::Trace(start, steps, claim))) = simulate(&m, &cond, &opts).evidence else {
             continue;
@@ -527,7 +533,14 @@ fn shrunk_traces_keep_the_claim_and_no_single_step_can_be_removed() {
 
         let best = shrink(&m, &cond, &start, &steps, &claim, &ShrinkOptions::attempts(10_000)).steps;
         let accepted = |steps: Vec<TraceStep>| {
-            decide(&m, &cond, &Evidence::Trace(start.clone(), steps, claim.clone())).kind() == VerdictKind::Violated
+            decide(
+                &m,
+                &cond,
+                &Evidence::Trace(start.clone(), steps, claim.clone()),
+                &mut fmspec_search::EvalBudget::default().state(),
+            )
+            .kind()
+                == VerdictKind::Violated
         };
         assert!(accepted(best.clone()), "seed {seed}");
         let shortest = distances_from(start[0], n, &edges)[bad[0] as usize].unwrap();
@@ -588,6 +601,7 @@ fn graph_with_args(n: i64, edges: &[(i64, i64)], bad: &[i64]) -> CheckedModel {
         invariants,
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -636,6 +650,7 @@ fn shrunk_traces_keep_the_claim_and_no_single_step_or_argument_can_be_reduced() 
             max_steps: 30,
             interrupt: None,
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let Ok(Some(Evidence::Trace(start, steps, claim))) = simulate(&m, &cond, &opts).evidence else {
             continue;
@@ -648,7 +663,14 @@ fn shrunk_traces_keep_the_claim_and_no_single_step_or_argument_can_be_reduced() 
 
         let best = shrink(&m, &cond, &start, &steps, &claim, &ShrinkOptions::attempts(10_000)).steps;
         let accepted = |steps: Vec<TraceStep>| {
-            decide(&m, &cond, &Evidence::Trace(start.clone(), steps, claim.clone())).kind() == VerdictKind::Violated
+            decide(
+                &m,
+                &cond,
+                &Evidence::Trace(start.clone(), steps, claim.clone()),
+                &mut fmspec_search::EvalBudget::default().state(),
+            )
+            .kind()
+                == VerdictKind::Violated
         };
         assert!(accepted(best.clone()), "seed {seed}");
         assert!(best.len() <= steps.len(), "seed {seed}");
@@ -714,6 +736,7 @@ fn adder(bound: i64) -> CheckedModel {
         invariants: vec![Expr::Bin(BinOp::Lt, Box::new(Expr::Var(0)), Box::new(int(bound)))],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -741,7 +764,14 @@ fn shrinking_a_long_trace_stops_at_the_deadline_with_an_accepted_trace() {
     let steps = adds(&[1; 3000]);
     let claim = Claim::Invariant(0);
     let accepted = |steps: &[TraceStep]| {
-        decide(&m, &cond, &Evidence::Trace(vec![0], steps.to_vec(), claim.clone())).kind() == VerdictKind::Violated
+        decide(
+            &m,
+            &cond,
+            &Evidence::Trace(vec![0], steps.to_vec(), claim.clone()),
+            &mut fmspec_search::EvalBudget::default().state(),
+        )
+        .kind()
+            == VerdictKind::Violated
     };
     assert!(accepted(&steps));
     let started = Instant::now();
@@ -749,6 +779,7 @@ fn shrinking_a_long_trace_stops_at_the_deadline_with_an_accepted_trace() {
         attempts: 10_000,
         interrupt: None,
         deadline: started.checked_add(Duration::from_millis(100)),
+        eval: fmspec_search::EvalBudget::default(),
     };
     let shrunk = shrink(&m, &cond, &[0], &steps, &claim, &opts);
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
@@ -777,6 +808,7 @@ fn an_interrupt_request_stops_the_shrinking_with_the_last_accepted_trace() {
             attempts: 10_000,
             interrupt: Some(&interrupt),
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let part = shrink(&m, &cond, &[0], &steps, &claim, &opts);
         assert_eq!(
@@ -784,7 +816,13 @@ fn an_interrupt_request_stops_the_shrinking_with_the_last_accepted_trace() {
             (k, Some(ShrinkStop::Limit(Limit::Interrupted)))
         );
         // 打ち切った時点の結果は、判定ゲートが同じ主張で受理したトレースである。
-        let kind = decide(&m, &cond, &Evidence::Trace(vec![0], part.steps.clone(), claim.clone())).kind();
+        let kind = decide(
+            &m,
+            &cond,
+            &Evidence::Trace(vec![0], part.steps.clone(), claim.clone()),
+            &mut fmspec_search::EvalBudget::default().state(),
+        )
+        .kind();
         assert_eq!(kind, VerdictKind::Violated, "k = {k}");
         assert!(part.steps.len() >= full.steps.len());
     }
@@ -805,6 +843,7 @@ fn removals_and_argument_changes_share_the_attempts_and_a_spent_budget_leaves_an
             max_steps: 30,
             interrupt: None,
             deadline: None,
+            eval: fmspec_search::EvalBudget::default(),
         };
         let Ok(Some(Evidence::Trace(start, steps, claim))) = simulate(&m, &cond, &opts).evidence else {
             continue;
@@ -836,6 +875,7 @@ fn removals_and_argument_changes_share_the_attempts_and_a_spent_budget_leaves_an
                 &m,
                 &cond,
                 &Evidence::Trace(start.clone(), part.steps.clone(), claim.clone()),
+                &mut fmspec_search::EvalBudget::default().state(),
             )
             .kind();
             assert_eq!(kind, VerdictKind::Violated, "seed {seed}, budget {budget}");
@@ -884,6 +924,7 @@ fn wide() -> CheckedModel {
         )))],
         contracts: vec![],
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -910,6 +951,7 @@ fn a_wide_domain_does_not_spend_the_attempts_before_other_arguments_are_lowered(
         &m,
         &cond,
         &Evidence::Trace(vec![0, 0], shrunk.steps.clone(), claim.clone()),
+        &mut fmspec_search::EvalBudget::default().state(),
     )
     .kind();
     assert_eq!(kind, VerdictKind::Violated);
@@ -944,6 +986,7 @@ fn add_with_choice(guard: Expr, contracts: Vec<Contract>) -> CheckedModel {
         invariants: vec![],
         contracts,
         terminal: None,
+        funcs: vec![],
     };
     validate(raw).expect("整形式のモデル")
 }
@@ -1007,7 +1050,13 @@ fn arguments_are_lowered_for_contract_deadlock_and_step_error_claims() {
     for (m, deadlock, claim, steps, expected) in cases {
         let cond = conditions(&m, deadlock);
         let accepted = |steps: &[TraceStep]| {
-            let kind = decide(&m, &cond, &Evidence::Trace(vec![0], steps.to_vec(), claim.clone())).kind();
+            let kind = decide(
+                &m,
+                &cond,
+                &Evidence::Trace(vec![0], steps.to_vec(), claim.clone()),
+                &mut fmspec_search::EvalBudget::default().state(),
+            )
+            .kind();
             matches!(kind, VerdictKind::Violated | VerdictKind::Error)
         };
         assert!(accepted(&steps), "{claim:?}");
@@ -1031,7 +1080,7 @@ fn the_explored_graph_matches_an_independent_enumeration() {
         let reachable: BTreeSet<i64> = (0..n).filter(|v| dist[*v as usize].is_some()).collect();
         let reachable_edges = edges.iter().filter(|(from, _)| reachable.contains(from)).count();
 
-        let g = explore(&m, &cond, None, None, None);
+        let g = explore(&m, &cond, &GraphOptions::default());
         assert!(g.complete, "seed {seed}");
         assert_eq!(g.states[0], vec![0], "seed {seed}");
         assert_eq!(
@@ -1059,7 +1108,14 @@ fn the_explored_graph_matches_an_independent_enumeration() {
         // 状態数の上限では、幅優先の訪問順の先頭だけを保持し、保持しない状態への辺は遷移先を持たない。
         if g.states.len() > 1 {
             let max = g.states.len() - 1;
-            let limited = explore(&m, &cond, Some(max), None, None);
+            let limited = explore(
+                &m,
+                &cond,
+                &GraphOptions {
+                    max_states: Some(max),
+                    ..GraphOptions::default()
+                },
+            );
             assert!(!limited.complete, "seed {seed}");
             assert_eq!(limited.states, g.states[..max], "seed {seed}");
             assert!(limited.edges.iter().any(|e| e.to.is_none()), "seed {seed}");
@@ -1067,7 +1123,13 @@ fn the_explored_graph_matches_an_independent_enumeration() {
 
         // テスト経路は、到達できるすべての状態と入力の組を覆う。各経路は実際の辺をたどる。
         let max_steps = n as usize + 2;
-        let p = test_paths(&m, &cond, &vec![vec![]; edges.len()], None, max_steps, None, None);
+        let p = test_paths(
+            &m,
+            &cond,
+            &vec![vec![]; edges.len()],
+            max_steps,
+            &GraphOptions::default(),
+        );
         assert_eq!(
             (p.targets, p.covered),
             (reachable_edges, reachable_edges),
@@ -1080,7 +1142,7 @@ fn the_explored_graph_matches_an_independent_enumeration() {
             assert!(walk(&edges, 0, &taken).is_some(), "seed {seed}: {taken:?}");
         }
         // 1入力の経路で覆えるのは、初期状態から出る辺だけである。
-        let p = test_paths(&m, &cond, &vec![vec![]; edges.len()], None, 1, None, None);
+        let p = test_paths(&m, &cond, &vec![vec![]; edges.len()], 1, &GraphOptions::default());
         assert_eq!(
             p.covered,
             edges.iter().filter(|(from, _)| *from == 0).count(),
@@ -1092,7 +1154,146 @@ fn the_explored_graph_matches_an_independent_enumeration() {
 #[test]
 fn an_interrupt_request_leaves_the_graph_incomplete() {
     let m = graph(3, &[(0, 1), (1, 2)], &[]);
-    let g = explore(&m, &conditions(&m, false), None, Some(&|| true), None);
+    let g = explore(
+        &m,
+        &conditions(&m, false),
+        &GraphOptions {
+            interrupt: Some(&|| true),
+            ..GraphOptions::default()
+        },
+    );
     assert!(!g.complete);
     assert!(g.edges.is_empty());
+}
+
+/// `x`（0..=n）を1ずつ増やすモデルで、不変条件は `sum(x) <= n * (n + 1) / 2`。
+/// `sum(x) = if x == 0 then 0 else x + sum(x - 1)` は、x + 1 回の呼び出しで評価する。
+fn summing(n: i64) -> CheckedModel {
+    let local = |i| Expr::Local(i);
+    let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+    let rec = Expr::Let(
+        Box::new(bin(BinOp::Sub, local(0), int(1))),
+        Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Add, local(0), local(2))))),
+    );
+    let sum = Func {
+        params: vec![Type::Int(0, n)],
+        rets: vec![Type::Int(0, n * (n + 1) / 2)],
+        measure: local(0),
+        body: vec![Expr::Ite(
+            Box::new(eq(local(0), int(0))),
+            Box::new(int(0)),
+            Box::new(rec),
+        )],
+    };
+    let raw = RawModel {
+        enums: vec![],
+        state_types: vec![Type::Int(0, n)],
+        inits: vec![vec![0]],
+        actions: vec![Action {
+            n_params: 0,
+            domains: vec![],
+            guard: bin(BinOp::Lt, Expr::Var(0), int(n)),
+            updates: vec![Update {
+                target: 0,
+                expr: bin(BinOp::Add, Expr::Var(0), int(1)),
+            }],
+            output: None,
+        }],
+        invariants: vec![Expr::Let(
+            Box::new(Expr::Var(0)),
+            Box::new(Expr::Call(
+                0,
+                1,
+                Box::new(bin(BinOp::Le, local(1), int(n * (n + 1) / 2))),
+            )),
+        )],
+        contracts: vec![],
+        terminal: None,
+        funcs: vec![sum],
+    };
+    validate(raw).expect("整形式のモデル")
+}
+
+#[test]
+fn recursive_functions_are_checked_within_the_eval_budget() {
+    let m = summing(20);
+    let cond = conditions(&m, false);
+    let o = check(&m, &cond, &BfsOptions::default());
+    assert_eq!(o.status, Status::Verified);
+    // 入れ子の深さが足りなければ、評価エラーではなく、結果を出せなかったものとする。
+    let shallow = BfsOptions {
+        eval: EvalBudget {
+            max_depth: 10,
+            max_calls: 1_000,
+        },
+        ..BfsOptions::default()
+    };
+    let o = check(&m, &cond, &shallow);
+    assert_eq!(o.status, Status::Inconclusive(Limit::EvalBudget));
+    assert!(matches!(o.evidence, Evidence::Unavailable(Limit::EvalBudget)));
+    // 呼び出しの回数の予算は、1つの式の評価ごとに始め直す。不変条件の1回の評価は21回以下の呼び出しで足りる。
+    let enough = BfsOptions {
+        eval: EvalBudget {
+            max_depth: 21,
+            max_calls: 21,
+        },
+        ..BfsOptions::default()
+    };
+    assert_eq!(check(&m, &cond, &enough).status, Status::Verified);
+}
+
+/// 2つのカウンタ `a`、`b`（0..=2）と、不変条件 `sum(a) <= 3`、`sum(b) <= 3`。`a` と `b` の入れ替えで対称である。
+fn summing_pair() -> CheckedModel {
+    let local = |i| Expr::Local(i);
+    let bin = |op, a, b| Expr::Bin(op, Box::new(a), Box::new(b));
+    let rec = Expr::Let(
+        Box::new(bin(BinOp::Sub, local(0), int(1))),
+        Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Add, local(0), local(2))))),
+    );
+    let sum = Func {
+        params: vec![Type::Int(0, 2)],
+        rets: vec![Type::Int(0, 3)],
+        measure: local(0),
+        body: vec![Expr::Ite(
+            Box::new(eq(local(0), int(0))),
+            Box::new(int(0)),
+            Box::new(rec),
+        )],
+    };
+    let inc = |v: usize| Action {
+        n_params: 0,
+        domains: vec![],
+        guard: bin(BinOp::Lt, Expr::Var(v), int(2)),
+        updates: vec![Update {
+            target: v,
+            expr: bin(BinOp::Add, Expr::Var(v), int(1)),
+        }],
+        output: None,
+    };
+    let small = |v: usize| {
+        Expr::Let(
+            Box::new(Expr::Var(v)),
+            Box::new(Expr::Call(0, 1, Box::new(bin(BinOp::Le, local(1), int(3))))),
+        )
+    };
+    let raw = RawModel {
+        enums: vec![],
+        state_types: vec![Type::Int(0, 2), Type::Int(0, 2)],
+        inits: vec![vec![0, 0]],
+        actions: vec![inc(0), inc(1)],
+        invariants: vec![small(0), small(1)],
+        contracts: vec![],
+        terminal: None,
+        funcs: vec![sum],
+    };
+    validate(raw).expect("整形式のモデル")
+}
+
+#[test]
+fn function_calls_keep_the_symmetry() {
+    let m = summing_pair();
+    let cond = conditions(&m, false);
+    let o = check_sym(&m, &cond, &vec![vec![1, 0]], &BfsOptions::default()).expect("対称性");
+    assert_eq!(o.status, Status::Verified);
+    assert_eq!(o.stats.visited_states, 6);
 }

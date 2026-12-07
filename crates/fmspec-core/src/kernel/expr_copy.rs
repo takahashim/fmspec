@@ -27,6 +27,7 @@ pub fn copy_expr(e: &Expr) -> (out: Expr)
         Expr::Exists(ty, lo, hi, a) => Expr::Exists(*ty, *lo, *hi, Box::new(copy_expr(a))),
         Expr::Code(a) => Expr::Code(Box::new(copy_expr(a))),
         Expr::Fail(ty, k) => Expr::Fail(*ty, *k),
+        Expr::Call(g, n, k) => Expr::Call(*g, *n, Box::new(copy_expr(k))),
     }
 }
 

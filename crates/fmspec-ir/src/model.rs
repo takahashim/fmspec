@@ -3,9 +3,9 @@
 use crate::canonical;
 use crate::diagnostics::{describe, lower_error, user_reason};
 use crate::json::{array, index, object, optional_array, required, schema, source, string, unique, Res};
-use crate::resolve::{self, Constant, Ctx, Fields, Layout};
+use crate::resolve::{self, Constant, Ctx, Fields, FuncSig, Layout};
 use crate::type_syntax::parse_type;
-use crate::types::{self, SType};
+use crate::types::{self, SType, XType};
 use crate::IR_VERSION;
 use fmspec_core::ir::ir_check::lower_checked;
 use fmspec_core::kernel::checked::{validate, CheckedModel};
@@ -16,7 +16,7 @@ use fmspec_core::kernel::typing::InvalidModel;
 use fmspec_core::model::lower_error::LowerError;
 use fmspec_core::model::model_lower::SMap;
 use fmspec_core::value::smodel::{SAction, SConst, SContract, SModel, SOutput, SUpdate};
-use fmspec_core::value::source::TExpr;
+use fmspec_core::value::source::{SFunc, Sig, TExpr};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fmt;
@@ -85,6 +85,8 @@ pub struct Names {
     pub state_offsets: Vec<usize>,
     pub state_sources: Vec<Option<Source>>,
     pub actions: Vec<ActionNames>,
+    /// 関数の名前。`TExpr::Call` の番号はこの表の添字である。
+    pub functions: Vec<String>,
     pub invariants: Vec<String>,
     pub invariant_sources: Vec<Option<Source>>,
     pub contracts: Vec<String>,
@@ -167,6 +169,8 @@ pub enum LoadError {
     Schema { path: String, message: String },
     /// 中核のIR検証がモデルを拒否した。
     Invalid { reason: InvalidModel, message: String },
+    /// 読み込みを実行できなかった（式を評価するスレッドを作れないなど）。モデルの誤りではない。
+    Unavailable(String),
 }
 
 impl fmt::Display for LoadError {
@@ -175,6 +179,7 @@ impl fmt::Display for LoadError {
             LoadError::Json(message) => write!(f, "JSONとして読めません: {message}"),
             LoadError::Schema { path, message } => write!(f, "{path}: {message}"),
             LoadError::Invalid { message, .. } => write!(f, "{message}"),
+            LoadError::Unavailable(message) => write!(f, "{message}"),
         }
     }
 }
@@ -472,6 +477,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
             "name",
             "enums",
             "constants",
+            "functions",
             "states",
             "actions",
             "invariants",
@@ -492,11 +498,13 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     let enums = parse_enums(optional_array(map, path, "enums")?)?;
     let fields = Fields::default();
     let (constants, sconsts) = parse_constants(optional_array(map, path, "constants")?, &enums, &fields)?;
-    let closed = Ctx::closed(&enums, &constants, &fields);
+    let (sigs, sfuncs) = parse_functions(optional_array(map, path, "functions")?, &enums, &constants, &fields)?;
+    let closed = Ctx::closed(&enums, &constants, &sigs, &fields);
     let states = parse_states(array(required(map, path, "states")?, "$.states")?, &closed)?;
     let state_layouts = layouts(&enums, &states.types, "$.states")?;
     let ctx = Ctx {
         states: Some(&state_layouts),
+        calls: sigs.len(),
         ..closed
     };
     let constraint = match map.get("initial_constraint").filter(|e| !e.is_null()) {
@@ -559,9 +567,11 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
         invariants: invariants.items,
         contracts: contracts.items,
         terminal,
+        funcs: sfuncs,
     };
     let mut names = Names {
         model: model_name,
+        functions: sigs.iter().map(|f| f.name.clone()).collect(),
         enums,
         states: states.names,
         state_offsets: state_layouts.iter().map(|l| l.offset).collect(),
@@ -587,6 +597,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
         invariants: &names.invariants,
         contracts: &names.contracts,
         fields: fields.names(),
+        funcs: &sigs,
     });
     Ok(Built {
         sm,
@@ -778,7 +789,7 @@ fn parse_constants(items: &[Value], enums: &[EnumNames], fields: &Fields) -> Res
         let name = string(required(c, &path, "name")?, &format!("{path}.name"))?;
         unique(&mut seen, &name, &path, "定数")?;
         let ty = parse_type(required(c, &path, "type")?, &format!("{path}.type"), enums)?;
-        let ctx = Ctx::closed(enums, &constants, fields);
+        let ctx = Ctx::closed(enums, &constants, &[], fields);
         let expr = stored_tree(
             &ctx,
             required(c, &path, "value")?,
@@ -793,6 +804,89 @@ fn parse_constants(items: &[Value], enums: &[EnumNames], fields: &Fields) -> Res
         constants.push(Constant { name, ty });
     }
     Ok((constants, sconsts))
+}
+
+/// 関数を読む。引数と結果の型をすべて読んでから、減少量と本体を名前解決する。
+/// 減少量はそれより前の関数を、本体はそれより前の関数と自分自身を呼べる。どちらも定数を参照できる。
+fn parse_functions(
+    items: &[Value],
+    enums: &[EnumNames],
+    constants: &[Constant],
+    fields: &Fields,
+) -> Res<(Vec<FuncSig>, Vec<SFunc>)> {
+    let mut sigs = Vec::new();
+    let mut seen = HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        let path = format!("$.functions[{i}]");
+        let f = object(
+            item,
+            &path,
+            &["name", "params", "returns", "decreases", "body", "source"],
+        )?;
+        // ソース位置は形だけを確かめる。関数の診断は、今は名前で場所を示す。
+        source(f, &path)?;
+        let name = string(required(f, &path, "name")?, &format!("{path}.name"))?;
+        unique(&mut seen, &name, &path, "関数")?;
+        let ppath = format!("{path}.params");
+        let mut params = Vec::new();
+        let mut seen_params = HashSet::new();
+        for (j, p) in array(required(f, &path, "params")?, &ppath)?.iter().enumerate() {
+            let path = format!("{ppath}[{j}]");
+            let pm = object(p, &path, &["name", "type"])?;
+            let pname = string(required(pm, &path, "name")?, &format!("{path}.name"))?;
+            unique(&mut seen_params, &pname, &path, "引数")?;
+            let ty = parse_type(required(pm, &path, "type")?, &format!("{path}.type"), enums)?;
+            params.push((pname, ty));
+        }
+        let ret = parse_type(required(f, &path, "returns")?, &format!("{path}.returns"), enums)?;
+        sigs.push(FuncSig { name, params, ret });
+    }
+    let mut sfuncs = Vec::new();
+    for (g, item) in items.iter().enumerate() {
+        let path = format!("$.functions[{g}]");
+        let f = object(
+            item,
+            &path,
+            &["name", "params", "returns", "decreases", "body", "source"],
+        )?;
+        let sig = &sigs[g];
+        let ctx = Ctx {
+            calls: g,
+            ..Ctx::closed(enums, constants, &sigs, fields)
+        };
+        let dpath = format!("{path}.decreases");
+        let measure = resolved(
+            ctx.in_func(required(f, &path, "decreases")?, &dpath, &sig.params, &XType::Int),
+            |d| LoadError::Schema {
+                path: dpath.clone(),
+                message: format!(
+                    "関数 {:?} の減少量が Int 式でないか、未定義の参照を含みます（{d}）",
+                    sig.name
+                ),
+            },
+        )?;
+        let bctx = Ctx { calls: g + 1, ..ctx };
+        let bpath = format!("{path}.body");
+        let body = resolved(
+            bctx.in_func(required(f, &path, "body")?, &bpath, &sig.params, &sig.ret.xtype()),
+            |d| LoadError::Schema {
+                path: bpath.clone(),
+                message: format!(
+                    "関数 {:?} の本体の型が戻り値の型と合わないか、未定義の参照を含みます（{d}）",
+                    sig.name
+                ),
+            },
+        )?;
+        sfuncs.push(SFunc {
+            sig: Sig {
+                params: sig.params.iter().map(|(_, t)| fields.stype(t)).collect(),
+                ret: fields.stype(&sig.ret),
+            },
+            measure,
+            body,
+        });
+    }
+    Ok((sigs, sfuncs))
 }
 
 /// 状態変数の宣言。

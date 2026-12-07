@@ -295,7 +295,14 @@ impl Session {
         let seed = count(map, "seed", 0)?.unwrap_or(0);
         let max = count(map, "max_candidates", 1)?.unwrap_or(DEFAULT_MAX_CANDIDATES);
         let wire = Wire::new(model, map)?;
-        let inner = fmspec_search::Session::new(cond, wire.observed_slots(), wire.inject_slots(), seed, size(max));
+        let inner = fmspec_search::Session::new(
+            cond,
+            wire.observed_slots(),
+            wire.inject_slots(),
+            seed,
+            size(max),
+            crate::options::eval_budget(map)?,
+        );
         Ok(Session {
             wire,
             inner,
@@ -345,110 +352,130 @@ impl Session {
         (body, Flow::Finish)
     }
 
+    /// 式の評価の予算が尽きたことの応答。照合を終える。
+    fn eval_budget(&self) -> Reply {
+        let body = json!({"status": "inconclusive", "reason": "eval_budget", "matched": self.inner.matched()});
+        (body, Flow::Finish)
+    }
+
     /// 初期観測を渡す。1つのセッションには1回だけ渡せる。
     pub fn start(&mut self, observation: &Value) -> Result<Value, String> {
-        if self.started {
-            return Err("初期観測はすでに渡しました".to_string());
-        }
-        let observed = self.wire.observation(observation)?;
-        self.started = true;
-        let reply = match self.inner.start(self.wire.model.shared(), &observed.seen) {
-            Observed::Continue => self.continued(),
-            Observed::TooManyCandidates => self.too_many_candidates(),
-            Observed::Failure { possible } => (
-                self.wire.conformance_failure(0, None, &possible, &observed),
-                Flow::Finish,
-            ),
-            _ => return Err("初期観測の照合で想定しない結果になりました".to_string()),
-        };
-        Ok(self.answer(reply))
+        crate::stack::evaluate(|| {
+            if self.started {
+                return Err("初期観測はすでに渡しました".to_string());
+            }
+            let observed = self.wire.observation(observation)?;
+            self.started = true;
+            let reply = match self.inner.start(self.wire.model.shared(), &observed.seen) {
+                Observed::Continue => self.continued(),
+                Observed::TooManyCandidates => self.too_many_candidates(),
+                Observed::Failure { possible } => (
+                    self.wire.conformance_failure(0, None, &possible, &observed),
+                    Flow::Finish,
+                ),
+                _ => return Err("初期観測の照合で想定しない結果になりました".to_string()),
+            };
+            Ok(self.answer(reply))
+        })
     }
 
     /// 次の入力を問い合わせる。
     pub fn next_input(&mut self) -> Result<Value, String> {
-        self.going_on("初期観測を渡す前に、次の入力は選べません")?;
-        let reply = match self.inner.next_input() {
-            NextInput::Input { action, params } => {
-                let mut body = self.wire.input_json(action, &params);
-                body["status"] = json!("input");
-                (body, Flow::Continue)
-            }
-            NextInput::End => (json!({"status": "end", "matched": self.inner.matched()}), Flow::Finish),
-            NextInput::NoCommonInput => {
-                let body = json!({
-                    "status": "inconclusive",
-                    "reason": "no_common_input",
-                    "candidates": self.inner.candidates(),
-                    "matched": self.inner.matched(),
-                });
-                (body, Flow::Finish)
-            }
-            NextInput::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
-        };
-        Ok(self.answer(reply))
+        crate::stack::evaluate(|| {
+            self.going_on("初期観測を渡す前に、次の入力は選べません")?;
+            let reply = match self.inner.next_input() {
+                NextInput::Input { action, params } => {
+                    let mut body = self.wire.input_json(action, &params);
+                    body["status"] = json!("input");
+                    (body, Flow::Continue)
+                }
+                NextInput::End => (json!({"status": "end", "matched": self.inner.matched()}), Flow::Finish),
+                NextInput::NoCommonInput => {
+                    let body = json!({
+                        "status": "inconclusive",
+                        "reason": "no_common_input",
+                        "candidates": self.inner.candidates(),
+                        "matched": self.inner.matched(),
+                    });
+                    (body, Flow::Finish)
+                }
+                NextInput::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+                NextInput::EvalBudget => self.eval_budget(),
+            };
+            Ok(self.answer(reply))
+        })
     }
 
     /// 全候補で有効な入力のすべてを問い合わせる。候補集合は変えない。
     /// 応答は `{"status": "inputs", "inputs": [...]}` で、有効な入力を持つ候補があるのに共通の入力がなければ
     /// `no_common_input`（照合は続く）、モデルの評価エラーなら `model_error`（照合を終える）である。
     pub fn inputs(&mut self) -> Result<Value, String> {
-        self.going_on("初期観測を渡す前に、入力は列挙できません")?;
-        let reply = match self.inner.inputs() {
-            Inputs::Listed(common) => {
-                let inputs: Vec<Value> = common.iter().map(|(a, p)| self.wire.input_json(*a, p)).collect();
-                (json!({"status": "inputs", "inputs": inputs}), Flow::Continue)
-            }
-            Inputs::NoCommonInput => (
-                json!({"status": "no_common_input", "candidates": self.inner.candidates()}),
-                Flow::Continue,
-            ),
-            Inputs::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
-        };
-        Ok(self.answer(reply))
+        crate::stack::evaluate(|| {
+            self.going_on("初期観測を渡す前に、入力は列挙できません")?;
+            let reply = match self.inner.inputs() {
+                Inputs::Listed(common) => {
+                    let inputs: Vec<Value> = common.iter().map(|(a, p)| self.wire.input_json(*a, p)).collect();
+                    (json!({"status": "inputs", "inputs": inputs}), Flow::Continue)
+                }
+                Inputs::NoCommonInput => (
+                    json!({"status": "no_common_input", "candidates": self.inner.candidates()}),
+                    Flow::Continue,
+                ),
+                Inputs::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+                Inputs::EvalBudget => self.eval_budget(),
+            };
+            Ok(self.answer(reply))
+        })
     }
 
     /// 入力（`{"action", "args"}`）が全候補で有効かを確かめる。候補集合は変えないので、`invalid` でもセッションは続く。
     pub fn check_input(&mut self, input: &Value) -> Result<Value, String> {
-        self.going_on("初期観測を渡す前に、入力は確かめられません")?;
-        let (action, params) = self.wire.input(input)?;
-        let reply = match self.inner.check_input(action, &params) {
-            InputCheck::Valid => (json!({"status": "valid"}), Flow::Continue),
-            InputCheck::Invalid => (json!({"status": "invalid"}), Flow::Continue),
-            InputCheck::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
-        };
-        Ok(self.answer(reply))
+        crate::stack::evaluate(|| {
+            self.going_on("初期観測を渡す前に、入力は確かめられません")?;
+            let (action, params) = self.wire.input(input)?;
+            let reply = match self.inner.check_input(action, &params) {
+                InputCheck::Valid => (json!({"status": "valid"}), Flow::Continue),
+                InputCheck::Invalid => (json!({"status": "invalid"}), Flow::Continue),
+                InputCheck::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+                InputCheck::EvalBudget => self.eval_budget(),
+            };
+            Ok(self.answer(reply))
+        })
     }
 
     /// 実装の応答（`{"action", "args", "output", "observation"}`）を渡す。
     pub fn observe(&mut self, report: &Value) -> Result<Value, String> {
-        self.going_on("初期観測を渡す前に、応答は渡せません")?;
-        let (action, params) = self.wire.input(report)?;
-        let observed = self.wire.response(action, report)?;
-        let step = self.inner.matched() + 1;
-        let before = self.inner.candidates();
-        let reply = match self.inner.observe(action, &params, observed.output, &observed.seen) {
-            Observed::Continue => self.continued(),
-            Observed::Failure { possible } => {
-                let input = Step {
-                    action,
-                    params: &params,
-                    candidates: before,
-                };
-                (
-                    self.wire.conformance_failure(step, Some(input), &possible, &observed),
-                    Flow::Finish,
-                )
-            }
-            Observed::InvalidInput => (json!({"status": "invalid_input"}), Flow::Continue),
-            Observed::TooManyCandidates => self.too_many_candidates(),
-            Observed::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
-            Observed::ModelViolation {
-                invariant,
-                index,
-                state,
-            } => (self.wire.model_violation(invariant, index, &state), Flow::Finish),
-        };
-        Ok(self.answer(reply))
+        crate::stack::evaluate(|| {
+            self.going_on("初期観測を渡す前に、応答は渡せません")?;
+            let (action, params) = self.wire.input(report)?;
+            let observed = self.wire.response(action, report)?;
+            let step = self.inner.matched() + 1;
+            let before = self.inner.candidates();
+            let reply = match self.inner.observe(action, &params, observed.output, &observed.seen) {
+                Observed::Continue => self.continued(),
+                Observed::Failure { possible } => {
+                    let input = Step {
+                        action,
+                        params: &params,
+                        candidates: before,
+                    };
+                    (
+                        self.wire.conformance_failure(step, Some(input), &possible, &observed),
+                        Flow::Finish,
+                    )
+                }
+                Observed::InvalidInput => (json!({"status": "invalid_input"}), Flow::Continue),
+                Observed::TooManyCandidates => self.too_many_candidates(),
+                Observed::ModelError(e) => (self.wire.model_error(&e), Flow::Finish),
+                Observed::ModelViolation {
+                    invariant,
+                    index,
+                    state,
+                } => (self.wire.model_violation(invariant, index, &state), Flow::Finish),
+                Observed::EvalBudget => self.eval_budget(),
+            };
+            Ok(self.answer(reply))
+        })
     }
 
     /// 現在の候補の状態。診断とテストに使う。

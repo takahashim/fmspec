@@ -144,6 +144,7 @@ module Fmspec
     def ast_process?(_name) = false
     def ast_migration?(_name) = false
     def ast_definition(_name) = nil
+    def ast_constant(name) = raise(BuildError, "合成したモデルの式からは定数 #{name} を参照できません")
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
 
@@ -177,7 +178,9 @@ module Fmspec
         record["wrapped"] = parts_initial.empty? ? 0 : 1 if record["kind"] == "initial"
         record
       end
-      InvariantAST.verify!(records, ir)
+      # 中核は、IRのどの関数にも再帰的な定義の記録があることを求める。各モデルの関数は、そのモデルを作ったときに
+      # 照らしてあり、合成のブロックの式は関数を呼べないので、関数を除いたIRと照らす。
+      InvariantAST.verify!(records, ir.except("functions"))
     end
 
     # 各モデルの初期条件（接頭辞を付けたもの）。
@@ -238,6 +241,8 @@ module Fmspec
       }
       constants = @parts.flat_map { |p| constants(p) }
       ir["constants"] = constants unless constants.empty?
+      functions = @parts.flat_map { |p| functions(p) }
+      ir["functions"] = functions unless functions.empty?
       terminal = @terminal || composed_terminal
       ir["terminal"] = terminal if terminal
       # 初期条件は、initially の式と、各モデルの初期条件の連言 {"all": [initially, 各モデル]}。各モデルの初期条件が
@@ -252,6 +257,14 @@ module Fmspec
     def constants(part)
       Array(part.ir["constants"]).map do |c|
         c.merge("name" => "#{part.prefix}.#{c['name']}", "value" => rename(part, c["value"]))
+      end
+    end
+
+    # 再帰的な定義の関数。名前に接頭辞を付け、本体と減少量の式を合成したモデルの式にする。
+    def functions(part)
+      Array(part.ir["functions"]).map do |f|
+        f.merge("name" => "#{part.prefix}.#{f['name']}", "decreases" => rename(part, f["decreases"]),
+                "body" => rename(part, f["body"]))
       end
     end
 
@@ -381,7 +394,7 @@ module Fmspec
       binding
     end
 
-    # モデルの式を、合成したモデルの式にする。状態変数の添字をずらし、定数の名前に接頭辞を付け、
+    # モデルの式を、合成したモデルの式にする。状態変数の添字をずらし、定数と関数の名前に接頭辞を付け、
     # `map`（[公開引数, 内部選択] の添字の対応）があれば引数の添字を付け替える。
     def rename(part, node, map = nil)
       case node
@@ -394,6 +407,8 @@ module Fmspec
           when "const" then return { key => "#{part.prefix}.#{value}" }
           when "param" then return { key => map ? map[0].fetch(value) : value }
           when "choice" then return { key => map ? map[1].fetch(value) : value }
+          when "call"
+            return { key => { "fn" => "#{part.prefix}.#{value['fn']}", "args" => rename(part, value["args"], map) } }
           end
         end
         node.transform_values { |x| rename(part, x, map) }

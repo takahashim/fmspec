@@ -6,8 +6,9 @@
 //!
 //! 打ち切った検査は `Inconclusive` になる。打ち切る判断がどう誤っても、`Verified` や `Violated` の意味は変わらない。
 
+use crate::budget::EvalBudget;
 use crate::claim::selected;
-use crate::stop::stopped;
+use crate::stop::{stop_reason, stopped};
 use fmspec_core::kernel::checked::CheckedModel;
 use fmspec_core::kernel::evidence::{Evidence, Limit};
 use fmspec_core::kernel::gate::{decide, CertCheck, Verdict};
@@ -26,6 +27,8 @@ pub struct GateOptions<'a> {
     pub interrupt: Option<&'a dyn Fn() -> bool>,
     /// 時間の上限の時刻。過ぎたら、証明書の検査を打ち切る。
     pub deadline: Option<Instant>,
+    /// 式の評価の予算。トレースの検査と、証明書の検査の区切りごとに、この予算で始める。
+    pub eval: EvalBudget,
 }
 
 /// 整数の範囲 `lo..=hi` の要素の数。空なら0。
@@ -54,6 +57,9 @@ fn expr_cost(e: &Expr) -> u64 {
         Expr::Forall(_, lo, hi, body) | Expr::Exists(_, lo, hi, body) => range_len(*lo, *hi)
             .saturating_mul(expr_cost(body).saturating_add(1))
             .saturating_add(1),
+        // 関数の本体の評価回数は引数の値で変わるので、前もって見積もれない。見積もりには続きの式だけを数え、
+        // 本体の評価は評価の予算（`EvalBudget`）で抑える。
+        Expr::Call(_, _, k) => expr_cost(k).saturating_add(1),
     }
 }
 
@@ -120,6 +126,15 @@ fn same_conditions(a: &Conditions, b: &Conditions) -> bool {
     a.actions == b.actions && a.invariants == b.invariants && a.contracts == b.contracts && a.deadlock == b.deadlock
 }
 
+/// 判定ゲートが検査の途中で打ち切った（評価の予算が尽きた）なら、証拠を `Unavailable`（打ち切った理由）に置き換える。
+/// 打ち切った証拠は検査を終えていないので、報告に証拠として載せない。
+fn gave_up_inside(verdict: Verdict, evidence: Evidence) -> (Verdict, Evidence) {
+    match verdict.limit() {
+        Some(limit) => (verdict, Evidence::Unavailable(limit)),
+        None => (verdict, evidence),
+    }
+}
+
 /// 証拠を判定ゲートで検査する。検査を打ち切ったときは、証拠を `Unavailable`（打ち切った理由）に置き換えて返す。
 ///
 /// 検査条件の違う証明書は、見積もりも区切りもせずに判定ゲートへ渡す。判定ゲートは検査条件を比べてから検査するので、
@@ -127,12 +142,12 @@ fn same_conditions(a: &Conditions, b: &Conditions) -> bool {
 pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: &GateOptions) -> (Verdict, Evidence) {
     if let Evidence::Certificate(cert) = &evidence {
         if !same_conditions(&cert.conditions, cond) {
-            return (decide(model, cond, &evidence), evidence);
+            return (decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
         }
     }
     let given_up = |limit: Limit| {
         let evidence = Evidence::Unavailable(limit);
-        (decide(model, cond, &evidence), evidence)
+        (decide(model, cond, &evidence, &mut opts.eval.state()), evidence)
     };
     if opts
         .max_cost
@@ -141,7 +156,7 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         return given_up(Limit::CheckBudget);
     }
     let Evidence::Certificate(cert) = &evidence else {
-        return (decide(model, cond, &evidence), evidence);
+        return gave_up_inside(decide(model, cond, &evidence, &mut opts.eval.state()), evidence);
     };
     let chunk = usize::try_from((CHUNK_COST / state_cost(model, cond).max(1)).max(1)).unwrap_or(usize::MAX);
     let mut check = match CertCheck::start(model, cond, cert) {
@@ -149,8 +164,12 @@ pub fn judge(model: &CheckedModel, cond: &Conditions, evidence: Evidence, opts: 
         Err(verdict) => return (verdict, evidence),
     };
     loop {
-        if let Some(verdict) = check.advance(chunk) {
-            return (verdict, evidence);
+        // 証明書の検査は長く続きうるので、区切りの中の評価も見張りで止める。見張りが止めたなら、理由を付け替える。
+        if let Some(verdict) = opts.eval.watched(|st| check.advance(chunk, st)) {
+            if let (Some(Limit::EvalBudget), Some(limit)) = (verdict.limit(), stop_reason()) {
+                return (check.stop(limit), Evidence::Unavailable(limit));
+            }
+            return gave_up_inside(verdict, evidence);
         }
         if let Some(limit) = stopped(opts.interrupt, opts.deadline) {
             return (check.stop(limit), Evidence::Unavailable(limit));

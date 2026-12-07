@@ -70,7 +70,8 @@ module FmspecTla
   Expr = Struct.new(:tla, :bound, :type)
 
   # 式の変換の文脈。参照は [TLA+ の名前, 型] の組で、局所変数は Expr（tla は値の式）で持つ。
-  Ctx = Struct.new(:vars, :params, :choices, :nexts, :output, :locals, keyword_init: true) do
+  # `frame` は、変換中の関数の本体の名前と、その減少量の値の TLA+ の式の組。関数の本体の外では nil。
+  Ctx = Struct.new(:vars, :params, :choices, :nexts, :output, :locals, :frame, keyword_init: true) do
     def with_local(name, value)
       dup.tap { |c| c.locals = locals.merge(name => value) }
     end
@@ -93,6 +94,7 @@ module FmspecTla
       @targets = actions || @actions.map { |a| a["name"] }
       @contracts = (ir["contracts"] || []).select { |con| contracts.nil? || contracts.include?(con["name"]) }
       @consts = {}
+      @funcs = {}
       @values = {}
       check_supported
     end
@@ -106,6 +108,7 @@ module FmspecTla
       body << "EXTENDS Integers, Sequences, FiniteSets"
       body << HEADER
       constants(body)
+      functions(body)
       vs = Array.new(n) { |i| "v#{i}" }
       body << "VARIABLES #{(vs + %w[bad obs]).join(', ')}"
       invariants = (ir["invariants"] || []).each_with_index.map do |inv, i|
@@ -317,6 +320,28 @@ module FmspecTla
       end
     end
 
+    # 関数を、再帰的な演算子 Fn<g>(引数..., cm) にする。cm は、自分自身の本体からの呼び出しでの呼び出し元の減少量で、
+    # それ以外の呼び出しでは -1 である。減少量の検査と戻り値の型の検査は演算子の中で、引数の型の検査は呼び出し側で行う
+    # （docs/ir.md の「基本の式」の手順）。
+    def functions(body)
+      (ir["functions"] || []).each_with_index do |f, g|
+        names = f["params"].each_index.map { |i| "a#{g}x#{i}" }
+        locals = f["params"].zip(names).to_h { |p, n| [p["name"], Expr.new(n, type_bound(p["type"]), p["type"])] }
+        type_bound(f["returns"])
+        @funcs[f["name"]] = { op: "Fn#{g}", params: f["params"].map { |p| p["type"] }, ret: f["returns"] }
+        m = fresh("m")
+        r = fresh
+        base = Ctx.new(vars: [], params: [], choices: [], locals: locals)
+        measure = expr(f["decreases"], base)
+        value = expr(f["body"], base.dup.tap { |c| c.frame = [f["name"], "#{m}[2]"] })
+        body << "RECURSIVE Fn#{g}(#{Array.new(names.length + 1, '_').join(', ')})"
+        body << "Fn#{g}(#{(names + ['cm']).join(', ')}) == LET #{m} == #{measure.tla} IN IF ~IsOk(#{m}) THEN #{m} " \
+                "ELSE IF #{m}[2] < 0 \\/ (cm >= 0 /\\ #{m}[2] >= cm) THEN Err(\"not_decreasing\") " \
+                "ELSE LET #{r} == #{value.tla} IN IF ~IsOk(#{r}) THEN #{r} " \
+                "ELSE IF ~#{in_type(f['returns'], "#{r}[2]")} THEN Err(\"not_in_domain\") ELSE #{r}"
+      end
+    end
+
     def check_bound(bound)
       raise Unsupported, "整数の上限 #{bound}" if bound > LIMIT
 
@@ -404,6 +429,11 @@ module FmspecTla
         value = expr(arg["value"], c)
         body = expr(arg["body"], c.with_local(arg["name"], Expr.new("#{r}[2]", value.bound, value.type)))
         Expr.new("(LET #{r} == #{value.tla} IN IF ~IsOk(#{r}) THEN #{r} ELSE #{body.tla})", body.bound, body.type)
+      when "call"
+        f = @funcs.fetch(arg["fn"]) { raise Unsupported, "関数 #{arg['fn']}" }
+        args = arg["args"].map { |a| expr(a, c) }
+        cm = c.frame && c.frame[0] == arg["fn"] ? c.frame[1] : "-1"
+        Expr.new(chain(args.zip(f[:params])) { |vs| "#{f[:op]}(#{(vs + [cm]).join(', ')})" }, type_bound(f[:ret]), f[:ret])
       when "forall", "exists" then Expr.new(quantifier(op, arg, c), 0, BOOL)
       else composite(op, arg, c)
       end

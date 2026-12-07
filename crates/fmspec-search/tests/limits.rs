@@ -236,6 +236,7 @@ fn a_passed_deadline_stops_the_simulation() {
         max_steps: 10,
         interrupt: None,
         deadline: Some(Instant::now()),
+        eval: fmspec_search::EvalBudget::default(),
     };
     let sampled = sample(m.checked(), &conditions(&m, false), &opts);
     let o = sampled.found.unwrap();

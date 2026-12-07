@@ -25,9 +25,13 @@ use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, wit
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{choice_rel, conj_left, domain_cx, domain_rel, guard_prefix};
 #[cfg(verus_keep_ghost)]
+use crate::ir::ast::{decreases_parts, fn_bound, fn_cx, func_decl_rel, function_of, kind_of};
+#[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variants, phase_ok, phases_ok, state_enum};
+#[cfg(verus_keep_ghost)]
+use crate::ir::ast::{fn_call_rel, method_key, minmax_key, nary_key, nary_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{fresh, inst_name, instance_of, instances, iter_block};
 #[cfg(verus_keep_ghost)]
@@ -36,8 +40,6 @@ use crate::ir::ast::{instance_number, ir_fresh, quant_rel};
 use crate::ir::ast::{ir_op, method_rel, name_of, names_in, node_rel, on_state, pair_rel, receiver_rel, symbol_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{iter_cx, iter_rel, iter_terms, lemma_iter_body_dec, lookup, member_rel, plain_call, proc_count};
-#[cfg(verus_keep_ghost)]
-use crate::ir::ast::{method_key, minmax_key, nary_key, nary_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{migration_of, phase_eq, phase_list, phase_name, phase_rel, phases_of};
 #[cfg(verus_keep_ghost)]
@@ -2726,6 +2728,52 @@ fn check_const_ref<'a>(name: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     }
 }
 
+/// 再帰的な定義の呼び出しを確かめる（[`fn_call_rel`]）。`argj` は呼び出しの引数の配列。
+fn check_fn_call<'a>(Ghost(b): Ghost<Json>, argj: &'a Json, name: &Vec<char>, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
+    requires
+        get(b, "arguments"@) == Some(*argj),
+    ensures
+        r is Verified ==> fn_call_rel(b, name@, *e, actx(*cx)),
+    decreases b, 2nat,
+{
+    proof {
+        lemma_get_dec(b);
+        reveal_strlit("call");
+        reveal_strlit("fn");
+        reveal_strlit("args");
+        reveal_strlit("arguments");
+    }
+    let o = match one_exec(e) {
+        Some((k, o)) => if eqk(k, "call") {
+            o
+        } else {
+            return AstCheck::Mismatch;
+        },
+        None => return AstCheck::Mismatch,
+    };
+    match get_exec(o, "fn") {
+        Some(fj) => match str_exec(fj) {
+            Some(f) => if !chars_eq(f, name) {
+                return AstCheck::Mismatch;
+            },
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    }
+    let ys = match get_exec(o, "args") {
+        Some(aj) => match arr_exec(aj) {
+            Some(ys) => ys,
+            None => return AstCheck::Mismatch,
+        },
+        None => return AstCheck::Mismatch,
+    };
+    let r = check_list(argj, ys, 0, cx);
+    proof {
+        assert(ys@.skip(0) =~= ys@);
+    }
+    r
+}
+
 /// 呼び出しが、IRの式 `e` を表すかを確かめる（[`call_rel`]）。
 fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
@@ -2876,7 +2924,19 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
         }
         let (key, n) = match function_key_exec(name) {
             Some(x) => x,
-            None => return AstCheck::Unsupported,
+            None => {
+                return if eqk(name, "const") {
+                    if args.len() != 1 {
+                        return AstCheck::Unsupported;
+                    }
+                    match symbol_of_exec(&args[0]) {
+                        Some(c) => check_const_ref(c, e, cx),
+                        None => AstCheck::Unsupported,
+                    }
+                } else {
+                    check_fn_call(Ghost(*b), argj, name, e, cx)
+                };
+            },
         };
         if args.len() != n {
             return AstCheck::Unsupported;
@@ -5063,6 +5123,264 @@ fn check_phases(d: &Json, ir: &Json) -> (r: bool)
 }
 
 /// 宣言の記録が、IRの同じ名前の宣言に対応するかを確かめる（[`decl_rel`]）。
+/// 2つの名前の列が等しいかを確かめる。
+fn same_names(a: &Vec<Vec<char>>, b: &Vec<Vec<char>>) -> (r: bool)
+    ensures
+        r ==> strs(a@) == strs(b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|q: int| 0 <= q < i ==> (#[trigger] a@[q])@ == b@[q]@,
+        decreases a.len() - i,
+    {
+        if !chars_eq(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(strs(a@) =~= strs(b@));
+    }
+    true
+}
+
+/// 再帰的な定義の本体の、減少量の式と、式のブロック（[`decreases_parts`] の実行版）。
+fn decreases_parts_exec(t: &Json) -> (r: Option<(&Json, &Json)>)
+    ensures
+        r matches Some((m, blk)) ==> decreases_parts(*t) == Some((*m, *blk)),
+{
+    proof {
+        reveal_strlit("call");
+        reveal_strlit("receiver");
+        reveal_strlit("safe_navigation");
+        reveal_strlit("name");
+        reveal_strlit("decreases");
+        reveal_strlit("block");
+        reveal_strlit("arguments");
+    }
+    let c = match one_exec(t) {
+        Some((k, c)) => if eqk(k, "call") {
+            c
+        } else {
+            return None;
+        },
+        None => return None,
+    };
+    if !matches!(get_exec(c, "receiver"), Some(Json::Null)) || !matches!(get_exec(c, "safe_navigation"), Some(Json::Bool(false))) {
+        return None;
+    }
+    match get_exec(c, "name") {
+        Some(n) => match str_exec(n) {
+            Some(s) => if !eqk(s, "decreases") {
+                return None;
+            },
+            None => return None,
+        },
+        None => return None,
+    }
+    let blk = match get_exec(c, "block") {
+        Some(x) => x,
+        None => return None,
+    };
+    let xs = match get_exec(c, "arguments") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+        None => return None,
+    };
+    if xs.len() != 1 {
+        return None;
+    }
+    Some((&xs[0], blk))
+}
+
+/// 再帰的な定義の記録が、IRの同じ名前の関数に対応するかを確かめる（[`func_decl_rel`]）。
+fn check_function(
+    d: &Json,
+    Ghost(ir): Ghost<Json>,
+    fns: &Vec<Json>,
+    fn_names: &Vec<Vec<char>>,
+    consts: &Vec<Vec<char>>,
+) -> (r: AstCheck)
+    requires
+        opt_arr(ir, "functions"@) == Some(fns@),
+        strs(fn_names@) == names_in(ir, "functions"@),
+        strs(consts@) == names_in(ir, "constants"@),
+    ensures
+        r is Verified ==> func_decl_rel(*d, ir),
+{
+    proof {
+        reveal_strlit("functions");
+        reveal_strlit("parameters");
+        reveal_strlit("params");
+        reveal_strlit("body");
+        reveal_strlit("decreases");
+    }
+    let name = name_of_exec(d);
+    let g = match index_of_exec(fn_names, &name) {
+        Some(g) => g,
+        None => return AstCheck::Mismatch,
+    };
+    proof {
+        assert(names_in(ir, "functions"@).len() == fns@.len());
+        lemma_index_of_bound(strs(fn_names@), name@);
+        assert(function_of(ir, name_of(*d)) == Some(fns@[g as int]));
+    }
+    let f = &fns[g];
+    let ps = match get_exec(d, "parameters") {
+        Some(pj) => match str_list_exec(pj) {
+            Some(ps) => ps,
+            None => return AstCheck::Unsupported,
+        },
+        None => return AstCheck::Unsupported,
+    };
+    let fps = names_in_exec(f, "params");
+    if !same_names(&fps, &ps) {
+        return AstCheck::Mismatch;
+    }
+    let bd = match get_exec(d, "body") {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let (m, blk) = match decreases_parts_exec(bd) {
+        Some(x) => x,
+        None => return AstCheck::Unsupported,
+    };
+    let fm = match get_exec(f, "decreases") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let fb = match get_exec(f, "body") {
+        Some(x) => x,
+        None => return AstCheck::Mismatch,
+    };
+    let mut binds: Vec<BoundExec> = Vec::new();
+    let mut i = 0;
+    while i < ps.len()
+        invariant
+            i <= ps@.len(),
+            binds@.len() == i,
+            forall|q: int| 0 <= q < i ==> bound_view(#[trigger] binds@[q]) == fn_bound(ps@[q]@),
+        decreases ps.len() - i,
+    {
+        binds.push(BoundExec { name: &ps[i], process: &ps[i], id: 0, number: false, quant: true, ir: Some(&ps[i]) });
+        i += 1;
+    }
+    let none: Vec<Vec<char>> = Vec::new();
+    let nochars: Vec<char> = Vec::new();
+    let nocounts: Vec<usize> = Vec::new();
+    let novals: Vec<Json> = Vec::new();
+    let cx = Cx {
+        p: &nochars,
+        states: &none,
+        consts,
+        procs: &none,
+        counts: &nocounts,
+        binds,
+        params: &none,
+        locals: &none,
+        choices: &none,
+        post: &none,
+        vnames: &none,
+        vals: &novals,
+        phases: &novals,
+        pname: &nochars,
+        pid: 0,
+        pparam: &nochars,
+        plocals: &none,
+    };
+    proof {
+        assert(bounds(cx.binds@) =~= strs(ps@).map_values(|p: Seq<char>| fn_bound(p)));
+        assert(strs(none@) =~= Seq::<Seq<char>>::empty());
+        assert(nats(nocounts@) =~= Seq::<nat>::empty());
+        assert(novals@ =~= Seq::<Json>::empty());
+        assert(nochars@ =~= Seq::<char>::empty());
+        assert(actx(cx) == fn_cx(strs(ps@), names_in(ir, "constants"@)));
+    }
+    match check_ast(m, fm, &cx) {
+        AstCheck::Verified => {},
+        other => return other,
+    }
+    check_gblock(blk, fb, &cx)
+}
+
+/// 宣言の記録の列 `ds` の中に、名前 `n` の再帰的な定義の記録がある。
+pub open spec fn has_function(ds: Seq<Json>, n: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < ds.len() && kind_of(ds[i]) == Some("function"@) && #[trigger] name_of(ds[i]) == n
+}
+
+/// IRのどの関数にも、同じ名前の再帰的な定義の記録がある。呼び出しの対応（[`fn_call_rel`]）は名前で関数を指すので、
+/// これと各記録の対応（[`func_decl_rel`]）を合わせて、呼ばれる関数がソースの再帰的な定義に対応する。
+pub open spec fn funcs_covered(ds: Seq<Json>, ir: Json) -> bool {
+    forall|g: int| 0 <= g < names_in(ir, "functions"@).len() ==> has_function(ds, #[trigger] names_in(ir, "functions"@)[g])
+}
+
+/// [`funcs_covered`] を確かめる。
+fn check_covered(ds: &Vec<Json>, fn_names: &Vec<Vec<char>>, Ghost(ir): Ghost<Json>) -> (r: bool)
+    requires
+        strs(fn_names@) == names_in(ir, "functions"@),
+    ensures
+        r ==> funcs_covered(ds@, ir),
+{
+    proof {
+        reveal_strlit("kind");
+        reveal_strlit("function");
+    }
+    let mut g = 0;
+    while g < fn_names.len()
+        invariant
+            g <= fn_names@.len(),
+            strs(fn_names@) == names_in(ir, "functions"@),
+            forall|q: int| 0 <= q < g ==> has_function(ds@, #[trigger] names_in(ir, "functions"@)[q]),
+        decreases fn_names.len() - g,
+    {
+        let mut found = false;
+        let mut i = 0;
+        while i < ds.len() && !found
+            invariant
+                i <= ds@.len(),
+                g < fn_names@.len(),
+                found ==> has_function(ds@, fn_names@[g as int]@),
+            decreases ds.len() - i,
+        {
+            proof {
+                reveal_strlit("kind");
+                reveal_strlit("function");
+            }
+            let is_fn = match get_exec(&ds[i], "kind") {
+                Some(k) => match str_exec(k) {
+                    Some(s) => eqk(s, "function"),
+                    None => false,
+                },
+                None => false,
+            };
+            if is_fn && chars_eq(&name_of_exec(&ds[i]), &fn_names[g]) {
+                proof {
+                    assert(kind_of(ds@[i as int]) == Some("function"@));
+                    assert(name_of(ds@[i as int]) == fn_names@[g as int]@);
+                }
+                found = true;
+            }
+            i += 1;
+        }
+        if !found {
+            return false;
+        }
+        proof {
+            assert(strs(fn_names@)[g as int] == fn_names@[g as int]@);
+        }
+        g += 1;
+    }
+    true
+}
+
 fn check_declaration(
     d: &Json,
     Ghost(ir): Ghost<Json>,
@@ -5078,8 +5396,12 @@ fn check_declaration(
     act_names: &Vec<Vec<char>>,
     cons: &Vec<Json>,
     con_names: &Vec<Vec<char>>,
+    fns: &Vec<Json>,
+    fn_names: &Vec<Vec<char>>,
 ) -> (r: AstCheck)
     requires
+        opt_arr(ir, "functions"@) == Some(fns@),
+        strs(fn_names@) == names_in(ir, "functions"@),
         opt_arr(ir, "contracts"@) == Some(cons@),
         strs(con_names@) == names_in(ir, "contracts"@),
         opt_arr(ir, "invariants"@) == Some(invs@),
@@ -5156,6 +5478,12 @@ fn check_declaration(
     }
     if eqk(kind, "contract") {
         return check_contract(d, Ghost(ir), cons, con_names, acts, act_names, states, consts, procs, counts);
+    }
+    proof {
+        reveal_strlit("function");
+    }
+    if eqk(kind, "function") {
+        return check_function(d, Ghost(ir), fns, fn_names, consts);
     }
     let block = match get_exec(d, "block") {
         Some(x) => x,
@@ -5390,7 +5718,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             proc_names(*records),
             proc_counts(*records),
             names_in(*ir, "states"@),
-        ) && forall|i: int|
+        ) && funcs_covered(declarations(*records), *ir) && forall|i: int|
             0 <= i < rs@.len() ==> (#[trigger] rs@[i] is Verified ==> decl_holds(
                 declarations(*records)[i],
                 *ir,
@@ -5446,6 +5774,20 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
         },
     };
     let con_names = names_in_exec(ir, "contracts");
+    proof {
+        reveal_strlit("functions");
+    }
+    let fns = match present(ir, "functions") {
+        None => &none,
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return None,
+        },
+    };
+    let fn_names = names_in_exec(ir, "functions");
+    if !check_covered(ds, &fn_names, Ghost(*ir)) {
+        return None;
+    }
     let (procs, counts) = match read_instances(records) {
         Some(x) => x,
         None => return None,
@@ -5487,6 +5829,9 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             strs(act_names@) == names_in(*ir, "actions"@),
             opt_arr(*ir, "contracts"@) == Some(cons@),
             strs(con_names@) == names_in(*ir, "contracts"@),
+            opt_arr(*ir, "functions"@) == Some(fns@),
+            strs(fn_names@) == names_in(*ir, "functions"@),
+            funcs_covered(ds@, *ir),
             forall|q: int|
                 0 <= q < i ==> (#[trigger] out@[q] is Verified ==> decl_holds(
                     ds@[q],
@@ -5501,7 +5846,7 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
             Some(y) => match expand_all(&y, defs) {
                 Some(x) => {
                     let r = if check_phases(&x, ir) {
-                        check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, initial, acts, &act_names, cons, &con_names)
+                        check_declaration(&x, Ghost(*ir), invs, &inv_names, &states, &consts, &procs, &counts, terminal, initial, acts, &act_names, cons, &con_names, fns, &fn_names)
                     } else {
                         AstCheck::Mismatch
                     };

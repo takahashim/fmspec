@@ -17,6 +17,7 @@
 //! 候補集合の更新と、全候補で有効な入力の計算は、検証済みの中核（`fmspec_core::kernel::mbt`）が行う。
 //! ここでは、入力の無作為な選択と、不適合の診断（モデルが許す結果の列挙）だけを行う。
 
+use crate::budget::EvalBudget;
 use crate::graph;
 use crate::simulate::SplitMix64;
 use fmspec_core::kernel::checked::CheckedModel;
@@ -69,6 +70,8 @@ pub enum NextInput {
     /// 有効な入力を持つ候補があるが、全候補に共通する入力がない。
     NoCommonInput,
     ModelError(ModelError),
+    /// 式の評価の予算が尽きた。
+    EvalBudget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +81,8 @@ pub enum Inputs {
     /// 有効な入力を持つ候補があるが、全候補に共通する入力がない。
     NoCommonInput,
     ModelError(ModelError),
+    /// 式の評価の予算が尽きた。
+    EvalBudget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +92,8 @@ pub enum InputCheck {
     /// 無効な候補がある。
     Invalid,
     ModelError(ModelError),
+    /// 式の評価の予算が尽きた。
+    EvalBudget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +115,8 @@ pub enum Observed {
         index: usize,
         state: Vec<i64>,
     },
+    /// 式の評価の予算が尽きた。候補は変えない。
+    EvalBudget,
 }
 
 pub struct Session {
@@ -120,6 +129,8 @@ pub struct Session {
     core: Option<mbt::Session>,
     rng: SplitMix64,
     max_candidates: usize,
+    /// 式の評価の予算。中核を呼ぶごとに、この予算で始める。
+    eval: EvalBudget,
     /// command を実行して、戻り値と状態の照合まで完了した回数。
     matched: usize,
     covered: Covered,
@@ -144,6 +155,7 @@ impl Session {
         injected: Vec<Vec<usize>>,
         seed: u64,
         max_candidates: usize,
+        eval: EvalBudget,
     ) -> Session {
         Session {
             cond,
@@ -152,6 +164,7 @@ impl Session {
             core: None,
             rng: SplitMix64::new(seed),
             max_candidates,
+            eval,
             matched: 0,
             covered: Covered::default(),
         }
@@ -205,7 +218,8 @@ impl Session {
             // 評価エラー（`Fail`）なら、遷移を確定しない。`None`（操作の添字が範囲外か、状態が状態型に従わない）は、
             // 候補が中核のセッションの状態で、操作は中核が受理した入力なので来ないはずである。来ても遷移を確定しないだけで、
             // 確実に通った遷移を多く報告することはなく、適合性の判定（中核の `mbt::Session::observe`）も変わらない。
-            let Some(Enumerated::Ok(ts)) = model.successors(action, s) else {
+            // 評価の予算が尽きたときも同じく、遷移を確定しない。
+            let Ok(Some(Enumerated::Ok(ts))) = self.eval.run(|st| model.successors(action, s, st)) else {
                 return None;
             };
             for t in ts {
@@ -284,9 +298,10 @@ impl Session {
         let Some(core) = &self.core else {
             return NextInput::End;
         };
-        let (common, any) = match core.common_inputs() {
-            Ok(found) => found,
-            Err(e) => return NextInput::ModelError(e.into()),
+        let (common, any) = match self.eval.run(|st| core.common_inputs(st)) {
+            Err(_) => return NextInput::EvalBudget,
+            Ok(Ok(found)) => found,
+            Ok(Err(e)) => return NextInput::ModelError(e.into()),
         };
         if common.is_empty() {
             return if any { NextInput::NoCommonInput } else { NextInput::End };
@@ -302,10 +317,11 @@ impl Session {
         let Some(core) = &self.core else {
             return Inputs::Listed(Vec::new());
         };
-        match core.common_inputs() {
-            Ok((common, any)) if common.is_empty() && any => Inputs::NoCommonInput,
-            Ok((common, _)) => Inputs::Listed(common),
-            Err(e) => Inputs::ModelError(e.into()),
+        match self.eval.run(|st| core.common_inputs(st)) {
+            Err(_) => Inputs::EvalBudget,
+            Ok(Ok((common, any))) if common.is_empty() && any => Inputs::NoCommonInput,
+            Ok(Ok((common, _))) => Inputs::Listed(common),
+            Ok(Err(e)) => Inputs::ModelError(e.into()),
         }
     }
 
@@ -314,10 +330,11 @@ impl Session {
         let Some(core) = &self.core else {
             return InputCheck::Invalid;
         };
-        match core.check_input(action, &params.to_vec()) {
-            Err(e) => InputCheck::ModelError(e.into()),
-            Ok(true) => InputCheck::Valid,
-            Ok(false) => InputCheck::Invalid,
+        match self.eval.run(|st| core.check_input(action, &params.to_vec(), st)) {
+            Err(_) => InputCheck::EvalBudget,
+            Ok(Err(e)) => InputCheck::ModelError(e.into()),
+            Ok(Ok(true)) => InputCheck::Valid,
+            Ok(Ok(false)) => InputCheck::Invalid,
         }
     }
 
@@ -327,7 +344,8 @@ impl Session {
             return Observed::Failure { possible: Vec::new() };
         };
         let before = core.candidates().clone();
-        let update = core.observe(action, &params.to_vec(), output, &seen.to_vec());
+        // 評価の予算が尽きたら、中核は `Aborted` を返し、候補を変えない。
+        let update = core.observe(action, &params.to_vec(), output, &seen.to_vec(), &mut self.eval.state());
         match update {
             ObserveOutcome::Continue => {
                 self.matched += 1;
@@ -352,6 +370,7 @@ impl Session {
                 index,
                 state,
             },
+            ObserveOutcome::Aborted => Observed::EvalBudget,
         }
     }
 
@@ -364,8 +383,8 @@ impl Session {
         let mut possible: BTreeSet<Outcome> = BTreeSet::new();
         for state in core.candidates() {
             // 診断に添える結果を集めるだけである。`None` は `explanation` と同じ理由で来ないはずで、来ても診断の候補が減るだけで、
-            // 不適合の判定（中核の `mbt::Session::observe` が返す）は変わらない。
-            let Some(Enumerated::Ok(ts)) = model.successors(action, state) else {
+            // 不適合の判定（中核の `mbt::Session::observe` が返す）は変わらない。評価の予算が尽きたときも同じである。
+            let Ok(Some(Enumerated::Ok(ts))) = self.eval.run(|st| model.successors(action, state, st)) else {
                 continue;
             };
             for t in ts {

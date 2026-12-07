@@ -92,6 +92,15 @@ pub(crate) struct Constant {
     pub ty: SType,
 }
 
+/// 関数の型。
+#[derive(Clone, Debug)]
+pub(crate) struct FuncSig {
+    pub name: String,
+    /// 引数の名前と型。
+    pub params: Vec<(String, SType)>,
+    pub ret: SType,
+}
+
 /// 式を名前解決する文脈。
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a> {
@@ -105,13 +114,22 @@ pub(crate) struct Ctx<'a> {
     pub next: bool,
     pub output: Option<&'a SType>,
     pub constants: &'a [Constant],
+    /// 関数の型。名前で引くために、呼べない関数も持つ。
+    pub funcs: &'a [FuncSig],
+    /// 呼べる関数の数。先頭の `calls` 個を呼べる。
+    pub calls: usize,
     /// Recordのフィールドの名前の番号。モデル全体で共有する。
     pub fields: &'a Fields,
 }
 
 impl<'a> Ctx<'a> {
-    /// 状態も引数も参照できない文脈（定数と初期値）。
-    pub(crate) fn closed(enums: &'a [EnumNames], constants: &'a [Constant], fields: &'a Fields) -> Self {
+    /// 状態も引数も参照できず、関数を呼べない文脈（定数と初期値）。
+    pub(crate) fn closed(
+        enums: &'a [EnumNames],
+        constants: &'a [Constant],
+        funcs: &'a [FuncSig],
+        fields: &'a Fields,
+    ) -> Self {
         Ctx {
             enums,
             states: None,
@@ -120,6 +138,8 @@ impl<'a> Ctx<'a> {
             next: false,
             output: None,
             constants,
+            funcs,
+            calls: 0,
             fields,
         }
     }
@@ -186,6 +206,19 @@ impl<'a> Ctx<'a> {
         self.fitting(v, path, &mut Vec::new(), st)
     }
 
+    /// 関数の引数 `params` を局所変数（引数の順に0から）にして、型 `want` の式を名前解決する（関数の減少量と本体）。
+    pub(crate) fn in_func(&self, v: &Value, path: &str, params: &[(String, SType)], want: &XType) -> Res<TExpr> {
+        let mut sc: Vec<Local> = params
+            .iter()
+            .map(|(name, t)| Local {
+                name: name.clone(),
+                ty: t.xtype(),
+            })
+            .collect();
+        self.scalar(v, path, &mut sc, want)
+    }
+
+    /// 型 `want` の式。スカラー型に限らない。
     fn scalar(&self, v: &Value, path: &str, sc: &mut Vec<Local>, want: &XType) -> Res<TExpr> {
         let (t, e) = self.tree(v, path, sc)?;
         self.expect(path, &t, want)?;
@@ -289,6 +322,37 @@ impl<'a> Ctx<'a> {
                     Some(i) => Ok((self.constants[i].ty.xtype(), TExpr::Const(i))),
                     None => schema(path, format!("未定義の定数 {name:?}")),
                 }
+            }
+            "call" => {
+                let m = object(body, path, &["fn", "args"])?;
+                let name = string(required(m, path, "fn")?, &format!("{path}.fn"))?;
+                let Some(g) = self.funcs.iter().position(|f| f.name == name) else {
+                    return schema(path, format!("未定義の関数 {name:?}"));
+                };
+                if g >= self.calls {
+                    return type_error(
+                        path,
+                        format!("ここでは関数 {name:?} を呼べません（呼べるのは、それより前の関数と、本体の中の自分自身です）"),
+                    );
+                }
+                let f = &self.funcs[g];
+                let apath = format!("{path}.args");
+                let items = array(required(m, path, "args")?, &apath)?;
+                if items.len() != f.params.len() {
+                    return type_error(
+                        &apath,
+                        format!(
+                            "関数 {name:?} の引数は {} 個ですが、{} 個です",
+                            f.params.len(),
+                            items.len()
+                        ),
+                    );
+                }
+                let mut args = Vec::new();
+                for (i, (item, (_, pt))) in items.iter().zip(&f.params).enumerate() {
+                    args.push(self.scalar(item, &format!("{apath}[{i}]"), sc, &pt.xtype())?);
+                }
+                Ok((f.ret.xtype(), TExpr::Call(g, args)))
             }
             "add" | "sub" | "mul" | "div" | "mod" | "lt" | "le" | "gt" | "ge" => {
                 let items = ops(2)?;

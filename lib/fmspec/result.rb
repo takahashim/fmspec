@@ -57,7 +57,7 @@ module Fmspec
     # 受理された証明書。`check(certificate: true)` で :verified のとき。
     def certificate = @raw["certificate"]
 
-    # :inconclusive の理由。:max_states、:max_depth、:max_time_ms、:max_check_cost のいずれか。
+    # :inconclusive の理由。:max_states、:max_depth、:max_time_ms、:max_check_cost、:eval_budget（式の評価の予算を超えた）のいずれか。
     # Ruby からの割り込み（Timeout、Thread#raise など）は、探索を打ち切って例外として伝わる。
     # 例外を伴わない割り込み（子プロセスの終了、Thread#wakeup、例外を投げずに戻るシグナルのトラップなど）では、
     # 打ち切った探索を最初からやり直すので、エンジンの理由 :interrupted（docs/ir.md）は Ruby からは返らない。

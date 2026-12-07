@@ -100,17 +100,70 @@ class ModelGenerator
 
   def free_form
     @enums = chance(0.4) ? [{ "name" => "color", "variants" => %w[red green blue].take(2 + @rng.rand(2)) }] : []
+    @funcs = []
+    functions if chance(0.4)
     @state_types = Array.new(1 + @rng.rand(3)) { type }
     states = @state_types.each_with_index.map do |t, i|
       initial_of({ "id" => i, "name" => "s#{i}", "type" => t }, literal_of(t, initial: true)) { literal_of(t) }
     end
     actions = Array.new(@rng.rand(4)) { |i| action("a#{i}") }
     ir = { "ir_version" => 1, "name" => "random", "enums" => @enums, "states" => states, "actions" => actions }
+    ir["functions"] = @funcs.map { |f| f[:ir] } unless @funcs.empty?
     scope = { vars: @state_types }
     ir["invariants"] = Array.new(@rng.rand(3)) { |i| { "name" => "inv#{i}", "expr" => property(scope) } }
     ir["contracts"] = Array.new(actions.empty? ? 0 : @rng.rand(3)) { |i| contract("con#{i}", pick(actions)) }
     ir["terminal"] = expr(BOOL, scope, 2) if chance(0.3)
     ir
+  end
+
+  # 再帰的な関数を1つか2つ作る。最初の引数 n（0以上）で再帰し、減少量はたいてい n である。
+  # ときどき、減少量を任意の式にし（not_decreasing）、n が 0 での打ち切りを省く（引数の not_in_domain）。
+  # 後の関数の本体と減少量は、前の関数を呼べる。
+  def functions
+    (1 + @rng.rand(2)).times do |g|
+      name = "f#{g}"
+      extra = Array.new(@rng.rand(2)) { type }
+      params = [{ "name" => "n", "type" => { "int" => { "min" => 0, "max" => @rng.rand(1..5) } } }] +
+               extra.each_with_index.map { |t, i| { "name" => "x#{i}", "type" => t } }
+      ret = type
+      ret = { "int" => { "min" => -20, "max" => 40 } } if kind(ret) == INT && chance(0.7)
+      scope = { vars: [], locals: params.map { |p| [p["name"], kind(p["type"])] }, funcs: @funcs.dup }
+      measure = case @rng.rand(10)
+                when 0 then { "int" => @rng.rand(0..2) }
+                when 1 then expr(INT, scope, 1)
+                else { "local" => "n" }
+                end
+      args = [{ "sub" => [{ "local" => "n" }, { "int" => 1 }] }] +
+             extra.each_with_index.map { |t, i| chance(0.6) ? { "local" => "x#{i}" } : expr(kind(t), scope, 1) }
+      step = recursive_step(kind(ret), { "call" => { "fn" => name, "args" => args } }, scope)
+      body = if chance(0.9)
+               { "ite" => [{ "le" => [{ "local" => "n" }, { "int" => 0 }] }, expr(kind(ret), scope, 2), step] }
+             else
+               step
+             end
+      ir = { "name" => name, "params" => params, "returns" => ret, "decreases" => measure, "body" => body }
+      @funcs << { name: name, params: params.map { |p| p["type"] }, ret: ret, ir: ir }
+    end
+  end
+
+  # 再帰呼び出し `rec` の値を、種類 `want` の値に組み込む式。
+  def recursive_step(want, rec, scope)
+    case want
+    when INT then chance(0.7) ? { "add" => [expr(INT, scope, 1), rec] } : { "ite" => [expr(BOOL, scope, 1), rec, leaf(INT, scope)] }
+    when BOOL then chance(0.5) ? { pick(%w[any all]) => [expr(BOOL, scope, 1), rec] } : { "not" => [rec] }
+    else { "ite" => [expr(BOOL, scope, 1), rec, leaf(want, scope)] }
+    end
+  end
+
+  # 種類 `want` を返す関数の呼び出し。呼べる関数がなければ nil。
+  def call_of(want, scope, depth)
+    candidates = scope.fetch(:funcs, @funcs || []).select { |f| kind(f[:ret]) == want }
+    return nil if candidates.empty?
+
+    f = pick(candidates)
+    # 引数がたいてい型に属するように、範囲内のリテラルを多めに使う。
+    args = f[:params].map { |t| chance(0.6) ? literal_of(t) : expr(kind(t), scope, depth - 1) }
+    { "call" => { "fn" => f[:name], "args" => args } }
   end
 
   def type
@@ -186,6 +239,11 @@ class ModelGenerator
 
   # 不変条件と遷移契約。すぐには破れない、状態変数の上限や禁止値の形を多めに作る。
   def property(scope)
+    if !(@funcs || []).empty? && chance(0.4) && (c = call_of(BOOL, scope, 2) || call_of(INT, scope, 2))
+      return c if c["call"] && kind(@funcs.find { |f| f[:name] == c["call"]["fn"] }[:ret]) == BOOL
+
+      return { pick(%w[lt le ge ne]) => [c, leaf(INT, scope)] }
+    end
     ints = scope[:vars].each_index.select { |i| kind(scope[:vars][i]) == INT }
     return expr(BOOL, scope, 3) if ints.empty? || chance(0.35)
 
@@ -207,6 +265,8 @@ class ModelGenerator
     (scope[:choices] || []).each_with_index { |t, i| found << { "choice" => i } if kind(t) == want }
     scope[:vars].each_with_index { |t, i| found << { "next" => i } if kind(t) == want } if scope[:next]
     found << { "output" => {} } if scope[:output] && kind(scope[:output]) == want
+    # 局所変数は [名前, 種類] の組で持つ（CoreGenerator の let と量化も同じ）。
+    (scope[:locals] || []).each { |n, k| found << { "local" => n } if k == want }
     found
   end
 
@@ -224,6 +284,10 @@ class ModelGenerator
 
   def expr(want, scope, depth)
     return leaf(want, scope) if depth.zero? || chance(0.3)
+
+    if chance(0.2) && (c = call_of(want, scope, depth))
+      return c
+    end
 
     sub = ->(k) { expr(k, scope, depth - 1) }
     case want

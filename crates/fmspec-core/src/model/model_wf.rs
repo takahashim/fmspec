@@ -273,6 +273,7 @@ pub open spec fn wf_frame(m: RawModel) -> bool {
     &&& forall|i: int| 0 <= i < m.inits@.len() ==> state_ok(m, (#[trigger] m.inits@[i])@)
     &&& forall|a: int| 0 <= a < m.actions@.len() ==> #[trigger] action_frame(m, a)
     &&& forall|c: int| 0 <= c < m.contracts@.len() ==> (#[trigger] m.contracts@[c]).action < m.actions@.len()
+    &&& crate::kernel::typing::funcs_wf(m.enums@, m.funcs@)
 }
 
 /// [`crate::model::model_lower::lower_model`] が組み立てたモデルは、式の型以外で整形式である。
@@ -285,6 +286,7 @@ pub proof fn lemma_model_frame(
     ks: Seq<LowerCtx>,
 )
     requires
+        crate::kernel::typing::funcs_wf(m.enums@, m.funcs@),
         sm_wf(sm),
         model_typed(sm),
         m.enums@ == sm.enums@,
@@ -351,6 +353,7 @@ pub proof fn lemma_cx_tok(cx: LowerCtx, cv: Seq<SVal>, ts: Seq<STy>, ats: Seq<ST
         layouts_at(cx.states->Some_0@, ts, cx.enums@),
         layouts_at(cx.args@, ats, cx.enums@),
         crate::model::srel::consts_rel(cx.consts@, cv, cx.enums@),
+        crate::slot::lower_types::kfuncs_match(cx),
     ensures
         crate::slot::lower_types::cx_tok(cx),
 {
@@ -376,6 +379,7 @@ pub open spec fn same_env(a: crate::kernel::typing::TyEnv, b: crate::kernel::typ
     &&& a.arg_tys == b.arg_tys
     &&& a.next == b.next
     &&& a.out == b.out
+    &&& a.funcs == b.funcs
 }
 
 pub proof fn lemma_same_env(a: crate::kernel::typing::TyEnv, b: crate::kernel::typing::TyEnv)
@@ -439,7 +443,8 @@ pub proof fn lemma_model_wf(m: RawModel)
 /// 状態変数だけを参照できる文脈の型検査の文脈は、不変条件の文脈である。
 pub proof fn lemma_inv_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, sx: LowerCtx, m: RawModel)
     requires
-        crate::model::lower_spec::ctx_is(sx, sm.enums@, cv, stg, Seq::empty(), false, None),
+        sx.kfuncs@ == m.funcs@,
+        crate::model::lower_spec::ctx_is(sx, sm, cv, stg, Seq::empty(), false, None),
         layouts_at(stg, stys(sm.states@), sm.enums@),
         m.enums@ == sm.enums@,
         m.state_types@ == slot_tys_seq(stys(sm.states@), sm.enums@),
@@ -455,6 +460,7 @@ pub proof fn lemma_inv_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, sx: Lowe
 /// 操作の文脈の型検査の文脈は、下ろした操作の文脈である。
 pub proof fn lemma_act_env(sm: SModel, cv: Seq<SVal>, stg: Seq<Layout>, cx: LowerCtx, a: int, m: RawModel)
     requires
+        cx.kfuncs@ == m.funcs@,
         0 <= a < m.actions@.len(),
         action_at(sm, cv, stg, cx, a, m.actions@[a]),
         layouts_at(stg, stys(sm.states@), sm.enums@),
@@ -479,6 +485,7 @@ pub proof fn lemma_con_env(
     m: RawModel,
 )
     requires
+        kx.kfuncs@ == m.funcs@,
         0 <= k < sm.contracts@.len(),
         k < m.contracts@.len(),
         m.contracts@[k].action == sm.contracts@[k].action,

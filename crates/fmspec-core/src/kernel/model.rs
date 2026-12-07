@@ -76,6 +76,21 @@ pub enum Expr {
     Code(Box<Expr>),
     /// 失敗の番号 `code` で評価に失敗する。型は `Type` の型とする。
     Fail(Type, i64),
+    /// 関数の呼び出し。局所変数の末尾の `n` 個を引数として関数の本体を評価し、結果の値を局所変数に順に積んで、
+    /// 続きの式を評価する。関数は `RawModel::funcs` の添字で指す。
+    Call(usize, usize, Box<Expr>),
+}
+
+/// 関数。本体と減少量は状態を参照せず、局所変数として引数（添字0から）だけを参照する。
+pub struct Func {
+    /// 引数の型。
+    pub params: Vec<Type>,
+    /// 結果の型。
+    pub rets: Vec<Type>,
+    /// 減少量。Int の式。
+    pub measure: Expr,
+    /// 本体。引数に続けて順に局所変数に束縛する式の列。最後の `rets.len()` 個の値が結果である。
+    pub body: Vec<Expr>,
 }
 
 pub struct Update {
@@ -113,6 +128,8 @@ pub struct RawModel {
     pub invariants: Vec<Expr>,
     pub contracts: Vec<Contract>,
     pub terminal: Option<Expr>,
+    /// 関数の表。関数は、自分と、それより前の関数だけを呼べる。
+    pub funcs: Vec<Func>,
 }
 
 } // verus!

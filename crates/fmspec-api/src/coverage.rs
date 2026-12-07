@@ -8,7 +8,7 @@ use crate::options::{conditions, count, deadline, max_states, nested_object, opt
 use crate::report::inconsistency_report;
 use crate::Interrupt;
 use fmspec_ir::{args_to_json, state_to_json, Model};
-use fmspec_search::{explore, test_paths as search_paths};
+use fmspec_search::{explore, test_paths as search_paths, GraphOptions};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -72,62 +72,70 @@ fn parse_seen(v: Option<&Value>) -> Result<(HashSet<Vec<i64>>, Vec<TransitionCod
 /// `seen`（`{"states": [状態の符号], "transitions": [[状態の符号, 操作, 引数の符号]]}`）。
 /// グラフは対象の操作だけで決まるので、ほかの検査条件（`invariants`、`contracts`、`deadlock`）は受け付けない。
 pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    let map = options_only(opts, &["actions", "max_states", "max_time_ms", "seen"])?;
-    let cond = conditions(model, map)?;
-    let (states, seen_transitions) = parse_seen(map.get("seen"))?;
-    let transitions: HashSet<(&[i64], usize, &[i64])> = seen_transitions
-        .iter()
-        .map(|(s, a, x)| (s.as_slice(), *a, x.as_slice()))
-        .collect();
+    crate::stack::evaluate_watched(interrupt, || {
+        let map = options_only(opts, &["actions", "max_states", "max_time_ms", "seen"])?;
+        let cond = conditions(model, map)?;
+        let (states, seen_transitions) = parse_seen(map.get("seen"))?;
+        let transitions: HashSet<(&[i64], usize, &[i64])> = seen_transitions
+            .iter()
+            .map(|(s, a, x)| (s.as_slice(), *a, x.as_slice()))
+            .collect();
 
-    let g = explore(model.checked(), &cond, max_states(map)?, interrupt, deadline(map)?);
-    // 探索器の内部の不整合で集めきれなかったグラフは、分母にしない。
-    if let Some(inconsistency) = &g.inconsistency {
-        return Ok(inconsistency_report(model, inconsistency));
-    }
-    let covered_states = g.states.iter().filter(|s| states.contains(*s)).count();
-    let n_actions = model.names.actions.len();
-    let mut per_action = vec![(0usize, 0usize); n_actions];
-    let mut uncovered = Vec::new();
-    let mut n_uncovered = 0;
-    for e in &g.edges {
-        let key = (g.states[e.from].as_slice(), e.action, e.args.as_slice());
-        per_action[e.action].0 += 1;
-        if transitions.contains(&key) {
-            per_action[e.action].1 += 1;
-        } else {
-            n_uncovered += 1;
-            if uncovered.len() < MAX_UNCOVERED {
-                let (args, choices) = args_to_json(model, e.action, &e.args);
-                uncovered.push(json!({
-                    "state": state_to_json(model, &g.states[e.from]),
-                    "action": model.names.actions[e.action].name,
-                    "args": args,
-                    "choices": choices,
-                }));
+        let limits = GraphOptions {
+            max_states: max_states(map)?,
+            interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
+            deadline: deadline(map)?,
+            eval: crate::options::eval_budget(map)?,
+        };
+        let g = explore(model.checked(), &cond, &limits);
+        // 探索器の内部の不整合で集めきれなかったグラフは、分母にしない。
+        if let Some(inconsistency) = &g.inconsistency {
+            return Ok(inconsistency_report(model, inconsistency));
+        }
+        let covered_states = g.states.iter().filter(|s| states.contains(*s)).count();
+        let n_actions = model.names.actions.len();
+        let mut per_action = vec![(0usize, 0usize); n_actions];
+        let mut uncovered = Vec::new();
+        let mut n_uncovered = 0;
+        for e in &g.edges {
+            let key = (g.states[e.from].as_slice(), e.action, e.args.as_slice());
+            per_action[e.action].0 += 1;
+            if transitions.contains(&key) {
+                per_action[e.action].1 += 1;
+            } else {
+                n_uncovered += 1;
+                if uncovered.len() < MAX_UNCOVERED {
+                    let (args, choices) = args_to_json(model, e.action, &e.args);
+                    uncovered.push(json!({
+                        "state": state_to_json(model, &g.states[e.from]),
+                        "action": model.names.actions[e.action].name,
+                        "args": args,
+                        "choices": choices,
+                    }));
+                }
             }
         }
-    }
-    let actions: Vec<Value> = (0..n_actions)
-        .filter(|a| cond.actions.get(*a).copied().unwrap_or(false))
-        .map(|a| {
-            json!({
-                "name": model.names.actions[a].name,
-                "reachable": per_action[a].0,
-                "covered": per_action[a].1,
+        let actions: Vec<Value> = (0..n_actions)
+            .filter(|a| cond.actions.get(*a).copied().unwrap_or(false))
+            .map(|a| {
+                json!({
+                    "name": model.names.actions[a].name,
+                    "reachable": per_action[a].0,
+                    "covered": per_action[a].1,
+                })
             })
-        })
-        .collect();
-    let covered_transitions: usize = per_action.iter().map(|(_, c)| c).sum();
-    Ok(json!({
-        "status": "ok",
-        "complete": g.complete,
-        "states": {"reachable": g.states.len(), "covered": covered_states},
-        "transitions": {"reachable": g.edges.len(), "covered": covered_transitions},
-        "actions": actions,
-        "uncovered": uncovered,
-        "uncovered_count": n_uncovered,
-    }))
+            .collect();
+        let covered_transitions: usize = per_action.iter().map(|(_, c)| c).sum();
+        Ok(json!({
+            "status": "ok",
+            "complete": g.complete,
+            "states": {"reachable": g.states.len(), "covered": covered_states},
+            "transitions": {"reachable": g.edges.len(), "covered": covered_transitions},
+            "actions": actions,
+            "uncovered": uncovered,
+            "uncovered_count": n_uncovered,
+        }))
+    })
 }
 
 /// 到達可能な状態と入力の組を覆うテスト経路を作る。
@@ -135,40 +143,40 @@ pub fn coverage(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
 /// オプションは、`actions`（対象の操作）、`max_states`、`max_time_ms`、`max_steps`（1経路の最大入力数、既定は20）、
 /// `inject`（セッションと同じ、注入する内部選択）。`coverage` と同じく、ほかの検査条件は受け付けない。
 pub fn test_paths(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value, String> {
-    let map = options_only(opts, &["actions", "max_states", "max_time_ms", "max_steps", "inject"])?;
-    let cond = conditions(model, map)?;
-    let max_steps = size(count(map, "max_steps", 1)?.unwrap_or(DEFAULT_MAX_STEPS));
-    let injected = parse_inject(model, map.get("inject"))?;
-    let slots = inject_slots(model, &injected);
-    let found = search_paths(
-        model.checked(),
-        &cond,
-        &slots,
-        max_states(map)?,
-        max_steps,
-        interrupt,
-        deadline(map)?,
-    );
-    if let Some(inconsistency) = &found.graph.inconsistency {
-        return Ok(inconsistency_report(model, inconsistency));
-    }
-    let paths: Vec<Value> = found
-        .paths
-        .iter()
-        .map(|p| {
-            let inputs: Vec<Value> = p
-                .inputs
-                .iter()
-                .map(|(a, x)| input_json(model, &injected, *a, x))
-                .collect();
-            json!({"start": state_to_json(model, &found.graph.states[p.start]), "inputs": inputs})
-        })
-        .collect();
-    Ok(json!({
-        "status": "ok",
-        "complete": found.graph.complete,
-        "targets": found.targets,
-        "covered": found.covered,
-        "paths": paths,
-    }))
+    crate::stack::evaluate_watched(interrupt, || {
+        let map = options_only(opts, &["actions", "max_states", "max_time_ms", "max_steps", "inject"])?;
+        let cond = conditions(model, map)?;
+        let max_steps = size(count(map, "max_steps", 1)?.unwrap_or(DEFAULT_MAX_STEPS));
+        let injected = parse_inject(model, map.get("inject"))?;
+        let slots = inject_slots(model, &injected);
+        let limits = GraphOptions {
+            max_states: max_states(map)?,
+            interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
+            deadline: deadline(map)?,
+            eval: crate::options::eval_budget(map)?,
+        };
+        let found = search_paths(model.checked(), &cond, &slots, max_steps, &limits);
+        if let Some(inconsistency) = &found.graph.inconsistency {
+            return Ok(inconsistency_report(model, inconsistency));
+        }
+        let paths: Vec<Value> = found
+            .paths
+            .iter()
+            .map(|p| {
+                let inputs: Vec<Value> = p
+                    .inputs
+                    .iter()
+                    .map(|(a, x)| input_json(model, &injected, *a, x))
+                    .collect();
+                json!({"start": state_to_json(model, &found.graph.states[p.start]), "inputs": inputs})
+            })
+            .collect();
+        Ok(json!({
+            "status": "ok",
+            "complete": found.graph.complete,
+            "targets": found.targets,
+            "covered": found.covered,
+            "paths": paths,
+        }))
+    })
 }

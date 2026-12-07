@@ -4,6 +4,7 @@
 //! 探索の順序は幅優先探索（`bfs`）と同じで、初期状態は与えられた順、操作は定義順、引数は辞書順である。
 //! 性質は検査しない。モデルの検査は `check` が判定ゲートを通して行う。
 
+use crate::budget::{EvalBudget, Halt};
 use crate::claim::selected;
 use crate::inconsistency::{successors, Inconsistency};
 use crate::stop::stopped;
@@ -31,23 +32,30 @@ pub struct Graph {
     pub parent: Vec<Option<usize>>,
     /// 遷移。遷移元の訪問順、操作の定義順、引数の辞書順に並ぶ。
     pub edges: Vec<Edge>,
-    /// 到達できるすべての状態と遷移を集めたか。状態数の上限、評価エラー、中断、時間の上限、内部の不整合で集めきれなければ偽。
+    /// 到達できるすべての状態と遷移を集めたか。状態数の上限、評価エラー、評価の予算、中断、時間の上限、内部の不整合で
+    /// 集めきれなければ偽。
     pub complete: bool,
     /// 探索器の内部の不整合。見つけたら探索をやめる。このグラフをカバレッジの分母やテスト経路に使ってはならない。
     pub inconsistency: Option<Inconsistency>,
 }
 
-/// 到達可能な状態と遷移を集める。評価エラーになる遷移は集めない。
-/// 中断要求と時間の上限（`deadline`）は、状態ごとに確かめる。
-pub fn explore(
-    model: &CheckedModel,
-    cond: &Conditions,
-    max_states: Option<usize>,
-    interrupt: Option<&dyn Fn() -> bool>,
-    deadline: Option<Instant>,
-) -> Graph {
-    collect(model, cond, max_states, interrupt, deadline, |a, s| {
-        successors(model, a, s)
+/// グラフを集めるときの上限と中断。
+#[derive(Clone, Copy, Default)]
+pub struct GraphOptions<'a> {
+    /// 保持する状態の数の上限。
+    pub max_states: Option<usize>,
+    /// 中断要求の問い合わせ。状態ごとに確かめる。
+    pub interrupt: Option<&'a dyn Fn() -> bool>,
+    /// 時間の上限の時刻。状態ごとに確かめる。
+    pub deadline: Option<Instant>,
+    /// 式の評価の予算。
+    pub eval: EvalBudget,
+}
+
+/// 到達可能な状態と遷移を集める。評価エラーになる遷移と、評価の予算が尽きた操作の遷移は集めない。
+pub fn explore(model: &CheckedModel, cond: &Conditions, opts: &GraphOptions) -> Graph {
+    collect(model, cond, opts.max_states, opts.interrupt, opts.deadline, |a, s| {
+        successors(model, a, s, &opts.eval)
     })
 }
 
@@ -61,7 +69,7 @@ fn collect<F>(
     successors: F,
 ) -> Graph
 where
-    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Inconsistency>,
+    F: Fn(usize, &Vec<i64>) -> Result<Enumerated, Halt>,
 {
     let mut g = Graph {
         states: Vec::new(),
@@ -95,14 +103,14 @@ where
             }
             let ts = match successors(a, &state) {
                 Ok(Enumerated::Ok(ts)) => ts,
-                // 評価エラーになる遷移は集めず、残りの遷移を集める。
-                Ok(Enumerated::Fail(..)) => {
+                // 評価エラーになる遷移と、評価の予算が尽きた操作の遷移は集めず、残りの遷移を集める。
+                Ok(Enumerated::Fail(..)) | Err(Halt::Exhausted) => {
                     g.complete = false;
                     continue;
                 }
                 // 集めた状態は型に従い、操作の添字は範囲内なので、ここには来ないはずである。
                 // 来たら、評価エラーと区別して記録し、探索をやめる。
-                Err(inconsistency) => {
+                Err(Halt::Inconsistent(inconsistency)) => {
                     g.complete = false;
                     g.inconsistency = Some(inconsistency);
                     return g;
@@ -208,12 +216,10 @@ pub fn test_paths(
     model: &CheckedModel,
     cond: &Conditions,
     injected: &[Vec<usize>],
-    max_states: Option<usize>,
     max_steps: usize,
-    interrupt: Option<&dyn Fn() -> bool>,
-    deadline: Option<Instant>,
+    opts: &GraphOptions,
 ) -> Paths {
-    let graph = explore(model, cond, max_states, interrupt, deadline);
+    let graph = explore(model, cond, opts);
     // 状態と入力の組ごとに、最初の遷移。`target_of` は、各遷移の組（`targets` の添字）である。
     let mut targets: Vec<Target> = Vec::new();
     let mut target_of: Vec<Option<usize>> = vec![None; graph.edges.len()];
@@ -280,7 +286,8 @@ pub fn test_paths(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use super::{collect, explore};
+    use super::{collect, explore, GraphOptions};
+    use crate::budget::{EvalBudget, Halt};
     use crate::inconsistency::tests::counter;
     use crate::inconsistency::{successors, Inconsistency};
     use fmspec_ir::default_conditions;
@@ -291,12 +298,12 @@ mod tests {
         let cond = default_conditions(&m, false);
         let g = collect(m.checked(), &cond, None, None, None, |a, s| {
             if s == &vec![1] {
-                Err(Inconsistency::Successors {
+                Err(Halt::Inconsistent(Inconsistency::Successors {
                     action: a,
                     state: s.clone(),
-                })
+                }))
             } else {
-                successors(m.checked(), a, s)
+                successors(m.checked(), a, s, &EvalBudget::default())
             }
         });
         assert!(!g.complete);
@@ -313,7 +320,7 @@ mod tests {
     #[test]
     fn a_consistent_exploration_records_no_inconsistency() {
         let m = counter();
-        let g = explore(m.checked(), &default_conditions(&m, false), None, None, None);
+        let g = explore(m.checked(), &default_conditions(&m, false), &GraphOptions::default());
         assert!(g.complete);
         assert_eq!(g.inconsistency, None);
         assert_eq!(g.states.len(), 4);

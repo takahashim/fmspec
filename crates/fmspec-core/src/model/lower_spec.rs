@@ -1,25 +1,37 @@
 //! モデルの下ろしの結果の性質（仕様）。下ろした中核のモデルが、名前を解決したモデルのどの部分をどの文脈で下ろしたものか（`model_ok`、`action_at`、`contract_at` など）。証明は `model_safe` と `model_wf` にある。
 
 #[cfg(verus_keep_ghost)]
+use crate::kernel::eval::func_env;
+#[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, Env};
+#[cfg(verus_keep_ghost)]
+use crate::kernel::model::Func;
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::{Action, Contract, Expr, RawModel, Type};
 #[cfg(verus_keep_ghost)]
 use crate::model::action_lower::act_ok;
 #[cfg(verus_keep_ghost)]
+use crate::model::model_total::fsigs;
+#[cfg(verus_keep_ghost)]
 use crate::model::srel::{consts_rel, rel};
 #[cfg(verus_keep_ghost)]
 use crate::slot::lower_ctx::{layouts_at, Layout, LowerCtx};
 #[cfg(verus_keep_ghost)]
-use crate::slot::preserve::{env_rel, prop_result};
+use crate::slot::preserve::{env_rel, frame_at, frame_below, frame_ok, funcs_rel, prop_result};
 #[cfg(verus_keep_ghost)]
 use crate::slot::slot_types::slot_tys_seq;
 #[cfg(verus_keep_ghost)]
+use crate::value::encoding::stys;
+#[cfg(verus_keep_ghost)]
 use crate::value::encoding::{sty, wf_stypes, SType, SVal};
+#[cfg(verus_keep_ghost)]
+use crate::value::infer::sigs_view;
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::smalls;
 #[cfg(verus_keep_ghost)]
-use crate::value::smodel::{s_arg_tys, s_init, s_state_tys, SModel, SOutput};
+use crate::value::smodel::{s_arg_tys, s_env, s_init, s_state_tys, SModel, SOutput};
+#[cfg(verus_keep_ghost)]
+use crate::value::source::func_senv;
 #[cfg(verus_keep_ghost)]
 use crate::value::source::{eval_src, SEnv, TExpr};
 use vstd::prelude::*;
@@ -35,22 +47,101 @@ pub open spec fn out_ty(t: Option<SType>, so: Option<SOutput>) -> bool {
     }
 }
 
-/// 下ろしの文脈 `cx` の中身。
+/// 関数だけを持つ中核の環境。関数の評価（[`frame_ok`]）は、環境の関数の表だけで決まる。
+pub open spec fn kenv_of(kf: Seq<Func>) -> Env {
+    Env {
+        st_tys: Seq::empty(),
+        arg_tys: Seq::empty(),
+        pre: Seq::empty(),
+        args: Seq::empty(),
+        post: Seq::empty(),
+        out: None,
+        funcs: kf,
+        cur: 0,
+        bound: 0,
+    }
+}
+
+/// 中核の関数の表 `kf` は、定数の値が `cv` のモデル `sm` の関数を下ろしたものである。どの枠でも関数の評価が対応する。
+pub open spec fn funcs_low(sm: SModel, cv: Seq<SVal>, kf: Seq<Func>) -> bool {
+    &&& kf.len() == sm.funcs@.len()
+    &&& forall|g: nat, b: nat| g < sm.funcs@.len() ==> #[trigger] frame_ok(kenv_of(kf), s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None), g, b)
+}
+
+/// 関数の評価の対応は、環境の関数の表と、定数、列挙型、関数の表だけで決まる。
+pub proof fn lemma_frame_congr(e1: Env, s1: SEnv, e2: Env, s2: SEnv, g: nat, b: nat)
+    requires
+        e1.funcs == e2.funcs,
+        s1.funcs == s2.funcs,
+        s1.consts == s2.consts,
+        s1.enums == s2.enums,
+    ensures
+        frame_ok(e1, s1, g, b) == frame_ok(e2, s2, g, b),
+{
+    assert(func_env(e1, g, b) == func_env(e2, g, b));
+    assert(func_senv(s1, g, b) == func_senv(s2, g, b));
+    assert(func_env(e1, g, 0) == func_env(e2, g, 0));
+    assert(func_senv(s1, g, 0) == func_senv(s2, g, 0));
+    assert forall|vs: Seq<SVal>| frame_at(e1, s1, g, b, vs) == frame_at(e2, s2, g, b, vs) by {}
+}
+
+/// 関数の外（枠 (関数の数, 0)）の環境で、関数の表が対応する。
+pub proof fn lemma_funcs_rel(sm: SModel, cv: Seq<SVal>, cx: LowerCtx, env: Env, se: SEnv)
+    requires
+        sigs_view(cx.funcs@) == fsigs(sm.funcs@),
+        cx.calls == sm.funcs@.len(),
+        funcs_low(sm, cv, cx.kfuncs@),
+        env.funcs == cx.kfuncs@,
+        env.cur == env.funcs.len(),
+        env.bound == 0,
+        se.funcs == sm.funcs@,
+        se.consts == cv,
+        se.enums == sm.enums@,
+        se.cur == sm.funcs@.len(),
+        se.bound == 0,
+    ensures
+        funcs_rel(cx, env, se),
+{
+    reveal(funcs_rel);
+    assert(sigs_view(cx.funcs@).len() == cx.funcs@.len());
+    assert(fsigs(sm.funcs@).len() == sm.funcs@.len());
+    assert forall|g: int| 0 <= g < cx.calls implies stys((#[trigger] se.funcs[g]).sig.params@) == stys(
+        cx.funcs@[g].params@,
+    ) && sty(se.funcs[g].sig.ret) == sty(cx.funcs@[g].ret) by {
+        assert(sigs_view(cx.funcs@)[g] == fsigs(sm.funcs@)[g]);
+    }
+    assert forall|g: nat, b: nat| g < cx.calls && frame_below(g, b, se.cur, se.bound) implies #[trigger] frame_ok(
+        env,
+        se,
+        g,
+        b,
+    ) by {
+        assert(frame_ok(kenv_of(cx.kfuncs@), s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None), g, b));
+        lemma_frame_congr(kenv_of(cx.kfuncs@), s_env(sm, cv, Seq::empty(), Seq::empty(), Seq::empty(), None), env, se, g, b);
+    }
+}
+
+/// 下ろしの文脈 `cx` の中身。関数は、モデル `sm` のすべての関数を呼べる。
 pub open spec fn ctx_is(
     cx: LowerCtx,
-    enums: Seq<i64>,
+    sm: SModel,
     cv: Seq<SVal>,
     st: Seq<Layout>,
     la: Seq<Layout>,
     next: bool,
     so: Option<SOutput>,
 ) -> bool {
+    let enums = sm.enums@;
     &&& cx.enums@ == enums
     &&& cx.states matches Some(s) && s@ == st
     &&& cx.args@ == la
     &&& cx.next == next
     &&& out_ty(cx.out, so)
     &&& consts_rel(cx.consts@, cv, enums)
+    &&& sigs_view(cx.funcs@) == fsigs(sm.funcs@)
+    &&& cx.calls == sm.funcs@.len()
+    &&& funcs_low(sm, cv, cx.kfuncs@)
+    &&& crate::slot::lower_types::kfuncs_match(cx)
 }
 
 /// 中核の式 `c` は、値の上の式 `e` を文脈 `cx` で下ろしたものである。
@@ -74,13 +165,15 @@ pub open spec fn init_ok(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>
 
 /// 操作 `a` の下ろし。文脈 `cx` は、状態 `st` と操作の引数の文脈である。
 pub open spec fn action_low(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>, cx: LowerCtx, a: int) -> bool {
-    action_at(sm, cv, st, cx, a, m.actions@[a])
+    &&& cx.kfuncs@ == m.funcs@
+    &&& action_at(sm, cv, st, cx, a, m.actions@[a])
 }
 
 /// 遷移契約 `k` の下ろし。文脈 `kx` は、遷移後の状態と出力も参照できる、操作の文脈である。
 /// 引数の位置は、操作の下ろしの文脈と同じである。
 pub open spec fn contract_low(sm: SModel, cv: Seq<SVal>, m: RawModel, st: Seq<Layout>, kx: LowerCtx, k: int) -> bool {
-    contract_at(sm, cv, st, kx, k, m.contracts@[k])
+    &&& kx.kfuncs@ == m.funcs@
+    &&& contract_at(sm, cv, st, kx, k, m.contracts@[k])
 }
 
 /// 中核のモデル `m` は、定数の値が `cv` のモデル `sm` を下ろしたものである。
@@ -97,6 +190,7 @@ pub open spec fn model_ok(
     let enums = sm.enums@;
     let ts = s_state_tys(sm);
     &&& m.enums@ == enums
+    &&& m.funcs@ == sx.kfuncs@
     &&& layouts_at(st, ts, enums)
     &&& wf_stypes(ts, enums)
     &&& smalls(ts)
@@ -105,7 +199,7 @@ pub open spec fn model_ok(
     &&& m.actions@.len() == sm.actions@.len()
     &&& cs.len() == sm.actions@.len()
     &&& forall|a: int| 0 <= a < cs.len() ==> #[trigger] action_low(sm, cv, m, st, cs[a], a)
-    &&& ctx_is(sx, enums, cv, st, Seq::empty(), false, None)
+    &&& ctx_is(sx, sm, cv, st, Seq::empty(), false, None)
     &&& m.invariants@.len() == sm.invariants@.len()
     &&& forall|i: int|
         0 <= i < sm.invariants@.len() ==> #[trigger] prop_low(sm.invariants@[i], sx, m.invariants@[i])
@@ -122,7 +216,7 @@ pub open spec fn model_ok(
 /// 操作 `a` を文脈 `cx` で下ろした結果 `act` の性質。
 pub open spec fn action_at(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, cx: LowerCtx, a: int, act: Action) -> bool {
     let ts = s_arg_tys(sm, a);
-    &&& ctx_is(cx, sm.enums@, cv, st, cx.args@, false, None)
+    &&& ctx_is(cx, sm, cv, st, cx.args@, false, None)
     &&& layouts_at(cx.args@, ts, sm.enums@)
     &&& wf_stypes(ts, sm.enums@)
     &&& smalls(ts)
@@ -134,7 +228,7 @@ pub open spec fn contract_at(sm: SModel, cv: Seq<SVal>, st: Seq<Layout>, kx: Low
     let a = sm.contracts@[k].action as int;
     &&& con.action == sm.contracts@[k].action
     &&& a < sm.actions@.len()
-    &&& ctx_is(kx, sm.enums@, cv, st, kx.args@, true, sm.actions@[a].output)
+    &&& ctx_is(kx, sm, cv, st, kx.args@, true, sm.actions@[a].output)
     &&& layouts_at(kx.args@, s_arg_tys(sm, a), sm.enums@)
     &&& prop_low(sm.contracts@[k].expr, kx, con.expr)
 }

@@ -12,7 +12,7 @@
 //! そのため、後に束縛を加えても値は変わらない（[`lemma_weaken`]）。
 
 #[cfg(verus_keep_ghost)]
-use crate::kernel::eval::{as_bool, eval_l, int_result, lookup, Env, ErrKind};
+use crate::kernel::eval::{as_bool, eval_l, eval_steps, func_env, int_result, lookup, results, Env, ErrKind};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::model::{Expr, Type, Value};
 #[cfg(verus_keep_ghost)]
@@ -26,11 +26,11 @@ use crate::slot::slot_types::{in_slots, slot_tys};
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{enc, enc_seq, lemma_enc_len, member, members, models, models_seq, sty, STy};
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{width, xty, xwidth, xwidth_sum, SVal, XTy};
+use crate::value::encoding::{stys, width, xty, xwidth, xwidth_sum, SVal, XTy};
 #[cfg(verus_keep_ghost)]
 use crate::value::keys::rank;
 #[cfg(verus_keep_ghost)]
-use crate::value::source::{eval_src, of_value, src_bool, to_value, SEnv, TExpr};
+use crate::value::source::{eval_src, func_senv, of_value, src_bool, to_value, SEnv, TExpr, FAIL_NOT_IN_DOMAIN};
 use vstd::prelude::*;
 
 verus! {
@@ -862,6 +862,72 @@ pub open spec fn env_rel(cx: LowerCtx, env: Env, se: SEnv) -> bool {
     &&& forall|i: int|
         0 <= i < cx.consts@.len() ==> member(#[trigger] se.consts[i], sty(cx.consts@[i].ty), enums)
             && cx.consts@[i].slots@ == enc(se.consts[i], sty(cx.consts@[i].ty), enums)
+    &&& funcs_rel(cx, env, se)
+}
+
+// ---- 関数 ----
+
+/// 関数 `g` を枠 (g, b) で評価した値の対応。`b` が0なら減少量、そうでなければ本体（戻り値の型の検査を含む）。
+/// 中核の関数の引数は、値の引数の符号化をつなげたものである。
+pub open spec fn frame_at(env: Env, se: SEnv, g: nat, b: nat, vs: Seq<SVal>) -> bool {
+    let f = se.funcs[g as int];
+    let kf = env.funcs[g as int];
+    let kls = enc_seq(vs, stys(f.sig.params@), se.enums);
+    if b == 0 {
+        scalar_result(eval_src(f.measure, func_senv(se, g, 0), vs), eval_l(kf.measure, func_env(env, g, 0), kls), XTy::Int, se.enums)
+    } else {
+        ret_result(
+            eval_src(f.body, func_senv(se, g, b), vs),
+            match eval_steps(kf.body@, func_env(env, g, b), kls) {
+                Err(x) => Err(x),
+                Ok(fl) => results(fl, kf.rets@.len()),
+            },
+            sty(f.sig.ret),
+            se.enums,
+        )
+    }
+}
+
+/// 本体の値と、中核の関数の結果の対応。値が戻り値の型に属さなければ `FAIL_NOT_IN_DOMAIN` で失敗する。
+pub open spec fn ret_result(src: Result<SVal, ErrKind>, core: Result<Seq<Value>, ErrKind>, t: STy, enums: Seq<i64>) -> bool {
+    match src {
+        Err(k) => core == Err::<Seq<Value>, ErrKind>(k),
+        Ok(v) => if member(v, t, enums) {
+            core == Ok::<Seq<Value>, ErrKind>(enc(v, t, enums))
+        } else {
+            core == Err::<Seq<Value>, ErrKind>(ErrKind::Failed(FAIL_NOT_IN_DOMAIN))
+        },
+    }
+}
+
+/// 関数 `g` の枠 (g, b) での評価が、型に属するどの引数でも対応する。
+pub open spec fn frame_ok(env: Env, se: SEnv, g: nat, b: nat) -> bool {
+    forall|vs: Seq<SVal>| #[trigger] members(vs, stys(se.funcs[g as int].sig.params@), se.enums) ==> frame_at(env, se, g, b, vs)
+}
+
+/// 枠 (g, b) は枠 (cur, bound) より前にある（停止性の順序）。
+pub open spec fn frame_below(g: nat, b: nat, cur: nat, bound: nat) -> bool {
+    g < cur || (g == cur && b < bound)
+}
+
+/// 関数の表の対応。呼べる関数（番号が `cx.calls` より小さい関数）について、値の関数の型は下ろしの文脈の関数の型で、
+/// 今の枠から呼べ、今の枠より前の枠での評価が対応する。
+/// 関数を呼ばない式の証明に量化子を持ち込まないように、不透明にする。
+#[verifier::opaque]
+pub open spec fn funcs_rel(cx: LowerCtx, env: Env, se: SEnv) -> bool {
+    &&& cx.calls <= cx.funcs@.len()
+    &&& cx.calls <= se.funcs.len()
+    &&& cx.calls <= env.funcs.len()
+    &&& forall|g: int|
+        0 <= g < cx.calls ==> stys((#[trigger] se.funcs[g]).sig.params@) == stys(cx.funcs@[g].params@) && sty(
+            se.funcs[g].sig.ret,
+        ) == sty(cx.funcs@[g].ret)
+    &&& cx.calls > 0 ==> {
+        &&& env.cur == se.cur
+        &&& env.bound == se.bound
+        &&& cx.calls <= se.cur || (cx.calls == se.cur + 1 && se.bound > 0)
+    }
+    &&& forall|g: nat, b: nat| g < cx.calls && frame_below(g, b, se.cur, se.bound) ==> #[trigger] frame_ok(env, se, g, b)
 }
 
 /// 局所変数の対応。各束縛のスロットは、値の局所変数を表す。

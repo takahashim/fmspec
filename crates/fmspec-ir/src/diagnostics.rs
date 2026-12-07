@@ -27,6 +27,10 @@ pub(crate) fn lower_error(
         path: path.to_string(),
         message: format!("値を評価できません（{k:?}）"),
     };
+    let budget = |path: &str| LoadError::Schema {
+        path: path.to_string(),
+        message: "関数の呼び出しの評価の予算（入れ子の深さか呼び出しの回数）が尽きました".to_string(),
+    };
     let reason = |r: InvalidModel| invalid(r, describe(&r, names));
     match e {
         LowerError::State(i) => reason(InvalidModel::StateType(i)),
@@ -35,6 +39,7 @@ pub(crate) fn lower_error(
             match f {
                 Fault::Lower => internal(&path),
                 Fault::Depth => too_deep(&path),
+                Fault::Budget => budget(&path),
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
                     message: format!("定数 {:?} の値 {x} が型の範囲の外です", constants[i].name),
                     path,
@@ -47,6 +52,7 @@ pub(crate) fn lower_error(
             match f {
                 Fault::Lower => internal(path),
                 Fault::Depth => too_deep(path),
+                Fault::Budget => budget(path),
                 // 中核の InvalidModel::Initial は初期状態の添字だが、ここでは初期状態をまだ作っていない
                 // （j は状態変数の中の候補の添字である）ので、定数と同じく、値の位置を示す形式の誤りとする。
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
@@ -65,6 +71,7 @@ pub(crate) fn lower_error(
         },
         LowerError::Constraint(Fault::Lower) => internal("$.initial_constraint"),
         LowerError::Constraint(Fault::Depth) => too_deep("$.initial_constraint"),
+        LowerError::Constraint(Fault::Budget) => budget("$.initial_constraint"),
         LowerError::Constraint(Fault::Eval(k)) => LoadError::Schema {
             path: "$.initial_constraint".to_string(),
             message: format!("初期条件を評価できません（{k:?}）"),
@@ -127,6 +134,10 @@ pub(crate) fn describe(reason: &InvalidModel, names: &Names) -> String {
             )
         }
         InvalidModel::NoInitial => "初期状態がありません".to_string(),
+        InvalidModel::Func(g) => format!(
+            "関数 {:?} の型、減少量、本体のいずれかが不正です",
+            names.functions.get(*g).map(String::as_str).unwrap_or("?")
+        ),
         InvalidModel::Initial(_) => "初期値が状態変数の型の範囲外です".to_string(),
         InvalidModel::Params(a) => format!("操作 {:?} の引数の個数が不正です", action(a)),
         InvalidModel::Domain(a, d) => {

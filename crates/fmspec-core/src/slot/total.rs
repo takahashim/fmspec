@@ -13,13 +13,13 @@ use crate::slot::lower_ctx::{layout_tys, ok_x, sc_wf, shaped, Bound, Constant, F
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{keys, lemma_xwidth_of, sty, to_xty, to_xtys, wf_stype, wf_stypes, STy};
 #[cfg(verus_keep_ghost)]
-use crate::value::encoding::{wf_xtypes, width, xty, xwidth, xwidth_sum, XTy, XType};
+use crate::value::encoding::{stys, wf_xtypes, width, width_sum, xty, xwidth, xwidth_sum, XTy, XType};
 #[cfg(verus_keep_ghost)]
-use crate::value::infer::{ir_type_of, items_typed, lemma_items_typed_iff, SCtx};
+use crate::value::infer::{ir_type_of, items_typed, lemma_items_typed_iff, sigs_view, SCtx};
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::{lim_s, lim_ss, lim_xs};
 #[cfg(verus_keep_ghost)]
-use crate::value::source::{Item, Over, TExpr};
+use crate::value::source::{Item, Over, Sig, TExpr};
 use vstd::prelude::*;
 
 verus! {
@@ -50,6 +50,8 @@ pub open spec fn sctx(cx: LowerCtx) -> SCtx {
             None => None,
         },
         consts: const_tys(cx.consts@),
+        funcs: sigs_view(cx.funcs@),
+        calls: cx.calls as nat,
     }
 }
 
@@ -85,6 +87,16 @@ pub open spec fn cx_wf(cx: LowerCtx) -> bool {
     &&& forall|i: int|
         0 <= i < cx.consts@.len() ==> ok_s(sty(#[trigger] cx.consts@[i].ty), enums) && cx.consts@[i].slots@.len()
             == width(sty(cx.consts@[i].ty), enums)
+    &&& cx.calls <= cx.funcs@.len()
+    &&& forall|g: int| 0 <= g < cx.funcs@.len() ==> #[trigger] sig_wf(cx.funcs@[g], enums)
+}
+
+/// 関数の型が整形式で、大きさの条件を満たす。引数のスロットの数の和は `usize` に収まる。
+pub open spec fn sig_wf(s: Sig, enums: Seq<i64>) -> bool {
+    &&& forall|i: int| 0 <= i < s.params@.len() ==> #[trigger] ok_s(sty(s.params@[i]), enums)
+    &&& ok_s(sty(s.ret), enums)
+    &&& width_sum(stys(s.params@), enums) < usize::MAX
+    &&& width(sty(s.ret), enums) < usize::MAX
 }
 
 pub proof fn lemma_sc_wf_mono(sc: Seq<Bound>, n: nat, m: nat, enums: Seq<i64>)
@@ -235,6 +247,7 @@ pub open spec fn lim_ok(e: TExpr, c: SCtx, lt: Seq<XTy>) -> bool
             es,
         ) => lim_ok_seq(es@, c, lt),
         TExpr::MapLit(_, _, items) => lim_ok_items(items@, c, lt),
+        TExpr::Call(_, args) => lim_ok_seq(args@, c, lt),
         TExpr::Quant(_, over, body) => {
             &&& match over {
                 Over::Type(t) => lim_s(sty(t), c.enums),

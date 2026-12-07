@@ -1,6 +1,6 @@
 //! IR検証を通ったモデル（`CheckedModel`）。フィールドは非公開で、`validate` を通らずには作れない。
 
-use crate::kernel::eval::ErrKind;
+use crate::kernel::eval::{ErrKind, EvalState};
 use crate::kernel::model::{RawModel, Type};
 #[cfg(verus_keep_ghost)]
 use crate::kernel::semantics::terminal_spec;
@@ -98,13 +98,14 @@ impl CheckedModel {
 
     /// 状態 `s` での操作 `a` の有効な遷移を、引数の辞書順に、漏れなく列挙する。
     /// 操作が未定義か、状態が状態型に従わなければ `None`。それ以外は `Some`。
-    pub fn successors(&self, a: usize, s: &Vec<i64>) -> (r: Option<Enumerated>)
+    /// 評価を打ち切ったとき（`st.aborted`）の結果は意味を持たない。以下の評価する関数も同じである。
+    pub fn successors(&self, a: usize, s: &Vec<i64>, st: &mut EvalState) -> (r: Option<Enumerated>)
         ensures
             r is Some <==> a < self@.actions@.len() && state_ok(self@, s@),
-            r matches Some(e) ==> enumerated_ok(self@, a as int, s@, e),
+            !final(st).aborted ==> (r matches Some(e) ==> enumerated_ok(self@, a as int, s@, e)),
     {
         if a < self.raw.actions.len() && self.state_ok(s) {
-            Some(enumerate(&self.raw, a, s))
+            Some(enumerate(&self.raw, a, s, st))
         } else {
             None
         }
@@ -113,17 +114,17 @@ impl CheckedModel {
     /// 状態 `s` で操作 `a` を引数 `args`（公開引数と内部選択）で適用した結果を計算する。
     /// 他の引数の評価に関係しないので、列挙が評価エラーになる状態でも、この引数の遷移を計算できる。
     /// 操作が未定義か、状態が状態型に、引数が操作のドメインに従わなければ `None`。それ以外は `Some`。
-    pub fn apply(&self, a: usize, args: &Vec<i64>, s: &Vec<i64>) -> (r: Option<StepR>)
+    pub fn apply(&self, a: usize, args: &Vec<i64>, s: &Vec<i64>, st: &mut EvalState) -> (r: Option<StepR>)
         ensures
             r is Some <==> a < self@.actions@.len() && state_ok(self@, s@) && args_ok(self@, a as int, args@),
-            r matches Some(x) ==> x@ == step_spec(self@, a as int, args@, s@),
+            !final(st).aborted ==> (r matches Some(x) ==> x@ == step_spec(self@, a as int, args@, s@)),
     {
         if a < self.raw.actions.len() && self.state_ok(s) && vals_ok_exec(
             &self.raw.enums,
             &self.raw.actions[a].domains,
             args,
         ) {
-            Some(step(&self.raw, a, args, s))
+            Some(step(&self.raw, a, args, s, st))
         } else {
             None
         }
@@ -132,14 +133,14 @@ impl CheckedModel {
     /// 対象の不変条件を定義順に評価し、真でない最初のものと、その評価結果を返す。
     /// `None` なら対象の不変条件はすべて真で、`Some((i, v))` なら `i` は対象の不変条件で、`v` はその評価結果
     /// （真でない）である。
-    pub fn invariants(&self, c: &Conditions, s: &Vec<i64>) -> (r: Option<(usize, Result<bool, ErrKind>)>)
+    pub fn invariants(&self, c: &Conditions, s: &Vec<i64>, st: &mut EvalState) -> (r: Option<(usize, Result<bool, ErrKind>)>)
         ensures
-            match r {
+            !final(st).aborted ==> match r {
                 None => invs_hold(self@, *c, s@),
                 Some((i, v)) => inv_on(self@, *c, i as int) && inv_spec(self@, i as int, s@) == v && not_true(v),
             },
     {
-        check_invariants(&self.raw, c, s)
+        check_invariants(&self.raw, c, s, st)
     }
 
     /// 操作 `a` の遷移に適用する対象の契約を定義順に評価し、真でない最初のものと、その評価結果を返す。
@@ -153,9 +154,10 @@ impl CheckedModel {
         args: &Vec<i64>,
         post: &Vec<i64>,
         o: &Option<i64>,
+        st: &mut EvalState,
     ) -> (r: Option<(usize, Result<bool, ErrKind>)>)
         ensures
-            match r {
+            !final(st).aborted ==> match r {
                 None => cons_hold(self@, *c, a as int, pre@, args@, post@, *o),
                 Some((k, v)) => con_on(self@, *c, k as int) && self@.contracts@[k as int].action == a && con_spec(
                     self@,
@@ -167,15 +169,15 @@ impl CheckedModel {
                 ) == v && not_true(v),
             },
     {
-        check_contracts(&self.raw, c, a, pre, args, post, o)
+        check_contracts(&self.raw, c, a, pre, args, post, o, st)
     }
 
     /// 終端条件を評価する。
-    pub fn terminal(&self, s: &Vec<i64>) -> (r: Result<bool, ErrKind>)
+    pub fn terminal(&self, s: &Vec<i64>, st: &mut EvalState) -> (r: Result<bool, ErrKind>)
         ensures
-            r == terminal_spec(self@, s@),
+            !final(st).aborted ==> r == terminal_spec(self@, s@),
     {
-        eval_terminal(&self.raw, s)
+        eval_terminal(&self.raw, s, st)
     }
 }
 

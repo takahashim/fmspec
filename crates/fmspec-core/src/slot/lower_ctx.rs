@@ -1,6 +1,6 @@
 //! 下ろしの文脈（`LowerCtx`）と、束縛の列（`Block`）。下ろしの各モジュールと、その証明が共有する型。
 
-use crate::kernel::model::{Expr, Value};
+use crate::kernel::model::{Expr, Func, Value};
 use crate::kernel::typing::ETy;
 #[cfg(verus_keep_ghost)]
 use crate::slot::expr_build::all_pure;
@@ -9,6 +9,7 @@ use crate::value::encoding::{sty, wf_xtype, width, width_sum, xty, xwidth, STy, 
 use crate::value::encoding::{SType, XType};
 #[cfg(verus_keep_ghost)]
 use crate::value::limits::{lemma_width_sum_prefix, lim_x};
+use crate::value::source::Sig;
 use vstd::prelude::*;
 
 verus! {
@@ -37,6 +38,12 @@ pub struct LowerCtx {
     pub next: bool,
     pub out: Option<SType>,
     pub consts: Vec<Constant>,
+    /// 関数の型。
+    pub funcs: Vec<Sig>,
+    /// 呼べる関数の数。番号がこれより小さい関数を呼べる。
+    pub calls: usize,
+    /// 中核の型付けで使う関数の表（呼べる関数の分）。引数と結果の型だけが意味を持つ。
+    pub kfuncs: Ghost<Seq<Func>>,
 }
 
 /// 局所変数（`let` と量化の束縛）。
@@ -53,6 +60,7 @@ pub open spec fn binds_s(e: Expr) -> bool
         Expr::Let(_, _) => true,
         Expr::Forall(_, _, _, _) => true,
         Expr::Exists(_, _, _, _) => true,
+        Expr::Call(_, _, _) => true,
         Expr::Bin(_, x, y) => binds_s(*x) || binds_s(*y),
         Expr::And(x, y) => binds_s(*x) || binds_s(*y),
         Expr::Or(x, y) => binds_s(*x) || binds_s(*y),
@@ -73,6 +81,7 @@ pub fn binds(e: &Expr) -> (r: bool)
         Expr::Let(_, _) => true,
         Expr::Forall(_, _, _, _) => true,
         Expr::Exists(_, _, _, _) => true,
+        Expr::Call(_, _, _) => true,
         Expr::Bin(_, x, y) => binds(x) || binds(y),
         Expr::And(x, y) => binds(x) || binds(y),
         Expr::Or(x, y) => binds(x) || binds(y),

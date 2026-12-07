@@ -494,6 +494,8 @@ pub proof fn lemma_ite_prefix(
                         }
                     }
                     lemma_prefix_trans(l2, lj, lk);
+                    assert(lk.len() == d + k);
+                    assert(prefix(l2, lk));
                 },
                 Err(kk) => {
                     assert(eval_l(fj, env, lj) == Err::<Value, ErrKind>(kk));
@@ -501,6 +503,9 @@ pub proof fn lemma_ite_prefix(
                     assert(run(ite_binds(c, fa, fb, k), env, l2) == Err::<Seq<Value>, ErrKind>(kk));
                 },
             }
+        } else {
+            assert(j > 0);
+            assert(eval_src(br, se, sls) is Err);
         }
     }
 }

@@ -101,6 +101,7 @@ module Fmspec
     def ast_process?(_name) = false
     def ast_migration?(_name) = false
     def ast_definition(_name) = nil
+    def ast_constant(name) = raise(BuildError, "写像の式からは定数 #{name} を参照できません")
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
 
@@ -122,10 +123,13 @@ module Fmspec
     #   max_states  保持する異なる状態の数の上限。超える場合は :inconclusive
     #   max_depth、max_time_ms  深さと時間の上限（`Model#check` と同じ）
     #   actions     具体モデルの対象の操作の名前の配列。省略時はすべて
+    #   max_eval_depth、max_eval_calls  式の評価の予算（`Model#check` と同じ）
     #
     # 抽象モデルの操作は、すべてを照合に使う。具体モデルの不変条件と遷移契約は検査しない。
-    def check(max_states: nil, max_depth: nil, max_time_ms: nil, actions: nil)
+    def check(max_states: nil, max_depth: nil, max_time_ms: nil, actions: nil, max_eval_depth: nil, max_eval_calls: nil)
       options = {}
+      options["max_eval_depth"] = max_eval_depth if max_eval_depth
+      options["max_eval_calls"] = max_eval_calls if max_eval_calls
       options["max_states"] = max_states if max_states
       options["max_depth"] = max_depth if max_depth
       options["max_time_ms"] = max_time_ms if max_time_ms
@@ -153,7 +157,9 @@ module Fmspec
         record
       end
       invariants = ir["mapping"].map { |m| { "name" => m["state"], "expr" => m["expr"] } }
-      InvariantAST.verify!(records, ir["concrete"].merge("invariants" => invariants))
+      # 中核は、IRのどの関数にも再帰的な定義の記録があることを求める。具体モデルの関数は、そのモデルを作ったときに
+      # 照らしてあり、写像の式は関数を呼べないので、関数を除いたIRと照らす。
+      InvariantAST.verify!(records, ir["concrete"].except("functions").merge("invariants" => invariants))
     end
 
     def merge_enums(ir)

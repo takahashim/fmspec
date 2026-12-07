@@ -14,9 +14,9 @@ use crate::kernel::semantics::Conditions;
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{member, members, sty, stys, STy};
 use crate::value::encoding::{SType, SVal};
-use crate::value::source::TExpr;
 #[cfg(verus_keep_ghost)]
 use crate::value::source::{eval_src, src_bool, SEnv};
+use crate::value::source::{SFunc, TExpr};
 use vstd::prelude::*;
 
 verus! {
@@ -61,6 +61,8 @@ pub struct SModel {
     /// 各列挙型のラベルの数。
     pub enums: Vec<i64>,
     pub consts: Vec<SConst>,
+    /// 関数。本体からは自分自身とそれより前の関数を、減少量からはそれより前の関数を呼べる。定数の式からは呼べない。
+    pub funcs: Vec<SFunc>,
     pub states: Vec<SType>,
     /// 状態変数ごとの初期値の候補。
     pub inits: Vec<Vec<TExpr>>,
@@ -82,7 +84,17 @@ pub open spec fn s_env(
     post: Seq<SVal>,
     out: Option<SVal>,
 ) -> SEnv {
-    SEnv { pre: pre, args: args, post: post, out: out, consts: cv, enums: sm.enums@ }
+    SEnv {
+        pre: pre,
+        args: args,
+        post: post,
+        out: out,
+        consts: cv,
+        enums: sm.enums@,
+        funcs: sm.funcs@,
+        cur: sm.funcs@.len(),
+        bound: 0,
+    }
 }
 
 pub open spec fn s_state_tys(sm: SModel) -> Seq<STy> {

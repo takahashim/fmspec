@@ -65,6 +65,10 @@ const USAGE: &str = "\
   --attempts N           試す候補（ステップの削除と引数の変更）の数の上限（既定 10000）
   --max-time-ms N        縮小の時間の上限。上限に達したら、それまでに判定ゲートが受理したトレースを返す
 
+評価の予算（validate 以外。上限に達した評価は、結果を出せなかったもの（inconclusive、理由 eval_budget）になる）:
+  --max-eval-depth N     関数の呼び出しの入れ子の深さの上限（既定 256、4096 以下）
+  --max-eval-calls N     1つの式の評価で、関数の本体を評価する回数の上限（既定 10000000）
+
 共通:
   --json                 結果を機械可読のJSONで出力する
   -h, --help             この使い方を表示する
@@ -72,7 +76,7 @@ const USAGE: &str = "\
 ";
 
 /// fmspec-api に渡す、値を取るオプション。[フラグ, オプションのキー, 種類]。
-const VALUED: [(&str, &str, Kind); 11] = [
+const VALUED: [(&str, &str, Kind); 13] = [
     ("--max-states", "max_states", Kind::Count(1)),
     ("--max-depth", "max_depth", Kind::Count(0)),
     ("--max-time-ms", "max_time_ms", Kind::Count(0)),
@@ -84,7 +88,12 @@ const VALUED: [(&str, &str, Kind); 11] = [
     ("--actions", "actions", Kind::Names),
     ("--invariants", "invariants", Kind::Names),
     ("--contracts", "contracts", Kind::Names),
+    ("--max-eval-depth", "max_eval_depth", Kind::Count(1)),
+    ("--max-eval-calls", "max_eval_calls", Kind::Count(1)),
 ];
+
+/// 評価の予算のフラグ。式を評価するコマンド（`validate` 以外）は、どれも受け付ける。
+const EVAL_FLAGS: [&str; 2] = ["--max-eval-depth", "--max-eval-calls"];
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -163,7 +172,10 @@ fn parse_args(command: &str, allowed: &[&str], conditions: bool, args: &[String]
             return Err(format!("未知のオプション {arg}"));
         }
         // コマンドが使わないオプションを拒否する。黙って無視すると、指定が効いたと誤解させる。
-        if !allowed.contains(&arg) && !(conditions && CONDITION_FLAGS.contains(&arg)) {
+        if !allowed.contains(&arg)
+            && !(conditions && CONDITION_FLAGS.contains(&arg))
+            && !(command != "validate" && EVAL_FLAGS.contains(&arg))
+        {
             return Err(format!("{command} は {arg} を受け付けません"));
         }
         // 重ねた指定の後のほうだけを使うと、順序で結果が変わり、前の指定が効いたと誤解させる。
@@ -252,9 +264,18 @@ fn read(io: &Io, path: &str, json: bool) -> Result<String, Run> {
     (io.read)(path).map_err(|e| failure(json, "input_error", format!("{path}: {e}")))
 }
 
+/// 読み込めなかったことの結果。読み込みを実行できなかったなら `internal_error`、それ以外は `invalid_model`。
+fn load_failure(json: bool, path: &str, e: &fmspec_api::LoadError) -> Run {
+    let status = fmspec_api::load_error(e)["status"]
+        .as_str()
+        .unwrap_or("invalid_model")
+        .to_owned();
+    failure(json, &status, format!("{path}: {e}"))
+}
+
 fn load_model(io: &Io, path: &str, json: bool) -> Result<Model, Run> {
     let text = read(io, path, json)?;
-    fmspec_api::load(&text).map_err(|e| failure(json, "invalid_model", format!("{path}: {e}")))
+    fmspec_api::load(&text).map_err(|e| load_failure(json, path, &e))
 }
 
 fn write_file(io: &Io, path: &str, body: &Value, json: bool) -> Result<(), Run> {
@@ -412,7 +433,7 @@ fn cmd_refine(io: &Io, a: &Args) -> Result<Run, Run> {
         return Err(usage(a.json, "refine には詳細化の文書のファイルを1つ指定します"));
     };
     let text = read(io, path, a.json)?;
-    let r = fmspec_api::load_refinement(&text).map_err(|e| failure(a.json, "invalid_model", format!("{path}: {e}")))?;
+    let r = fmspec_api::load_refinement(&text).map_err(|e| load_failure(a.json, path, &e))?;
     let body = fmspec_api::refine(&r, &Value::Object(a.options.clone()), None).map_err(|e| usage(a.json, e))?;
     Ok(finish(a.json, body))
 }

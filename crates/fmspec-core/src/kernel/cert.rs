@@ -5,6 +5,7 @@
 //! （仕様書 §14.1 Certificate Soundness）。
 //! 検査器は探索器が記録した辺を使わず、各状態の後続を遷移列挙で再計算する。
 
+use crate::kernel::eval::EvalState;
 use crate::kernel::evidence::*;
 use crate::kernel::model::*;
 use crate::kernel::semantics::*;
@@ -197,6 +198,7 @@ fn check_action(
     k: usize,
     a: usize,
     s: &Vec<i64>,
+    st: &mut EvalState,
 ) -> (r: Result<bool, Reject>)
     requires
         a < m.actions@.len(),
@@ -213,7 +215,11 @@ fn check_action(
         }) && (enabled <==> !all_disabled(*m, a as int, s@)),
 {
     let ghost ai = a as int;
-    match enumerate(m, a, s) {
+    let en = enumerate(m, a, s, st);
+    if st.aborted {
+        return Err(Reject::StepFailed(k, a));
+    }
+    match en {
         Enumerated::Fail(_, _, _) => Err(Reject::StepFailed(k, a)),
         Enumerated::Ok(ts) => {
             let mut i: usize = 0;
@@ -229,7 +235,11 @@ fn check_action(
                 if !find_rep(sw, cert, &t.state) {
                     return Err(Reject::MissingSuccessor(k, a));
                 }
-                match check_contracts(m, c, a, s, &t.args, &t.state, &t.output) {
+                let cr = check_contracts(m, c, a, s, &t.args, &t.state, &t.output, st);
+                if st.aborted {
+                    return Err(Reject::StepFailed(k, a));
+                }
+                match cr {
                     Some((con, _)) => {
                         return Err(Reject::ContractNotHeld(k, con));
                     },
@@ -258,7 +268,14 @@ fn check_action(
 
 /// 証明書の `k` 番目の状態を検査する。
 #[verifier::loop_isolation(false)]
-pub(crate) fn check_state(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert: &Vec<Vec<i64>>, k: usize) -> (r: Option<Reject>)
+pub(crate) fn check_state(
+    m: &RawModel,
+    c: &Conditions,
+    sw: &Vec<SwapMaps>,
+    cert: &Vec<Vec<i64>>,
+    k: usize,
+    st: &mut EvalState,
+) -> (r: Option<Reject>)
     requires
         k < cert@.len(),
     ensures
@@ -268,7 +285,11 @@ pub(crate) fn check_state(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert
     if !vals_ok_exec(&m.enums, &m.state_types, s) {
         return Some(Reject::IllTypedState(k));
     }
-    match check_invariants(m, c, s) {
+    let ci = check_invariants(m, c, s, st);
+    if st.aborted {
+        return Some(Reject::IllTypedState(k));
+    }
+    match ci {
         Some((i, _)) => {
             return Some(Reject::InvariantNotHeld(k, i));
         },
@@ -295,7 +316,7 @@ pub(crate) fn check_state(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert
         decreases m.actions@.len() - a,
     {
         if act_on_exec(m, c, a) {
-            match check_action(m, c, sw, cert, k, a, s) {
+            match check_action(m, c, sw, cert, k, a, s, st) {
                 Err(r) => {
                     return Some(r);
                 },
@@ -310,7 +331,11 @@ pub(crate) fn check_state(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert
         a = a + 1;
     }
     if c.deadlock && !enabled {
-        match eval_terminal(m, s) {
+        let rt = eval_terminal(m, s, st);
+        if st.aborted {
+            return Some(Reject::Deadlock(k));
+        }
+        match rt {
             Ok(true) => {},
             _ => {
                 return Some(Reject::Deadlock(k));
@@ -365,6 +390,7 @@ pub(crate) fn check_states_range(
     cert: &Vec<Vec<i64>>,
     from: usize,
     n: usize,
+    st: &mut EvalState,
 ) -> (r: Result<usize, Reject>)
     requires
         from <= cert@.len(),
@@ -382,7 +408,7 @@ pub(crate) fn check_states_range(
             forall|j: int| from <= j < k ==> sym_state_closed(*m, *c, sw@, cert@, (#[trigger] cert@[j])@),
         decreases cert@.len() - k,
     {
-        match check_state(m, c, sw, cert, k) {
+        match check_state(m, c, sw, cert, k, st) {
             Some(r) => {
                 return Err(r);
             },
@@ -395,7 +421,9 @@ pub(crate) fn check_states_range(
 }
 
 /// 入れ替えの列 `sw` のもとで、証明書を検査する。`None`（受理）なら、証明書は代表元の証明書として帰納的である。
-fn check_with_swaps(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert: &Vec<Vec<i64>>) -> (r: Option<Reject>)
+fn check_with_swaps(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert: &Vec<Vec<i64>>, st: &mut EvalState) -> (r: Option<
+    Reject,
+>)
     ensures
         r is None ==> sym_inductive(*m, *c, sw@, cert@),
 {
@@ -405,19 +433,20 @@ fn check_with_swaps(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert: &Vec
         },
         None => {},
     }
-    match check_states_range(m, c, sw, cert, 0, cert.len()) {
+    match check_states_range(m, c, sw, cert, 0, cert.len(), st) {
         Err(r) => Some(r),
         Ok(_) => None,
     }
 }
 
 /// 安全性証明書を検査する。`None`（受理）を返すなら、証明書は帰納的で、モデルは安全である。
-pub fn check_certificate(m: &RawModel, c: &Conditions, cert: &Vec<Vec<i64>>) -> (r: Option<Reject>)
+/// 評価を打ち切ったとき（`st.aborted`）は拒否を返す。その拒否の理由は意味を持たない。
+pub fn check_certificate(m: &RawModel, c: &Conditions, cert: &Vec<Vec<i64>>, st: &mut EvalState) -> (r: Option<Reject>)
     ensures
         r is None ==> inductive(*m, *c, cert@) && safe(*m, *c),
 {
     let none: Vec<SwapMaps> = Vec::new();
-    let r = check_with_swaps(m, c, &none, cert);
+    let r = check_with_swaps(m, c, &none, cert, st);
     proof {
         if r is None {
             assert(none@ =~= Seq::<SwapMaps>::empty());
@@ -429,15 +458,19 @@ pub fn check_certificate(m: &RawModel, c: &Conditions, cert: &Vec<Vec<i64>>) -> 
 }
 
 /// 代表元の証明書を検査する。入れ替えは、どれも `sym_ok` を満たすものとする。
-pub(crate) fn check_sym_certificate(m: &RawModel, c: &Conditions, sw: &Vec<SwapMaps>, cert: &Vec<Vec<i64>>) -> (r: Option<
-    Reject,
->)
+pub(crate) fn check_sym_certificate(
+    m: &RawModel,
+    c: &Conditions,
+    sw: &Vec<SwapMaps>,
+    cert: &Vec<Vec<i64>>,
+    st: &mut EvalState,
+) -> (r: Option<Reject>)
     requires
         all_sym(*m, *c, sw@),
     ensures
         r is None ==> safe(*m, *c),
 {
-    let r = check_with_swaps(m, c, sw, cert);
+    let r = check_with_swaps(m, c, sw, cert, st);
     proof {
         if r is None {
             lemma_sym_safe(*m, *c, sw@, cert@);

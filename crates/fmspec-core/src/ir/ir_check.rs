@@ -6,7 +6,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{act_ctx, action_rel, binds_rel, const_rel, contract_rel, doms, enum_rel, ECtx};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ir::{ex_at, ex_rel, exs_rel, field_rel, field_ty_rel, form_rel, guard_rel};
+use crate::ir::ir::{ex_at, ex_rel, exs_rel, field_rel, field_ty_rel, form_rel, func_rel, guard_rel};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{invariant_rel, ir_rel, lemma_arr_dec, lemma_get_dec, lemma_one_dec, member_rel};
 #[cfg(verus_keep_ghost)]
@@ -633,6 +633,9 @@ fn check_shape(k: &Vec<char>, b: &Json, e: &TExpr, ns: &IrNames, np: usize, nc: 
         reveal_strlit("value");
         reveal_strlit("items");
         reveal_strlit("max");
+        reveal_strlit("call");
+        reveal_strlit("fn");
+        reveal_strlit("args");
     }
     match e {
         TExpr::Record(ids, es) => {
@@ -677,6 +680,13 @@ fn check_shape(k: &Vec<char>, b: &Json, e: &TExpr, ns: &IrNames, np: usize, nc: 
         TExpr::SetLit(t, es) => eqk(k, "set") && check_ty_at(b, "of", ns, t) && match get_exec(b, "items") {
             Some(itj) => check_exs(itj, es, ns, np, nc, sc),
             None => false,
+        },
+        TExpr::Call(g, args) => eqk(k, "call") && match (get_exec(b, "fn"), get_exec(b, "args")) {
+            (Some(Json::Str(fnm)), Some(aj)) => match index_of_exec(&ns.funcs, fnm) {
+                Some(q) => q == *g && check_exs(aj, args, ns, np, nc, sc),
+                None => false,
+            },
+            _ => false,
         },
         TExpr::ListLit(t, max, es) => eqk(k, "list") && check_ty_at(b, "of", ns, t) && match (
             get_exec(b, "max"),
@@ -821,7 +831,7 @@ fn check_names(ns: &IrNames) -> (r: bool)
         r ==> names_ok(*ns),
 {
     if !distinct_exec(&ns.enums) || ns.variants.len() != ns.enums.len() || !distinct_exec(&ns.consts)
-        || !distinct_exec(&ns.actions) || !distinct_exec(&ns.fields) {
+        || !distinct_exec(&ns.actions) || !distinct_exec(&ns.fields) || !distinct_exec(&ns.funcs) {
         return false;
     }
     let mut i = 0;
@@ -903,6 +913,114 @@ fn check_const(j: &Json, ns: &IrNames, i: usize, sm: &SModel) -> (r: bool)
         0,
         0,
     )
+}
+
+/// 名前の列の写し。
+fn copy_names(v: &Vec<Vec<char>>) -> (r: Vec<Vec<char>>)
+    ensures
+        strs(r@) == strs(v@),
+{
+    let mut out: Vec<Vec<char>> = Vec::new();
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v@.len(),
+            out@.len() == i,
+            forall|q: int| 0 <= q < i ==> (#[trigger] out@[q])@ == v@[q]@,
+        decreases v.len() - i,
+    {
+        let c = copy_chars(&v[i]);
+        out.push(c);
+        i += 1;
+    }
+    proof {
+        assert(strs(out@) =~= strs(v@));
+    }
+    out
+}
+
+/// 関数 `g` の宣言を確かめる（[`func_rel`]）。
+fn check_func(j: &Json, ns: &IrNames, g: usize, sm: &SModel) -> (r: bool)
+    requires
+        g < ns.funcs@.len(),
+        g < ns.fparams@.len(),
+        g < sm.funcs@.len(),
+    ensures
+        r ==> func_rel(*j, *ns, g as int, *sm),
+{
+    proof {
+        reveal_strlit("name");
+        reveal_strlit("params");
+        reveal_strlit("returns");
+        reveal_strlit("decreases");
+        reveal_strlit("body");
+        reveal_strlit("in");
+    }
+    let f = &sm.funcs[g];
+    let names = &ns.fparams[g];
+    if !check_name(j, "name", &ns.funcs[g]) {
+        return false;
+    }
+    let px = match get_exec(j, "params") {
+        Some(x) => match arr_exec(x) {
+            Some(xs) => xs,
+            None => return false,
+        },
+        None => return false,
+    };
+    if px.len() != f.sig.params.len() || !check_binds(px, names, &f.sig.params, 0, ns) {
+        return false;
+    }
+    proof {
+        assert(f.sig.params@.subrange(0, px@.len() as int) =~= f.sig.params@);
+    }
+    let mut i = 0;
+    while i < px.len()
+        invariant
+            i <= px@.len(),
+            forall|q: int| 0 <= q < i ==> #[trigger] get(px@[q], "in"@) is None,
+        decreases px.len() - i,
+    {
+        proof {
+            reveal_strlit("in");
+        }
+        if get_exec(&px[i], "in").is_some() {
+            return false;
+        }
+        i += 1;
+    }
+    if !check_ty_at(j, "returns", ns, &f.sig.ret) {
+        return false;
+    }
+    let mut sc = copy_names(names);
+    check_ex_at(j, "decreases", &f.measure, ns, 0, 0, &mut sc) && check_ex_at(j, "body", &f.body, ns, 0, 0, &mut sc)
+}
+
+/// `check_func` を、列 `xs` のすべての要素について確かめる。
+fn check_all_funcs(xs: &[Json], ns: &IrNames, sm: &SModel) -> (r: bool)
+    requires
+        xs@.len() == ns.funcs@.len(),
+        xs@.len() == ns.fparams@.len(),
+        xs@.len() == sm.funcs@.len(),
+    ensures
+        r ==> forall|g: int| 0 <= g < xs@.len() ==> #[trigger] func_rel(xs@[g], *ns, g, *sm),
+{
+    let mut i = 0;
+    while i < xs.len()
+        invariant
+            i <= xs@.len(),
+            xs@.len() == ns.funcs@.len(),
+            xs@.len() == ns.fparams@.len(),
+            xs@.len() == sm.funcs@.len(),
+            forall|g: int| 0 <= g < i ==> #[trigger] func_rel(xs@[g], *ns, g, *sm),
+        decreases xs.len() - i,
+    {
+        if !check_func(&xs[i], ns, i, sm) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn check_state(j: &Json, ns: &IrNames, i: usize, sm: &SModel) -> (r: bool)
@@ -1532,6 +1650,7 @@ pub fn check_ir(j: &Json, ns: &IrNames, sm: &SModel) -> (r: bool)
 {
     proof {
         reveal_strlit("enums");
+        reveal_strlit("functions");
         reveal_strlit("constants");
         reveal_strlit("states");
         reveal_strlit("initial_constraint");
@@ -1552,6 +1671,17 @@ pub fn check_ir(j: &Json, ns: &IrNames, sm: &SModel) -> (r: bool)
         return false;
     }
     if !check_all_enums(es, ns, sm) {
+        return false;
+    }
+    // 関数
+    let fs = match opt_arr_exec(j, "functions") {
+        Some(x) => x,
+        None => return false,
+    };
+    if fs.len() != ns.funcs.len() || fs.len() != ns.fparams.len() || fs.len() != sm.funcs.len() {
+        return false;
+    }
+    if !check_all_funcs(fs, ns, sm) {
         return false;
     }
     // 定数

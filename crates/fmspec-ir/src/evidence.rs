@@ -252,13 +252,14 @@ pub fn error_to_json(model: &Model, kind: &ErrKind, ty: Option<&fmspec_core::ker
 }
 
 /// `Expr::Fail` の番号と、その名前。番号はIRの下ろし方が決める。
-const FAILURES: [(i64, &str); 6] = [
+const FAILURES: [(i64, &str); 7] = [
     (fmspec_core::value::source::FAIL_NONE, "none"),
     (fmspec_core::value::source::FAIL_MISSING_KEY, "missing_key"),
     (fmspec_core::value::source::FAIL_INDEX, "index_out_of_range"),
     (fmspec_core::value::source::FAIL_FULL, "full"),
     (fmspec_core::value::source::FAIL_EMPTY, "empty"),
     (fmspec_core::value::source::FAIL_NOT_IN_DOMAIN, "not_in_domain"),
+    (fmspec_core::kernel::eval::FAIL_NOT_DECREASING, "not_decreasing"),
 ];
 
 fn failure_name(code: i64) -> Option<&'static str> {

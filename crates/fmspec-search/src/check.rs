@@ -127,6 +127,7 @@ pub fn check(model: &CheckedModel, cond: &Conditions, opts: &BfsOptions) -> Outc
         max_cost: opts.max_check_cost,
         interrupt: opts.interrupt,
         deadline: opts.deadline,
+        eval: opts.eval,
     };
     let mut outcome = judge_search(model, cond, found, &gate);
     outcome.search_time = search_time;
@@ -146,8 +147,12 @@ pub fn sample(model: &CheckedModel, cond: &Conditions, opts: &SimOptions) -> Sam
     let started = Instant::now();
     let result = simulate(model, cond, opts);
     let search_time = started.elapsed();
+    let gate = GateOptions {
+        eval: opts.eval,
+        ..GateOptions::default()
+    };
     let outcome = match result.evidence {
-        Ok(evidence) => evidence.map(|evidence| check_evidence(model, cond, evidence, Stats::default())),
+        Ok(evidence) => evidence.map(|evidence| check_evidence_with(model, cond, evidence, Stats::default(), &gate)),
         Err(inconsistency) => Some(inconsistent(model, cond, inconsistency, Stats::default())),
     };
     let found = outcome.map(|mut outcome| {

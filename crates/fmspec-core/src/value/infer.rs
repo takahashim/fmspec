@@ -14,7 +14,7 @@ use crate::kernel::model::{BinOp, Value};
 #[cfg(verus_keep_ghost)]
 use crate::value::encoding::{keys, lemma_stys, lemma_xtys, sty, stys, to_xty, wf_stype, xty, xtys, XTy};
 use crate::value::encoding::{STy, SType, XType};
-use crate::value::source::{Item, Over, SetOp, TExpr};
+use crate::value::source::{Item, Over, SetOp, Sig, TExpr};
 use crate::value::stype_exec::{copy_stype, copy_xtype, distinct_names, keys_exec, stype_eq, to_xtype};
 use crate::value::stype_exec::{wf_stype_exec, xtype_eq};
 use vstd::prelude::*;
@@ -35,6 +35,10 @@ pub struct SCtx {
     pub out: Option<STy>,
     /// 定数の型。
     pub consts: Seq<STy>,
+    /// 関数の引数の型と戻り値の型。
+    pub funcs: Seq<(Seq<STy>, STy)>,
+    /// 呼べる関数の数。番号がこれより小さい関数を呼べる。
+    pub calls: nat,
 }
 
 pub open spec fn is_arith(op: BinOp) -> bool {
@@ -394,6 +398,25 @@ pub open spec fn ir_type_of(e: TExpr, c: SCtx, lt: Seq<XTy>) -> Option<XTy>
             Some(XTy::List(t, n)) => Some(XTy::List(t, n)),
             _ => None,
         },
+        TExpr::Call(g, args) => if g < c.calls && g < c.funcs.len() && args_typed(args@, c.funcs[g as int].0, c, lt) {
+            element(c.funcs[g as int].1, enums)
+        } else {
+            None
+        },
+    }
+}
+
+/// 引数の式の列が、引数の型の列 `ps` の型を持つ。引数の型は整形式である。
+pub open spec fn args_typed(es: Seq<TExpr>, ps: Seq<STy>, c: SCtx, lt: Seq<XTy>) -> bool
+    decreases es, 1nat,
+{
+    if es.len() == 0 {
+        ps.len() == 0
+    } else {
+        &&& ps.len() == es.len()
+        &&& args_typed(es.drop_last(), ps.drop_last(), c, lt)
+        &&& element(ps.last(), c.enums) is Some
+        &&& ir_type_of(es.last(), c, lt) == element(ps.last(), c.enums)
     }
 }
 
@@ -457,6 +480,14 @@ pub struct Scope {
     pub next: bool,
     pub out: Option<SType>,
     pub consts: Vec<SType>,
+    /// 関数の引数の型と戻り値の型。
+    pub funcs: Vec<Sig>,
+    /// 呼べる関数の数。
+    pub calls: usize,
+}
+
+pub open spec fn sigs_view(fs: Seq<Sig>) -> Seq<(Seq<STy>, STy)> {
+    Seq::new(fs.len(), |i: int| (stys(fs[i].params@), sty(fs[i].ret)))
 }
 
 pub open spec fn scope_view(s: &Scope) -> SCtx {
@@ -473,6 +504,8 @@ pub open spec fn scope_view(s: &Scope) -> SCtx {
             None => None,
         },
         consts: stys(s.consts@),
+        funcs: sigs_view(s.funcs@),
+        calls: s.calls as nat,
     }
 }
 
@@ -559,6 +592,138 @@ pub fn check(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: Option<XType>)
         TExpr::At(_, _) | TExpr::First(_) | TExpr::Last(_) | TExpr::Push(_, _, _, _) | TExpr::Pop(_) | TExpr::Shift(
             _,
         ) => check_list(e, s, lt),
+        TExpr::Call(_, _) => check_call(e, s, lt),
+    }
+}
+
+/// 関数の呼び出し。
+fn check_call(e: &TExpr, s: &Scope, lt: &mut Vec<XType>) -> (r: Option<XType>)
+    requires
+        e is Call,
+    ensures
+        final(lt)@ == old(lt)@,
+        agrees(r, ir_type_of(*e, scope_view(s), xtys(old(lt)@))),
+    decreases e, 1nat,
+{
+    match e {
+        TExpr::Call(g, args) => {
+            if *g >= s.calls || *g >= s.funcs.len() {
+                return None;
+            }
+            let sig = &s.funcs[*g];
+            proof {
+                assert(sigs_view(s.funcs@)[*g as int] == (stys(sig.params@), sty(sig.ret)));
+            }
+            if !check_args(e, args, &sig.params, s, lt) {
+                return None;
+            }
+            element_exec(&sig.ret, &s.enums)
+        },
+        _ => None,
+    }
+}
+
+/// 引数の式の列が、引数の型の列の型を持つかを検査する。
+fn check_args(_parent: &TExpr, es: &Vec<TExpr>, ps: &Vec<SType>, s: &Scope, lt: &mut Vec<XType>) -> (r: bool)
+    requires
+        decreases_to!(*_parent => *es),
+    ensures
+        final(lt)@ == old(lt)@,
+        r == args_typed(es@, stys(ps@), scope_view(s), xtys(old(lt)@)),
+    decreases _parent, 0nat,
+{
+    let ghost l = xtys(lt@);
+    let ghost l0 = lt@;
+    let ghost pt = stys(ps@);
+    proof {
+        lemma_stys(ps@);
+        lemma_args_typed_iff(es@, pt, scope_view(s), l);
+    }
+    if es.len() != ps.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < es.len()
+        invariant
+            decreases_to!(*_parent => *es),
+            lt@ == l0,
+            l0 == old(lt)@,
+            l == xtys(l0),
+            pt == stys(ps@),
+            pt.len() == ps@.len(),
+            forall|j: int| 0 <= j < ps@.len() ==> #[trigger] pt[j] == sty(ps@[j]),
+            es@.len() == ps@.len(),
+            i <= es.len(),
+            args_typed(es@, pt, scope_view(s), l) == (es@.len() == pt.len() && forall|j: int|
+                0 <= j < es@.len() ==> element(pt[j], s.enums@) is Some && ir_type_of(#[trigger] es@[j], scope_view(s), l)
+                    == element(pt[j], s.enums@)),
+            forall|j: int|
+                0 <= j < i ==> element(pt[j], s.enums@) is Some && ir_type_of(#[trigger] es@[j], scope_view(s), l)
+                    == element(pt[j], s.enums@),
+        decreases es.len() - i,
+    {
+        proof {
+            vstd::std_specs::vec::axiom_vec_index_decreases(*es, i as int);
+        }
+        let t = check(&es[i], s, lt);
+        let el = element_exec(&ps[i], &s.enums);
+        match (t, el) {
+            (Some(x), Some(y)) => if !xtype_eq(&x, &y) {
+                return false;
+            },
+            _ => {
+                return false;
+            },
+        }
+        i += 1;
+    }
+    true
+}
+
+/// 引数の型付けは、引数ごとの型付けと同じである。
+pub proof fn lemma_args_typed_iff(es: Seq<TExpr>, ps: Seq<STy>, c: SCtx, lt: Seq<XTy>)
+    ensures
+        args_typed(es, ps, c, lt) == (es.len() == ps.len() && forall|j: int|
+            0 <= j < es.len() ==> element(ps[j], c.enums) is Some && ir_type_of(#[trigger] es[j], c, lt) == element(
+                ps[j],
+                c.enums,
+            )),
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        let p = es.drop_last();
+        let q = ps.drop_last();
+        lemma_args_typed_iff(p, q, c, lt);
+        assert(es.last() == es[es.len() - 1]);
+        if es.len() == ps.len() {
+            assert(ps.last() == ps[ps.len() - 1]);
+            if forall|j: int|
+                0 <= j < es.len() ==> element(ps[j], c.enums) is Some && ir_type_of(#[trigger] es[j], c, lt) == element(
+                    ps[j],
+                    c.enums,
+                ) {
+                assert forall|j: int| 0 <= j < p.len() implies element(q[j], c.enums) is Some && ir_type_of(
+                    #[trigger] p[j],
+                    c,
+                    lt,
+                ) == element(q[j], c.enums) by {
+                    assert(p[j] == es[j]);
+                    assert(q[j] == ps[j]);
+                }
+            }
+            if args_typed(es, ps, c, lt) {
+                assert forall|j: int| 0 <= j < es.len() implies element(ps[j], c.enums) is Some && ir_type_of(
+                    #[trigger] es[j],
+                    c,
+                    lt,
+                ) == element(ps[j], c.enums) by {
+                    if j < p.len() {
+                        assert(p[j] == es[j]);
+                        assert(q[j] == ps[j]);
+                    }
+                }
+            }
+        }
     }
 }
 

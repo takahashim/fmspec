@@ -5,7 +5,7 @@
 use crate::Interrupt;
 use fmspec_core::kernel::semantics::Conditions;
 use fmspec_ir::{default_conditions, Model};
-use fmspec_search::{BfsOptions, GateOptions};
+use fmspec_search::{BfsOptions, EvalBudget, GateOptions};
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
@@ -27,13 +27,19 @@ fn object<'a>(
     }
 }
 
-/// `allowed` のキーだけを受け付けるオプションのオブジェクトを取り出す。
+/// 評価の予算のキー。オプションを受け取る関数は、どれも式を評価するので、これらを常に受け付ける。
+const EVAL_KEYS: [&str; 2] = ["max_eval_depth", "max_eval_calls"];
+
+/// `max_eval_depth` の上限。評価のスレッドのスタック（`crate::stack`）で足りる深さに抑える。
+pub(crate) const MAX_EVAL_DEPTH_LIMIT: u64 = 4096;
+
+/// `allowed` のキーと、評価の予算のキーだけを受け付けるオプションのオブジェクトを取り出す。
 /// 検査条件の一部しか使わない関数は、使う検査条件のキーだけを `allowed` に含めて、使わないキーを拒否する。
 /// 含めなかった検査条件は、`conditions` の既定（すべてが対象で、デッドロック検査は無効）になる。
 pub(crate) fn options_only<'a>(v: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>, String> {
     object(
         v,
-        |k| allowed.contains(&k),
+        |k| allowed.contains(&k) || EVAL_KEYS.contains(&k),
         "オプションはオブジェクトです",
         |key| format!("未知のオプション {key:?}"),
     )
@@ -129,6 +135,24 @@ pub(crate) fn size(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX)
 }
 
+/// 評価の予算。`max_eval_depth`（関数の呼び出しの入れ子の深さの上限、1以上 [`MAX_EVAL_DEPTH_LIMIT`] 以下）と、
+/// `max_eval_calls`（1つの式の評価で関数の本体を評価する回数の上限、1以上）を読む。省略した項目は既定の値。
+pub(crate) fn eval_budget(map: &Map<String, Value>) -> Result<EvalBudget, String> {
+    let mut b = EvalBudget::default();
+    if let Some(d) = count(map, "max_eval_depth", 1)? {
+        if d > MAX_EVAL_DEPTH_LIMIT {
+            return Err(format!(
+                "max_eval_depth は1以上{MAX_EVAL_DEPTH_LIMIT}以下の整数です（{d}）"
+            ));
+        }
+        b.max_depth = d;
+    }
+    if let Some(c) = count(map, "max_eval_calls", 1)? {
+        b.max_calls = c;
+    }
+    Ok(b)
+}
+
 /// 状態数の上限 `max_states`（1以上）。
 pub(crate) fn max_states(map: &Map<String, Value>) -> Result<Option<usize>, String> {
     Ok(count(map, "max_states", 1)?.map(size))
@@ -136,8 +160,11 @@ pub(crate) fn max_states(map: &Map<String, Value>) -> Result<Option<usize>, Stri
 
 /// 時間の上限 `max_time_ms`（0以上のミリ秒）を、呼び出した時刻からの期限にする。
 /// 時刻として表せないほど大きな値は、上限なしとする。
+/// 見張り（`stack::run_watched`）の中なら、見張りにも時刻を知らせる。
 pub(crate) fn deadline(map: &Map<String, Value>) -> Result<Option<Instant>, String> {
-    Ok(count(map, "max_time_ms", 0)?.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms))))
+    let at = count(map, "max_time_ms", 0)?.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    fmspec_search::stop::set_deadline(at);
+    Ok(at)
 }
 
 /// 真偽値のオプション。省略または `null` なら `None`。
@@ -163,10 +190,11 @@ pub(crate) fn bfs_options<'a>(
 ) -> Result<BfsOptions<'a>, String> {
     Ok(BfsOptions {
         max_states: max_states(map)?,
-        interrupt,
+        interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
         max_check_cost,
         max_depth: count(map, "max_depth", 0)?.map(size),
         deadline: deadline(map)?,
+        eval: eval_budget(map)?,
     })
 }
 
@@ -178,8 +206,9 @@ pub(crate) fn gate_options<'a>(
 ) -> Result<GateOptions<'a>, String> {
     Ok(GateOptions {
         max_cost: count(map, "max_check_cost", 0)?,
-        interrupt,
+        interrupt: interrupt.map(|f| f as &dyn Fn() -> bool),
         deadline,
+        eval: eval_budget(map)?,
     })
 }
 

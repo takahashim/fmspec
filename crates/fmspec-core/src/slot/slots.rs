@@ -84,6 +84,7 @@ pub open spec fn may_fail_s(e: Expr) -> bool
         Expr::Ite(c, x, y) => may_fail_s(*c) || may_fail_s(*x) || may_fail_s(*y),
         Expr::Forall(_, _, _, body) => may_fail_s(*body),
         Expr::Exists(_, _, _, body) => may_fail_s(*body),
+        Expr::Call(_, _, _) => true,
         _ => false,
     }
 }
@@ -108,6 +109,7 @@ pub fn may_fail(e: &Expr) -> (r: bool)
         Expr::Ite(c, x, y) => may_fail(c) || may_fail(x) || may_fail(y),
         Expr::Forall(_, _, _, body) => may_fail(body),
         Expr::Exists(_, _, _, body) => may_fail(body),
+        Expr::Call(_, _, _) => true,
         _ => false,
     }
 }

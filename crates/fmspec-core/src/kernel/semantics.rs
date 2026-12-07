@@ -44,6 +44,9 @@ pub open spec fn inv_env(m: RawModel, s: Seq<i64>) -> Env {
         args: Seq::empty(),
         post: Seq::empty(),
         out: None,
+        funcs: m.funcs@,
+        cur: m.funcs@.len(),
+        bound: 0,
     }
 }
 
@@ -76,6 +79,9 @@ pub open spec fn con_env(m: RawModel, a: int, pre: Seq<i64>, args: Seq<i64>, pos
         args: args,
         post: post,
         out: out_value(m, a, o),
+        funcs: m.funcs@,
+        cur: m.funcs@.len(),
+        bound: 0,
     }
 }
 
@@ -206,25 +212,25 @@ pub fn con_on_exec(m: &RawModel, c: &Conditions, k: usize) -> (r: bool)
     k < m.contracts.len() && k < c.contracts.len() && c.contracts[k]
 }
 
-pub(crate) fn eval_invariant(m: &RawModel, i: usize, s: &Vec<i64>) -> (r: Result<bool, ErrKind>)
+pub(crate) fn eval_invariant(m: &RawModel, i: usize, s: &Vec<i64>, st: &mut EvalState) -> (r: Result<bool, ErrKind>)
     requires
         i < m.invariants@.len(),
     ensures
-        r == inv_spec(*m, i as int, s@),
+        !final(st).aborted ==> r == inv_spec(*m, i as int, s@),
 {
     let no_tys: Vec<Type> = Vec::new();
     let no_vals: Vec<i64> = Vec::new();
-    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None };
+    let ctx = Ctx { st_tys: &m.state_types, arg_tys: &no_tys, pre: s, args: &no_vals, post: &no_vals, out: None, funcs: &m.funcs, cur: m.funcs.len(), bound: 0 };
     assert(ctx@ == inv_env(*m, s@)) by {
         assert(no_tys@ =~= Seq::<Type>::empty());
         assert(no_vals@ =~= Seq::<i64>::empty());
     }
-    eval_prop(&m.invariants[i], &ctx)
+    eval_prop(&m.invariants[i], &ctx, st)
 }
 
-pub fn eval_terminal(m: &RawModel, s: &Vec<i64>) -> (r: Result<bool, ErrKind>)
+pub fn eval_terminal(m: &RawModel, s: &Vec<i64>, st: &mut EvalState) -> (r: Result<bool, ErrKind>)
     ensures
-        r == terminal_spec(*m, s@),
+        !final(st).aborted ==> r == terminal_spec(*m, s@),
 {
     match &m.terminal {
         None => Ok(false),
@@ -238,12 +244,15 @@ pub fn eval_terminal(m: &RawModel, s: &Vec<i64>) -> (r: Result<bool, ErrKind>)
                 args: &no_vals,
                 post: &no_vals,
                 out: None,
+                funcs: &m.funcs,
+                cur: m.funcs.len(),
+                bound: 0,
             };
             assert(ctx@ == inv_env(*m, s@)) by {
                 assert(no_tys@ =~= Seq::<Type>::empty());
                 assert(no_vals@ =~= Seq::<i64>::empty());
             }
-            eval_prop(e, &ctx)
+            eval_prop(e, &ctx, st)
         },
     }
 }
@@ -255,11 +264,12 @@ pub(crate) fn eval_contract(
     args: &Vec<i64>,
     post: &Vec<i64>,
     o: &Option<i64>,
+    st: &mut EvalState,
 ) -> (r: Result<bool, ErrKind>)
     requires
         k < m.contracts@.len(),
     ensures
-        r == con_spec(*m, k as int, pre@, args@, post@, *o),
+        !final(st).aborted ==> r == con_spec(*m, k as int, pre@, args@, post@, *o),
 {
     let con = &m.contracts[k];
     if con.action < m.actions.len() {
@@ -268,9 +278,9 @@ pub(crate) fn eval_contract(
             (Some(out), Some(x)) => Some(decode_value(&out.ty, *x)),
             _ => None,
         };
-        let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre, args, post, out };
+        let ctx = Ctx { st_tys: &m.state_types, arg_tys: &act.domains, pre, args, post, out, funcs: &m.funcs, cur: m.funcs.len(), bound: 0 };
         assert(ctx@ == con_env(*m, con.action as int, pre@, args@, post@, *o));
-        eval_prop(&con.expr, &ctx)
+        eval_prop(&con.expr, &ctx, st)
     } else {
         Err(ErrKind::Unbound)
     }
@@ -282,9 +292,9 @@ pub open spec fn not_true(r: Result<bool, ErrKind>) -> bool {
 }
 
 /// 対象の不変条件を定義順に評価し、真でない最初のものを返す。
-pub fn check_invariants(m: &RawModel, c: &Conditions, s: &Vec<i64>) -> (r: Option<(usize, Result<bool, ErrKind>)>)
+pub fn check_invariants(m: &RawModel, c: &Conditions, s: &Vec<i64>, st: &mut EvalState) -> (r: Option<(usize, Result<bool, ErrKind>)>)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             None => invs_hold(*m, *c, s@),
             Some((i, v)) => inv_on(*m, *c, i as int) && inv_spec(*m, i as int, s@) == v && not_true(v),
         },
@@ -297,7 +307,11 @@ pub fn check_invariants(m: &RawModel, c: &Conditions, s: &Vec<i64>) -> (r: Optio
         decreases m.invariants@.len() - i,
     {
         if inv_on_exec(m, c, i) {
-            match eval_invariant(m, i, s) {
+            let v = eval_invariant(m, i, s, st);
+            if st.aborted {
+                return None;
+            }
+            match v {
                 Ok(true) => {},
                 v => {
                     return Some((i, v));
@@ -318,9 +332,10 @@ pub fn check_contracts(
     args: &Vec<i64>,
     post: &Vec<i64>,
     o: &Option<i64>,
+    st: &mut EvalState,
 ) -> (r: Option<(usize, Result<bool, ErrKind>)>)
     ensures
-        match r {
+        !final(st).aborted ==> match r {
             None => cons_hold(*m, *c, a as int, pre@, args@, post@, *o),
             Some((k, v)) => con_on(*m, *c, k as int) && m.contracts@[k as int].action == a && con_spec(
                 *m,
@@ -348,7 +363,11 @@ pub fn check_contracts(
         decreases m.contracts@.len() - k,
     {
         if con_on_exec(m, c, k) && m.contracts[k].action == a {
-            match eval_contract(m, k, pre, args, post, o) {
+            let v = eval_contract(m, k, pre, args, post, o, st);
+            if st.aborted {
+                return None;
+            }
+            match v {
                 Ok(true) => {},
                 v => {
                     return Some((k, v));

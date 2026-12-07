@@ -74,7 +74,7 @@ class ExamplesIrTest < Minitest::Test
   def snapshot(model)
     ir = model.to_ir
     constants = Array(ir["constants"]).to_h { |constant| [constant["name"], constant["value"]] }
-    parts = ir.slice("states", "actions", "contracts", "invariants", "initial_constraint", "terminal")
+    parts = ir.slice("states", "functions", "actions", "contracts", "invariants", "initial_constraint", "terminal")
     JSON.parse(JSON.generate(parts.transform_values do |value|
       items = value.is_a?(Array) ? value.map { |item| item.is_a?(Hash) ? item.except("source") : item } : value
       items.is_a?(Array) ? items.map { |item| normalize(inline(item, constants), {}) } : normalize(inline(items, constants), {})

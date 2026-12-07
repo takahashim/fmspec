@@ -24,6 +24,7 @@ use crate::kernel::expr_copy::copy_expr;
 use crate::kernel::model::{BinOp, Type};
 use crate::kernel::model::{Expr, Value};
 use crate::kernel::typing::ETy;
+use crate::lower::lower_call::low_call;
 use crate::lower::lower_core::low_core;
 use crate::lower::lower_list::{low_list_contains, low_list_get, low_list_lit, low_list_update};
 use crate::lower::lower_map::{low_get, low_map_access, low_map_lit};
@@ -184,6 +185,7 @@ pub(crate) fn low(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block
         TExpr::ListLit(_, _, _) => low_list_lit(e, cx, sc, blk),
         TExpr::SetContains(_, _, _) | TExpr::ListContains(_, _) | TExpr::Insert(_, _, _) | TExpr::Remove(_, _, _)
         | TExpr::SetBin(_, _, _) | TExpr::Size(_) | TExpr::IsEmpty(_) => low_coll(e, cx, sc, blk),
+        TExpr::Call(_, _) => low_call(e, cx, sc, blk),
         _ => low_access(e, cx, sc, blk),
     }
 }
@@ -218,7 +220,7 @@ pub(crate) fn sub_scalar(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mu
 }
 
 /// スカラー型の式として、深さ `depth` で単独に評価できるように下ろす。
-fn scalar_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: usize, outer: Ghost<Seq<ETy>>) -> (r: Result<(XType, Expr), Fail>)
+pub(crate) fn scalar_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: usize, outer: Ghost<Seq<ETy>>) -> (r: Result<(XType, Expr), Fail>)
     ensures
         r is Ok ==> final(sc)@ == old(sc)@,
         r matches Ok((t, x)) ==> closed_lowers(*e, *cx, old(sc)@, depth as nat, xty(t), x),

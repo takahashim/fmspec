@@ -2,12 +2,18 @@
 //!
 //! `cargo test -p fmspec-core --test lowering_size -- --nocapture` で、深さごとの大きさを表示する。
 
+use fmspec_core::kernel::eval::EvalState;
 use fmspec_core::kernel::eval::{eval, Ctx};
 use fmspec_core::kernel::model::{BinOp, Expr, Type, Value};
 use fmspec_core::lower::lowering::lower_stored;
 use fmspec_core::slot::lower_ctx::{Layout, LowerCtx};
 use fmspec_core::value::encoding::SType;
 use fmspec_core::value::source::TExpr;
+
+/// 評価の状態。テストの式は予算を使い切らない。
+fn st() -> EvalState {
+    EvalState::new(256, 1_000_000)
+}
 
 fn size(e: &Expr) -> usize {
     match e {
@@ -18,6 +24,7 @@ fn size(e: &Expr) -> usize {
         | Expr::Out
         | Expr::Local(_)
         | Expr::Fail(_, _) => 1,
+        Expr::Call(_, _, k) => 1 + size(k),
         Expr::Not(a) | Expr::Code(a) | Expr::Forall(_, _, _, a) | Expr::Exists(_, _, _, a) => 1 + size(a),
         Expr::Bin(_, a, b) | Expr::And(a, b) | Expr::Or(a, b) | Expr::Implies(a, b) | Expr::Let(a, b) => {
             1 + size(a) + size(b)
@@ -73,6 +80,9 @@ fn lower(w: usize, n: usize) -> Vec<Expr> {
         next: false,
         out: None,
         consts: vec![],
+        funcs: vec![],
+        calls: 0,
+        kfuncs: vstd::prelude::Ghost::assume_new(),
     };
     let st = SType::Tuple((0..w).map(|_| SType::Int(-100, 100)).collect());
     lower_stored(&nested(w, n), &cx, &st, 0).ok().expect("下ろせる")
@@ -94,10 +104,13 @@ fn nested_ite_lowers_correctly() {
                 args: &no_vals,
                 post: &no_vals,
                 out: None,
+                funcs: &Vec::new(),
+                cur: 0,
+                bound: 0,
             };
             let got: Vec<i64> = out
                 .iter()
-                .map(|e| match eval(e, &ctx) {
+                .map(|e| match eval(e, &ctx, &mut st()) {
                     Ok(Value::Int(v)) => v,
                     r => panic!("{r:?}"),
                 })

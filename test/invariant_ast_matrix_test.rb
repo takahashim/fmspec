@@ -76,6 +76,7 @@ class InvariantAstMatrixTest < Minitest::Test
     "&&" => ["s.on && s.up", "s.on && true",
              "s.enabled && (s.n > 0)"],
     "||" => ["s.on || s.up", "false || s.on"],
+    const: ["const(:limit) == s.n", "const(:enabled)", "const(:origin) == s.t", "const(:default) == :red"],
     ite: ["ite(s.on, s.n, 2) == 0",
           "ite(s.on, s.c, s.d) == :red",
           "ite(s.on, s.up, false)",
