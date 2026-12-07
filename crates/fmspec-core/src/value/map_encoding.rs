@@ -106,7 +106,7 @@ pub fn encode_map_rows(rows: &Vec<Option<Vec<i64>>>, default: &Vec<i64>) -> (out
     Some(flat)
 }
 
-/// 番号 `rank` の行の値のスロット。位置の計算は `Map#get` の下ろしと同じである。
+/// 番号 `rank` の行の値のスロット。位置の計算は `Map#get` の lowering と同じである。
 pub open spec fn encoded_payload(flat: Seq<i64>, width: nat, rank: int) -> Option<Seq<i64>> {
     let base = rank * (1 + width as int);
     if flat[base] == 0 {

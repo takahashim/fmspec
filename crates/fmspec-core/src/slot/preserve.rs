@@ -1,7 +1,7 @@
-//! 下ろし（[`crate::lower::lowering`]）が意味を保存することの仕様と補題。
+//! lowering（[`crate::lower::lowering`]）が意味を保存することの仕様と補題。
 //!
-//! 下ろしの正しさは、値の上の意味論 [`eval_src`] と中核の意味論 [`eval_l`] の対応として述べる。
-//! IRの式 `e` を下ろすと、束縛の列（[`Block`] に加えた分）とスロットの式の列が得られる。
+//! lowering の正しさは、値の上の意味論 [`eval_src`] と中核の意味論 [`eval_l`] の対応として述べる。
+//! IRの式 `e` を lower すると、束縛の列（[`Block`] に加えた分）とスロットの式の列が得られる。
 //! 環境が対応するとき（[`ctx_ok`]）、
 //!
 //! - `eval_src` が `Err(k)` なら、束縛の列の評価も `Err(k)` になる。
@@ -837,7 +837,7 @@ pub open spec fn layouts_ok(ls: Seq<Layout>, vs: Seq<SVal>, tys: Seq<Type>, xs: 
     &&& forall|i: int| 0 <= i < ls.len() ==> #[trigger] layout_ok(ls[i], vs[i], tys, xs, enums)
 }
 
-/// 中核の環境 `env` と値の環境 `se` が、下ろしの文脈 `cx` のもとで対応する。
+/// 中核の環境 `env` と値の環境 `se` が、lowering の文脈 `cx` のもとで対応する。
 pub open spec fn env_rel(cx: LowerCtx, env: Env, se: SEnv) -> bool {
     let enums = cx.enums@;
     &&& se.enums == enums
@@ -910,7 +910,7 @@ pub open spec fn frame_below(g: nat, b: nat, cur: nat, bound: nat) -> bool {
     g < cur || (g == cur && b < bound)
 }
 
-/// 関数の表の対応。呼べる関数（番号が `cx.calls` より小さい関数）について、値の関数の型は下ろしの文脈の関数の型で、
+/// 関数の表の対応。呼べる関数（番号が `cx.calls` より小さい関数）について、値の関数の型は lowering の文脈の関数の型で、
 /// 今の枠から呼べ、今の枠より前の枠での評価が対応する。
 /// 関数を呼ばない式の証明に量化子を持ち込まないように、不透明にする。
 #[verifier::opaque]
@@ -967,7 +967,7 @@ pub proof fn lemma_ctx_weaken(
     }
 }
 
-// ---- 下ろしの正しさ ----
+// ---- lowering の正しさ ----
 
 /// 値の意味論の結果 `src` と、束縛の列の評価の結果 `core` が対応する。
 pub open spec fn result_ok(
@@ -987,7 +987,7 @@ pub open spec fn result_ok(
     }
 }
 
-/// `e` を `b0` の後に下ろすと、`b1` までの束縛とスロット `slots`（型 `t`）になり、意味が保存される。
+/// `e` を `b0` の後に lower すると、`b1` までの束縛とスロット `slots`（型 `t`）になり、意味が保存される。
 pub open spec fn lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, t: XTy, slots: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> result_ok(
@@ -1000,7 +1000,7 @@ pub open spec fn lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: B
         )
 }
 
-/// 番号の式の下ろしの正しさ。値が型 `st` に属すれば番号、属さなければ -1 を表す。
+/// 番号の式の lowering の正しさ。値が型 `st` に属すれば番号、属さなければ -1 を表す。
 pub open spec fn rank_result(
     src: Result<SVal, ErrKind>,
     core: Result<Seq<Value>, ErrKind>,
@@ -1055,7 +1055,7 @@ pub open spec fn closed_lowers(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, d: nat, t
         )
 }
 
-/// 述語の下ろしの正しさ。
+/// 述語の lowering の正しさ。
 pub open spec fn prop_result(src: Result<SVal, ErrKind>, core: Result<Value, ErrKind>) -> bool {
     match src {
         Err(k) => core == Err::<Value, ErrKind>(k),
@@ -1063,7 +1063,7 @@ pub open spec fn prop_result(src: Result<SVal, ErrKind>, core: Result<Value, Err
     }
 }
 
-/// 格納する値の下ろしの正しさ。各スロットは値の符号化になる。
+/// 格納する値の lowering の正しさ。各スロットは値の符号化になる。
 /// 符号化の各スロットがスロットの型の値なら、値は型に属する（属さない値は、どれかのスロットが範囲外になる）。
 pub open spec fn stored_result(src: Result<SVal, ErrKind>, out: Seq<Expr>, env: Env, ls: Seq<Value>, st: STy, enums: Seq<i64>) -> bool {
     match src {
@@ -1102,7 +1102,7 @@ pub open spec fn bool_or_err(xs: Seq<Expr>, env: Env, ls: Seq<Value>) -> bool {
     forall|i: int| 0 <= i < xs.len() ==> lift_bool(as_bool(#[trigger] eval_l(xs[i], env, ls))) == eval_l(xs[i], env, ls)
 }
 
-// ---- 下ろしの合成 ----
+// ---- lowering の合成 ----
 
 /// 束縛の列を評価できれば、局所変数の列は伸びて、その長さは `b1` の深さになる。
 pub proof fn lemma_run_fresh_ok(b0: Block, b1: Block, env: Env, ls: Seq<Value>)
@@ -1115,7 +1115,7 @@ pub proof fn lemma_run_fresh_ok(b0: Block, b1: Block, env: Env, ls: Seq<Value>)
     lemma_run_len(fresh(b0, b1), env, ls);
 }
 
-/// 部分式を1つ下ろした結果を、環境ごとに取り出す。
+/// 部分式を1つ lower した結果を、環境ごとに取り出す。
 pub proof fn lemma_one(
     a: TExpr,
     cx: LowerCtx,
@@ -1153,7 +1153,7 @@ pub proof fn lemma_one(
     }
 }
 
-/// 部分式を2つ順に下ろした結果を、環境ごとに取り出す。
+/// 部分式を2つ順に lower した結果を、環境ごとに取り出す。
 pub proof fn lemma_pair(
     a: TExpr,
     b: TExpr,

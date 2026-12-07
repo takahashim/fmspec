@@ -1,6 +1,6 @@
-//! 下ろした中核の式の型（計画書 docs/plans/lowering_totality.md の手順6b）。
+//! lower した中核の式の型（計画書 docs/plans/lowering_totality.md の手順6b）。
 //!
-//! 下ろしの文脈 [`LowerCtx`] から中核の型検査の文脈 [`lenv`] を作る。
+//! lowering の文脈 [`LowerCtx`] から中核の型検査の文脈 [`lenv`] を作る。
 //! 式の型 `t` のスロットの中核の型は [`xetys`] で、格納の型のスロットの型 [`slot_tys`] の中核の型と一致する。
 //! 束縛の列の局所変数の型は [`lts`] で、外側の局所変数の型に、各束縛の式の型を順に加えたものである。
 
@@ -347,7 +347,7 @@ pub proof fn lemma_econcat_xetys(ts: Seq<XTy>, enums: Seq<i64>)
 
 // ---- 文脈 ----
 
-/// 下ろしの文脈に対応する中核の型検査の文脈。
+/// lowering の文脈に対応する中核の型検査の文脈。
 pub open spec fn lenv(cx: LowerCtx) -> TyEnv {
     TyEnv {
         enums: cx.enums@,
@@ -555,7 +555,7 @@ pub proof fn lemma_binds_push(outer: Seq<ETy>, binds: Seq<Expr>, t: TyEnv, e: Ex
 }
 
 
-// ---- 下ろしの文脈の型 ----
+// ---- lowering の文脈の型 ----
 
 /// 局所変数の束縛（値の上の局所変数）のスロットは、式の型のスロットの型を持つ。
 pub open spec fn sc_typed(sc: Seq<crate::slot::lower_ctx::Bound>, cx: LowerCtx, lt: Seq<ETy>) -> bool {
@@ -578,7 +578,7 @@ pub open spec fn consts_typed(cx: LowerCtx) -> bool {
         )
 }
 
-/// 下ろしの前提のうち型についてのもの。束縛の列と局所変数の束縛と定数に型が付く。
+/// lowering の前提のうち型についてのもの。束縛の列と局所変数の束縛と定数に型が付く。
 pub open spec fn tok(cx: LowerCtx, sc: Seq<crate::slot::lower_ctx::Bound>, b: Block) -> bool {
     &&& b.outer@.len() == b.base
     &&& binds_typed(b.outer@, b.binds@, lenv(cx))
@@ -586,7 +586,7 @@ pub open spec fn tok(cx: LowerCtx, sc: Seq<crate::slot::lower_ctx::Bound>, b: Bl
     &&& cx_tok(cx)
 }
 
-/// 下ろしの文脈の前提のうち型についてのもの。状態と引数の位置は型の列の位置で、定数に型が付く。
+/// lowering の文脈の前提のうち型についてのもの。状態と引数の位置は型の列の位置で、定数に型が付く。
 pub open spec fn cx_tok(cx: LowerCtx) -> bool {
     &&& cx.states matches Some(st) ==> crate::slot::lower_ctx::layouts_at(st@, layout_tys(st@), cx.enums@)
     &&& crate::slot::lower_ctx::layouts_at(cx.args@, layout_tys(cx.args@), cx.enums@)
@@ -614,7 +614,7 @@ pub open spec fn tok_in(cx: LowerCtx, sc: Seq<crate::slot::lower_ctx::Bound>, ou
     &&& cx_tok(cx)
 }
 
-/// 下ろしの事後条件のうち型についてのもの。束縛の列に型が付き、スロットは式の型のスロットの型を持つ。
+/// lowering の事後条件のうち型についてのもの。束縛の列に型が付き、スロットは式の型のスロットの型を持つ。
 pub open spec fn ty_post(cx: LowerCtx, b: Block, r: Result<(crate::value::encoding::XType, Vec<Expr>), crate::slot::lower_ctx::Fail>) -> bool {
     &&& binds_typed(b.outer@, b.binds@, lenv(cx))
     &&& r matches Ok((t, slots)) ==> typed(slots@, xetys(crate::value::encoding::xty(t), cx.enums@), lenv(cx), blt(b, cx))

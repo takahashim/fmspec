@@ -251,7 +251,7 @@ pub fn error_to_json(model: &Model, kind: &ErrKind, ty: Option<&fmspec_core::ker
     }
 }
 
-/// `Expr::Fail` の番号と、その名前。番号はIRの下ろし方が決める。
+/// `Expr::Fail` の番号と、その名前。番号はIRの lowering の仕方が決める。
 const FAILURES: [(i64, &str); 7] = [
     (fmspec_core::value::source::FAIL_NONE, "none"),
     (fmspec_core::value::source::FAIL_MISSING_KEY, "missing_key"),

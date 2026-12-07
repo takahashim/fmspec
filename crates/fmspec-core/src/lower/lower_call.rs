@@ -1,7 +1,7 @@
-//! 関数の呼び出しの下ろし。意味の保存は `preserve_call` にある。
+//! 関数の呼び出しの lowering。意味の保存は `preserve_call` にある。
 //!
-//! 引数を、引数の型に属することを確かめながら順に下ろし、そのスロットを局所変数に積んで中核の呼び出しにする。
-//! 下ろしの束縛は1つにつき1つの局所変数を束縛するので、結果のスロットごとに、同じ引数で呼び出す束縛を1つずつ置く。
+//! 引数を、引数の型に属することを確かめながら順に lower し、そのスロットを局所変数に積んで中核の呼び出しにする。
+//! lowering の束縛は1つにつき1つの局所変数を束縛するので、結果のスロットごとに、同じ引数で呼び出す束縛を1つずつ置く。
 //! `j` 番目の束縛は、呼び出しの結果のうち `j` 番目のスロットを値とする。結果の幅が0なら、値を使わない束縛を1つ置く。
 
 use crate::kernel::expr_copy::copy_expr;
@@ -88,7 +88,7 @@ fn add_depth(a: usize, b: usize) -> (r: Result<usize, Fail>)
     }
 }
 
-/// 関数の呼び出しを下ろす。
+/// 関数の呼び出しを lower する。
 pub(crate) fn low_call(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, blk: &mut Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
     requires
         old(blk).wf(),

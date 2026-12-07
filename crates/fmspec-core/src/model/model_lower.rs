@@ -1,9 +1,9 @@
-//! モデル全体の下ろし。
+//! モデル全体の lowering。
 //!
-//! [`lower_model`] は、名前を解決したIRのモデル（[`SModel`]）を中核のモデルに下ろす。
-//! 定数と初期値の候補は、下ろした式を評価して値にする。
+//! [`lower_model`] は、名前を解決したIRのモデル（[`SModel`]）を中核のモデルに lower する。
+//! 定数と初期値の候補は、lower した式を評価して値にする。
 //! 初期状態は、状態変数ごとの候補の符号を整列して重複を除き、その直積から初期条件を満たすものを残す。
-//! 下ろしが成功すれば、中核のモデルの安全性は値の上のモデルの安全性と一致する（[`lowers_model`]）。
+//! lowering が成功すれば、中核のモデルの安全性は値の上のモデルの安全性と一致する（[`lowers_model`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::ErrKind;
@@ -69,7 +69,7 @@ use vstd::prelude::*;
 verus! {
 
 /// 写像の1つの式と、置く場所の型（詳細化の検査で、抽象モデルの状態変数の型）。
-/// 式は、このモデルの状態だけを参照する文脈（不変条件と同じ文脈）で下ろす。
+/// 式は、このモデルの状態だけを参照する文脈（不変条件と同じ文脈）で lower する。
 pub struct SMap {
     pub expr: crate::value::source::TExpr,
     pub ty: SType,
@@ -194,7 +194,7 @@ fn layouts_of(ts: &Vec<SType>, enums: &Vec<i64>) -> (r: Result<Vec<Layout>, usiz
     Ok(ls)
 }
 
-// ---- モデル全体の下ろし ----
+// ---- モデル全体の lowering ----
 
 /// 定数 `q` の値は `cv[q]` である。
 pub open spec fn const_at(sm: SModel, cv: Seq<SVal>, q: int) -> bool {
@@ -203,7 +203,7 @@ pub open spec fn const_at(sm: SModel, cv: Seq<SVal>, q: int) -> bool {
     &&& member(cv[q], sty(sm.consts@[q].ty), sm.enums@)
 }
 
-/// 下ろした式は、中核のモデルの文脈で型を持つ。
+/// lower した式は、中核のモデルの文脈で型を持つ。
 proof fn lemma_model_types(
     sm: SModel,
     cv: Seq<SVal>,
@@ -266,7 +266,7 @@ proof fn lemma_model_types(
     crate::model::model_wf::lemma_model_wf(m);
 }
 
-/// モデル全体を中核のモデルに下ろす。
+/// モデル全体を中核のモデルに lower する。
 pub fn lower_model(sm: &SModel) -> (r: Result<RawModel, LowerError>)
     ensures
         r matches Ok(m) ==> lowers_model(*sm, m),
@@ -357,7 +357,7 @@ fn lower_consts(sm: &SModel, cx: &mut LowerCtx) -> (r: Result<Ghost<Seq<SVal>>, 
     Ok(Ghost(cv))
 }
 
-/// 操作を下ろす。文脈 `cx` の引数のレイアウトを、操作ごとに置き換える。
+/// 操作を lower する。文脈 `cx` の引数のレイアウトを、操作ごとに置き換える。
 fn lower_actions(
     sm: &SModel,
     cx: &mut LowerCtx,
@@ -473,7 +473,7 @@ fn lower_actions(
     Ok((actions, Ghost(cs)))
 }
 
-/// 遷移契約を下ろす。文脈 `cx` の引数のレイアウトと出力の型を、契約の操作ごとに置き換える。
+/// 遷移契約を lower する。文脈 `cx` の引数のレイアウトと出力の型を、契約の操作ごとに置き換える。
 fn lower_contracts(
     sm: &SModel,
     cx: &mut LowerCtx,
@@ -600,7 +600,7 @@ fn lower_contracts(
     Ok((contracts, Ghost(ks)))
 }
 
-/// 不変条件と終端条件を、状態を参照できる文脈 `cx` で下ろす。
+/// 不変条件と終端条件を、状態を参照できる文脈 `cx` で lower する。
 fn lower_props(sm: &SModel, cx: &LowerCtx) -> (r: Result<(Vec<Expr>, Option<Expr>), LowerError>)
     requires
         model_typed(*sm),
@@ -673,8 +673,8 @@ fn lower_props(sm: &SModel, cx: &LowerCtx) -> (r: Result<(Vec<Expr>, Option<Expr
     Ok((invariants, terminal))
 }
 
-/// モデル全体を中核のモデルに下ろし、写像 `maps` の各式をスロットごとの式に下ろして、つないだ列を返す。
-/// 写像の式の意味保存は、ここでは述べない。判定ゲートの定理は、下ろした中核の式について述べる。
+/// モデル全体を中核のモデルに lower し、写像 `maps` の各式をスロットごとの式に lower して、つないだ列を返す。
+/// 写像の式の意味保存は、ここでは述べない。判定ゲートの定理は、lower した中核の式について述べる。
 pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, Vec<Expr>), LowerError>)
     ensures
         r matches Ok((m, _)) ==> lowers_model(*sm, m),
@@ -839,7 +839,7 @@ pub fn lower_model_map(sm: &SModel, maps: &Vec<SMap>) -> (r: Result<(RawModel, V
         }
     }
     assert(lowers_model(*sm, m));
-    // 写像。状態だけを参照する文脈で下ろす。
+    // 写像。状態だけを参照する文脈で lower する。
     cx.args = Vec::new();
     cx.next = false;
     cx.out = None;

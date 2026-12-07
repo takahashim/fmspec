@@ -1,6 +1,6 @@
-//! Setの演算と、SetとMapの大きさの下ろしが意味を保存することの補題。
+//! Setの演算と、SetとMapの大きさの lowering が意味を保存することの補題。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] にある。
+//! lowering の実装は [`crate::lower::lowering`] にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{binop_spec, eval_l, Env, ErrKind};
@@ -30,7 +30,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Setのリテラルの要素を順に下ろすと、`bits` は印の列を表す。
+/// Setのリテラルの要素を順に lower すると、`bits` は印の列を表す。
 pub open spec fn setlit_ok(es: Seq<TExpr>, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, st: STy, bits: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_set_items(st, es, se, sls) {
@@ -150,7 +150,7 @@ pub proof fn lemma_setlit_step(
     }
 }
 
-/// Setに要素が含まれるかの下ろし。番号が負なら、印を評価せずに偽になる。
+/// Setに要素が含まれるかの lowering。番号が負なら、印を評価せずに偽になる。
 #[verifier::spinoff_prover]
 pub proof fn lemma_set_contains(
     e: TExpr,
@@ -233,7 +233,7 @@ pub proof fn lemma_set_contains(
     }
 }
 
-/// Setに要素を加える下ろし。要素が型に属さなければ失敗する。
+/// Setに要素を加える lowering。要素が型に属さなければ失敗する。
 #[verifier::spinoff_prover]
 pub proof fn lemma_insert(
     e: TExpr,
@@ -295,7 +295,7 @@ pub proof fn lemma_insert(
     }
 }
 
-/// Setから要素を除く下ろし。要素が型に属さなければ、番号は -1 でSetは変わらない。
+/// Setから要素を除く lowering。要素が型に属さなければ、番号は -1 でSetは変わらない。
 #[verifier::spinoff_prover]
 pub proof fn lemma_remove(
     e: TExpr,
@@ -797,7 +797,7 @@ pub proof fn lemma_setbin_subset(out: Seq<Expr>, p: Seq<bool>, q: Seq<bool>, env
     lemma_one_denotes(z, env, l, eval_l(z, env, l)->Ok_0, XTy::Bool, enums);
 }
 
-/// Setの和、積、差、包含の下ろし。
+/// Setの和、積、差、包含の lowering。
 #[verifier::spinoff_prover]
 pub proof fn lemma_setbin(
     e: TExpr,

@@ -1,8 +1,8 @@
-//! 下ろしで使う、スロットの式の組み立て。
+//! lowering で使う、スロットの式の組み立て。
 //!
-//! 下ろしは、IRの式の値を、スロットごとの中核の式の列にする（[`crate::value::encoding`] の符号化）。
+//! lowering は、IRの式の値を、スロットごとの中核の式の列にする（[`crate::value::encoding`] の符号化）。
 //! ここにあるのは、その部品である。部品は、長さや型の合わない入力には `None` を返す。
-//! 下ろしは `None` を `Fail::Type`（内部エラー）にするので、`None` を返すことは健全性を損なわない。
+//! lowering は `None` を `Fail::Type`（内部エラー）にするので、`None` を返すことは健全性を損なわない。
 
 use crate::kernel::expr_copy::copy_expr;
 use crate::kernel::model::{BinOp, Expr};

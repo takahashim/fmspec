@@ -1,4 +1,4 @@
-//! 詳細化の検査。写像の下ろし（複合型、列挙型の共有）と、判定と、文書の読み込みの誤り。
+//! 詳細化の検査。写像の lowering（複合型、列挙型の共有）と、判定と、文書の読み込みの誤り。
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

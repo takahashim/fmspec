@@ -1,6 +1,6 @@
-//! 量化（`forall` と `exists`）の下ろしが意味を保存することの仕様と補題。
+//! 量化（`forall` と `exists`）の lowering が意味を保存することの仕様と補題。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] の `quant_over` と `low_quant`（`crate::lower::lower_quant`）にある。
+//! lowering の実装は [`crate::lower::lowering`] の `quant_over` と `low_quant`（`crate::lower::lower_quant`）にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, decode, eval_l, quant_l, Env, ErrKind};
@@ -151,7 +151,7 @@ pub open spec fn over_sty(over: Over) -> STy {
     }
 }
 
-/// 対象を `b0` から `b1` までに下ろした結果。成功すれば、位置の列と選ぶ位置が [`sel_ok`] を満たす。
+/// 対象を `b0` から `b1` までに lower した結果。成功すれば、位置の列と選ぶ位置が [`sel_ok`] を満たす。
 pub open spec fn over_at(
     over: Over,
     cx: LowerCtx,
@@ -272,7 +272,7 @@ pub proof fn lemma_over_type(over: Over, cx: LowerCtx, sc: Seq<Bound>, b: Block,
     }
 }
 
-/// 下ろした式の列 `fs` が印 `bits` を表すなら、位置を選ぶ式 `g` は位置ごとのガードになる。
+/// lower した式の列 `fs` が印 `bits` を表すなら、位置を選ぶ式 `g` は位置ごとのガードになる。
 pub proof fn lemma_guard_pick(g: Expr, fs: Seq<Expr>, bits: Seq<bool>, env: Env, l: Seq<Value>)
     requires
         picks(g, fs, Expr::Local(l.len() as usize)),
@@ -765,7 +765,7 @@ pub proof fn lemma_quant_step(
     }
 }
 
-/// 量化の下ろし。対象を下ろし、位置を1つの整数でたどる量化を束縛する。
+/// 量化の lowering。対象を lower し、位置を1つの整数でたどる量化を束縛する。
 pub proof fn lemma_quant(
     e: TExpr,
     all: bool,

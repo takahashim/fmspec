@@ -1,6 +1,6 @@
-//! Tuple、Record、Optionの下ろしが意味を保存することの補題。
+//! Tuple、Record、Optionの lowering が意味を保存することの補題。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] にある。
+//! lowering の実装は [`crate::lower::lowering`] にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, Env, ErrKind};
@@ -22,7 +22,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 式の列を順に下ろすと、`b0` から `b1` までの束縛とスロットの列 `out` になり、値の列を表す。
+/// 式の列を順に lower すると、`b0` から `b1` までの束縛とスロットの列 `out` になり、値の列を表す。
 pub open spec fn lowers_seq(es: Seq<TExpr>, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, ts: Seq<XTy>, out: Seq<Expr>) -> bool {
     forall|env: Env, se: SEnv, ls: Seq<Value>, sls: Seq<SVal>|
         #[trigger] ctx_ok(cx, sc, env, se, ls, sls) && ls.len() == b0.depth_s() ==> match eval_seq(es, se, sls) {
@@ -61,7 +61,7 @@ pub proof fn lemma_seq_base(cx: LowerCtx, sc: Seq<Bound>, b: Block)
     }
 }
 
-/// 列の最後の式を下ろして、スロットの列の後ろに加える。
+/// 列の最後の式を lower して、スロットの列の後ろに加える。
 pub proof fn lemma_seq_step(
     es: Seq<TExpr>,
     cx: LowerCtx,
@@ -118,7 +118,7 @@ pub proof fn lemma_seq_step(
     }
 }
 
-/// 組と構造体の下ろし。
+/// 組と構造体の lowering。
 pub proof fn lemma_tuple_done(e: TExpr, es: Seq<TExpr>, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, ts: Seq<XTy>, out: Seq<Expr>)
     requires
         (e is Tuple && e->Tuple_0@ == es) || (e is Record && e->Record_1@ == es),
@@ -129,7 +129,7 @@ pub proof fn lemma_tuple_done(e: TExpr, es: Seq<TExpr>, cx: LowerCtx, sc: Seq<Bo
 {
 }
 
-/// 組の要素と構造体のフィールドの下ろし。
+/// 組の要素と構造体のフィールドの lowering。
 pub proof fn lemma_part(e: TExpr, a: TExpr, i: usize, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, ts: Seq<XTy>, slots: Seq<Expr>, x: Seq<Expr>)
     requires
         (e == TExpr::Nth(Box::new(a), i) && lowers(a, cx, sc, b0, b1, XTy::Tuple(ts), slots)) || (exists|nm: usize, names: Seq<usize>|
@@ -164,7 +164,7 @@ pub proof fn lemma_part(e: TExpr, a: TExpr, i: usize, cx: LowerCtx, sc: Seq<Boun
     }
 }
 
-/// 空のOptionの下ろし。
+/// 空のOptionの lowering。
 pub proof fn lemma_none(e: TExpr, st: STy, cx: LowerCtx, sc: Seq<Bound>, b: Block, out: Seq<Expr>)
     requires
         e is None && sty(e->None_0) == st,
@@ -194,7 +194,7 @@ pub proof fn lemma_none(e: TExpr, st: STy, cx: LowerCtx, sc: Seq<Bound>, b: Bloc
     }
 }
 
-/// 値のあるOptionの下ろし。
+/// 値のあるOptionの lowering。
 pub proof fn lemma_some(e: TExpr, a: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, t: XTy, s: Seq<Expr>, out: Seq<Expr>)
     requires
         e == TExpr::Some(Box::new(a)),
@@ -225,7 +225,7 @@ pub proof fn lemma_some(e: TExpr, a: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Bl
     }
 }
 
-/// Optionの有無の下ろし。
+/// Optionの有無の lowering。
 pub proof fn lemma_is_some(e: TExpr, a: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, t: XTy, s: Seq<Expr>, out: Seq<Expr>)
     requires
         (e == TExpr::IsSome(Box::new(a)) && out == seq![s[0]]) || (e == TExpr::IsNone(Box::new(a)) && out == seq![Expr::Not(Box::new(s[0]))]),
@@ -259,7 +259,7 @@ pub proof fn lemma_is_some(e: TExpr, a: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0:
     }
 }
 
-/// Optionの中身の取り出しの下ろし。空なら検査の束縛が失敗する。
+/// Optionの中身の取り出しの lowering。空なら検査の束縛が失敗する。
 pub proof fn lemma_unwrap(e: TExpr, a: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, b2: Block, x: XTy, s: Seq<Expr>, out: Seq<Expr>)
     requires
         e == TExpr::Unwrap(Box::new(a)),

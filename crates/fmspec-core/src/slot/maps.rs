@@ -2,7 +2,7 @@
 //!
 //! キーの数が `n` のMapは、キーの番号の順に `n` 個の行を並べて符号化する。
 //! 行は、有無のBoolと値のスロットである（[`row_slots`]）。
-//! 下ろしは、スロットの列を行に区切り（[`mparts_ok`]）、行を置き換え、行をつなぎ直す（[`crate::slot::expr_build::concat`]）。
+//! lowering は、スロットの列を行に区切り（[`mparts_ok`]）、行を置き換え、行をつなぎ直す（[`crate::slot::expr_build::concat`]）。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::Env;

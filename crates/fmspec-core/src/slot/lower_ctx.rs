@@ -1,4 +1,4 @@
-//! 下ろしの文脈（`LowerCtx`）と、束縛の列（`Block`）。下ろしの各モジュールと、その証明が共有する型。
+//! lowering の文脈（`LowerCtx`）と、束縛の列（`Block`）。lowering の各モジュールと、その証明が共有する型。
 
 use crate::kernel::model::{Expr, Func, Value};
 use crate::kernel::typing::ETy;
@@ -26,7 +26,7 @@ pub struct Constant {
     pub slots: Vec<Value>,
 }
 
-/// 下ろしの文脈。
+/// lowering の文脈。
 pub struct LowerCtx {
     /// 各列挙型のラベルの数。
     pub enums: Vec<i64>,
@@ -117,7 +117,7 @@ pub open spec fn extends(old: Block, new: Block) -> bool {
         0 <= i < old.binds@.len() ==> #[trigger] new.binds@[i] == old.binds@[i]
 }
 
-/// 下ろしの失敗。
+/// lowering の失敗。
 pub enum Fail {
     /// 型や大きさが合わないか、スロットの数などが食い違う。
     Type,

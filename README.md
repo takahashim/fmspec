@@ -56,7 +56,7 @@ DSLの説明は [docs/dsl.md](docs/dsl.md) に、Railsアプリケーション�
 | `lib/` | Ruby DSL。仕様からIRを生成し、native extensionで検査する |
 | `ext/fmspec` | native extension。Nupurを通してRubyとやりとりする |
 | `crates/fmspec-core` | Verusで検証する中核。IR検証、Evaluator、遷移列挙、証明書とトレースの検査器、判定ゲート |
-| `crates/fmspec-ir` | IR、検査条件、証明書、トレースのJSON表現。複合型を中核の式に下ろす |
+| `crates/fmspec-ir` | IR、検査条件、証明書、トレースのJSON表現。複合型を中核の式に lower する |
 | `crates/fmspec-search` | 幅優先探索、シミュレータ、反例の縮小。証拠を生成するだけで、判定は判定ゲートが返す |
 | `crates/fmspec-api` | JSONレベルのAPI。CLIとnative extensionが共有する |
 | `crates/fmspec-cli` | `fmspec` コマンド |

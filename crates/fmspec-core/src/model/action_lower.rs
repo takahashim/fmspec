@@ -1,4 +1,4 @@
-//! 操作の下ろし。名前を解決したIRの操作（`SAction`）を、中核の操作に下ろす。
+//! 操作の lowering。名前を解決したIRの操作（`SAction`）を、中核の操作に lower する。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, code_of, decode, eval_l, eval_spec, lookup, prop_spec, Env, ErrKind};
@@ -86,7 +86,7 @@ pub(crate) proof fn lemma_upd_pre(sa: SAction, cx: LowerCtx, u: int)
     lemma_width_pos(sty(st[su.var as int].ty), cx.enums@);
 }
 
-/// 操作を下ろす。guardの前に引数の正規形の判定を置き、代入は値のスロットごとの更新にする。
+/// 操作を lower する。guardの前に引数の正規形の判定を置き、代入は値のスロットごとの更新にする。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
 pub(crate) fn lower_action(sa: &SAction, cx: &LowerCtx, a: usize) -> (r: Result<Action, LowerError>)
@@ -615,7 +615,7 @@ pub(crate) proof fn lemma_rel_put(
     }
 }
 
-/// 1つの代入と、その下ろしの更新の列の対応。
+/// 1つの代入と、その lowering の更新の列の対応。
 pub(crate) proof fn lemma_block(
     su: SUpdate,
     cx: LowerCtx,
@@ -701,7 +701,7 @@ pub(crate) proof fn lemma_block(
     }
 }
 
-/// 代入の列と、その下ろしの更新の列の対応。
+/// 代入の列と、その lowering の更新の列の対応。
 pub(crate) proof fn lemma_upds(
     sups: Seq<SUpdate>,
     cx: LowerCtx,
@@ -790,7 +790,7 @@ pub(crate) proof fn lemma_apply_c(m: RawModel, a: int, env: Env, k: nat, acc: Se
     }
 }
 
-/// 出力の下ろし。出力の型はBool、Int、Enumのどれかで、中核の出力の型はそのスロットの型である。
+/// 出力の lowering。出力の型はBool、Int、Enumのどれかで、中核の出力の型はそのスロットの型である。
 pub open spec fn out_ok(so: Option<SOutput>, cx: LowerCtx, mo: Option<Output>) -> bool {
     match (so, mo) {
         (None, None) => true,
@@ -883,7 +883,7 @@ pub open spec fn guard_ok(sa: SAction, cx: LowerCtx, g: Expr) -> bool {
         )
 }
 
-/// 中核の操作 `m` は、操作 `sa` を文脈 `cx` で下ろしたものである。
+/// 中核の操作 `m` は、操作 `sa` を文脈 `cx` で lower したものである。
 pub open spec fn act_ok(sa: SAction, cx: LowerCtx, m: Action) -> bool {
     &&& m.n_params == sa.n_params
     &&& m.domains@ == slot_tys_seq(stys(sa.args@), cx.enums@)
@@ -1014,7 +1014,7 @@ pub open spec fn step_rel(
     }
 }
 
-/// 正規形でない引数では、下ろした操作は無効である。
+/// 正規形でない引数では、lower した操作は無効である。
 pub proof fn lemma_step_off(sa: SAction, m: RawModel, a: int, cx: LowerCtx, ps: Seq<i64>, xs: Seq<i64>)
     requires
         0 <= a < m.actions@.len(),

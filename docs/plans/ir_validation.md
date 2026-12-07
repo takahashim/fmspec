@@ -12,10 +12,10 @@
 
 ## 定理
 
-中核に、JSONの木（`Json`）、名前の表（`IrNames`）、`SModel` を受け取りおよび詳細化の写像を受け取り、対応を確かめてから下ろす関数 `lower_checked` を置いた。
+中核に、JSONの木（`Json`）、名前の表（`IrNames`）、`SModel` を受け取りおよび詳細化の写像を受け取り、対応を確かめてから lower する関数 `lower_checked` を置いた。
 
 - `lower_checked(j, ns, sm, maps)` が `Some` を返すなら `ir_rel(j, ns, sm)` が成り立つ。
-- `Some(Ok((m, slots)))` を返すなら `lowers_model(sm, m)` が成り立つ。さらに `sm_wf(sm)` のもとで `wf(m)` が成り立つ。`slots` は詳細化の写像を下ろした式の列である。
+- `Some(Ok((m, slots)))` を返すなら `lowers_model(sm, m)` が成り立つ。さらに `sm_wf(sm)` のもとで `wf(m)` が成り立つ。`slots` は詳細化の写像を lower した式の列である。
 
 この変換検証の信頼基盤には、`ir_rel` の定義、JSONの構文解析（`serde_json`）、`serde_json::Value` から `Json` への変換が含まれる。IRの読み込み全体の信頼基盤は [証明の対象と信頼基盤](../verification.md#信頼基盤) にある。
 
@@ -57,10 +57,10 @@
 
 ## 結果
 
-- 手順1〜3：`crates/fmspec-core/src/ir/ir_json.rs` に `Json` と `IrNames`、`ir/ir.rs` に関係 `ty_rel`、`ex_rel`、`ir_rel` を置いた。`ir/ir_check.rs` に検査 `check_ty`、`check_ex`、`check_ir` と、確かめてから下ろす `lower_checked` を置き、真を返すなら関係が成り立つことを証明した。
+- 手順1〜3：`crates/fmspec-core/src/ir/ir_json.rs` に `Json` と `IrNames`、`ir/ir.rs` に関係 `ty_rel`、`ex_rel`、`ir_rel` を置いた。`ir/ir_check.rs` に検査 `check_ty`、`check_ex`、`check_ir` と、確かめてから lower する `lower_checked` を置き、真を返すなら関係が成り立つことを証明した。
   - 式の関係は、演算子のキーとオペランドの並びの表 `op_form` と、それ以外の構文の規則 `form_rel` に分けた。型の関係は、型の種類ごとの1行の規則にした。どちらも `docs/ir.md` の表と1行ずつ突き合わせられる。
   - 再帰の関係の量化子は、関係の適用でなく要素（`xs@[i]`）を引き金にする。関係の適用を引き金にすると、燃料を減らした定義の中の項と一致せず、展開できない。
-- 手順5：`fmspec-ir` の `parse_value` は、組み立て（`build`）のあと `lower_checked` で下ろす。対応しなければ内部エラー「名前を解決したモデルがIRと対応しません」にする。`serde_json::Value` から `Json` への変換と名前の表の組み立ては `fmspec-ir/src/ir_json.rs` にある。
+- 手順5：`fmspec-ir` の `parse_value` は、組み立て（`build`）のあと `lower_checked` で lower する。対応しなければ内部エラー「名前を解決したモデルがIRと対応しません」にする。`serde_json::Value` から `Json` への変換と名前の表の組み立ては `fmspec-ir/src/ir_json.rs` にある。
 - 手順6：例のモデル、ランダムに生成したIR（`tests/random_ir.rs`）、既存のテストがすべて通る。`ir_json.rs` の単体テストは、状態変数、演算子、リテラル、引数と内部選択、局所変数、動的ドメイン、名前の表、定義の有無を取り違えたモデルを拒否することを確かめる。
 - 手順7：`docs/verification.md` の証明済みの性質と信頼基盤、`fmspec-ir` の冒頭の説明、変異と `assert(false)` を更新した。
 

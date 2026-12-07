@@ -1,7 +1,7 @@
 //! IRのJSONと、名前を解決したモデルの対応の検査。IR検証（[`crate::kernel::checked::validate`]）とは別である。
 //!
 //! [`check_ir`] が真を返すなら、[`crate::ir::ir::ir_rel`] が成り立つ。
-//! [`lower_checked`] は、対応を確かめてからモデルを下ろす。
+//! [`lower_checked`] は、対応を確かめてからモデルを lower する。
 
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{act_ctx, action_rel, binds_rel, const_rel, contract_rel, doms, enum_rel, ECtx};
@@ -1749,7 +1749,7 @@ pub fn check_ir(j: &Json, ns: &IrNames, sm: &SModel) -> (r: bool)
     check_opt_ex(j, "terminal", &sm.terminal, ns)
 }
 
-/// IRのJSON `j` と、`fmspec-ir` が組み立てた名前の表 `ns` とモデル `sm` の対応を確かめてから、モデルを下ろす。
+/// IRのJSON `j` と、`fmspec-ir` が組み立てた名前の表 `ns` とモデル `sm` の対応を確かめてから、モデルを lower する。
 /// 対応しなければ `None` を返す。
 pub fn lower_checked(j: &Json, ns: &IrNames, sm: &SModel, maps: &Vec<SMap>) -> (r: Option<
     Result<(RawModel, Vec<Expr>), LowerError>,

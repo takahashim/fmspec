@@ -2,7 +2,7 @@
 //!
 //! 長さの上限が `max` のListは、長さのスロットの後に `max` 個の行を並べて符号化する。
 //! 長さより前の行は要素の符号化で、後ろの行は要素の型の既定値の符号化である（[`pad`]）。
-//! 下ろしは、スロットの列を行に区切り（[`parts_ok`]）、行を選び（[`select_ok`]）、
+//! lowering は、スロットの列を行に区切り（[`parts_ok`]）、行を選び（[`select_ok`]）、
 //! 行をつなぎ直す（[`crate::slot::expr_build::concat`]）。
 
 #[cfg(verus_keep_ghost)]

@@ -1,24 +1,24 @@
-# 下ろしの全域性と整形式性の証明計画
+# lowering の全域性と整形式性の証明計画
 
-型の合うモデルの読み込みが内部エラーにならないことと、下ろしたモデルが必ずIR検証を通ることを、Verusで証明する計画である。
+型の合うモデルの読み込みが内部エラーにならないことと、lower したモデルが必ずIR検証を通ることを、Verusで証明する計画である。
 作業の内容と手順を、別の作業者や別のセッションが引き継げるように書く。
 証明の現状は [verification.md](../verification.md) にある。
 
-手順1〜7は完了した。以下の計画と棚卸しは着手時の記録である。その後、型付けの仕様 `type_of` は `value/infer.rs` の `ir_type_of` になり、下ろしの共通の事後条件は `lower/lowering.rs` の `low_ok` にまとまった。
+手順1〜7は完了した。以下の計画と棚卸しは着手時の記録である。その後、型付けの仕様 `type_of` は `value/infer.rs` の `ir_type_of` になり、lowering の共通の事後条件は `lower/lowering.rs` の `low_ok` にまとまった。
 
 ## 着手時の保証と足りなかったもの
 
 この節は、計画を立てたときの状態である。
 その後の結果は、「手順2〜5と7の結果」と「手順6の結果」の節にある。
 
-中核の下ろし（`lower_model`）について、今は部分正当性だけを証明している。
+中核の lowering（`lower_model`）について、今は部分正当性だけを証明している。
 `lemma_safe`（`model_safe.rs`）は、`lower_model` が中核のモデル `m` を返したなら、どの検査条件でも、`m` の安全性と、名前を解決したモデルの値の意味論での安全性が同値であることを示す。
-したがって、下ろしに不具合があっても、誤った `Verified` にはならない。
+したがって、lowering に不具合があっても、誤った `Verified` にはならない。
 
 一方、次の2つは証明していない。
 
-- **全域性**：型の合うモデルなら、`lower_model` が内部の誤りを返さないこと。下ろしは、型が合わない入力に `None` や `Fault::Lower` を返し、`fmspec-ir` はそれを内部エラーにする。この経路が型の合うモデルで起きないことは、参照実装との比較テストとランダムなモデルで確かめているだけである。
-- **整形式性**：`lower_model` が返したモデルが整形式（`typing.rs` の `wf`）であること。今は `fmspec-ir` が下ろしの後に `validate` を呼ぶ。下ろしの不具合で `validate` が拒否すると、利用者の誤り（`InvalidModel`）のように報告される。
+- **全域性**：型の合うモデルなら、`lower_model` が内部の誤りを返さないこと。lowering は、型が合わない入力に `None` や `Fault::Lower` を返し、`fmspec-ir` はそれを内部エラーにする。この経路が型の合うモデルで起きないことは、参照実装との比較テストとランダムなモデルで確かめているだけである。
+- **整形式性**：`lower_model` が返したモデルが整形式（`typing.rs` の `wf`）であること。今は `fmspec-ir` が lowering の後に `validate` を呼ぶ。lowering の不具合で `validate` が拒否すると、利用者の誤り（`InvalidModel`）のように報告される。
 
 ## 目標の形
 
@@ -28,8 +28,8 @@
 |---|---|---|
 | `fmspec-ir` | 名前の解決、型の推論、型付きの式の木の組み立て。誤りのメッセージとJSONの位置を作る | テスト（信頼基盤に残る） |
 | `check`（中核、`infer.rs`） | 式の木の型を検査し直す | 結果が型付け規則 `type_of` と完全に一致する |
-| `lower_model`（中核） | 定数と初期値の評価、下ろし | 型が付き、大きさの条件を満たすモデルでは内部の誤りを返さない。返したモデルは `wf` を満たし、安全性を保つ |
-| `validate`（中核） | IR検証 | 下ろしたモデルを必ず受理する |
+| `lower_model`（中核） | 定数と初期値の評価、lowering | 型が付き、大きさの条件を満たすモデルでは内部の誤りを返さない。返したモデルは `wf` を満たし、安全性を保つ |
+| `validate`（中核） | IR検証 | lower したモデルを必ず受理する |
 
 `fmspec-ir` の型推論は残す。
 式の木の頂点の種類（`SetContains` か `ListContains` か、など）は型で決まるので、木を組み立てるのに型推論が要る。
@@ -51,7 +51,7 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 ### 大きさの条件は型付け規則とは別に持つ
 
-下ろしは、型が合っていても、大きさの理由で `None` を返す。
+lowering は、型が合っていても、大きさの理由で `None` を返す。
 たとえば、長さの上限が `0x7fff_ffff` を超えるListの等価比較と添字、キーの数が `0x7fff_ffff` を超える型の量化、スロットの数の計算のオーバーフローである。
 最初の段階では、これらを `type_of` に入れず、別の述語（仮の名前は `limits_ok`）として持つ。
 定理の前提は「`type_of` で型が付き、`limits_ok` が成り立つ」になる。
@@ -65,8 +65,8 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 ### 整形式性を範囲に入れる
 
-`validate` が下ろしたモデルを拒否しないことまで証明する（手順6）。
-これがないと、下ろしの不具合が利用者の誤りのように報告される経路が残る。
+`validate` が lower したモデルを拒否しないことまで証明する（手順6）。
+これがないと、lowering の不具合が利用者の誤りのように報告される経路が残る。
 
 ### `infer.rs` を作り直して使う
 
@@ -75,10 +75,10 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 現状には、次の問題がある。
 
 - `check` の事後条件は片方向で、「型を返したら `type_of` の値」だけである。型の付く式を拒否しないことは証明していない。
-- 冒頭の説明に「規則は今の Rust 側の型検査（fmspec-ir の下ろし）と同じ」とあるが、`fmspec-ir` の型検査とも中核の下ろしの検査とも、一致は確かめていない。
+- 冒頭の説明に「規則は今の Rust 側の型検査（fmspec-ir の lowering）と同じ」とあるが、`fmspec-ir` の型検査とも中核の lowering の検査とも、一致は確かめていない。
 - 式の木の頂点の種類は、作った後に変わっている可能性がある。
 
-`type_of` を、下ろしが受理する条件の仕様として作り直し、`check` を `type_of` と完全に一致させる。
+`type_of` を、lowering が受理する条件の仕様として作り直し、`check` を `type_of` と完全に一致させる。
 
 ## 作業手順
 
@@ -123,7 +123,7 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
   - 遷移契約（遷移後の状態と出力を参照できる文脈で、Bool）
 
 文脈は `infer.rs` の `SCtx` で表す。
-`SCtx` と下ろしの文脈 `LowerCtx` の対応も、ここで spec関数にしておく。
+`SCtx` と lowering の文脈 `LowerCtx` の対応も、ここで spec関数にしておく。
 
 ### 3. スロットの構造の事実（約1時間）
 
@@ -133,7 +133,7 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 手順4のどの場合にも要るので、先に入れる。
 `lower_prop` と `lower_stored` にも同じ事実を持ち上げる。
 
-### 4. 式の下ろしの全域性（3〜5時間）
+### 4. 式の lowering の全域性（3〜5時間）
 
 次を証明する。
 「`type_of` で型 `x` が付き、`limits_ok` が成り立ち、局所変数の束縛の列 `sc` が型付けの局所変数の型の列に対応するなら、`low` は `Some` を返し、返した型は `x` である」。
@@ -168,7 +168,7 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 - 不変条件、遷移契約、終端条件がBoolの型を持つ。
 
 このうち式の型が作業の大半になる。
-下ろしで作る中核の式（スロットの式と、`let` で束縛する式）が、正しい型を持つことを示す必要がある。
+lowering で作る中核の式（スロットの式と、`let` で束縛する式）が、正しい型を持つことを示す必要がある。
 式を作る部品（`slots.rs`、`ranking.rs`、`quant.rs`、`lists.rs`、`maps.rs`、`map_lookup.rs`、`equality.rs`、`canon.rs`）ごとに、作った式の型の補題を加え、`low` の事後条件に「各スロットの式は、スロットの型の中核の型を持つ」を加える。
 
 この段階は見積もりの幅が最も大きい。
@@ -184,22 +184,22 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
   **済み**：`model_wf.rs` に `sm_wf`、`wf_frame`、`lemma_model_frame` を置き、`lower_model` の事後条件に「`Ok(m)` で `sm_wf` なら `wf_frame(m)`」を加えた。
   代入の更新の列の長さが代入先の型の幅と等しいこと（`block_ok`）を加え、`lower_action` で照合する。
 - **6b（式の型）**：guard、代入、出力、不変条件、遷移契約、終端条件の式が `type_of_spec` で正しい型を持つ。
-  束縛の列の各式の型を `Block` に ghost で持たせ（外側の局所変数の型の列 `outer` と、`lts` で求める束縛の型）、下ろしの各関数に「各スロットの式は、式の型のスロットの中核の型（`ETy`）を持つ」（`ty_post`）を加える。
+  束縛の列の各式の型を `Block` に ghost で持たせ（外側の局所変数の型の列 `outer` と、`lts` で求める束縛の型）、lowering の各関数に「各スロットの式は、式の型のスロットの中核の型（`ETy`）を持つ」（`ty_post`）を加える。
   **済み**：型の補題は `lower_types.rs` に置き、式を作る部品（`slots.rs`、`preserve.rs`、`ranking.rs`、`equality.rs`、`quant.rs`、`canon.rs`、`map_lookup.rs`、`bindings.rs`）の事後条件に型の事実を加えた。
   `lower_action` は guard、代入、出力に型が付くこと（`act_typed`）を、`lower_model` は「`Ok(m)` で `sm_wf` なら `wf(m)`」を事後条件に持つ。
   途中で、上限0のListをたどる量化で要素のスロットを `false` にしていたため、要素の型が Bool でないときに型が合わないことが見つかった。要素の型の既定値のリテラルに改めた。
 
 ### 7. 経路への組み込みとテスト（1〜2時間）
 
-- `lower_model` の中で、下ろしの前に `check` と `limits_ok` の検査を呼ぶ。これで、手順5の前提を検証済みのコードが確かめることになり、事後条件から前提が消える。拒否したときの誤りは、新しい変種（仮の名前は `LowerError::Type`）にする。
+- `lower_model` の中で、lowering の前に `check` と `limits_ok` の検査を呼ぶ。これで、手順5の前提を検証済みのコードが確かめることになり、事後条件から前提が消える。拒否したときの誤りは、新しい変種（仮の名前は `LowerError::Type`）にする。
 - `fmspec-ir` は、この新しい誤りを内部エラー（「`fmspec-ir` と中核の型検査が食い違います」）として報告する。手順6を終えた後は、`validate` の拒否も内部エラーとして報告してよい。
 - ランダムに生成したIRで、`fmspec-ir` が受理することと、中核の `check` と `limits_ok` が受理することが一致するかを調べるテストを加える。
 - 文書を更新する（「完了後に更新する文書」の節）。
 
 ## 手順1の結果（棚卸し）
 
-`lowering.rs`、`smodel.rs`、`model_lower.rs` と、式を作る部品（`slots.rs`、`quant.rs`、`ranking.rs`、`map_lookup.rs`、`canon.rs`、`equality.rs`、`map_encoding.rs`）で、下ろしが `None` か `Err` を返す箇所を調べた。
-`ranking.rs` と `map_lookup.rs` の `Err(ErrKind::...)` は、評価の意味論（spec関数の値）であり、下ろしの失敗ではないので除いた。
+`lowering.rs`、`smodel.rs`、`model_lower.rs` と、式を作る部品（`slots.rs`、`quant.rs`、`ranking.rs`、`map_lookup.rs`、`canon.rs`、`equality.rs`、`map_encoding.rs`）で、lowering が `None` か `Err` を返す箇所を調べた。
+`ranking.rs` と `map_lookup.rs` の `Err(ErrKind::...)` は、評価の意味論（spec関数の値）であり、lowering の失敗ではないので除いた。
 
 ### 失敗の分類
 
@@ -218,19 +218,19 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 | 変種 | 原因 | 区分 |
 |---|---|---|
 | `State(i)`、`Args(a, i)` | 状態変数と引数の型の `wf_stype`・`small_stype`（`check_types`）、位置の和のオーバーフロー（`layouts_of`）、`guard_fold` の正規形の判定の失敗 | 内部（`fmspec-ir` が型を先に検査する） |
-| `Const(i, Lower)`、`Init(i, j, Lower)`、`Constraint(Lower)` | 下ろしの失敗 | 内部 |
+| `Const(i, Lower)`、`Init(i, j, Lower)`、`Constraint(Lower)` | lowering の失敗 | 内部 |
 | `Const(i, Eval)`、`Init(i, j, Eval)`、`Constraint(Eval)` | 評価の失敗 | 利用者 |
 | `InitCount` | 初期値の候補の列の数が状態変数の数と違う | 内部。分ける |
 | `InitCount` | 候補の組の数が `MAX_INITIAL_CANDIDATES` を超える、または `usize` に収まらない | 利用者。分ける |
 | `NoInit` | 初期条件を満たす初期状態がない | 利用者 |
-| `Guard(a)`、`Invariant(i)`、`Contract(k)`、`Terminal` | 下ろしの失敗 | 内部 |
-| `Update(a, u)` | 状態のない文脈、代入先の添字の範囲外、下ろしの失敗、空のスロット、`push_block` のオーバーフロー | 内部 |
-| `Output(a)` | 出力の型がスカラーでない、下ろしの失敗、スロットが1つでない | 内部（`model_typed` が出力の型をスカラーに限る） |
+| `Guard(a)`、`Invariant(i)`、`Contract(k)`、`Terminal` | lowering の失敗 | 内部 |
+| `Update(a, u)` | 状態のない文脈、代入先の添字の範囲外、lowering の失敗、空のスロット、`push_block` のオーバーフロー | 内部 |
+| `Output(a)` | 出力の型がスカラーでない、lowering の失敗、スロットが1つでない | 内部（`model_typed` が出力の型をスカラーに限る） |
 
 ### `type_of` との突き合わせ
 
-- 下ろしの方が緩い箇所がある。`Field` はフィールドの名前を確かめず、`Record` は名前の重複を確かめない。`type_of` の方が厳しいので、全域性の妨げにはならない。
-- 下ろしは要素の型を `fits(t, st)` で確かめ、`type_of` は `type_of(x) == to_xty(st)` を要求する。`fits_s(to_xty(st), st)` の補題が要る。
+- lowering の方が緩い箇所がある。`Field` はフィールドの名前を確かめず、`Record` は名前の重複を確かめない。`type_of` の方が厳しいので、全域性の妨げにはならない。
+- lowering は要素の型を `fits(t, st)` で確かめ、`type_of` は `type_of(x) == to_xty(st)` を要求する。`fits_s(to_xty(st), st)` の補題が要る。
 - `type_of` が返す型が整形式であること（文脈の型が整形式なら `wf_xtype`）を示す補題が要る。Setの要素の `keys` が `Some` であること、Listの要素の幅などを、型から引き出すためである。
 - `check` は、目で見た限り `type_of` と同じ条件で拒否する。完全性（型の付く式を拒否しないこと）は手順2で証明する。
 
@@ -244,19 +244,19 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 
 1. **束縛の深さは、型と大きさの条件では除けない。**
    `bind` は深さが `usize::MAX` に近いと `None` を返す。
-   深さは下ろす式の大きさで決まり、`Vec` の長さが実際には `usize::MAX` に届かないことを、Verusは仮定なしでは示せない。
+   深さは lower する式の大きさで決まり、`Vec` の長さが実際には `usize::MAX` に届かないことを、Verusは仮定なしでは示せない。
    全域性の定理には、次のどちらかが要る。
-   - (A) 下ろしの失敗を「型」と「深さ」に分ける。`low` などの戻り値を `Result<_, Fail>`（`Fail::Type` と `Fail::Depth`）にし、定理を「型が付き `limits_ok` が成り立つなら、`Fail::Type` を返さない」にする。`Fail::Depth` は資源の上限として、利用者向けの誤り（式が大きすぎる）にする。`lowering.rs` の失敗の箇所（約240）を機械的に書き換える。
-   - (B) 下ろしが加える束縛の数の上限を spec関数で定め、前提に「深さ + 上限 < `usize::MAX`」を加える。戻り値の型は変えないが、各場合で束縛の数を数える証明が要り、手順4と同じくらいの量になる。
+   - (A) lowering の失敗を「型」と「深さ」に分ける。`low` などの戻り値を `Result<_, Fail>`（`Fail::Type` と `Fail::Depth`）にし、定理を「型が付き `limits_ok` が成り立つなら、`Fail::Type` を返さない」にする。`Fail::Depth` は資源の上限として、利用者向けの誤り（式が大きすぎる）にする。`lowering.rs` の失敗の箇所（約240）を機械的に書き換える。
+   - (B) lowering が加える束縛の数の上限を spec関数で定め、前提に「深さ + 上限 < `usize::MAX`」を加える。戻り値の型は変えないが、各場合で束縛の数を数える証明が要り、手順4と同じくらいの量になる。
    (A) を推す。数える証明が要らず、深さの上限に達した場合も内部エラーにならない。
 
    **(A) に決めた。**
    `slots.rs` に `Fail`（`Type` と `Depth`）と、`Option` を `Fail::Type` の `Result` にする `need` を置いた。
    `bind` と `new_block` だけが `Fail::Depth` を返し、`atom`、`keep`、`check` はそれを伝える。
-   `lowering.rs` の下ろしの再帰（`low` とその部品、`lower_prop`、`lower_stored`）は `Result<_, Fail>` を返す。
+   `lowering.rs` の lowering の再帰（`low` とその部品、`lower_prop`、`lower_stored`）は `Result<_, Fail>` を返す。
    内部の整合性だけで失敗する部品（`store`、`split` など）は `Option` のままで、呼び出し側で `need` を通す。
-2. **`low_ite` は、枝に束縛があると、スロットごとに枝を下ろし直す**（`closed_in` をスロットの数だけ呼ぶ）。
-   入れ子の `ite` で、下ろしの時間と式の大きさが入れ子の深さに対して指数的に増えうる。
+2. **`low_ite` は、枝に束縛があると、スロットごとに枝を lower し直す**（`closed_in` をスロットの数だけ呼ぶ）。
+   入れ子の `ite` で、lowering の時間と式の大きさが入れ子の深さに対して指数的に増えうる。
    正しさの問題ではないので、この計画では扱わず、別に記録する。
 
 ## 手順2〜5と7の結果
@@ -267,18 +267,18 @@ JSONの位置付きのメッセージを作るのも `fmspec-ir` である。
 - **手順3と4**：`total.rs` に全域性の仕様を置いた。`tpre(e, cx, sc, n)` は、文脈が整形式で（`cx_wf`、`sc_wf`）、式に型が付き、部分式の型が大きさの条件を満たす（`lim_ok`）ことである。
   `low` とその部品の事後条件 `low_post` は、`tpre` が成り立つなら、失敗は `Fail::Depth` だけで、返す型は `type_of` の値、スロットは型の幅だけある純粋な式（`shaped`）であることを述べる。
   `lower_prop` と `lower_stored` はこれを持ち上げる。大きさの条件の実行時の検査 `check_lim` は `total_check.rs` にあり、`lim_ok` と一致する。
-- **手順5**：`model_total.rs` に `model_typed`（モデルの各式が、下ろしで使う文脈で型を持ち、大きさの条件を満たす）と、それと一致する `check_model` を置いた。
+- **手順5**：`model_total.rs` に `model_typed`（モデルの各式が、lowering で使う文脈で型を持ち、大きさの条件を満たす）と、それと一致する `check_model` を置いた。
   `lower_action` は、文脈が整形式で操作の式に型が付くなら `LowerError::Depth` でしか失敗しない。
   `lower_model` の事後条件は、失敗が利用者の誤り（`user_err`：値の評価の失敗、`InitCount`、`NoInit`、`Depth`）か、`model_typed` が偽のときの型の誤り（`type_err`：状態変数と引数の型の `State`、`Args` と、それ以外の `Type`）に限ることである。状態変数と引数の型は `check_model` の前に検査し、`fmspec-ir` がその位置を利用者に報告できるようにしている。
   `check_types`、`layouts_of`、`guard_fold`、`arg_exprs`、`push_block`、`eval_slots`、`eval_stored`、`var_cands` に、型の条件の下で失敗しないことの事後条件を加えた。
 - **手順7**：`lower_model` は最初に `check_model` を呼ぶ。`fmspec-ir` は `LowerError::Type` を内部エラー（「`fmspec-ir` と中核の型検査が食い違います」）、`Depth` と `Fault::Depth` を式が大きすぎるという誤りとして報告する。
   `crates/fmspec-ir/tests/random_ir.rs` は、型の合うIRをランダムに生成して読み込み、内部エラーにならないことを確かめる（既定で400個、`RANDOM_IR_SEEDS` で増やせる。5000個で食い違いはなかった）。
-  既存のテストで、最初に書いた `model_typed` が `n_params`（公開引数のスロットの数）を引数の数と比べていたため、複合型の引数を持つモデルを拒否していたことが分かった。この条件は下ろしに要らないので除き、ランダムなIRにも複合型の引数を加えた。
+  既存のテストで、最初に書いた `model_typed` が `n_params`（公開引数のスロットの数）を引数の数と比べていたため、複合型の引数を持つモデルを拒否していたことが分かった。この条件は lowering に要らないので除き、ランダムなIRにも複合型の引数を加えた。
 
 検証の資源のために、`low_access`、`low_coll`、`low_struct` を場合ごとの関数に分け、`low_ite` の束縛のある枝のループを `low_ite_slots` に分けた。
 量化子のトリガーに2つの列の添字を `&&` で並べた不変条件は、ループの末尾で示せないことがあったので、列ごとに分けた。
 
-途中で見つかった下ろしの誤り：
+途中で見つかった lowering の誤り：
 
 - 長さの上限が0のListの `shift` は、行のないスロットの列に既定値の行を1つ加え、スロットの数が型の幅より多くなっていた。上限が0なら行を加えないようにした（上限が0のListは常に空なので、`shift` は実行時には必ず失敗し、意味は変わらない）。
 
@@ -307,19 +307,19 @@ $VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module l
 ## 危ういところ
 
 - **検証の資源**：`lowering.rs` は約4700行（意味保存の補題を `preserve_*.rs` に分けた後）で、相互に再帰する関数でできている。手順3、4、6で事後条件を強めるので、資源の上限（rlimit）に当たり、関数や補題を分け直す必要が出る可能性がある。
-- **規則の食い違い**：手順1で、`type_of`、下ろし、`fmspec-ir` の食い違いが多く見つかれば、手順2の作業が増える。
+- **規則の食い違い**：手順1で、`type_of`、lowering、`fmspec-ir` の食い違いが多く見つかれば、手順2の作業が増える。
 - **手順6の大きさ**：式を作る部品が多く、型の証明が意味保存の証明と同程度の量になる可能性がある。
 
 ## 完了後に更新する文書
 
-手順1〜5と7の分（全域性の定理、`fmspec-ir` の内部エラー、件数、下ろしの説明、`docs/ir.md`、`infer.rs` の冒頭）は更新した。
+手順1〜5と7の分（全域性の定理、`fmspec-ir` の内部エラー、件数、lowering の説明、`docs/ir.md`、`infer.rs` の冒頭）は更新した。
 手順6の整形式性も `verification.md` の「証明済みの性質」に反映した。以下は当初の更新項目である。
 
 - `docs/verification.md`：
   - 「証明済みの性質」の表に、全域性と整形式性の定理を加える。
   - 「信頼基盤」の `fmspec-ir` の説明を、2つの型検査のずれが内部エラーになることに合わせる。
   - 変異と `assert(false)` の件数を更新する。
-  - 下ろしの説明の「下ろしは、型が合わないなど想定外の入力に `None` を返し」以降の段落を、全域性に合わせて書き直す。
+  - lowering の説明の「lowering は、型が合わないなど想定外の入力に `None` を返し」以降の段落を、全域性に合わせて書き直す。
 - `docs/ir.md`：式の型付けの規則への参照を加える。現在の規則は `value/infer.rs` の `ir_type_of`。
 - `crates/fmspec-core/src/value/infer.rs` の冒頭の説明（当時は `src/infer.rs`）。
 - この計画書は、完了したら削除するか、結果の記録に書き換える。
@@ -329,7 +329,7 @@ $VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module l
 ### 大きさの条件を型付け規則に統合するか
 
 全体を終えた後に、`limits_ok` を `type_of` に統合するかを検討する。
-統合すると、「型が付く」ことが「下ろせる」ことと一致し、IRの受理条件の仕様が1か所になる。
+統合すると、「型が付く」ことが「lower できる」ことと一致し、IRの受理条件の仕様が1か所になる。
 `fmspec-ir` の上限も中核の定数を参照する形にでき、2つの上限のずれがなくなる。
 一方、`type_of` と `check` の場合分けが増え、手順2と4の証明を直す必要がある。
 
@@ -342,4 +342,4 @@ $VERUS --crate-type=lib --triggers-mode silent src/lib.rs --verify-only-module l
 ### 元の言語の型安全性
 
 `type_of` で型が付く式の値の意味論での評価（`source.rs` の `eval_src`）が、型どおりの値になるか、実行時の誤り（オーバーフロー、0による除算、キーがない、など）で失敗することの証明は、この計画の範囲外とする。
-下ろしたモデルについては、手順6の整形式性と、中核の型安全性（`typing.rs` の `lemma_type_sound`）から同じ性質が得られる。
+lower したモデルについては、手順6の整形式性と、中核の型安全性（`typing.rs` の `lemma_type_sound`）から同じ性質が得られる。

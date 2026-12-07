@@ -1,6 +1,6 @@
-//! 演算子、`let`、`all` と `any`、`ite` の下ろしが意味を保存することの補題。
+//! 演算子、`let`、`all` と `any`、`ite` の lowering が意味を保存することの補題。
 //!
-//! 下ろしの実装は [`crate::lower::lowering`] にある。
+//! lowering の実装は [`crate::lower::lowering`] にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, eval_l, Env, ErrKind};
@@ -64,7 +64,7 @@ pub proof fn lemma_fold_empty(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b: Block, 
     }
 }
 
-/// `let` の下ろし。束縛する値のスロットを局所変数の対応に加えて、本体を下ろす。
+/// `let` の lowering。束縛する値のスロットを局所変数の対応に加えて、本体を lower する。
 pub proof fn lemma_let(
     e: TExpr,
     cx: LowerCtx,
@@ -137,7 +137,7 @@ pub proof fn lemma_let(
     }
 }
 
-/// `all` と `any` の下ろし。先頭の項はスロットで、残りの項は単独に評価する式である。
+/// `all` と `any` の lowering。先頭の項はスロットで、残りの項は単独に評価する式である。
 pub proof fn lemma_fold(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, b2: Block, terms: Seq<Expr>)
     requires
         e matches TExpr::Fold(all, es) && es@.len() >= 1 && terms.len() == es@.len() && lowers(
@@ -317,7 +317,7 @@ pub proof fn lemma_pads_closed(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, n: nat, d
     }
 }
 
-/// 枝が束縛を持たない条件式の下ろし。
+/// 枝が束縛を持たない条件式の lowering。
 pub proof fn lemma_ite_simple(
     e: TExpr,
     cx: LowerCtx,
@@ -676,7 +676,7 @@ pub proof fn lemma_ite_out(
     }
 }
 
-/// 枝が束縛を持つ条件式の下ろし。
+/// 枝が束縛を持つ条件式の lowering。
 pub proof fn lemma_ite_bound(
     e: TExpr,
     cx: LowerCtx,
@@ -744,7 +744,7 @@ pub proof fn lemma_ite_bound(
     }
 }
 
-/// 整数の演算と比較の下ろし。算術は束縛し、比較はそのままスロットにする。
+/// 整数の演算と比較の lowering。算術は束縛し、比較はそのままスロットにする。
 pub proof fn lemma_bin(
     e: TExpr,
     cx: LowerCtx,
@@ -817,7 +817,7 @@ pub proof fn lemma_bin(
     }
 }
 
-/// 否定の下ろし。
+/// 否定の lowering。
 pub proof fn lemma_not(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, x: Expr)
     requires
         e matches TExpr::Not(a) && lowers(*a, cx, sc, b0, b1, XTy::Bool, seq![x]),
@@ -845,7 +845,7 @@ pub proof fn lemma_not(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Bl
     }
 }
 
-/// 含意の下ろし。前件はスロットにし、後件は単独に評価する式にして、全体を束縛する。
+/// 含意の lowering。前件はスロットにし、後件は単独に評価する式にして、全体を束縛する。
 pub proof fn lemma_implies(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1: Block, b2: Block, p: Expr, q: Expr)
     requires
         e matches TExpr::Implies(a, b) && lowers(*a, cx, sc, b0, b1, XTy::Bool, seq![p]) && closed_lowers(
@@ -888,7 +888,7 @@ pub proof fn lemma_implies(e: TExpr, cx: LowerCtx, sc: Seq<Bound>, b0: Block, b1
     }
 }
 
-/// 等しさの下ろし。
+/// 等しさの lowering。
 #[verifier::spinoff_prover]
 pub proof fn lemma_eq(
     e: TExpr,

@@ -945,7 +945,7 @@ pub(crate) fn fits_all(_parent: &XType, xs: &Vec<XType>, ts: &Vec<SType>) -> (r:
     true
 }
 
-/// 型の列の各型のスロットの位置。位置は、それより前の型の幅の和である（中核の下ろしの配置 `layouts_at` と同じ定義）。
+/// 型の列の各型のスロットの位置。位置は、それより前の型の幅の和である（中核の lowering の配置 `layouts_at` と同じ定義）。
 /// 幅の和が `usize` に収まらなければ `None`。
 pub fn slot_offsets(ts: &Vec<SType>, enums: &Vec<i64>) -> (r: Option<Vec<usize>>)
     ensures

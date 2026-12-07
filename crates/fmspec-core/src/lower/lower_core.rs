@@ -1,4 +1,4 @@
-//! 葉（リテラル、変数、引数）、演算子、`let`、`all` と `any`、条件式の下ろし。意味の保存は `preserve_ops` にある。
+//! 葉（リテラル、変数、引数）、演算子、`let`、`all` と `any`、条件式の lowering。意味の保存は `preserve_ops` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{eval_l, lookup, Env, ErrKind};
@@ -77,7 +77,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 深さ `depth` で単独に評価できるように下ろす。スロットごとに、束縛を含む式を返す。
+/// 深さ `depth` で単独に評価できるように lower する。スロットごとに、束縛を含む式を返す。
 pub(crate) fn closed_in(e: &TExpr, cx: &LowerCtx, sc: &mut Vec<Bound>, depth: usize, outer: Ghost<Seq<ETy>>) -> (r: Result<(XType, Vec<Expr>), Fail>)
     ensures
         r is Ok ==> final(sc)@ == old(sc)@,
@@ -200,7 +200,7 @@ pub(crate) fn low_leaf(e: &TExpr, cx: &LowerCtx, sc: &Vec<Bound>, _blk: &Block) 
     }
 }
 
-/// リテラルの下ろし（[`low_leaf`] の枝）。束縛を加えない。
+/// リテラルの lowering（[`low_leaf`] の枝）。束縛を加えない。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn low_lit(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
@@ -253,7 +253,7 @@ fn low_lit(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Resu
     }
 }
 
-/// 状態変数の参照（遷移前と遷移後）の下ろし（[`low_leaf`] の枝）。束縛を加えない。
+/// 状態変数の参照（遷移前と遷移後）の lowering（[`low_leaf`] の枝）。束縛を加えない。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn low_state(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
@@ -350,7 +350,7 @@ fn low_state(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Re
     }
 }
 
-/// 引数と出力の参照の下ろし（[`low_leaf`] の枝）。束縛を加えない。
+/// 引数と出力の参照の lowering（[`low_leaf`] の枝）。束縛を加えない。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn low_arg(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
@@ -455,7 +455,7 @@ fn low_arg(e: &TExpr, cx: &LowerCtx, _sc: &Vec<Bound>, _blk: &Block) -> (r: Resu
     }
 }
 
-/// 局所変数と名前付きの定数の参照の下ろし（[`low_leaf`] の枝）。束縛を加えない。
+/// 局所変数と名前付きの定数の参照の lowering（[`low_leaf`] の枝）。束縛を加えない。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn low_named(e: &TExpr, cx: &LowerCtx, sc: &Vec<Bound>, _blk: &Block) -> (r: Result<(XType, Vec<Expr>), Fail>)
@@ -1031,7 +1031,7 @@ pub(crate) fn ite_slots(c: &Expr, xs: &Vec<Expr>, ys: &Vec<Expr>, n: usize) -> (
     Some(out)
 }
 
-/// 束縛を持つ `ite` の枝を、最後のスロットを束縛する深さで一度だけ単独に評価する式に下ろす。
+/// 束縛を持つ `ite` の枝を、最後のスロットを束縛する深さで一度だけ単独に評価する式に lower する。
 /// スロット `j` ごとに、足りない深さを空の `let` で埋めて、`j` 番目のスロットを選ぶ式を束縛する。
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -1117,7 +1117,7 @@ pub(crate) fn low_ite_slots(
             lemma_sc_wf_mono(sc0, d as nat, top as nat, cx.enums@);
         }
     }
-    // 各枝を、最後のスロットを束縛する深さ `top` で一度だけ下ろす。
+    // 各枝を、最後のスロットを束縛する深さ `top` で一度だけ lower する。
     // スロット `j` は深さ `d + j` で束縛するので、足りない `w - 1 - j` 個の深さを空の `let` で埋めてから評価する。
     let ghost outer = blt(*blk, *cx) + xetys(xty(*tx), cx.enums@).take(w - 1);
     proof {
@@ -1290,7 +1290,7 @@ pub(crate) fn low_ite_slots(
 }
 
 /// 条件式。条件を束縛する。枝が束縛を持たなければ、スロットごとに `ite` で選ぶ。
-/// 束縛を持つなら、各枝を単独に評価する式に一度だけ下ろし、スロットごとに、その位置の深さで評価できるように
+/// 束縛を持つなら、各枝を単独に評価する式に一度だけ lower し、スロットごとに、その位置の深さで評価できるように
 /// 空の `let` で深さを合わせて束縛する（[`low_ite_slots`]）。
 /// 中核の `ite` は2つの枝が同じ型でなければならないので、枝の束縛を条件で守って並べることはしない。
 #[verifier::spinoff_prover]

@@ -1,4 +1,4 @@
-//! 量化（`forall`、`exists`）の下ろし。たどる値の型、Set、Map、List ごとの展開。意味の保存は `preserve_quant` にある。
+//! 量化（`forall`、`exists`）の lowering。たどる値の型、Set、Map、List ごとの展開。意味の保存は `preserve_quant` にある。
 
 #[cfg(verus_keep_ghost)]
 use crate::kernel::eval::{as_bool, eval_l, Env, ErrKind};

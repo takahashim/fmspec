@@ -2,7 +2,7 @@
 //!
 //! 名前を番号に解決し、型を検査する。
 //! 構文木は、意味論が必要とする要素の型を注釈として持つ。
-//! 構文木は、中核の検証済みの下ろし（[`fmspec_core::lower::lowering`]）が型を検査し直してから中核の式にする。
+//! 構文木は、中核の検証済みの lowering（[`fmspec_core::lower::lowering`]）が型を検査し直してから中核の式にする。
 //! したがって、この名前解決の型検査は信頼の基盤に入らない。信頼の基盤に入るのは、名前を正しい番号に
 //! 解決することだけである。
 //!
@@ -85,7 +85,7 @@ pub struct Layout {
     pub offset: usize,
 }
 
-/// 名前付きの定数。値は中核の下ろしが式を評価して求める。
+/// 名前付きの定数。値は中核の lowering が式を評価して求める。
 #[derive(Clone, Debug)]
 pub(crate) struct Constant {
     pub name: String,

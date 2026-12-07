@@ -1,4 +1,4 @@
-//! Map のリテラル、参照、キーの有無、更新、削除、キーの集合の下ろし。意味の保存は `preserve_map` にある。
+//! Map のリテラル、参照、キーの有無、更新、削除、キーの集合の lowering。意味の保存は `preserve_map` にある。
 
 use crate::kernel::model::{BinOp, Expr};
 #[cfg(verus_keep_ghost)]

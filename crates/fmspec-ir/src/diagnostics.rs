@@ -1,4 +1,4 @@
-//! 中核の下ろしと中核のIR検証が返す誤りを、IRの定義の名前と位置で説明する。
+//! 中核の lowering と中核のIR検証が返す誤りを、IRの定義の名前と位置で説明する。
 
 use crate::model::{invalid, LoadError, Names};
 use crate::resolve::Constant;
@@ -7,7 +7,7 @@ use fmspec_core::kernel::typing::InvalidModel;
 use fmspec_core::model::lower_error::{Fault, LowerError};
 use fmspec_core::model::model_init::MAX_INITIAL_CANDIDATES;
 
-/// 中核の下ろしの失敗を、読み込みの誤りにする。
+/// 中核の lowering の失敗を、読み込みの誤りにする。
 /// 型の誤りと未定義の参照は名前解決で報告するので、残るのは値の評価の失敗と、型の不正である。
 pub(crate) fn lower_error(
     e: LowerError,
@@ -17,7 +17,7 @@ pub(crate) fn lower_error(
 ) -> LoadError {
     let internal = |path: &str| LoadError::Schema {
         path: path.to_string(),
-        message: "内部エラー: 中核の下ろしが式を受理しません".to_string(),
+        message: "内部エラー: 中核の lowering が式を受理しません".to_string(),
     };
     let too_deep = |path: &str| LoadError::Schema {
         path: path.to_string(),
