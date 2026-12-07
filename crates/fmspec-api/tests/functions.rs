@@ -326,3 +326,13 @@ fn recursion_up_to_the_maximum_depth_fits_on_the_stack() {
     let r = check(&model(&ir), &json!({"max_eval_depth": 4096}), None).unwrap();
     assert_eq!(r["status"], "verified", "{r}");
 }
+
+/// 覚えた値の表が上限に達して空にしても、結果は変わらない。
+/// 約53万回の違う呼び出し（重みはそれぞれ8）は、重みの和が表の上限（2^21）を2度超える。
+#[test]
+fn clearing_the_full_table_keeps_the_result() {
+    let ir = many_calls(80);
+    let r = check(&model(&ir), &json!({"certificate": true}), None).unwrap();
+    assert_eq!(r["status"], "verified", "{r}");
+    recheck(&ir, &r);
+}

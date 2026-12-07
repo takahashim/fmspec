@@ -376,6 +376,7 @@ pub open spec fn prop_spec(e: Expr, env: Env) -> Result<bool, ErrKind> {
 /// 表を引けた呼び出しは本体を評価せず、予算も使わない。表も、1つの式の評価を始めるたびに空にする。
 /// 式をまたいで残すと、表を引けるかどうかが前に評価した式によって変わり、同じ式に使う予算が、探索と証拠の検査で
 /// 食い違いうるからである。表の項目が意味論の値と等しいこと（[`memo_ok`]）は、評価器の中で保つ。
+/// 表の大きさ（`memo_size`）は項目の重み（[`memo_weight`]）の和で、[`MEMO_LIMIT`] を超えそうになったら表を空にする。
 ///
 /// 止める旗（`stop`）があれば、表を引けなかった呼び出しの [`POLL_CALLS`] 回ごとに旗を読み、立っていれば
 /// 予算が尽きたときと同じく `aborted` を立てて評価を打ち切る。旗は評価の外（期限や中断を見張るスレッド）が立てる。
@@ -386,6 +387,7 @@ pub struct EvalState {
     pub calls: u64,
     pub aborted: bool,
     pub memo: HashMap<u64, Vec<MemoEntry>>,
+    pub memo_size: usize,
     pub stop: Option<Arc<StopFlag>>,
     pub poll: u64,
 }
@@ -401,7 +403,7 @@ impl EvalState {
     {
         broadcast use axiom_u64_obeys_hash_table_key_model, axiom_random_state_builds_valid_hashers;
 
-        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), stop: None, poll: 0 }
+        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), memo_size: 0, stop: None, poll: 0 }
     }
 
     /// [`EvalState::new`] に、止める旗 `stop` を持たせた状態。
@@ -411,7 +413,7 @@ impl EvalState {
     {
         broadcast use axiom_u64_obeys_hash_table_key_model, axiom_random_state_builds_valid_hashers;
 
-        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), stop: Some(stop), poll: 0 }
+        EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), memo_size: 0, stop: Some(stop), poll: 0 }
     }
 
     /// 止める旗が立っているかを、[`POLL_CALLS`] 回に1回だけ読む。
@@ -524,8 +526,34 @@ pub open spec fn memo_ok(funcs: Seq<Func>, memo: Map<u64, Vec<MemoEntry>>) -> bo
         )
 }
 
-/// 表の大きさ（キーの数）の上限。達したら表を空にする。表を空にしても、評価の結果は変わらない。
-const MEMO_LIMIT: usize = 1 << 20;
+/// 表の大きさ（項目の重みの和）の上限。超えそうになったら表を空にする。表を空にしても、評価の結果は変わらない。
+/// 重みは値の数を単位にするので、値1つの大きさ（24バイト）を掛けると、表のメモリの見当になる（約50 MB）。
+const MEMO_LIMIT: usize = 2_097_152; // 2^21
+
+/// 項目1つの、値の列のほかの分（関数の番号、減少量、列の管理、表の管理）の重み。値の数に換算した見当。
+const MEMO_ENTRY_WEIGHT: usize = 4;
+
+/// 項目の重み。引数の値の数と、結果の値の数と、[`MEMO_ENTRY_WEIGHT`] の和。[`MEMO_LIMIT`] で頭打ちにする。
+fn memo_weight(x: &MemoEntry) -> (w: usize)
+    ensures
+        w <= MEMO_LIMIT,
+{
+    let a = x.args.len();
+    let r = match &x.body {
+        Ok(vs) => vs.len(),
+        Err(_) => 0,
+    };
+    if a >= MEMO_LIMIT || r >= MEMO_LIMIT {
+        MEMO_LIMIT
+    } else {
+        let w = a + r + MEMO_ENTRY_WEIGHT;
+        if w > MEMO_LIMIT {
+            MEMO_LIMIT
+        } else {
+            w
+        }
+    }
+}
 
 /// 表のキー。関数の番号と引数の値のハッシュ。項目は引数の値そのものを持ち、引くときに比べるので、
 /// キーが衝突しても結果は変わらない。
@@ -631,7 +659,14 @@ fn memo_find(memo: &HashMap<u64, Vec<MemoEntry>>, h: u64, g: usize, vs: &Vec<Val
 }
 
 /// 表に項目を加える。表が上限に達していたら、先に空にする。
-fn memo_add(memo: &mut HashMap<u64, Vec<MemoEntry>>, h: u64, x: MemoEntry, Ghost(funcs): Ghost<Seq<Func>>)
+/// 表の大きさ `size` に項目の重みを足す。上限を超えるなら、先に表を空にする。
+fn memo_add(
+    memo: &mut HashMap<u64, Vec<MemoEntry>>,
+    size: &mut usize,
+    h: u64,
+    x: MemoEntry,
+    Ghost(funcs): Ghost<Seq<Func>>,
+)
     requires
         memo_ok(funcs, old(memo)@),
         memo_holds(funcs, x.g, x.args@, x.m, body_view(x.body)),
@@ -640,9 +675,12 @@ fn memo_add(memo: &mut HashMap<u64, Vec<MemoEntry>>, h: u64, x: MemoEntry, Ghost
 {
     broadcast use axiom_u64_obeys_hash_table_key_model;
 
-    if memo.len() >= MEMO_LIMIT {
+    let w = memo_weight(&x);
+    if *size > MEMO_LIMIT || MEMO_LIMIT - *size < w {
         memo.clear();
+        *size = 0;
     }
+    *size = *size + w;
     let mut bucket: Vec<MemoEntry> = Vec::new();
     if let Some(b) = memo.remove(&h) {
         bucket = b;
@@ -922,6 +960,7 @@ pub fn eval(e: &Expr, c: &Ctx, st: &mut EvalState) -> (r: Result<Value, ErrKind>
     assert(ls@ =~= Seq::<Value>::empty());
     st.calls = st.max_calls;
     memo_clear(&mut st.memo);
+    st.memo_size = 0;
     eval_in(e, c, &mut ls, st)
 }
 
@@ -1130,7 +1169,7 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
                     assert(f.body@.subrange(0, f.body@.len() as int) =~= f.body@);
                     match rb {
                         Err(x) => {
-                            memo_add(&mut st.memo, h, MemoEntry { g, args, m, body: Err(x) }, Ghost(c.funcs@));
+                            memo_add(&mut st.memo, &mut st.memo_size, h, MemoEntry { g, args, m, body: Err(x) }, Ghost(c.funcs@));
                             assert(call_l(*e, c@, ls@) == Err::<Seq<Value>, ErrKind>(x));
                             return Err(x);
                         },
@@ -1154,7 +1193,7 @@ fn eval_in(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalState) -> (r: Re
                         j = j + 1;
                         assert(rs@ =~= fl@.subrange(fl@.len() - nr, j as int));
                     }
-                    memo_add(&mut st.memo, h, MemoEntry { g, args, m, body: Ok(copy_values(&rs)) }, Ghost(c.funcs@));
+                    memo_add(&mut st.memo, &mut st.memo_size, h, MemoEntry { g, args, m, body: Ok(copy_values(&rs)) }, Ghost(c.funcs@));
                     assert(call_l(*e, c@, ls0) == Ok::<Seq<Value>, ErrKind>(rs@));
                     rs
                 },
@@ -1355,6 +1394,7 @@ pub(crate) fn eval_with(e: &Expr, c: &Ctx, ls: &mut Vec<Value>, st: &mut EvalSta
     assert(ls@ =~= Seq::<Value>::empty());
     st.calls = st.max_calls;
     memo_clear(&mut st.memo);
+    st.memo_size = 0;
     eval_in(e, c, ls, st)
 }
 
