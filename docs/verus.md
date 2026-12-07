@@ -396,7 +396,7 @@ assert(q as int <= x) by (nonlinear_arith)
 ;
 ```
 
-（`eval.rs`）床除算と剰余の正しさの証明で使っている。
+（`eval.rs`）切り下げ除算と剰余の正しさの証明で使っている。
 `vstd` の補題（`lemma_fundamental_div_mod`、`lemma_mod_pos_bound` など）も使う。
 
 ### 展開の深さ：reveal_with_fuel

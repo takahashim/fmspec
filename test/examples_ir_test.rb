@@ -138,7 +138,7 @@ class ExamplesIrTest < Minitest::Test
     operands.is_a?(Array) && operands.length == 1 ? operands.first : node
   end
 
-  # 整数のリテラルどうしの演算を計算する。IRの div と mod は床除算で、Ruby の Integer#div と % と同じである。
+  # 整数のリテラルどうしの演算を計算する。IRの div と mod は切り下げ除算で、Ruby の Integer#div と % と同じである。
   def fold(node)
     return node unless node.size == 1 && FOLD.key?(node.keys.first)
 

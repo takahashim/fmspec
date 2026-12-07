@@ -277,7 +277,7 @@ class TlcTest < Minitest::Test
     run_all(jobs)
   end
 
-  # 床除算、評価の順序、打ち切り、量化の順序など、TLA+ と既定の意味が違うところ。
+  # 切り下げ除算、評価の順序、打ち切り、量化の順序など、TLA+ と既定の意味が違うところ。
   def test_boundary_expressions
     zero_div = { "eq" => [{ "div" => [int(1), int(0)] }, int(0)] }
     small = { "int" => { "min" => -1, "max" => 1 } }
@@ -490,7 +490,7 @@ class TlcTest < Minitest::Test
   end
 end
 
-# ModelGenerator に、床除算と剰余、let、型の全体をたどる量化を加えた生成器。
+# ModelGenerator に、切り下げ除算と剰余、let、型の全体をたどる量化を加えた生成器。
 class CoreGenerator < ModelGenerator
   def leaf(want, scope)
     locals = (scope[:locals] || []).select { |_, k| k == want }

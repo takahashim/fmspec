@@ -118,7 +118,7 @@ pub open spec fn int_result(r: int) -> Result<Value, ErrKind> {
     }
 }
 
-/// 床除算。商を負の無限大の方向に丸める。`b` は0でない。
+/// 切り下げ除算。商を負の無限大の方向に丸める。`b` は0でない。
 /// `int` の `/` はユークリッド除算なので、除数が負のときは両辺の符号を反転して正の除数で割る。
 pub open spec fn floor_div(a: int, b: int) -> int {
     if b > 0 {
@@ -128,7 +128,7 @@ pub open spec fn floor_div(a: int, b: int) -> int {
     }
 }
 
-/// 床除算の余り。`a == b * floor_div(a, b) + floor_mod(a, b)` で、符号は除数と同じになる。
+/// 切り下げ除算の余り。`a == b * floor_div(a, b) + floor_mod(a, b)` で、符号は除数と同じになる。
 pub open spec fn floor_mod(a: int, b: int) -> int {
     a - b * floor_div(a, b)
 }
@@ -378,9 +378,9 @@ pub open spec fn prop_spec(e: Expr, env: Env) -> Result<bool, ErrKind> {
 /// 食い違いうるからである。表の項目が意味論の値と等しいこと（[`memo_ok`]）は、評価器の中で保つ。
 /// 表の大きさ（`memo_size`）は項目の重み（[`memo_weight`]）の和で、[`MEMO_LIMIT`] を超えそうになったら表を空にする。
 ///
-/// 止める旗（`stop`）があれば、表を引けなかった呼び出しの [`POLL_CALLS`] 回ごとに旗を読み、立っていれば
-/// 予算が尽きたときと同じく `aborted` を立てて評価を打ち切る。旗は評価の外（期限や中断を見張るスレッド）が立てる。
-/// 旗を立てる時刻は実行ごとに違うので、旗で打ち切った評価の結果は、予算で打ち切った評価と同じく使わない。
+/// 止めるフラグ（`stop`）があれば、表を引けなかった呼び出しの [`POLL_CALLS`] 回ごとにフラグを読み、立っていれば
+/// 予算が尽きたときと同じく `aborted` を立てて評価を打ち切る。フラグは評価の外（期限や中断を見張るスレッド）が立てる。
+/// フラグを立てる時刻は実行ごとに違うので、フラグで打ち切った評価の結果は、予算で打ち切った評価と同じく使わない。
 pub struct EvalState {
     pub depth: u64,
     pub max_calls: u64,
@@ -392,7 +392,7 @@ pub struct EvalState {
     pub poll: u64,
 }
 
-/// 止める旗を読む間隔（表を引けなかった呼び出しの回数）。
+/// 止めるフラグを読む間隔（表を引けなかった呼び出しの回数）。
 pub const POLL_CALLS: u64 = 1024;
 
 impl EvalState {
@@ -406,7 +406,7 @@ impl EvalState {
         EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), memo_size: 0, stop: None, poll: 0 }
     }
 
-    /// [`EvalState::new`] に、止める旗 `stop` を持たせた状態。
+    /// [`EvalState::new`] に、止めるフラグ `stop` を持たせた状態。
     pub fn with_stop(depth: u64, calls: u64, stop: Arc<StopFlag>) -> (r: EvalState)
         ensures
             !r.aborted,
@@ -416,7 +416,7 @@ impl EvalState {
         EvalState { depth, max_calls: calls, calls, aborted: false, memo: HashMap::new(), memo_size: 0, stop: Some(stop), poll: 0 }
     }
 
-    /// 止める旗が立っているかを、[`POLL_CALLS`] 回に1回だけ読む。
+    /// 止めるフラグが立っているかを、[`POLL_CALLS`] 回に1回だけ読む。
     fn stop_requested(&mut self) -> (r: bool)
         ensures
             final(self).depth == old(self).depth,
@@ -438,7 +438,7 @@ impl EvalState {
 }
 
 struct_with_invariants!{
-    /// 評価を止める旗。どのスレッドからも立てられ、読める。一度立てた旗は下ろさない。
+    /// 評価を止めるフラグ。どのスレッドからも立てられ、読める。一度立てたフラグは下ろさない。
     pub struct StopFlag {
         flag: AtomicBool<_, (), _>,
     }
@@ -452,12 +452,12 @@ struct_with_invariants!{
 }
 
 impl StopFlag {
-    /// 立っていない旗。
+    /// 立っていないフラグ。
     pub fn new() -> (r: Self) {
         StopFlag { flag: AtomicBool::new(Ghost(()), false, Tracked(())) }
     }
 
-    /// 旗を立てる。
+    /// フラグを立てる。
     pub fn set(&self) {
         proof {
             use_type_invariant(self);
@@ -465,7 +465,7 @@ impl StopFlag {
         atomic_with_ghost!(&self.flag => store(true); ghost g => {});
     }
 
-    /// 旗が立っているか。
+    /// フラグが立っているか。
     pub fn is_set(&self) -> bool {
         proof {
             use_type_invariant(self);
@@ -795,7 +795,7 @@ fn checked(r: Option<i64>) -> (v: Result<Value, ErrKind>)
     }
 }
 
-/// `x` を正の `d` で割った床除算の商と余り。
+/// `x` を正の `d` で割った切り下げ除算の商と余り。
 fn pos_divmod(x: i128, d: i128) -> (r: (i128, i128))
     requires
         -0x8000_0000_0000_0000 <= x <= 0x8000_0000_0000_0000,
@@ -849,7 +849,7 @@ fn pos_divmod(x: i128, d: i128) -> (r: (i128, i128))
     }
 }
 
-/// 床除算の商と余り。
+/// 切り下げ除算の商と余り。
 fn floor_divmod(a: i64, b: i64) -> (r: (i128, i128))
     requires
         b != 0,
