@@ -1328,6 +1328,11 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_build_time_values_are_literals_assigned_once
+    # 代入は、変数を宣言したスコープ全体で数える。Fmspec.define のブロックの外の代入も数える。
+    outside = 1
+    outside = 3
+    # 代入は、宣言したスコープの文として書く。条件の中の代入は、実行されたとは限らない（実行されなければ nil になる）。
+    skipped = :alice if false
     cases = {
       /ローカル変数 twice は2回以上代入されているので、値を埋め込めません/ => lambda do
         Fmspec.define(:built) do
@@ -1335,6 +1340,31 @@ class InvariantAstCheckTest < Minitest::Test
           twice = 1
           twice = 2
           invariant(:bounded) { |s| s.n <= twice }
+        end
+      end,
+      /ローカル変数 outside は2回以上代入されているので、値を埋め込めません/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          invariant(:bounded) { |s| s.n <= outside }
+        end
+      end,
+      /ローカル変数 skipped への代入は、条件や繰り返しの中にあるか、\|\|= などで書いていて、実行されたとは限らないので/ => lambda do
+        Fmspec.define(:built) do
+          state :holder, option(enum(:who, :alice, :bob)), initial: nil
+          invariant(:held) { |s| s.holder == skipped }
+        end
+      end,
+      /ローカル変数 cached への代入は、条件や繰り返しの中にあるか、\|\|= などで書いていて、実行されたとは限らないので/ => lambda do
+        Fmspec.define(:built) do
+          state :n, int(0..5), initial: 0
+          cached ||= 2
+          invariant(:bounded) { |s| s.n <= cached }
+        end
+      end,
+      /ローカル変数 declared に値を決める代入がないので、値を埋め込めません/ => lambda do
+        Fmspec.define(:built) do |; declared|
+          state :n, int(0..5), initial: 0
+          invariant(:bounded) { |s| s.n == declared }
         end
       end,
       /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/ => lambda do
@@ -1407,6 +1437,36 @@ class InvariantAstCheckTest < Minitest::Test
       error = assert_raises(Fmspec::BuildError) { build.() }
       assert_match message, error.message
     end
+  end
+
+  # 引数は、ほかに代入していなければ読める（メソッドの引数、繰り返しのブロックの引数）。constant の戻り値を代入した
+  # 変数も読め、with で作り直すと、上書きした値が入る。
+  def bounded_by(limit)
+    Fmspec.define(:built) do
+      state :n, int(0..5), initial: 0
+      invariant(:bounded) { |s| s.n <= limit }
+    end
+  end
+
+  def test_build_time_values_from_parameters_and_constants
+    literal = ->(model) { model.to_ir["invariants"][0]["expr"]["le"][1] }
+    assert_equal({ "int" => 2 }, literal.(bounded_by(2)))
+    assert_equal([{ "int" => 1 }, { "int" => 4 }], [1, 4].map { |k| literal.(bounded_by(k)) })
+
+    looped = [1, 4].map do |k|
+      Fmspec.define(:built) do
+        state :n, int(0..5), initial: 0
+        invariant(:bounded) { |s| s.n <= k }
+      end
+    end
+    assert_equal([{ "int" => 1 }, { "int" => 4 }], looped.map(&literal))
+
+    model = Fmspec.define(:built) do
+      cap = constant :cap, int(0..5), 2
+      state :n, int(0..5), initial: 0
+      invariant(:bounded) { |s| s.n <= cap }
+    end
+    assert_equal([{ "int" => 2 }, { "int" => 4 }], [model, model.with(cap: 4)].map(&literal))
   end
 
   # プロセスのステップの式ブロック。process のブロックの引数はインスタンスの番号に、ローカル変数はインスタンスの状態変数に

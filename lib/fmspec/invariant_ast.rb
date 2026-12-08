@@ -102,7 +102,7 @@ module Fmspec
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       chain = Locator.enclosing_block(snapshot.program, node)
-      compiler = Compiler.new(builder, block.source_location.first, what, build_time: BuildTime.new(block, chain))
+      compiler = Compiler.new(builder, block.source_location.first, what, build_time: BuildTime.new(block, snapshot.program))
       expr = kind == :bool ? compiler.convert(node) : compiler.convert_value(node, kind).node
       [expr, Projection.node(node), compiler.values]
     end
@@ -148,7 +148,7 @@ module Fmspec
       end
       compiler = Compiler.new(builder, block.source_location.first, what, state: state.to_sym, outer: names,
                                                                           contract: contract, lets: bodies,
-                                                                          build_time: BuildTime.new(block, chain))
+                                                                          build_time: BuildTime.new(block, snapshot.program))
       value = defined ? compiler.let_body(node) : compiler.convert_value(node, kind)
       [value, Projection.node(node), scope.merge("choices" => locals), compiler.values, defined]
     end
@@ -166,7 +166,7 @@ module Fmspec
       node = Locator.block_node(block, nil, snapshot, "#{what}: #{where}", method: :domain)
       chain = Locator.enclosing_block(snapshot.program, node)
       compiler = Compiler.new(builder, block.source_location.first, what, domain: args,
-                                                                          build_time: BuildTime.new(block, chain))
+                                                                          build_time: BuildTime.new(block, snapshot.program))
       value = compiler.convert_value(node, nil)
       [value, Projection.node(node), compiler.values]
     end
@@ -175,13 +175,14 @@ module Fmspec
     #
     # 値はリテラルとして式に埋め込み、宣言の記録に添える。中核は、IRがそのリテラルであることを確かめる。
     # 値そのものが正しいことは、定数の値と同じく、Ruby の側の信頼に残る。読んだ値が、名前を定義した1回の代入の
-    # 値であるように、式ブロックを含む最も外側のブロック（`Fmspec.define` のブロックなど）の中で2回以上代入される
-    # 名前は読まない。
+    # 値であるように、ローカル変数は、それを宣言したスコープ（ブロック、メソッド、ファイル）の文として1回だけ代入した
+    # ものか、そのスコープの引数で、ほかに代入していないものだけを読む。代入は、内側のブロックの中のものも数える。
+    # 条件や繰り返しの中の代入は、実行されたとは限らない（実行されなければ値は nil になる）ので受け付けない。
     class BuildTime
-      # `chain` は、式ブロックを含むブロックの列（[`Locator.enclosing_block`]）。
-      def initialize(block, chain)
+      # `program` は、式ブロックのあるファイルの構文木。
+      def initialize(block, program)
         @binding = block.binding
-        @root = chain.first&.last
+        @program = program
       end
 
       # 番号付きのブロックの引数（`_1`）は、ローカル変数として問い合わせると NameError になるので、偽とする。
@@ -198,16 +199,21 @@ module Fmspec
 
       def constant_value(name) = @binding.eval(name.to_s)
 
-      # 最も外側のブロックの中で、名前 `name` に代入する箇所の数。ブロックの引数は数えない。
-      def writes(name)
-        @writes ||= begin
-          tally = Hash.new(0)
-          Locator.walk(@root) do |node|
-            tally[node.name] += 1 if Locator::WRITES.any? { |kind| node.is_a?(kind) }
-          end
-          tally
+      # ローカル変数を読む節点 `node` について、その値を埋め込めない理由を返す。埋め込めるなら nil。理由は
+      # :reassigned（2回以上代入している）、:unassigned（代入がない）、:conditional（代入が実行されたとは限らない）。
+      def assignment_problem(node)
+        scope = Locator.scopes(@program, node).fetch(-1 - node.depth)
+        writes = Locator.writes_in(scope, node.name)
+        parameter = Locator.parameter_names(scope).include?(node.name)
+        if writes.length + (parameter ? 1 : 0) > 1
+          :reassigned
+        elsif parameter
+          nil
+        elsif writes.empty?
+          :unassigned
+        elsif !writes.first.is_a?(Prism::LocalVariableWriteNode) || !Locator.statement_of?(scope, writes.first)
+          :conditional
         end
-        @writes[name]
       end
     end
 
@@ -259,7 +265,7 @@ module Fmspec
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
       closed!(statements.first, parameters, parameters, fail_at,
-              outer: -> { BuildTime.new(block, Locator.enclosing_block(snapshot.program, node)) })
+              outer: -> { BuildTime.new(block, snapshot.program) })
       Definition.new(name, index, parameters, statements.first, false)
     end
 
@@ -295,7 +301,7 @@ module Fmspec
       statements = node.body.is_a?(Prism::StatementsNode) ? node.body.body : [node.body].compact
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
-      build_time = BuildTime.new(block, Locator.enclosing_block(snapshot.program, node))
+      build_time = BuildTime.new(block, snapshot.program)
       closed!(statements.first, parameters, parameters, fail_at, build_time: build_time)
       compiler = Compiler.new(builder, block.source_location.first, what, build_time: build_time)
       measure, body = compiler.function_body(node, name, index, types, returns)
@@ -576,6 +582,55 @@ module Fmspec
       # 局所変数への書き込み。
       WRITES = [Prism::LocalVariableWriteNode, Prism::LocalVariableOperatorWriteNode, Prism::LocalVariableAndWriteNode,
                 Prism::LocalVariableOrWriteNode, Prism::LocalVariableTargetNode].freeze
+
+      # ローカル変数のスコープを作る節点。ブロックとラムダは外側のローカル変数を参照でき、ほかは参照できない。
+      SCOPES = [Prism::ProgramNode, Prism::DefNode, Prism::ClassNode, Prism::ModuleNode, Prism::SingletonClassNode,
+                Prism::BlockNode, Prism::LambdaNode].freeze
+      INNER_SCOPES = [Prism::BlockNode, Prism::LambdaNode].freeze
+
+      # `root` から `node` までの、スコープを作る節点の列（外側から）。ローカル変数を読む節点の depth は、
+      # この列の末尾から数えた、変数を宣言したスコープの位置である。
+      def scopes(root, node, chain = [])
+        chain += [root] if SCOPES.any? { |kind| root.is_a?(kind) }
+        return chain if root.equal?(node)
+
+        root.compact_child_nodes.each do |child|
+          found = scopes(child, node, chain)
+          return found if found
+        end
+        nil
+      end
+
+      # スコープ `scope` で宣言したローカル変数 `name` への書き込みの節点。内側のブロックとラムダの中の書き込みも、
+      # 同じ変数を指すもの（depth が入れ子の深さと等しいもの）を含める。
+      def writes_in(scope, name, node = scope, depth = 0, found = [])
+        node.compact_child_nodes.each do |child|
+          next if SCOPES.any? { |kind| child.is_a?(kind) } && !INNER_SCOPES.any? { |kind| child.is_a?(kind) }
+
+          if WRITES.any? { |kind| child.is_a?(kind) } && child.name == name && child.depth == depth
+            found << child
+          end
+          inner = INNER_SCOPES.any? { |kind| child.is_a?(kind) } ? depth + 1 : depth
+          writes_in(scope, name, child, inner, found)
+        end
+        found
+      end
+
+      # スコープの引数の名前（ブロックの局所変数 |x; y| の y は除く）。
+      def parameter_names(scope)
+        names = []
+        walk(scope.respond_to?(:parameters) ? scope.parameters : nil) do |node|
+          names << node.name if node.class.name.end_with?("ParameterNode") && node.respond_to?(:name) && node.name
+        end
+        names
+      end
+
+      # 節点 `node` が、スコープ `scope` の本体の文として直接書かれているか。
+      def statement_of?(scope, node)
+        body = scope.is_a?(Prism::ProgramNode) ? scope.statements : scope.body
+        body = body.statements if body.is_a?(Prism::BeginNode)
+        body.is_a?(Prism::StatementsNode) && body.body.any? { |statement| statement.equal?(node) }
+      end
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
       NAMED = { invariant: "不変条件の名前", update: "更新する状態変数の名前", ensures: "遷移契約の名前",
@@ -1227,8 +1282,16 @@ module Fmspec
         name = node.name
         constant = node.is_a?(Prism::ConstantReadNode)
         what = constant ? "定数 #{name}" : "ローカル変数 #{name}"
-        if !constant && @build_time.writes(name) > 1
+        case !constant && @build_time.assignment_problem(node)
+        when :reassigned
           fail_at(node, "#{what} は2回以上代入されているので、値を埋め込めません。代入を1回にします")
+        when :unassigned
+          fail_at(node, "#{what} に値を決める代入がないので、値を埋め込めません。" \
+                        "変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、1回だけ代入します")
+        when :conditional
+          fail_at(node, "#{what} への代入は、条件や繰り返しの中にあるか、||= などで書いていて、実行されたとは限らないので、" \
+                        "値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、" \
+                        "名前 = 値 の形で代入します")
         end
 
         value = constant ? @build_time.constant_value(name) : @build_time.value(name)
