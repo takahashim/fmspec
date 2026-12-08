@@ -13,9 +13,8 @@ class RecursiveDefineTest < Minitest::Test
       define(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..29)) do |l, i|
         decreases(l.size - i) { ite(i >= l.size, const(:bonus), l[i] + sum_from(l, i + 1)) }
       end
-      define(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) do |l|
-        decreases(0) { double(sum_from(l, 0)) }
-      end
+      # 自分自身を呼ばない定義は、減少量を省ける。
+      define(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) { |l| double(sum_from(l, 0)) }
       state :queue, list_of(int(0..9), max: 3), initial: []
       action :push, x: int(0..9) do |s, x|
         guard { s.queue.size < 3 }
@@ -38,6 +37,8 @@ class RecursiveDefineTest < Minitest::Test
     assert_equal({ "int" => { "min" => 0, "max" => 29 } }, sum_from["returns"])
     assert_equal({ "sub" => [{ "size" => [{ "local" => "l" }] }, { "local" => "i" }] }, sum_from["decreases"])
     assert_includes JSON.generate(sum_from["body"]), '{"call":{"fn":"sum_from","args":[{"local":"l"},{"add":[{"local":"i"},{"int":1}]}]}}'
+    # 減少量を省いた定義の減少量は 0 で、decreases(0) と書いた定義と同じIRになる。
+    assert_equal({ "int" => 0 }, functions.last["decreases"])
     assert_includes JSON.generate(sum_from["body"]), '{"const":"bonus"}'
     # 展開する定義 double は、twice の本体の中で展開する。
     assert_equal({ "mul" => [{ "call" => { "fn" => "sum_from", "args" => [{ "local" => "l" }, { "int" => 0 }] } }, { "int" => 2 }] },
@@ -179,8 +180,11 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（n, m）/) do
       define(:f, n: int(0..3), m: int(0..3), returns: int(0..3)) { |m, n| decreases(n) { m } }
     end
-    rejected.(/再帰的な定義の本体は、decreases\(減少量\) \{ 式 \} の形にします/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| n }
+    rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| ite(n == 0, 0, f(n - 1)) }
+    end
+    rejected.(/定義 f の本体: int の式が必要です/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }
     end
     rejected.(/decreases のブロックは引数を取りません/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { |x| x } }
@@ -253,5 +257,18 @@ class RecursiveDefineTest < Minitest::Test
     end
   ensure
     Fmspec::InvariantAST::Function.define_method(:record, original)
+  end
+
+  # 減少量を省いた定義の記録は、IRの減少量が 0 のリテラルのときだけ対応する。
+  def test_a_measure_left_out_must_be_zero_in_the_ir
+    original = Fmspec::InvariantAST::Function.instance_method(:ir)
+    Fmspec::InvariantAST::Function.define_method(:ir) do
+      ir = original.bind(self).call
+      ir["name"] == "twice" ? ir.merge("decreases" => { "int" => 1 }) : ir
+    end
+    error = assert_raises(Fmspec::InternalError) { sums { invariant(:i) { |s| twice(s.queue) >= 0 } } }
+    assert_match(/構文木と対応しません/, error.message)
+  ensure
+    Fmspec::InvariantAST::Function.define_method(:ir, original)
   end
 end
