@@ -220,9 +220,15 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/定義 f の本体: int の式が必要です/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
     end
-    outer = 1
-    rejected.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n + outer } }
+    rejected.(/番号付きのブロックの引数（_1）は使えません。ブロックの引数に名前を付けます/) do
+      define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
+    end
+    rejected.(/番号付きのブロックの引数（_1）は使えません/) do
+      define(:g) { |x| exists(int(0..3)) { _1 < x } }
+    end
+    label = "one"
+    rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { ite(label == :one, n, 0) } }
     end
     rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
@@ -256,6 +262,111 @@ class RecursiveDefineTest < Minitest::Test
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n, 1) == 0 }
     end
+  end
+
+  # 再帰的な定義の本体と減少量は、外側の Ruby のローカル変数と定数を、構築時の値として読む。
+  # 量化の範囲の両端にも書ける。
+  WIDTH = 3
+
+  def test_a_recursive_definition_reads_build_time_values
+    model = Fmspec.define(:built) do
+      last = WIDTH - 1
+      bytes = list_of(int(0..9), max: WIDTH)
+      define(:big_from, l: bytes, i: int(0..WIDTH), returns: bool) do |l, i|
+        decreases(WIDTH - i) { i < l.size && (l[i] > last || big_from(l, i + 1)) }
+      end
+      define(:big_at, l: bytes, returns: bool) { |l| exists(int(0..last)) { |k| k < l.size && l[k] > last } }
+      state :q, bytes, initial: []
+      action :push, x: int(0..9) do |s, x|
+        guard { s.q.size < WIDTH }
+        update(:q) { s.q.push(x) }
+      end
+      invariant(:same) { |s| big_from(s.q, 0) == big_at(s.q) }
+    end
+    assert_equal :verified, model.check.status
+    big_from, big_at = model.to_ir.fetch("functions")
+    assert_equal({ "sub" => [{ "int" => 3 }, { "local" => "i" }] }, big_from["decreases"])
+    assert_equal({ "int" => { "min" => 0, "max" => 2 } }, big_at["body"]["exists"]["type"])
+  end
+
+  # Ruby の定数は、量化の範囲の両端にも書ける。作り直したモデルと合成したモデルでも、値はリテラルのまま残る。
+  def test_build_time_values_survive_rebuilds_and_composition
+    model = Fmspec.define(:built) do
+      define(:any_big, l: list_of(int(0..9), max: WIDTH), returns: bool) do |l|
+        exists(int(0..WIDTH)) { |k| k < l.size && l[k] > WIDTH }
+      end
+      constant :cap, int(0..3), 3
+      state :q, list_of(int(0..9), max: WIDTH), initial: []
+      action :push, x: int(0..9) do |s, x|
+        guard { s.q.size < s.cap }
+        update(:q) { s.q.push(x) }
+      end
+      invariant(:ok) { |s| any_big(s.q) || forall(int(0..WIDTH)) { |k| k >= s.q.size || s.q[k] <= WIDTH } }
+    end
+    rebuilt = model.with(cap: 2)
+    composed = Fmspec.compose(:both, left: model, right: rebuilt)
+    [model, rebuilt, composed].each do |m|
+      assert_equal :verified, m.check.status
+      body = JSON.generate(m.to_ir.fetch("functions").first["body"])
+      assert_includes body, '"type":{"int":{"min":0,"max":3}}'
+    end
+    assert_equal %w[left.any_big right.any_big], composed.to_ir.fetch("functions").map { |f| f["name"] }
+  end
+
+  # プロセスのインスタンスの番号にも、整数の Ruby の定数を書ける。記録の値を書き換えれば、中核が拒否する。
+  SECOND = 1
+
+  def test_a_constant_names_a_process_instance
+    build = lambda do
+      Fmspec.define(:racy) do
+        state :count, int(0..2), initial: 0
+        process :incr, count: 2 do
+          local :seen, int(0..2), initial: 0
+          step(:load) { |s| update(:seen) { s.count } }
+          step(:store) { |s| update(:count) { s.seen + 1 } }
+        end
+        invariant(:second_done) { |s| implies(s.incr[SECOND].done, s.count >= 1) }
+      end
+    end
+    model = build.call
+    assert_includes JSON.generate(model.to_ir), "incr[1].pc"
+    assert_equal :verified, model.check.status
+
+    original = Fmspec::InvariantAST.method(:convert)
+    Fmspec::InvariantAST.define_singleton_method(:convert) do |**options|
+      expr, record, values = original.call(**options)
+      [expr, record, values.transform_values { { "integer" => 0 } }]
+    end
+    error = assert_raises(Fmspec::InternalError) { build.call }
+    assert_match(/構文木と対応しません/, error.message)
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:convert, original) if original
+  end
+
+  # 記録に添えた構築時の値が、IRのリテラルと合わなければ、中核が拒否する。本体の値も、減少量の値も確かめる。
+  def test_a_wrong_build_time_value_of_a_function_is_detected
+    original = Fmspec::InvariantAST::Function.instance_method(:record)
+    Fmspec::InvariantAST::Function.define_method(:record) do
+      record = original.bind(self).call
+      record.merge("values" => record["values"].map { |v| v.merge("value" => { "integer" => 7 }) })
+    end
+    limit = 2
+    top = 3
+    {
+      "本体" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) } },
+      "減少量" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| decreases(top - n) { n } } }
+    }.each do |what, definition|
+      error = assert_raises(Fmspec::InternalError, what) do
+        Fmspec.define(:built) do
+          instance_exec(&definition)
+          state :n, int(0..3), initial: 0
+          invariant(:i) { |s| capped(s.n) <= 3 }
+        end
+      end
+      assert_match(/構文木と対応しません/, error.message, what)
+    end
+  ensure
+    Fmspec::InvariantAST::Function.define_method(:record, original)
   end
 
   # 中核は、再帰的な定義の記録をIRの同じ名前の関数と照らす。記録の本体を書き換えれば対応せず、
