@@ -5124,34 +5124,6 @@ fn check_phases(d: &Json, ir: &Json) -> (r: bool)
     true
 }
 
-/// 宣言の記録が、IRの同じ名前の宣言に対応するかを確かめる（[`decl_rel`]）。
-/// 2つの名前の列が等しいかを確かめる。
-fn same_names(a: &Vec<Vec<char>>, b: &Vec<Vec<char>>) -> (r: bool)
-    ensures
-        r ==> strs(a@) == strs(b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len()
-        invariant
-            i <= a@.len(),
-            a@.len() == b@.len(),
-            forall|q: int| 0 <= q < i ==> (#[trigger] a@[q])@ == b@[q]@,
-        decreases a.len() - i,
-    {
-        if !chars_eq(&a[i], &b[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    proof {
-        assert(strs(a@) =~= strs(b@));
-    }
-    true
-}
-
 /// 再帰的な定義の本体の、減少量の式と、式のブロック（[`decreases_parts`] の実行版）。
 fn decreases_parts_exec(t: &Json) -> (r: Option<(&Json, &Json)>)
     ensures
@@ -5245,7 +5217,7 @@ fn check_function(
         None => return AstCheck::Unsupported,
     };
     let fps = names_in_exec(f, "params");
-    if !same_names(&fps, &ps) {
+    if !strs_eq(&fps, &ps) {
         return AstCheck::Mismatch;
     }
     let bd = match get_exec(d, "body") {
@@ -5403,6 +5375,7 @@ fn check_covered(ds: &Vec<Json>, fn_names: &Vec<Vec<char>>, Ghost(ir): Ghost<Jso
     true
 }
 
+/// 宣言の記録が、IRの同じ名前の宣言に対応するかを確かめる（[`decl_rel`]）。
 fn check_declaration(
     d: &Json,
     Ghost(ir): Ghost<Json>,
