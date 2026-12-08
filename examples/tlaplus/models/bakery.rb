@@ -29,7 +29,7 @@ Fmspec.define(:bakery) do
     step(:ncs) { |_s| unchanged }
 
     step(:e1) do |s|
-      again = choose(:again, bool)
+      again = choose(bool)
       update(:flag) { s.flag.put(me, again ? !s.flag[me] : true) }
       update(:unchecked) { again ? s.unchecked : others }
       update(:max) { again ? s.max : 0 }
@@ -37,7 +37,7 @@ Fmspec.define(:bakery) do
     end
 
     step(:e2) do |s|
-      i = choose(:i, domain { s.unchecked.empty? ? Set[me] : s.unchecked })
+      i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = let { s.unchecked.empty? }
       update(:unchecked) { empty ? s.unchecked : s.unchecked.delete(i) }
       update(:max) { empty || s.num[i] <= s.max ? s.max : s.num[i] }
@@ -45,22 +45,22 @@ Fmspec.define(:bakery) do
     end
 
     step(:e3) do |s|
-      again = choose(:again, bool)
-      k = choose(:k, nat)
+      again = choose(bool)
+      k = choose(nat)
       guard { again || k > s.max }
       update(:num) { s.num.put(me, k) }
       goto(:e3) { again }
     end
 
     step(:e4) do |s|
-      again = choose(:again, bool)
+      again = choose(bool)
       update(:flag) { s.flag.put(me, again ? !s.flag[me] : false) }
       update(:unchecked) { again ? s.unchecked : others }
       goto(:e4) { again }
     end
 
     step(:w1) do |s|
-      i = choose(:i, domain { s.unchecked.empty? ? Set[me] : s.unchecked })
+      i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = let { s.unchecked.empty? }
       guard { empty || !s.flag[i] }
       update(:nxt) { empty ? s.nxt : i }
@@ -78,8 +78,8 @@ Fmspec.define(:bakery) do
     step(:cs) { |_s| unchanged }
 
     step(:exit) do |s|
-      again = choose(:again, bool)
-      k = choose(:k, nat)
+      again = choose(bool)
+      k = choose(nat)
       update(:num) { s.num.put(me, again ? k : 0) }
       goto(:exit) { again }
       goto :ncs

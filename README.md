@@ -125,7 +125,7 @@ GitHub Actions（`.github/workflows/ci.yml`）で、上の検査を実行する�
 | ジョブ | 内容 |
 |---|---|
 | `rust` | `rake lint`、`rake nupur:check`、Rustのテスト、参照実装のテスト、参照実装との比較テスト |
-| `ruby` | native extension のビルドと Rubyのテスト。Ruby 3.3 と 4.0 |
+| `ruby` | native extension のビルドと Rubyのテスト。Ruby 3.4 と 4.0 |
 | `tlc` | TLCとの比較テスト。tla2tools.jar は `rakelib/tlc.rake` の `TLA2TOOLS_VERSION` のリリースを取得する |
 | `rails` | `fmspec-rails` のテスト。PostgreSQL を立て、分離レベル別のテストも skip させない |
 | `verus` | `rake verus:proof`（変異の検査を除いた証明）。Verus は `rakelib/verus.rake` の `VERUS_VERSION` のリリースを取得する |

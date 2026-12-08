@@ -308,6 +308,27 @@ module ConcreteDsl
     Block.new(found[0], proc.parameters.map(&:last), proc.binding, found[1])
   end
 
+  # `名前 = choose(型)` の名前。呼び出しの位置の節点の番号で、代入の文を探す。
+  def choice_name(location)
+    id = RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
+    @trees ||= {}
+    root = @trees[location.path] ||= Prism.parse_file(location.path).value
+    write = find_write(root, id)
+    raise BuildError, "choose は代入の文に書く（#{location.path}:#{location.lineno}）" unless write
+
+    write.name
+  end
+
+  def find_write(node, id)
+    return node if node.is_a?(Prism::LocalVariableWriteNode) && node.value.node_id == id
+
+    node.compact_child_nodes.each do |child|
+      found = find_write(child, id)
+      return found if found
+    end
+    nil
+  end
+
   def find_block(node, range, path)
     location = node.location
     if node.is_a?(Prism::BlockNode) &&
@@ -877,8 +898,8 @@ module ConcreteDsl
     def enum(name, *labels) = @model.enum(name, *labels)
     def unchanged = nil
 
-    def choose(name, domain)
-      @choices << [name.to_sym, domain]
+    def choose(domain)
+      @choices << [ConcreteDsl.choice_name(caller_locations(1, 1).first), domain]
       nil
     end
 

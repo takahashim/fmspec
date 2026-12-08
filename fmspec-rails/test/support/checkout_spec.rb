@@ -21,7 +21,7 @@ Checkout = Fmspec.define(:checkout) do
 
   # ワーカーが決済ジョブを実行する。決済APIの応答は内部選択で、テストでは fake に注入する。
   action :run_job do |s|
-    response = choose(:response, responses)
+    response = choose(responses)
     # 決済済みの注文に、決済APIが「拒否」を返すことはない。
     guard { s.queued && (response != :declined || s.charges == 0) }
     # 支払い済みの注文では、ジョブは決済APIを呼ばずに終わる。

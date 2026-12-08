@@ -9,7 +9,7 @@ Gem::Specification.new do |spec|
   spec.summary = "Model-based testing of Rails applications with fmspec"
   spec.description = "Isolation, Active Job, request and time helpers for binding fmspec " \
                      "specifications to a Rails application."
-  spec.required_ruby_version = ">= 3.3"
+  spec.required_ruby_version = ">= 3.4"
   spec.files = Dir["lib/**/*.rb", "README.md"]
   spec.require_paths = ["lib"]
 

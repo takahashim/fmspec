@@ -30,6 +30,19 @@ module Fmspec
         @source = source
       end
 
+      # 写しの構文木の、番号 `id` の節点。なければ nil。
+      def node(id)
+        @nodes ||= {}.tap do |nodes|
+          stack = [program]
+          until stack.empty?
+            current = stack.pop
+            nodes[current.node_id] = current
+            stack.concat(current.compact_child_nodes)
+          end
+        end
+        @nodes[id]
+      end
+
       # 写しの構文木。最初に使うときに一度だけ解析する。
       def program
         @result ||= Prism.parse(@source)
@@ -664,7 +677,7 @@ module Fmspec
       BRANCHED = %i[update returns].freeze
 
       # 操作の式ブロック（guard など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
-      # 内部選択の局所変数は `名前 = choose(:名前, ...)` の1回だけ代入されていること。
+      # 内部選択の局所変数は `名前 = choose(...)` の1回だけ代入されていること。
       # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
       # `owner` は式ブロックを直接書くブロックのメソッド名（:action、:step、:on_crash）。
       # プロセスのステップかクラッシュの遷移（`step`）なら、それを含む process のブロックの引数の名前を
@@ -689,7 +702,7 @@ module Fmspec
         parameters.each do |name|
           raise BuildError, "#{head}: 操作のブロックの引数 #{name} に代入しています" if writes.key?(name)
         end
-        choices = writes.select { |name, nodes| nodes.length == 1 && choice_write?(nodes.first, name) }.keys
+        choices = writes.select { |_name, nodes| nodes.length == 1 && choice_write?(nodes.first) }.keys
         lets = writes.select { |_name, nodes| nodes.any? { |node| let_write?(node) } }
         lets.each do |name, nodes|
           raise BuildError, "#{head}: let で定義した #{name} に、2回以上代入しています" if nodes.length > 1
@@ -742,12 +755,48 @@ module Fmspec
         write.name
       end
 
-      def choice_write?(node, name)
+      def choice_write?(node)
         value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
-        return false unless value.is_a?(Prism::CallNode) && value.name == :choose && value.receiver.nil?
+        value.is_a?(Prism::CallNode) && value.name == :choose && value.receiver.nil?
+      end
 
-        first = value.arguments&.arguments&.first
-        first.is_a?(Prism::SymbolNode) && first.unescaped == name
+      # `choose` を呼んだ位置 `location` の、代入先の局所変数の名前と、呼び出しの節点。
+      #
+      # 実行時の節点の番号（`node_id_for_backtrace_location`）で、写しの Prism の構文木の節点を探す。番号が Prism の
+      # 節点と一致するのは、Ruby のコードを Prism でコンパイルしたときだけなので、そうでなければ拒否する。
+      # 節点は、`owner` のブロックの直下の文 `名前 = choose(...)` の右辺でなければならない。
+      def choice_name(snapshot, location, owner, head)
+        unless RUBY_DESCRIPTION.include?("+PRISM")
+          raise BuildError, "#{head}: choose は、Ruby を Prism のパーサーで動かしたときだけ使えます" \
+                            "（--parser=parse.y では、呼び出しの位置から名前を決められません）"
+        end
+        id = begin
+          location && RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
+        rescue ArgumentError, RuntimeError
+          nil
+        end
+        unless id && snapshot && File.expand_path(location.path) == snapshot.path
+          raise BuildError, "#{head}: choose の呼び出しの位置を読めません。choose は、Fmspec.define のブロックと同じファイルに書きます"
+        end
+
+        program = begin
+          snapshot.program
+        rescue BuildError => e
+          raise BuildError, "#{head}: #{e.message}"
+        end
+        call = snapshot.node(id)
+        unless call.is_a?(Prism::CallNode) && call.name == :choose &&
+               (call.location.start_line..call.location.end_line).cover?(location.lineno)
+          raise InternalError, "#{head}: choose の呼び出しを、読み込んだソースの構文木で特定できません"
+        end
+
+        parent, block = enclosing_block(program, call)&.last
+        statements = block&.body.is_a?(Prism::StatementsNode) ? block.body.body : []
+        write = statements.find { |statement| statement.is_a?(Prism::LocalVariableWriteNode) && statement.value.equal?(call) }
+        unless write && receiverless?(parent, block, owner)
+          raise BuildError, "#{head}: choose は、#{owner} のブロックの直下に、名前 = choose(型) の文として書きます"
+        end
+        [write.name, call]
       end
 
       def walk(node, &visit)

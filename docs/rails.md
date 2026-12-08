@@ -26,7 +26,7 @@ Checkout = Fmspec.define(:checkout) do
 
   # ワーカーが決済ジョブを実行する。
   action :run_job do |s|
-    response = choose(:response, responses)
+    response = choose(responses)
     guard { s.queued && (response != :declined || s.charges == 0) }
     calls = let { s.status == :pending }
     charged = let { calls && (response == :ok || response == :timeout_charged) }

@@ -50,13 +50,13 @@ Fmspec.define(:alternating_bit) do
   end
 
   action :lose_msg do |s|
-    first = choose(:first, bool)
+    first = choose(bool)
     guard { !s.msg_q.empty? }
     update(:msg_q) { first ? s.msg_q.shift : s.msg_q.pop }
   end
 
   action :lose_ack do |s|
-    first = choose(:first, bool)
+    first = choose(bool)
     guard { !s.ack_q.empty? }
     update(:ack_q) { first ? s.ack_q.shift : s.ack_q.pop }
   end

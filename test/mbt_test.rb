@@ -208,7 +208,7 @@ class MbtTest < Minitest::Test
 
       action :pay do |s|
         guard { !s.paid }
-        response = choose(:response, enum(:response, :ok, :declined, :timeout_charged))
+        response = choose(enum(:response, :ok, :declined, :timeout_charged))
         charged = let { response != :declined }
         # 同じ注文への2回目の請求は、冪等キーによって新しい決済にならない。
         update(:paid) { response == :ok }
