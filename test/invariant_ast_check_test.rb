@@ -1941,6 +1941,30 @@ class InvariantAstCheckTest < Minitest::Test
             update(:n) { total }
           end
         end
+      end,
+      # 量化のブロックの引数は、expr の式が参照する名前とも重ねられない。
+      /ブロックの引数 k は、expr total の式が参照する名前と重なっています。別の名前にします/ => lambda do
+        k = 2
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            total = expr { s.n + k }
+            guard { forall(int(0..2)) { |k| total >= k } }
+            update(:n) { 1 }
+          end
+        end
+      end,
+      # expr より前のブロックの引数も、中核は操作の記録全体で確かめるので、expr を定義するときに拒否する。
+      /操作の中のブロックの引数 k は、expr total の式が参照する名前と重なっています/ => lambda do
+        k = 2
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action :add do |s|
+            guard { forall(int(0..2)) { |k| s.n >= k - 5 } }
+            total = expr { s.n + k }
+            update(:n) { total }
+          end
+        end
       end
     }
     cases.each do |pattern, run|

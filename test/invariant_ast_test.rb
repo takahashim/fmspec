@@ -1190,20 +1190,20 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-# 量化のブロックの引数は、本体の途中の値の名前とも、その右辺が参照する名前とも重ねられない。
-rejected(/束縛変数 x は、外側の名前と重なっています/) do
-  invariant(:i) do |s|
-    x = s.n
-    forall(:color) { |x| x == s.c } && x >= 0
-  end
-end
-rejected(/束縛変数 k は、本体の途中の値 y の右辺が参照する名前と重なっています/) do
-  k = 2
-  invariant(:i) do |s|
-    y = s.n + k
-    forall(int(0..2)) { |k| y >= k - 5 }
-  end
-end
+    # 量化のブロックの引数は、本体の途中の値の名前とも、その右辺が参照する名前とも重ねられない。
+    rejected(/束縛変数 x は、外側の名前と重なっています/) do
+      invariant(:i) do |s|
+        x = s.n
+        forall(:color) { |x| x == s.c } && x >= 0
+      end
+    end
+    rejected(/束縛変数 k は、本体の途中の値 y の右辺が参照する名前と重なっています/) do
+      k = 2
+      invariant(:i) do |s|
+        y = s.n + k
+        forall(int(0..2)) { |k| y >= k - 5 }
+      end
+    end
     # まだ代入していない名前は、Ruby ではメソッドの呼び出しになる。
     rejected(/呼び出し later は使えません/) do
       invariant(:i) do |s|

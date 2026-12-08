@@ -21,8 +21,17 @@ module Fmspec
       def self.take(file, anchor: nil)
         return unless file && File.file?(file) && File.readable?(file)
 
-        new(File.expand_path(file), File.binread(file), anchor && RubyVM::InstructionSequence.of(anchor)&.to_a&.dig(4))
+        new(File.expand_path(file), File.binread(file), anchor_misc(anchor))
       rescue SystemCallError, IOError
+        nil
+      end
+
+      # 定義ブロックの命令列の内部形式の misc（節点の番号と範囲）。CRuby でなければ nil（`numbered?` は偽になる）。
+      def self.anchor_misc(anchor)
+        return unless anchor && defined?(RubyVM::InstructionSequence)
+
+        RubyVM::InstructionSequence.of(anchor)&.to_a&.dig(4)
+      rescue StandardError
         nil
       end
 
@@ -769,6 +778,16 @@ module Fmspec
           if node.is_a?(Prism::LocalVariableReadNode) && node.name == write.name
             raise BuildError, "#{head}: expr の式は、定義する名前 #{write.name} を参照できません"
           end
+        end
+        # 中核は、操作の記録のどこかのブロックの引数が expr の式の読む名前を束縛すると、代入で名前が捕まるとして
+        # 対応を定めない（let_expands の衛生条件）。expr より前に書いたブロックも含めて、操作のブロック全体で拒否する。
+        reads = []
+        walk(block.body) { |node| reads << node.name if node.is_a?(Prism::LocalVariableReadNode) }
+        walk(owner.body) do |node|
+          next unless node.is_a?(Prism::RequiredParameterNode) && reads.include?(node.name)
+
+          raise BuildError, "#{head}: 操作の中のブロックの引数 #{node.name} は、expr #{write.name} の式が参照する名前と" \
+                            "重なっています。別の名前にします"
         end
         write.name
       end
