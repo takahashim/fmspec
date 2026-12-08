@@ -21,7 +21,7 @@ Fmspec.define(:missionaries_and_cannibals) do
     arrived = let { s.who_is_on_bank[there].union(boat) }
     guard { boat.subset?(s.who_is_on_bank[here]) }
     guard { boat.size >= 1 && boat.size <= 2 }
-    guard { safe(s.cannibals, s.missionaries, left) && safe(s.cannibals, s.missionaries, arrived) }
+    guard { safe(const(:cannibals), const(:missionaries), left) && safe(const(:cannibals), const(:missionaries), arrived) }
     update(:bank_of_boat) { there }
     update(:who_is_on_bank) { s.who_is_on_bank.put(here, left).put(there, arrived) }
   end

@@ -168,7 +168,7 @@ class DslConcreteTest < Minitest::Test
       constant :capacity, 3
 
       action :purchase, quantity: 1..2 do |s, quantity|
-        guard { s.sold + quantity <= s.capacity }
+        guard { s.sold + quantity <= const(:capacity) }
         update(:sold) { s.sold + quantity }
       end
 
@@ -177,7 +177,7 @@ class DslConcreteTest < Minitest::Test
         update(:sold) { s.sold - 1 }
       end
 
-      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
     end,
 
     responder: proc do
@@ -358,7 +358,7 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :paint, c: color do |s, c|
-        guard { exists(:color) { |k| k == c && s.menu.include?(k) } }
+        guard { exists(:color) { |k| k == c && const(:menu).include?(k) } }
         update(:a) { c }
       end
 
@@ -366,7 +366,7 @@ class DslConcreteTest < Minitest::Test
       invariant(:definition_lazy) { |s| implies(s.n != 0, positive(s.n) || s.n < 0) }
       invariant(:forall_colors) { |s| forall(:color) { |k| implies(k == s.a, s.n + 1 != 4) } }
       invariant(:any_all) { |s| any(s.a == :red, 1 / s.n > 0, false) && all(s.count >= 0, implies(s.n > 0, s.n < 4), true) }
-      invariant(:pending) { |s| exists(s.menu) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
+      invariant(:pending) { |s| exists(const(:menu)) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
       invariant(:arguments_lazy) { |s| either(s.n + 1, 1 / s.n) != 9 }
       invariant(:deferred) { |s| forall(:color) { |k| ite(k == s.a, 1 / s.n > 0, s.n < 0) } }
       terminal { |s| s.count == limit && s.n % 2 == 1 }

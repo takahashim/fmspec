@@ -165,11 +165,11 @@ class CompositeTest < Minitest::Test
       state :order, set_of(item), initial: Set[]
 
       action :order, x: item do |s, x|
-        guard { s.menu.include?(x) }
+        guard { const(:menu).include?(x) }
         update(:order) { s.order.add(x) }
       end
 
-      invariant(:on_menu) { |s| s.order.subset?(s.menu) }
+      invariant(:on_menu) { |s| s.order.subset?(const(:menu)) }
       invariant(:no_milk) { |s| !s.order.include?(:milk) }
     end
     result = model.check

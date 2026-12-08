@@ -30,7 +30,7 @@ class RecursiveDefineTest < Minitest::Test
   def test_a_recursive_definition_becomes_an_ir_function
     model = sums do
       invariant(:total) { |s| twice(s.queue) == 2 * sum_from(s.queue, 0) }
-      invariant(:bonus) { |s| const(:bonus) == s.bonus }
+      invariant(:bonus) { |s| const(:bonus) == const(:bonus) }
     end
     functions = model.to_ir.fetch("functions")
     assert_equal %w[sum_from twice half], functions.map { |f| f["name"] }
@@ -102,7 +102,7 @@ class RecursiveDefineTest < Minitest::Test
       end
     end
     state :done, bool, initial: false
-    invariant(:accepts) { |s| matches(s.input, 5, 0, s.input.size) == s.expected }
+    invariant(:accepts) { |s| matches(const(:input), 5, 0, const(:input).size) == const(:expected) }
   end
 
   def test_a_recursive_definition_states_the_language_of_a_regular_expression
@@ -298,7 +298,7 @@ class RecursiveDefineTest < Minitest::Test
       constant :cap, int(0..3), 3
       state :q, list_of(int(0..9), max: WIDTH), initial: []
       action :push, x: int(0..9) do |s, x|
-        guard { s.q.size < s.cap }
+        guard { s.q.size < const(:cap) }
         update(:q) { s.q.push(x) }
       end
       invariant(:ok) { |s| any_big(s.q) || forall(int(0..WIDTH)) { |k| k >= s.q.size || s.q[k] <= WIDTH } }

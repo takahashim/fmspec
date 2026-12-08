@@ -17,7 +17,7 @@ module TestModels
         end
       elsif guarded
         action :purchase, quantity: 1..2 do |s, quantity|
-          guard { s.sold + quantity <= s.capacity }
+          guard { s.sold + quantity <= const(:capacity) }
           update(:sold) { s.sold + quantity }
         end
       else
@@ -31,7 +31,7 @@ module TestModels
         update(:sold) { s.sold - 1 }
       end
 
-      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
     end
   end
 

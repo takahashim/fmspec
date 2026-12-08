@@ -57,8 +57,8 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_declarations_are_verified
     checked = model do
-      invariant(:arithmetic) { |s| (s.n + 1) * 2 - s.limit / 2 % 3 >= -1 }
-      invariant(:logic) { |s| !(s.n < 3) && s.on || s.n != s.limit && (s.on == false) }
+      invariant(:arithmetic) { |s| (s.n + 1) * 2 - const(:limit) / 2 % 3 >= -1 }
+      invariant(:logic) { |s| !(s.n < 3) && s.on || s.n != const(:limit) && (s.on == false) }
       invariant(:label) { |s| s.c == :red && :green != s.c }
       invariant(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
     end
@@ -138,7 +138,7 @@ class InvariantAstCheckTest < Minitest::Test
     tampers.each do |what, tamper|
       error = assert_raises(Fmspec::InternalError, what) do
         with_converter(tamper) do
-          model { invariant(:i) { |s| s.n + 1 <= s.limit && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
+          model { invariant(:i) { |s| s.n + 1 <= const(:limit) && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
         end
       end
       assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
@@ -250,7 +250,7 @@ class InvariantAstCheckTest < Minitest::Test
 
   # 終端条件。定数は値を埋め込まず、名前で参照する。
   def test_terminal_ast_is_verified
-    ast = model { terminal { |s| s.n == s.limit || s.c == :green } }
+    ast = model { terminal { |s| s.n == const(:limit) || s.c == :green } }
     assert_equal({ terminal: "verified" }, ast.ast_checks)
     green = { "enum" => { "type" => "color", "variant" => "green" } }
     assert_equal({ "any" => [{ "eq" => [{ "var" => 0 }, { "const" => "limit" }] }, { "eq" => [{ "var" => 2 }, green] }] },

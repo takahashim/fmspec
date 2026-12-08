@@ -456,15 +456,14 @@ module Fmspec
       raise BuildError, "未定義の状態変数または定数です: #{name}"
     end
 
-    # invariant の参照。状態変数は宣言順の添字、定数は IR の名前付き参照にする。
+    # 構文木から作る式の、状態の参照 `s.名前`。状態変数は宣言順の添字にする。定数は `const(:名前)` で参照する。
     # `ref` は、遷移前の状態なら "var"、遷移契約の遷移後の状態なら "next"。
     def ast_reference(name, ref = "var")
       index = @states.index { |s| s[:name] == name }
       return Expr.new({ ref => index }, @states[index][:type].kind) if index
 
       if @constants.key?(name)
-        @ast_constants[name] = @constants[name]
-        return Expr.new({ "const" => name.to_s }, @constant_types.fetch(name).kind)
+        raise BuildError, "定数 #{name} は const(:#{name}) で参照します（s.名前 と t.名前 は状態変数だけを指します）"
       end
 
       raise BuildError, "遷移後の状態からは、プロセス #{name} の状態を参照できません" if @processes.key?(name) && ref == "next"
@@ -473,7 +472,7 @@ module Fmspec
         raise BuildError, "移行 #{name} の段階は、#{name}.phase、#{name}.during(:段階, ...)、#{name}.reached(:段階) で参照します"
       end
 
-      raise BuildError, "未定義の状態変数または定数です: #{name}"
+      raise BuildError, "未定義の状態変数です: #{name}"
     end
 
     def ast_process?(name) = @processes.key?(name)
@@ -490,11 +489,12 @@ module Fmspec
       Process::Ref.new(self, process, @processes.fetch(process), "var").instance(id).reference(name, "var")
     end
 
-    # 構文木から作る式の、定数の参照 `const(:名前)`。
+    # 構文木から作る式の、定数の参照 `const(:名前)`。IR の名前付き参照にし、使った定数を記録する。
     def ast_constant(name)
       raise BuildError, "未定義の定数です: #{name}" unless @constants.key?(name)
 
-      ast_reference(name)
+      @ast_constants[name] = @constants[name]
+      Expr.new({ "const" => name.to_s }, @constant_types.fetch(name).kind)
     end
 
     # 状態変数か定数の名前か。

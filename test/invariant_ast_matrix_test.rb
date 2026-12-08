@@ -52,17 +52,17 @@ class InvariantAstMatrixTest < Minitest::Test
   INT = {
     state: "s.n",
     state2: "s.k",
-    constant: "s.limit",
+    constant: "const(:limit)",
     literal: "2",
     compound: "(s.n + s.k)"
   }.freeze
 
   # == と != のオペランド。型ごとに、左に置く状態変数と、右に置く式の形。
   EQUALITY_OPERANDS = {
-    int: ["s.n", { state: "s.k", constant: "s.limit", literal: "1" }],
-    bool: ["s.on", { state: "s.up", constant: "s.enabled", literal: "true" }],
-    enum: ["s.c", { state: "s.d", constant: "s.default", literal: ":red" }],
-    tuple: ["s.t", { state: "s.u", constant: "s.origin", literal: "[1, :red]", expressions: "[s.r[:x], s.c]" }],
+    int: ["s.n", { state: "s.k", constant: "const(:limit)", literal: "1" }],
+    bool: ["s.on", { state: "s.up", constant: "const(:enabled)", literal: "true" }],
+    enum: ["s.c", { state: "s.d", constant: "const(:default)", literal: ":red" }],
+    tuple: ["s.t", { state: "s.u", constant: "const(:origin)", literal: "[1, :red]", expressions: "[s.r[:x], s.c]" }],
     option: ["s.o", { state: "s.p", expression: "some(s.c)", empty: "nil" }],
     record: ["s.r", { state: "s.q", literal: "{ tag: :green, x: 1 }", expressions: "{ x: s.n - 1, tag: s.c }" }],
     set: ["s.set", { state: "s.set2", empty: "Set[]", literal: "Set[:red, :green]", expressions: "Set[s.c, s.d]" }],
@@ -74,7 +74,7 @@ class InvariantAstMatrixTest < Minitest::Test
   HAND_WRITTEN = {
     "!" => ["!s.on", "!(s.n < 2)"],
     "&&" => ["s.on && s.up", "s.on && true",
-             "s.enabled && (s.n > 0)"],
+             "const(:enabled) && (s.n > 0)"],
     "||" => ["s.on || s.up", "false || s.on"],
     const: ["const(:limit) == s.n", "const(:enabled)", "const(:origin) == s.t", "const(:default) == :red"],
     ite: ["ite(s.on, s.n, 2) == 0",
@@ -83,9 +83,9 @@ class InvariantAstMatrixTest < Minitest::Test
           "ite(s.on, :green, s.c) == s.d",
           "s.d == ite(s.on, :red, :green)"],
     all: ["all(s.on, s.up, s.n > 0)",
-          "all(s.n > 0, any(s.on, s.up, s.c == :red), s.enabled, !s.up)"],
+          "all(s.n > 0, any(s.on, s.up, s.c == :red), const(:enabled), !s.up)"],
     any: ["any(s.on, s.up, s.n == s.k)"],
-    implies: ["implies(s.on, s.up)", "implies(s.n > 0, s.enabled)"],
+    implies: ["implies(s.on, s.up)", "implies(s.n > 0, const(:enabled))"],
     some: ["s.o == some(s.c)", "s.p != some(:red)", "s.o == ite(s.on, some(:green), nil)"],
     forall: ["forall(:color) { |x| s.m[x] <= 2 }",
              "forall(s.set) { |x| s.c == x }",
@@ -106,9 +106,9 @@ class InvariantAstMatrixTest < Minitest::Test
            "s.worker.all? { |w, i| implies(w.pc == :take, s.n != i) }"],
     any?: ["s.worker.any? { |w| w.done }"],
     count: ["s.worker.count { |w| !w.holding } == s.n"],
-    literals: ["true", "s.c == s.default && s.t != s.origin"],
+    literals: ["true", "s.c == const(:default) && s.t != const(:origin)"],
     process: ["s.worker[0].pc == :take || s.worker[1].holding"],
-    min: ["min(s.n, s.k) == 1", "min(s.n + 1, 2) < s.limit"],
+    min: ["min(s.n, s.k) == 1", "min(s.n + 1, 2) < const(:limit)"],
     max: ["max(s.n, 2) >= s.k"],
     size: ["s.set.size + s.m.size + s.l.size == 2"],
     first: ["s.l.first == 1"],

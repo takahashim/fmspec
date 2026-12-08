@@ -15,8 +15,8 @@ class SymmetryTest < Minitest::Test
       process :w, count: n, symmetric: symmetric do
         local :seen, int(0..n), initial: 0
         step(:acquire) do |s|
-          guard { !s.lock || s.racy }
-          update(:lock) { !s.racy }
+          guard { !s.lock || const(:racy) }
+          update(:lock) { !const(:racy) }
         end
         step(:load) { |s| update(:seen) { s.count } }
         step(:store) { |s| update(:count) { s.seen + 1 } }

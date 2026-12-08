@@ -34,10 +34,10 @@ class RefinementTest < Minitest::Test
 
       action :load_a do |s|
         guard { s.pc_a == :load }
-        guard { !s.lock || !s.locked }
+        guard { !s.lock || !const(:locked) }
         update(:seen_a) { s.count }
         update(:pc_a) { :store }
-        update(:lock) { s.locked }
+        update(:lock) { const(:locked) }
       end
 
       action :store_a do |s|
@@ -49,10 +49,10 @@ class RefinementTest < Minitest::Test
 
       action :load_b do |s|
         guard { s.pc_b == :load }
-        guard { !s.lock || !s.locked }
+        guard { !s.lock || !const(:locked) }
         update(:seen_b) { s.count }
         update(:pc_b) { :store }
-        update(:lock) { s.locked }
+        update(:lock) { const(:locked) }
       end
 
       action :store_b do |s|

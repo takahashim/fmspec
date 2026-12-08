@@ -14,7 +14,7 @@ Tickets = Fmspec.define(:tickets) do
   constant :capacity, 3
 
   action :purchase, quantity: 1..2 do |s, quantity|
-    guard { s.sold + quantity <= s.capacity }
+    guard { s.sold + quantity <= const(:capacity) }
     update(:sold) { s.sold + quantity }
   end
 
@@ -23,7 +23,7 @@ Tickets = Fmspec.define(:tickets) do
     update(:sold) { s.sold - 1 }
   end
 
-  invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+  invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
 end
 
 Tickets.check(max_states: 10_000).verified? # => true
@@ -85,9 +85,9 @@ constant :capacity, 3
 constant :menu, set_of(item), Set[:apple, :bread]
 ```
 
-定数は、式ブロックの中で状態変数と同じように `s.名前` で参照できる。
-`const(:名前)` とも書ける。
-状態を受け取らない再帰的な定義の本体（「再帰的な定義」）では、定数を `const(:名前)` で参照する。
+定数は、式ブロックの中で `const(:名前)` で参照する。
+`s.名前` と、遷移契約の `t.名前` は状態変数だけを指し、定数の名前を書くと `Fmspec::BuildError` になる。
+参照の書き方を1つにして、`s.` と書いた名前が状態を指すことを、宣言を見なくてもわかるようにするためである。
 状態変数、定数、`ghost`、プロセスの `local` の名前は、式ブロックで `s.名前` と書けるもの（`s.名前` が引数のないメソッド呼び出し1つになるもの）にする。
 `:"job[0].pc"` や `:"a.b"` のような名前は、宣言のときに `Fmspec::BuildError` になる（このような名前は、プロセスと移行の展開が作る状態変数に使う）。
 複合型の定数は、型を添えて `constant(名前, 型, 値)` と書く。
@@ -151,7 +151,7 @@ initially { |s| s.a != s.b }
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  guard { s.sold + quantity <= s.capacity }
+  guard { s.sold + quantity <= const(:capacity) }
   update(:sold) { s.sold + quantity }
 end
 ```
@@ -217,14 +217,14 @@ end
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  guard { s.sold + quantity <= s.capacity }
+  guard { s.sold + quantity <= const(:capacity) }
   update(:sold) { s.sold + quantity }
   returns { true }
   ensures(:sold_grows) { |t, ok| ok && t.sold == s.sold + quantity }
 end
 ```
 
-- 遷移後の状態は `t.名前` で状態変数と定数を参照する。遷移後の状態から、プロセスの状態は参照できない。
+- 遷移後の状態は `t.名前` で状態変数を参照する。定数は `const(:名前)` で参照する。遷移後の状態から、プロセスの状態は参照できない。
 - ブロックの引数の名前は、操作のブロックの引数や内部選択の局所変数と重ねられない。
 
 ### 名前付きの式
@@ -239,7 +239,7 @@ action :purchase, quantity: 1..2 do |s, quantity|
   extra = choose(:extra, int(0..1))
   total = let { s.sold + quantity }
   more = let { total + extra }
-  guard { more <= s.capacity }
+  guard { more <= const(:capacity) }
   update(:sold) { more }
 end
 ```
@@ -285,8 +285,8 @@ end
 ## 不変条件と終端条件
 
 ```ruby
-invariant(:capacity_respected) { |s| s.sold <= s.capacity }
-terminal { |s| s.sold == s.capacity }
+invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
+terminal { |s| s.sold == const(:capacity) }
 ```
 
 `invariant` と `terminal` のブロックは、状態を受け取ってBoolの式を返す式ブロックである。
@@ -321,7 +321,7 @@ terminal { |s| s.sold == s.capacity }
 | 書き方 | 意味 |
 |---|---|
 | 整数リテラル、`true`、`false` | 値。整数は符号付き64ビットの範囲内 |
-| `s.名前` | 状態変数か定数 |
+| `s.名前` | 状態変数 |
 | `const(:名前)` | 定数 |
 | `(式)` | 内側の式 |
 | `a + b`、`a - b`、`a * b`、`-a` | 整数の演算。64ビット整数に収まらなければ評価エラー |
@@ -442,7 +442,7 @@ end
 
 ### 構築時の値
 
-外側のRubyの値を式に使うには、`constant` で宣言して `s.名前` で参照する。
+外側のRubyの値を式に使うには、`constant` で宣言して `const(:名前)` で参照する。
 定数はIRで名前の参照になるので、`Model#with` で作り直したモデルでは、そのモデルで宣言された値で評価される。
 
 式ブロックの外のローカル変数とRubyの定数（`MESSAGES` のように名前だけで書いたもの）も、値が整数、シンボル、`true`、`false`、`nil` か、`nil` 以外のそれらを要素とするSetか、キーがシンボルで値がそれら（Setを除く）のHashなら参照できる。
@@ -575,7 +575,7 @@ end
 | 集合の演算子 `a + b`、`a \| b`、`a & b`、`a - b`、`a <= b` | `union`、`intersection`、`difference`、`subset?` |
 | 代入、lambdaとRubyのメソッドの呼び出し | 操作の中では `let`、それ以外は `define` |
 | `型.value(値)` | リテラル（「リテラル」） |
-| `A::B` の形の定数、`self` | `constant` で宣言して `s.名前` で参照する |
+| `A::B` の形の定数、`self` | `constant` で宣言して `const(:名前)` で参照する |
 
 ブロックの本体に式を2つ以上書くことも拒否する（ブロックの値は最後の式だけなので、条件を2行に分けて書いた誤りになる）。
 条件を重ねるときは `&&` でつなぐ。

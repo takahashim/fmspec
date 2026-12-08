@@ -481,6 +481,7 @@ module ConcreteDsl
         b = value(args[1], env)
         (node.name == :min ? a.value <= b.value : a.value >= b.value) ? a : b
       when :forall, :exists then quantify(node, env)
+      when :const then @model.constants.fetch(args[0].unescaped.to_sym)
       else definition(node, args, env, expect)
       end
     end
@@ -657,6 +658,7 @@ module ConcreteDsl
         when :some then (inner = type_of(args[0], env)) && T::Option.new(inner)
         when :min, :max then T::ANY_INT
         when :implies, :all, :any, :forall, :exists then T::BOOL
+        when :const then @model.constants.fetch(args[0].unescaped.to_sym).type
         else
           block = @model.definitions.fetch(node.name) { raise Unsupported, "呼び出し #{node.name}" }
           type_of(block.body, definition_env(block, args, env))

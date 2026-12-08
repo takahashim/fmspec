@@ -133,7 +133,7 @@ class InvariantAstTest < Minitest::Test
       state :ite, bool, initial: true
       constant :+, 1
       invariant(:state_eq) { |s| s.eq && s.ite }
-      invariant(:constant_plus) { |s| s.n == s.+ }
+      invariant(:constant_plus) { |s| s.n == const(:+) }
     end
 
     assert_equal [
@@ -172,7 +172,7 @@ class InvariantAstTest < Minitest::Test
 
   def test_constants_are_named_ir_references
     model = base do
-      invariant(:constants) { |s| s.n <= s.limit && s.enabled && s.c == s.default }
+      invariant(:constants) { |s| s.n <= const(:limit) && const(:enabled) && s.c == const(:default) }
     end
 
     ir = model.to_ir
@@ -326,7 +326,7 @@ class InvariantAstTest < Minitest::Test
     rejected(/&\. は使えません/) do
       invariant(:i) { |s| s&.n == 0 }
     end
-    rejected(/未定義の状態変数または定数です: missing/) do
+    rejected(/未定義の状態変数です: missing/) do
       invariant(:i) { |s| s.missing == 0 }
     end
     rejected(/メソッド呼び出し limit は使えません/) do
@@ -694,7 +694,7 @@ class InvariantAstTest < Minitest::Test
       invariant(:a27) { |s| (s.status == :paid) == (s.fulfillments == 1) }
       invariant(:a28) { |s| implies(s.status == :cancelled, s.charges == 0) }
       invariant(:a29) { |s| s.balance + s.withdrawn == 2 }
-      invariant(:a30) { |s| s.sold <= s.capacity }
+      invariant(:a30) { |s| s.sold <= const(:capacity) }
     end
 
     by_name = model.to_ir["invariants"].to_h { |invariant| [invariant["name"], invariant["expr"]] }
@@ -788,7 +788,7 @@ class InvariantAstTest < Minitest::Test
       constant :enabled, false
       constant :default, color, :red
       state :c, color, initial: :red
-      invariant(:i) { |s| s.enabled || s.c != s.default }
+      invariant(:i) { |s| const(:enabled) || s.c != const(:default) }
     end
 
     assert_equal :violated, model.check.status
@@ -803,7 +803,7 @@ class InvariantAstTest < Minitest::Test
     model = Fmspec.define(:capacity) do
       constant :capacity, 3
       state :sold, int(0..4), initial_in: 0..3
-      invariant(:within_capacity) { |s| s.sold <= s.capacity }
+      invariant(:within_capacity) { |s| s.sold <= const(:capacity) }
       invariant(:always_false) { |_s| false }
     end
     assert_equal :verified, model.check(invariants: [:within_capacity]).status
@@ -825,7 +825,7 @@ class InvariantAstTest < Minitest::Test
       invariant(:a_map) { |s| s.m[:red] <= s.m[s.t[1]] }
       invariant(:a_list) { |s| s.l[s.n] == s.l[0] }
       invariant(:a_record) { |s| s.r[:tag] == :red && s.r[:x] < 2 }
-      invariant(:a_tuple) { |s| s.t != [2, :green] && s.t == s.origin }
+      invariant(:a_tuple) { |s| s.t != [2, :green] && s.t == const(:origin) }
       invariant(:a_tuple_of_expressions) { |s| s.t == [s.n, s.r[:tag]] }
       invariant(:a_option) { |s| s.o.none? || (s.o.some? && s.o == some(s.r[:tag])) }
       invariant(:a_collections) { |s| s.set.include?(:red) && !s.set.empty? && s.l.include?(1) && !s.m.empty? }

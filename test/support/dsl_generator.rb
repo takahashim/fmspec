@@ -374,7 +374,7 @@ class DslGenerator
     end
     if chance(0.3)
       lines << "constant :k1, #{@rng.rand(-1..2)}"
-      state_scope << ["s.k1", [:int, 0, 0]]
+      state_scope << ["const(:k1)", [:int, 0, 0]]
     end
     @rng.rand(0..2).times { |i| lines << definition("f#{i}") }
     Array.new(1 + @rng.rand(3)) { |i| lines.concat(action("a#{i}", state_scope)) }
@@ -459,7 +459,6 @@ class DslGenerator
     end
     if chance(0.3)
       after = @states.map { |n, t| ["after.#{n}", t] }
-      after << ["after.k1", [:int, 0, 0]] if state_scope.any? { |src, _| src == "s.k1" }
       outs = out && chance(0.8) ? [["out", out]] : []
       binders = (["after"] + outs.map(&:first)).join(", ")
       body << "ensures(:#{name}_e) { |#{binders}| #{bool_expr(scope + after + outs, 2)} }"
