@@ -846,7 +846,7 @@ module Fmspec
         @limit = nil
         # 再帰的な定義の本体を変換している間の、その定義 [名前, 番号, 引数の型, 戻り値の型]。本体から自分自身を呼べる。
         @function = nil
-        # 減少量を省いた定義の本体を変換している間の、その定義の名前。本体から自分自身を呼べない。
+        # 減少量を省いた定義の本体を変換している間の、その定義 [名前, 番号]。本体から自分自身を呼べない。
         @unmeasured = nil
       end
 
@@ -877,9 +877,12 @@ module Fmspec
         types.each { |parameter, type| @bound[parameter] = Expr.new({ "local" => parameter.to_s }, type.kind) }
         @open = types.keys
         call = body_of(block)
+        if parenthesized_decreases?(call)
+          fail_at(call, "decreases(減少量) { 式 } は、括弧で囲まずに本体に書きます")
+        end
         unless call.is_a?(Prism::CallNode) && call.name == :decreases && call.receiver.nil?
           @limit = index + 1
-          @unmeasured = name
+          @unmeasured = [name, index]
           return [Expr.lift(0), typed(call, returns.kind, "定義 #{name} の本体")]
         end
         inner = call.block
@@ -892,6 +895,15 @@ module Fmspec
         measure = checked(measure) { expression(measure).expect(:int, "定義 #{name} の減少量") }
         @limit = index + 1
         [measure, typed(body_of(inner), returns.kind, "定義 #{name} の本体")]
+      end
+
+      # 括弧で囲んだ `(decreases(...) { ... })`。
+      def parenthesized_decreases?(node)
+        return false unless node.is_a?(Prism::ParenthesesNode)
+
+        inner = node.body
+        inner = inner.body.first if inner.is_a?(Prism::StatementsNode) && inner.body.length == 1
+        inner.is_a?(Prism::CallNode) && inner.name == :decreases && inner.receiver.nil?
       end
 
       # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
@@ -1274,8 +1286,12 @@ module Fmspec
         return instance_variable_reference(node) if instance_variable_reference?(node)
         return iteration(node) if iteration?(node)
         return function_call(node, *@function) if node.receiver.nil? && @function && name == @function.first
-        if node.receiver.nil? && name == @unmeasured
-          fail_at(node, "自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます")
+        if node.receiver.nil? && @unmeasured && name == @unmeasured.first
+          # 展開する定義の本体の中（@limit がその定義の番号）からは、後の定義をそもそも呼べない。
+          if @limit > @unmeasured.last
+            fail_at(node, "自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます")
+          end
+          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます。減少量からは自分自身も呼べません（#{name}）")
         end
         if node.receiver.nil? && (definition = @builder.ast_definition(name))
           return function_call(node, definition.name, definition.index, definition.types, definition.returns) if definition.is_a?(Function)

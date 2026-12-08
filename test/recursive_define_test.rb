@@ -13,8 +13,11 @@ class RecursiveDefineTest < Minitest::Test
       define(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..29)) do |l, i|
         decreases(l.size - i) { ite(i >= l.size, const(:bonus), l[i] + sum_from(l, i + 1)) }
       end
+      define(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) do |l|
+        decreases(0) { double(sum_from(l, 0)) }
+      end
       # 自分自身を呼ばない定義は、減少量を省ける。
-      define(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) { |l| double(sum_from(l, 0)) }
+      define(:half, l: list_of(int(0..9), max: 3), returns: int(0..29)) { |l| twice(l) / 2 }
       state :queue, list_of(int(0..9), max: 3), initial: []
       action :push, x: int(0..9) do |s, x|
         guard { s.queue.size < 3 }
@@ -30,7 +33,7 @@ class RecursiveDefineTest < Minitest::Test
       invariant(:bonus) { |s| const(:bonus) == s.bonus }
     end
     functions = model.to_ir.fetch("functions")
-    assert_equal %w[sum_from twice], functions.map { |f| f["name"] }
+    assert_equal %w[sum_from twice half], functions.map { |f| f["name"] }
     sum_from = functions.first
     assert_equal [{ "name" => "l", "type" => { "list" => { "of" => { "int" => { "min" => 0, "max" => 9 } }, "max" => 3 } } },
                   { "name" => "i", "type" => { "int" => { "min" => 0, "max" => 3 } } }], sum_from["params"]
@@ -42,10 +45,12 @@ class RecursiveDefineTest < Minitest::Test
     assert_includes JSON.generate(sum_from["body"]), '{"const":"bonus"}'
     # 展開する定義 double は、twice の本体の中で展開する。
     assert_equal({ "mul" => [{ "call" => { "fn" => "sum_from", "args" => [{ "local" => "l" }, { "int" => 0 }] } }, { "int" => 2 }] },
-                 functions.last["body"])
+                 functions[1]["body"])
+    assert_equal({ "int" => 0 }, functions[1]["decreases"])
     assert_equal({ "file" => __FILE__, "line" => 13 }, sum_from["source"])
     assert_equal "verified", model.ast_checks[[:function, "sum_from"]]
     assert_equal "verified", model.ast_checks[[:function, "twice"]]
+    assert_equal "verified", model.ast_checks[[:function, "half"]]
 
     result = model.check
     assert_equal :verified, result.status
@@ -183,6 +188,16 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| ite(n == 0, 0, f(n - 1)) }
     end
+    rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
+      define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
+    end
+    rejected.(/定義の本体からは、それより前に定義したものだけを呼べます/) do
+      define(:g) { |x| f(x) }
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| g(n) }
+    end
+    rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| (decreases(n) { n }) }
+    end
     rejected.(/定義 f の本体: int の式が必要です/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }
     end
@@ -264,9 +279,9 @@ class RecursiveDefineTest < Minitest::Test
     original = Fmspec::InvariantAST::Function.instance_method(:ir)
     Fmspec::InvariantAST::Function.define_method(:ir) do
       ir = original.bind(self).call
-      ir["name"] == "twice" ? ir.merge("decreases" => { "int" => 1 }) : ir
+      ir["name"] == "half" ? ir.merge("decreases" => { "int" => 1 }) : ir
     end
-    error = assert_raises(Fmspec::InternalError) { sums { invariant(:i) { |s| twice(s.queue) >= 0 } } }
+    error = assert_raises(Fmspec::InternalError) { sums { invariant(:i) { |s| half(s.queue) >= 0 } } }
     assert_match(/構文木と対応しません/, error.message)
   ensure
     Fmspec::InvariantAST::Function.define_method(:ir, original)
