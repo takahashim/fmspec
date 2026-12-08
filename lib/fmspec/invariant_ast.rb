@@ -224,11 +224,14 @@ module Fmspec
 
     # `define` の定義（crates/fmspec-core/src/ir/ast_expand.rs）。`index` は宣言した順の番号で、本体からは
     # それより前の定義だけを呼べる。`body` は本体の式の構文木。`used` は、式ブロックの中で展開したか。
-    Definition = Struct.new(:name, :index, :parameters, :body, :used) do
-      # 中核に渡す定義の記録 {"name", "parameters", "body"}。本体は、展開したときに変換できたので写せる。
+    # `build_time` は定義の位置の構築時の値（[`BuildTime`]）、`values` は本体が読んだ構築時の値（名前からリテラルの
+    # 射影へ）で、展開するたびに同じ値を読む。
+    Definition = Struct.new(:name, :index, :parameters, :body, :used, :build_time, :values) do
+      # 中核に渡す定義の記録 {"name", "parameters", "body", "values"}。本体は、展開したときに変換できたので写せる。
+      # 中核は、展開するときに、本体の構築時の値の参照を "values" の値のリテラルにしてから、引数を代入する。
       def projection
-        @projection ||= { "name" => name.to_s, "parameters" => parameters.map(&:to_s),
-                          "body" => Projection.node(body) }
+        { "name" => name.to_s, "parameters" => parameters.map(&:to_s), "body" => Projection.node(body),
+          "values" => InvariantAST.value_records(values) }
       end
     end
 
@@ -242,8 +245,9 @@ module Fmspec
 
     # `Builder#define` から呼ぶ。ブロックを特定し、引数と本体を確かめて、定義を返す。本体の式は、使う位置で変換する。
     #
-    # 本体は閉じている。参照できるのは、定義の引数と、本体の中のブロックの引数だけで、Ruby の定数は Set[...] の
-    # 受け手の Set だけを書ける。本体の中のブロックの引数は、定義の引数と重ならない。
+    # 本体は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数と、
+    # 定義の位置の構築時の値（外側のローカル変数と Ruby の定数）だけである。本体の中のブロックの引数は、定義の引数とも、
+    # 外側のローカル変数とも重ならない（展開するときに、構築時の値の参照と取り違えないため）。
     def define(builder:, name:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       what = "定義 #{name}"
@@ -264,9 +268,9 @@ module Fmspec
       statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
-      closed!(statements.first, parameters, parameters, fail_at,
-              outer: -> { BuildTime.new(block, snapshot.program) })
-      Definition.new(name, index, parameters, statements.first, false)
+      build_time = BuildTime.new(block, snapshot.program)
+      closed!(statements.first, parameters, parameters, fail_at, build_time: build_time, expanded: true)
+      Definition.new(name, index, parameters, statements.first, false, build_time, {})
     end
 
     # `Builder#define` から、引数の型と戻り値の型を書いた定義について呼ぶ。ブロックを特定し、本体
@@ -277,8 +281,8 @@ module Fmspec
     # 本体からは、自分自身とそれより前の定義を、減少量からは、それより前の定義だけを呼べる。
     def function(builder:, name:, types:, returns:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
-      what = "定義 #{name}"
-      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define)
+      what = "関数 #{name}"
+      node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :function)
       fail_at = lambda do |at, message|
         position = at.location
         raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
@@ -329,10 +333,10 @@ module Fmspec
 
     # 本体が、名前の列 `scope` のもとで閉じていること。`parameters` は定義の引数の名前。
     #
-    # `build_time` を渡せば（再帰的な定義）、引数でもブロックの引数でもないローカル変数と Ruby の定数は、構築時の値として
-    # 変換器が読むので、ここでは拒否しない。展開する定義では `outer` に外側の値を返す手続きを渡し、エラーの案内にだけ
-    # 使う（外側の値を探すのはプログラム全体をたどるので、拒否するときにだけ呼ぶ）。
-    def closed!(node, scope, parameters, fail_at, build_time: nil, outer: nil)
+    # 引数でもブロックの引数でもないローカル変数と Ruby の定数は、`build_time` の構築時の値として変換器が読むので、
+    # ここでは拒否しない。`expanded`（展開する定義）なら、本体の中のブロックの引数が外側のローカル変数と重なることも
+    # 拒否する。
+    def closed!(node, scope, parameters, fail_at, build_time:, expanded: false)
       case node
       when Prism::LocalVariableReadNode
         name = node.name
@@ -341,28 +345,22 @@ module Fmspec
         if name.match?(/\A_\d\z/)
           fail_at.(node, "番号付きのブロックの引数（#{name}）は使えません。ブロックの引数に名前を付けます（例: { |x| ... }）")
         end
-        fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{name}）") if build_time
-        fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{name}）" \
-                       "#{OUTER_HINT if outer&.call&.defined?(name)}")
-      when Prism::ConstantReadNode
-        unless node.name == :Set || build_time
-          fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）" \
-                         "#{OUTER_HINT if outer&.call&.constant?(node.name)}")
-        end
+        fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{name}）")
       when Prism::BlockNode
         names = definition_parameters(node) || []
         names.each do |name|
           fail_at.(node, "ブロックの引数 #{name} が、定義の引数と重なっています。別の名前にします") if parameters.include?(name)
+          if expanded && build_time.defined?(name)
+            fail_at.(node, "ブロックの引数 #{name} が、外側のローカル変数と重なっています。別の名前にします")
+          end
         end
-        closed!(node.body, scope + names, parameters, fail_at, build_time: build_time, outer: outer) if node.body
+        closed!(node.body, scope + names, parameters, fail_at, build_time: build_time, expanded: expanded) if node.body
       else
-        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at, build_time: build_time, outer: outer) }
+        node.compact_child_nodes.each do |child|
+          closed!(child, scope, parameters, fail_at, build_time: build_time, expanded: expanded)
+        end
       end
     end
-
-    # 展開する定義の本体で、外側の値を参照したときの案内。
-    OUTER_HINT = "。展開する定義の本体は外側の値を参照できません。値は constant で宣言して const(:名前) で参照するか、" \
-                 "引数と戻り値の型を書いた定義にして構築時の値として読みます"
 
     # 定義の展開を、射影の上で行う（中核の `expands` と同じ形）。変換器は構文木の上で展開するので、ここでは
     # 代入で名前が捕まらないこと（中核の `hygienic`）を確かめるためにだけ使う。
@@ -634,7 +632,7 @@ module Fmspec
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
       NAMED = { invariant: "不変条件の名前", update: "更新する状態変数の名前", ensures: "遷移契約の名前",
-                define: "定義の名前", goto: "行き先のステップの名前", map: "抽象モデルの状態変数の名前" }.freeze
+                define: "定義の名前", function: "関数の名前", goto: "行き先のステップの名前", map: "抽象モデルの状態変数の名前" }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update returns].freeze
 
@@ -781,8 +779,8 @@ module Fmspec
         end
 
         arguments = call.arguments&.arguments || []
-        # 再帰的な定義の引数と戻り値の型は、キーワード引数に書き、Ruby の式として評価する（構文木の変換の対象ではない）。
-        arguments = arguments[0, 1] if method == :define && arguments.length == 2 && arguments[1].is_a?(Prism::KeywordHashNode)
+        # 関数の引数と戻り値の型は、キーワード引数に書き、Ruby の式として評価する（構文木の変換の対象ではない）。
+        arguments = arguments[0, 1] if method == :function && arguments.length == 2 && arguments[1].is_a?(Prism::KeywordHashNode)
         first = arguments.first
         unless arguments.length == 1 && first.is_a?(Prism::SymbolNode) && first.unescaped
           raise BuildError, "#{head}: #{method} の引数は、#{NAMED.fetch(method)}のシンボルリテラル1つです"
@@ -1417,8 +1415,8 @@ module Fmspec
       end
 
       # 定義の呼び出し `名前(引数, ...)`。定義の本体を、定義の引数を呼び出しの引数に結んだ環境で変換する。
-      # 本体は閉じているので、本体の環境には、定義の引数と本体の中のブロックの引数のほかの名前はない。
-      # 引数は、参照した位置で、呼び出し側の環境で変換する。
+      # 本体は閉じているので、本体の環境には、定義の引数と本体の中のブロックの引数のほかの名前はない。本体の構築時の値は、
+      # 定義の位置で読む。引数は、参照した位置で、呼び出し側の環境（呼び出し側の構築時の値を含む）で変換する。
       def definition_call(node, definition)
         name = definition.name
         if @limit && definition.index >= @limit
@@ -1428,8 +1426,9 @@ module Fmspec
         arguments = arguments(node, definition.parameters.length)
         hygienic!(node)
         caller = environment
+        # 本体の構築時の値は、定義の位置で読み、定義の記録に残す（展開する前にリテラルにする値）。
         body = [{}, {}, {}, nil, nil, nil, definition.parameters.zip(arguments.map { |a| [a, caller] }).to_h,
-                definition.index]
+                definition.index, definition.build_time, definition.values]
         value = within(body) { convert_node(definition.body) }
         definition.used = true
         value
@@ -1458,14 +1457,17 @@ module Fmspec
                       "ブロックの引数を別の名前にします")
       end
 
-      ENVIRONMENT = %i[@bound @outer @instances @parameter @next @out @arguments @limit].freeze
+      # 名前を解決する環境。`@build_time` と `@values` は、構築時の値を読む位置と、読んだ値の記録である。展開する定義の
+      # 本体を変換する間は、定義の位置のものに替える。
+      ENVIRONMENT = %i[@bound @outer @instances @parameter @next @out @arguments @limit @build_time @values].freeze
 
       # 名前を解決する環境。
       def environment = ENVIRONMENT.map { |variable| instance_variable_get(variable) }
 
       # let の本体を変換する環境。操作のブロックの直下と同じで、束縛変数も遷移後の状態も見えない。
       def let_environment
-        top = { :@bound => {}, :@outer => @outer, :@instances => {}, :@parameter => @state }
+        top = { :@bound => {}, :@outer => @outer, :@instances => {}, :@parameter => @state, :@build_time => @build_time,
+                :@values => @values }
         ENVIRONMENT.map { |variable| top[variable] }
       end
 

@@ -640,7 +640,7 @@ fn check_built_record(b: &Json, e: &Json) -> (r: AstCheck)
 }
 
 /// 宣言の記録の、構築時の値の列（[`values_of`]）。なければ `empty`。列でなければ `None`。
-fn values_exec<'b>(d: &'b Json, empty: &'b Vec<Json>) -> (r: Option<&'b Vec<Json>>)
+pub(crate) fn values_exec<'b>(d: &'b Json, empty: &'b Vec<Json>) -> (r: Option<&'b Vec<Json>>)
     requires
         empty@.len() == 0,
     ensures
@@ -2111,6 +2111,7 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("all");
         reveal_strlit("any");
         reveal_strlit("local");
+        reveal_strlit("built");
     }
     if is_lit_kind(k) {
         check_lit(k, b, e)
@@ -2160,6 +2161,11 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         check_pair(b, e, "any", cx)
     } else if eqk(k, "call") {
         check_call(b, e, cx)
+    } else if eqk(k, "built") {
+        match one_exec(b) {
+            Some((k2, b2)) => check_built_value(k2, b2, e),
+            None => AstCheck::Mismatch,
+        }
     } else if eqk(k, "local") {
         let w = match str_exec(b) {
             Some(w) => w,

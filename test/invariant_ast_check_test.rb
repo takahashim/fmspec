@@ -1256,6 +1256,46 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::InvariantAST::Definition.define_method(:projection, original)
   end
 
+  STEP = 2
+
+  # 展開する定義の本体は、構築時の値（ローカル変数と Ruby の定数）を読める。値は定義の位置で読む。
+  # 呼び出しの位置に同じ名前のローカル変数があっても、定義の本体には届かず、引数は呼び出し側の値のままになる。
+  def expanded_with_values
+    Fmspec.define(:expanded) do
+      state :n, int(0..9), initial: 0
+      limit = 3
+      define(:below) { |x| x < limit }
+      define(:stepped) { |x| x + STEP }
+      [8].each do |limit| # rubocop:disable Lint/ShadowingOuterLocalVariable
+        action :inc do |s|
+          guard { below(limit) && below(s.n) }
+          update(:n) { stepped(s.n) }
+        end
+      end
+    end
+  end
+
+  def test_expanded_definitions_read_build_time_values_where_they_are_defined
+    built = expanded_with_values
+    assert_equal({ [:guard, "inc"] => "verified", [:update, "inc", "n"] => "verified" }, built.ast_checks)
+    action = built.to_ir["actions"].first
+    assert_equal({ "all" => [{ "lt" => [{ "int" => 8 }, { "int" => 3 }] }, { "lt" => [{ "var" => 0 }, { "int" => 3 }] }] },
+                 action["guard"])
+    assert_equal({ "add" => [{ "var" => 0 }, { "int" => 2 }] }, action["updates"].first["expr"])
+  end
+
+  # 定義の記録の値を書き換えると、展開した木がIRと合わないので検出する。
+  def test_a_wrong_definition_value_is_detected
+    original = Fmspec::InvariantAST::Definition.instance_method(:projection)
+    Fmspec::InvariantAST::Definition.define_method(:projection) do
+      record = original.bind(self).call
+      record.merge("values" => record["values"].map { |v| v.merge("value" => { "integer" => 4 }) })
+    end
+    assert_raises(Fmspec::InternalError) { expanded_with_values }
+  ensure
+    Fmspec::InvariantAST::Definition.define_method(:projection, original)
+  end
+
   def test_a_wrong_build_time_value_is_detected
     built = lambda do
       Fmspec.define(:built) do
