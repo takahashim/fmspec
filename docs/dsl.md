@@ -11,10 +11,10 @@ require "fmspec"
 
 Tickets = Fmspec.define(:tickets) do
   state :sold, int(0..4), initial: 0
-  constant :capacity, 3
+  constant :CAPACITY, 3
 
   action :purchase, quantity: 1..2 do |s, quantity|
-    guard { s.sold + quantity <= const(:capacity) }
+    guard { s.sold + quantity <= const(:CAPACITY) }
     update(:sold) { s.sold + quantity }
   end
 
@@ -23,7 +23,7 @@ Tickets = Fmspec.define(:tickets) do
     update(:sold) { s.sold - 1 }
   end
 
-  invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
+  invariant(:capacity_respected) { |s| s.sold <= const(:CAPACITY) }
 end
 
 Tickets.check(max_states: 10_000).verified? # => true
@@ -81,17 +81,19 @@ state :pos, record(x: int(0..2), y: int(0..2)), initial: { x: 0, y: 0 }
 
 ```ruby
 state :sold, int(0..4), initial: 0
-constant :capacity, 3
-constant :menu, set_of(item), Set[:apple, :bread]
+constant :CAPACITY, 3
+constant :MENU, set_of(item), Set[:apple, :bread]
 ```
 
 定数は、式ブロックの中で `const(:名前)` で参照する。
+定数の名前は、`:CAPACITY` のように大文字で書くことを勧める（小文字でも書ける）。
+状態変数の名前（小文字）と見分けやすく、モデルの中で値が変わらないことも名前からわかる。
 `s.名前` と、遷移契約の `t.名前` は状態変数だけを指し、定数の名前を書くと `Fmspec::BuildError` になる。
 参照の書き方を1つにして、`s.` と書いた名前が状態を指すことを、宣言を見なくてもわかるようにするためである。
 状態変数、定数、`ghost`、プロセスの `local` の名前は、式ブロックで `s.名前` と書けるもの（`s.名前` が引数のないメソッド呼び出し1つになるもの）にする。
 `:"job[0].pc"` や `:"a.b"` のような名前は、宣言のときに `Fmspec::BuildError` になる（このような名前は、プロセスと移行の展開が作る状態変数に使う）。
 複合型の定数は、型を添えて `constant(名前, 型, 値)` と書く。
-IRでは、定数の参照は名前による参照（`{"const": "capacity"}`）になる。
+IRでは、定数の参照は名前による参照（`{"const": "CAPACITY"}`）になる。
 
 ### 定数を変えた検査
 
@@ -100,14 +102,14 @@ IRでは、定数の参照は名前による参照（`{"const": "capacity"}`）�
 
 ```ruby
 Tickets = Fmspec.define(:tickets) do
-  capacity = constant :capacity, 3
+  capacity = constant :CAPACITY, 3
   state :sold, int(0..capacity + 1), initial: 0
   # ...
 end
 
-Tickets.with(capacity: 4).check.verified?
-Tickets.sweep(capacity: 2..4).each { |values, result| puts "#{values} #{result.status}" }
-Tickets.sweep(capacity: [2, 4]) { |model| model.check(deadlock: true) }
+Tickets.with(CAPACITY: 4).check.verified?
+Tickets.sweep(CAPACITY: 2..4).each { |values, result| puts "#{values} #{result.status}" }
+Tickets.sweep(CAPACITY: [2, 4]) { |model| model.check(deadlock: true) }
 ```
 
 | メソッド | 内容 |
@@ -151,7 +153,7 @@ initially { |s| s.a != s.b }
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  guard { s.sold + quantity <= const(:capacity) }
+  guard { s.sold + quantity <= const(:CAPACITY) }
   update(:sold) { s.sold + quantity }
 end
 ```
@@ -218,7 +220,7 @@ end
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  guard { s.sold + quantity <= const(:capacity) }
+  guard { s.sold + quantity <= const(:CAPACITY) }
   update(:sold) { s.sold + quantity }
   returns { true }
   ensures(:sold_grows) { |t, ok| ok && t.sold == s.sold + quantity }
@@ -240,7 +242,7 @@ action :purchase, quantity: 1..2 do |s, quantity|
   extra = choose(int(0..1))
   total = expr { s.sold + quantity }
   more = expr { total + extra }
-  guard { more <= const(:capacity) }
+  guard { more <= const(:CAPACITY) }
   update(:sold) { more }
 end
 ```
@@ -292,8 +294,8 @@ end
 ## 不変条件と終端条件
 
 ```ruby
-invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
-terminal { |s| s.sold == const(:capacity) }
+invariant(:capacity_respected) { |s| s.sold <= const(:CAPACITY) }
+terminal { |s| s.sold == const(:CAPACITY) }
 ```
 
 `invariant` と `terminal` のブロックは、状態を受け取ってBoolの式を返す式ブロックである。
@@ -333,7 +335,7 @@ terminal { |s| s.sold == const(:capacity) }
 ```ruby
 invariant(:fits) do |s|
   total = s.queue.size + s.pending
-  total <= const(:capacity)
+  total <= const(:CAPACITY)
 end
 
 ensures(:grows) do |t|
@@ -572,22 +574,22 @@ IRの関数（[ir.md](ir.md) の「関数」）になり、呼び出しはIRの 
 ```ruby
 kind = enum(:kind, :empty, :byte, :cat, :alt, :star)
 node = record(kind: kind, c: int(0..255), a: int(0..7), b: int(0..7))
-constant :re, list_of(node, max: 8), RE_TABLE # 節点の表（Ruby の配列）。子の番号は親より小さい
+constant :RE, list_of(node, max: 8), RE_TABLE # 節点の表（Ruby の配列）。子の番号は親より小さい
 bytes = list_of(int(0..255), max: 6)
 
 # inp の区間 [i, j) が、表の r 番目の節点の言語に属するか。j <= inp.size で呼ぶ。
 function(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
   decreases(r * 7 + (j - i)) do
-    if const(:re)[r][:kind] == :empty
+    if const(:RE)[r][:kind] == :empty
       i == j
-    elsif const(:re)[r][:kind] == :byte
-      j == i + 1 && inp[i] == const(:re)[r][:c]
-    elsif const(:re)[r][:kind] == :cat
-      exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) }
-    elsif const(:re)[r][:kind] == :alt
-      matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j)
+    elsif const(:RE)[r][:kind] == :byte
+      j == i + 1 && inp[i] == const(:RE)[r][:c]
+    elsif const(:RE)[r][:kind] == :cat
+      exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:RE)[r][:a], i, k) && matches(inp, const(:RE)[r][:b], k, j) }
+    elsif const(:RE)[r][:kind] == :alt
+      matches(inp, const(:RE)[r][:a], i, j) || matches(inp, const(:RE)[r][:b], i, j)
     else
-      i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }
+      i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:RE)[r][:a], i, k) && matches(inp, r, k, j) }
     end
   end
 end
