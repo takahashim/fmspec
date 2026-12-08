@@ -13,6 +13,8 @@
 //! - `{"block": {"parameters": [名前, ...], "body": [文, ...]}}`：ブロック
 //! - `{"integer": 整数}`、`{"true": {}}`、`{"false": {}}`
 //! - `{"local": 名前}`：ローカル変数の参照（ブロックの引数を含む）
+//! - `{"write": {"name": 名前, "depth": 深さ, "value": 式}}`：ブロックの本体の途中の代入。照らす前に、後の文の
+//!   参照に右辺を代入する（`ast_expand.rs` の localized）
 //! - `{"parentheses": [文, ...]}`：括弧
 //! - `{"and": [左, 右]}`、`{"or": [左, 右]}`：`&&` と `||`
 //! - `{"if": [条件, 真の枝, 偽の枝]}`：`if`/`elsif`/`else` と条件演算子 `c ? a : b`。枝は式1つで、`elsif` は
@@ -2208,6 +2210,30 @@ pub open spec fn function_of(ir: Json, name: Seq<char>) -> Option<Json> {
     }
 }
 
+/// 関数の記録の `"body"` の、関数のブロック `{"block": {"parameters": ps, "body": [式]}}` の、ただ1つの式。
+/// ブロックの引数は `ps` である。本体の途中の代入は、照らす前に式に代入してある（`ast_expand.rs` の localized）。
+pub open spec fn fn_body(d: Json, ps: Seq<Seq<char>>) -> Option<Json> {
+    match get(d, "body"@) {
+        Some(b) => match one(b) {
+            Some((k, bb)) => if k == "block"@ && get(bb, "parameters"@) is Some && str_list(at(bb, "parameters"@)) == Some(ps)
+                && get(bb, "body"@) is Some {
+                match arr(at(bb, "body"@)) {
+                    Some(xs) => if xs.len() == 1 {
+                        Some(xs[0])
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
 /// 再帰的な定義の本体 `decreases(減少量) { 式 }` の、減少量の式と、式のブロック。
 pub open spec fn decreases_parts(t: Json) -> Option<(Json, Json)> {
     match one(t) {
@@ -2272,7 +2298,7 @@ pub open spec fn fn_cx(ps: Seq<Seq<char>>, consts: Seq<Seq<char>>, vnames: Seq<S
 /// 引数と戻り値の型は照らさない（操作の引数の型と同じく、構築時のRubyの値から作る）。
 pub open spec fn func_decl_rel(d: Json, ir: Json) -> bool {
     function_of(ir, name_of(d)) matches Some(f) && (get(d, "parameters"@) matches Some(pj) && str_list(pj) matches Some(ps)
-        && names_in(f, "params"@) == ps && (get(d, "body"@) matches Some(bd) && get(f, "decreases"@) is Some && get(
+        && names_in(f, "params"@) == ps && (fn_body(d, ps) matches Some(bd) && get(f, "decreases"@) is Some && get(
         f,
         "body"@,
     ) is Some && match decreases_parts(bd) {
@@ -2294,7 +2320,7 @@ pub open spec fn func_decl_rel(d: Json, ir: Json) -> bool {
 /// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
 /// - 操作の guard、更新式、出力 `{"kind", "name", "scope", ...}`：IRの同じ名前の操作に対応する（[`act_rel`]）
 /// - 遷移契約：[`contract_rel`]
-/// - 再帰的な定義 `{"kind": "function", "name", "parameters", "body", "values"}`：IRの同じ名前の関数に対応する（[`func_decl_rel`]）
+/// - 関数 `{"kind": "function", "name", "parameters", "body": 関数のブロック, "values"}`：IRの同じ名前の関数に対応する（[`func_decl_rel`]）
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {

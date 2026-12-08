@@ -25,7 +25,7 @@ use crate::ir::ast::{cblock_rel, contract_rel, empty_ref, on_next, post_rel, wit
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{choice_rel, conj_left, domain_cx, domain_rel, guard_prefix};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{decreases_parts, fn_bound, fn_cx, func_decl_rel, function_of, kind_of};
+use crate::ir::ast::{decreases_parts, fn_body, fn_bound, fn_cx, func_decl_rel, function_of, kind_of};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{enum_variant, goto_chain, goto_rel};
 #[cfg(verus_keep_ghost)]
@@ -52,9 +52,9 @@ use crate::ir::ast::{proc_counts, proc_names, process_of, procs_ok, term_body, v
 use crate::ir::ast::{proc_scope, user_guard};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ast::{qualified_name, qualifier_of};
-use crate::ir::ast_expand::{expand_all, expand_lets};
+use crate::ir::ast_expand::{expand_all, expand_lets, localize};
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast_expand::{expands, let_expands};
+use crate::ir::ast_expand::{expands, let_expands, localized};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
@@ -4967,12 +4967,12 @@ pub open spec fn definitions(records: Json) -> Seq<Json> {
     }
 }
 
-/// 宣言の記録 `d` の let の参照に式を代入し、定義の呼び出しを展開した記録が、IRの同じ名前の宣言に対応する
-/// （[`decl_rel`]、[`let_expands`]、[`expands`]）。
+/// 宣言の記録 `d` の、本体の途中の代入を名前の参照に代入し、let の参照に式を代入し、定義の呼び出しを展開した
+/// 記録が、IRの同じ名前の宣言に対応する（[`decl_rel`]、[`localized`]、[`let_expands`]、[`expands`]）。
 pub open spec fn decl_holds(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>, defs: Seq<Json>) -> bool {
-    exists|y: Json, x: Json|
-        #![trigger let_expands(d, y), expands(y, x, defs)]
-        let_expands(d, y) && expands(y, x, defs) && decl_rel(x, ir, procs, counts)
+    exists|z: Json, y: Json, x: Json|
+        #![trigger localized(d, z), let_expands(z, y), expands(y, x, defs)]
+        localized(d, z) && let_expands(z, y) && expands(y, x, defs) && decl_rel(x, ir, procs, counts)
 }
 
 /// 宣言の記録の列 `{"declarations": [...]}` の要素。
@@ -5129,6 +5129,50 @@ fn check_phases(d: &Json, ir: &Json) -> (r: bool)
     true
 }
 
+/// 関数のブロックの、ただ1つの式（[`fn_body`] の実行版）。
+fn fn_body_exec<'a>(d: &'a Json, ps: &Vec<Vec<char>>) -> (r: Option<&'a Json>)
+    ensures
+        r matches Some(b) ==> fn_body(*d, strs(ps@)) == Some(*b),
+{
+    proof {
+        reveal_strlit("body");
+        reveal_strlit("block");
+        reveal_strlit("parameters");
+    }
+    let b = match get_exec(d, "body") {
+        Some(b) => b,
+        None => return None,
+    };
+    let bb = match one_exec(b) {
+        Some((k, bb)) => if eqk(k, "block") {
+            bb
+        } else {
+            return None;
+        },
+        None => return None,
+    };
+    match get_exec(bb, "parameters") {
+        Some(pj) => match str_list_exec(pj) {
+            Some(qs) => if !strs_eq(&qs, ps) {
+                return None;
+            },
+            None => return None,
+        },
+        None => return None,
+    }
+    match get_exec(bb, "body") {
+        Some(body) => match arr_exec(body) {
+            Some(xs) => if xs.len() == 1 {
+                Some(&xs[0])
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
 /// 再帰的な定義の本体の、減少量の式と、式のブロック（[`decreases_parts`] の実行版）。
 fn decreases_parts_exec(t: &Json) -> (r: Option<(&Json, &Json)>)
     ensures
@@ -5225,7 +5269,7 @@ fn check_function(
     if !strs_eq(&fps, &ps) {
         return AstCheck::Mismatch;
     }
-    let bd = match get_exec(d, "body") {
+    let bd = match fn_body_exec(d, &ps) {
         Some(x) => x,
         None => return AstCheck::Unsupported,
     };
@@ -5842,7 +5886,8 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                 )),
         decreases ds.len() - i,
     {
-        let r = match expand_lets(&ds[i]) {
+        let r = match localize(&ds[i]) {
+            Some(z) => match expand_lets(&z) {
             Some(y) => match expand_all(&y, defs) {
                 Some(x) => {
                     let r = if check_phases(&x, ir) {
@@ -5852,13 +5897,16 @@ pub fn check_declarations(records: &Json, ir: &Json) -> (r: Option<Vec<AstCheck>
                     };
                     proof {
                         if r is Verified {
-                            assert(let_expands(ds@[i as int], y));
+                            assert(localized(ds@[i as int], z));
+                            assert(let_expands(z, y));
                             assert(expands(y, x, defs@));
                         }
                     }
                     r
                 },
                 None => AstCheck::Unsupported,
+            },
+            None => AstCheck::Unsupported,
             },
             None => AstCheck::Unsupported,
         };
