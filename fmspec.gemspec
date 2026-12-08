@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = ">= 3.3"
 
   # ソースインストールでは、エンジンのcrate、拡張、Nupur の写しをすべて同梱して cargo でビルドする。
-  # ネットワークから取るのは crates.io の依存だけで、Makiri のリポジトリは要らない（仕様書 §3.2）。
+  # ネットワークから取るのは crates.io の依存だけで、Nupur のリポジトリは要らない（仕様書 §3.2）。
   spec.files = Dir[
     "lib/**/*.rb",
     "ext/fmspec/{Cargo.toml,extconf.rb}", "ext/fmspec/src/**/*.rs",

@@ -175,6 +175,15 @@ pub unsafe fn rbasic_klass(v: Value) -> Value {
     unsafe { Value::from_raw((*(v.as_raw() as *const rb_sys::RBasic)).klass) }
 }
 
+/// Whether `v` is a hidden object: a heap object whose header holds no
+/// class (`rb_obj_hide`'s), which Ruby code given would crash on. An
+/// immediate is not.
+#[inline(always)]
+pub fn hidden_p(v: Value) -> bool {
+    // SAFETY: a live value; a non-immediate has a header to read.
+    !special_const_p(v) && unsafe { rbasic_klass(v) }.as_raw() == 0
+}
+
 /// Marks a String's bytes known valid in its encoding - all ASCII
 /// (`7BIT`) when `ascii`, else `VALID` - so Ruby never scans them for it:
 /// `RB_ENC_CODERANGE_SET`, an inline function of Ruby's headers, which
@@ -227,6 +236,18 @@ pub fn fixnum_p(v: Value) -> bool {
 #[inline(always)]
 pub fn fix2long(v: Value) -> i64 {
     i64::from(get_default().fix2long(v.as_raw()))
+}
+
+/// Whether `v` is marked shareable between Ractors: an immediate, or a heap
+/// object with `RUBY_FL_SHAREABLE`. A flag read, so `false` is not "not
+/// shareable": Ruby marks a frozen object only when it is first asked, and
+/// `rb_ractor_shareable_p_continue` (which walks it, allocating) answers
+/// one not marked yet.
+#[inline(always)]
+pub fn marked_shareable_p(v: Value) -> bool {
+    const SHAREABLE: usize = rb_sys::ruby_fl_type::RUBY_FL_SHAREABLE as usize;
+    // SAFETY: a live value; a non-immediate has a header to read.
+    special_const_p(v) || unsafe { rbasic_flags(v) } & SHAREABLE != 0
 }
 
 /// `RB_OBJ_FROZEN` of a heap object.
@@ -425,7 +446,10 @@ pub unsafe fn enc_get_index_of_string(str: Value) -> c_int {
     unsafe { rb_sys::rb_enc_get_index(str.as_raw()) }
 }
 
-/// `rb_attr_get` of a hidden ivar: one whose name has no `@`.
+/// `rb_attr_get` of a hidden ivar: one whose name has no `@`. A hidden
+/// object is answered as `nil`, as an ivar never set is: Ruby keeps objects
+/// of its own under such names (a Struct class's `__members__`, an Array
+/// with no class), and one handed on would crash whoever reads its class.
 ///
 /// # Safety
 ///
@@ -440,7 +464,12 @@ pub unsafe fn enc_get_index_of_string(str: Value) -> c_int {
 )]
 pub unsafe fn attr_get_hidden(obj: Value, id: ID) -> Value {
     // SAFETY: the contract; the ivar's value, live while `obj` is, or `nil`.
-    unsafe { Value::from_raw(rb_sys::rb_attr_get(obj.as_raw(), id)) }
+    let v = unsafe { Value::from_raw(rb_sys::rb_attr_get(obj.as_raw(), id)) };
+    if hidden_p(v) {
+        // SAFETY: an immediate.
+        return unsafe { Value::from_raw(rb_sys::Qnil as VALUE) };
+    }
+    v
 }
 
 /// `rb_obj_is_kind_of` of a class or module: an instance of `module` or of

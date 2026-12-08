@@ -106,7 +106,7 @@ BFSの最適化や別の探索方式の追加も、判定の意味を変えず�
 ### 3.2 RubyとRustの境界
 
 Ruby向けの配布物は、Rustのcrateをnative extensionとして同梱したgemとする。
-Ruby C APIとのやりとりには、Makiriのバインディング層であるNupurを流用する。
+Ruby C APIとのやりとりには、バインディング層Nupur（https://github.com/takahashim/nupur）を使う。
 Nupurは、raiseがRustの後始末を飛び越えないこと、panicがCに到達しないこと、GVLの保持を値で示すことを、型とcrateの依存関係とlintで保証する。
 
 拡張が公開するRubyオブジェクトは次の2種類とする。
@@ -122,16 +122,16 @@ Nupurは、raiseがRustの後始末を飛び越えないこと、panicがCに到
 - 探索と証拠の検査は、NupurのGVL解放（`without_gvl_cancellable`）の内側で実行する。探索器は一定のステップごとに中断要求を確認して打ち切る。割り込みはRubyの例外として伝わる。中断要求のあとで Ruby が割り込みを処理しても例外が発生しなかった場合（子プロセスの終了、`Thread#wakeup`、戻るシグナルのトラップなど）は、打ち切った結果（`Inconclusive(interrupted)`）を返さず、時間の上限の残りで探索を最初からやり直す。
 - Rustのpanicは拡張の内部エラーの例外に変換する。そのため、プロファイルは `panic = "unwind"` とする。
 
-Nupurは公開crateではなく、Makiriのワークスペース内で使う前提で書かれている。
-そこで、Makiriの特定コミットにおけるNupur（`nupur` と `nupur_sys` のソースとマニフェスト）の写しをgemに同梱する。
-写しを同梱すれば、ソースインストール時にネットワークもMakiriのリポジトリも必要としない。
+Nupurはcrates.ioで公開されておらず、使う側がタグを付けたリリースを写して使う。
+そこで、Nupurの特定のリリース（`nupur` と `nupur_sys` のソースとマニフェスト）の写しをgemに同梱する。
+写しを同梱すれば、ソースインストール時にネットワークもNupurのリポジトリも必要としない。
 固定するコミットは段階4の着手時に決め、更新のたびに差分をレビューする。
 
 写しの運用は次の規則に従う。
 
-- 写しをローカルで編集しない。変更が必要な場合はMakiri側で行い、固定するコミットを上げる。
-- 写しの各ファイルが固定したコミットの内容と一致することを、CIで検査する。固定したコミットでMakiri側の検査が通っている限り、Makiri側の証明（`nupur_sys` の整数変換など）は写しにもそのまま当てはまる。
-- 型で表せないNupurの規則は、Makiriの `nupur_lints` で拡張を検査する（§14.3）。lintそのものは写さず、Makiriのチェックアウトを参照する。
+- 写しをローカルで編集しない。変更が必要な場合はNupur側で行い、タグを付けて、固定するコミットを上げる。
+- 写しの各ファイルが固定したコミットの内容と一致することを、CIで検査する。固定したコミットでNupur側の検査が通っている限り、Nupur側の証明（`nupur_sys` の整数変換など）は写しにもそのまま当てはまる。
+- 型で表せないNupurの規則は、`nupur_lints` で、拡張とRubyに依存しないcrateを検査する（§14.3）。lintそのものは写さず、cargo-dylintが固定したコミットのNupurのリポジトリから取得する。
 - Nupurが前提とするビルド設定（ワークスペースのlint設定、`panic = "unwind"`、clippyの `large-error-threshold`）を、こちらのワークスペースに用意する。
 
 拡張の都合でNupurのAPIを増やす必要が生じた場合、またはNupurの変更が落ち着いた場合は、独立したcrateへの切り出しを検討する。
@@ -730,7 +730,7 @@ native extensionの境界では、Nupur、その下の `nupur_sys` と rb-sys、
 - 証明を通すための契約弱体化を禁止する。意味論・証明義務変更は別途レビューする。
 - Verusの実行をCIで必須とし、Verusのリリースと、それが指定するRustツールチェーンを固定する。VerusはAPIの変更が続いているため、更新は証明の再確認とあわせて行う。
 - 証明が空虚でないことを検査する。各ファイルが信頼する項目（`external_body`、`assume_specification` など）の数を固定し、検査を1つ壊した変異と、到達点に `assert(false)` を置いた変種が証明に失敗することを `rake verus:mutants` で確認する。この検査は数時間かかるので、CIでは回さず、証明を変えたときに手元で実行する。Makiriの `rake verus` の運用を踏襲する。
-- Nupurの規則のうち型で表せないものは、Makiriの `nupur_lints` で拡張を検査する。同梱するNupurの写しが固定したコミットと一致することも検査する（§3.2）。
+- Nupurの規則のうち型で表せないものは、`nupur_lints` で拡張を検査する。同梱するNupurの写しが固定したコミットと一致することも検査する（§3.2）。
 - 独立した小規模参照Evaluator・グラフ列挙との比較、境界値、負例、mutation testingを併用する。変異が必ず証明失敗するとは限らないので、対象契約・テストで検出できるかを評価する。
 - 証明済みの関数・定理・未検証部分をリリースごとに公開する。
 
@@ -866,7 +866,7 @@ Ruby側にはBindingの雛形生成、RSpecへの組み込み、反例から固�
 
 - [Verus](https://github.com/verus-lang/verus)：Rust実装の形式検証に採用するツール。
 - [Introducing Certificates to the Hardware Model Checking Competition](https://link.springer.com/chapter/10.1007/978-3-031-98668-0_14)（CAV 2025）：安全側を帰納的不変条件、違反側を再生可能なトレースで検査する方式の先例。
-- Nupur（Makiriの `ext/makiri/rust/nupur`）：RubyとRustの境界に流用するバインディング層。保証と拡張側の義務は同ディレクトリのREADMEと `src/lib.rs` にある。
+- Nupur（https://github.com/takahashim/nupur の `nupur`）：RubyとRustの境界に使うバインディング層。保証と拡張側の義務は同ディレクトリのREADMEと `src/lib.rs` にある。
 
 Draft 0.5では、判定を返す経路を判定ゲートに集約し、BFSの完全性、停止性、最短性の機械証明をリリース条件から外した。
 証拠の検査を経た判定だけを返すこと、評価エラーにも再生可能なトレースを要求すること、検証済みの公開関数が前提条件を持たないこと、トレースの妥当性を、表示するトレースそのものについての主張とすることを定めた。

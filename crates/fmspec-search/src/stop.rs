@@ -10,6 +10,7 @@
 use fmspec_core::kernel::eval::StopFlag;
 use fmspec_core::kernel::evidence::Limit;
 use std::cell::RefCell;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -89,23 +90,20 @@ pub fn watch<R>(interrupt: Option<&(dyn Fn() -> bool + Sync)>, f: impl FnOnce() 
                 })
                 .ok()
         });
-        // `f` が panic しても、見張りを止めてからスコープを抜ける。
-        struct Finish<'a>(&'a Watch, Option<&'a std::thread::Thread>);
-        impl Drop for Finish<'_> {
-            fn drop(&mut self) {
-                self.0.done.store(true, Ordering::Release);
-                if let Some(t) = self.1 {
-                    t.unpark();
-                }
-                if let Some(t) = self.0.timer.lock().ok().and_then(|t| t.clone()) {
-                    t.unpark();
-                }
-                CURRENT.with(|c| c.borrow_mut().take());
-            }
-        }
-        let _finish = Finish(&w, watcher.as_ref().map(|h| h.thread()));
         CURRENT.with(|c| *c.borrow_mut() = Some(Arc::clone(&w)));
-        f()
+        // `f` が panic しても、見張りを止めてからスコープを抜ける（見張りのスレッドは止めるまで終わらない）。
+        // 後始末を `Drop` に置くと、unwind の途中で後始末が panic したときにプロセスが落ちるので、
+        // panic をいったん受け止めて、後始末のあとで投げ直す。
+        let out = std::panic::catch_unwind(AssertUnwindSafe(f));
+        w.done.store(true, Ordering::Release);
+        if let Some(h) = &watcher {
+            h.thread().unpark();
+        }
+        if let Some(t) = w.timer.lock().ok().and_then(|t| t.clone()) {
+            t.unpark();
+        }
+        CURRENT.with(|c| c.borrow_mut().take());
+        out.unwrap_or_else(|p| std::panic::resume_unwind(p))
     })
 }
 
@@ -151,15 +149,11 @@ pub(crate) fn during<T>(f: impl FnOnce(Option<Arc<StopFlag>>) -> T) -> T {
     let Some(w) = CURRENT.with(|c| c.borrow().clone()) else {
         return f(None);
     };
-    struct Disarm<'a>(&'a Watch);
-    impl Drop for Disarm<'_> {
-        fn drop(&mut self) {
-            self.0.armed.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
     w.armed.fetch_add(1, Ordering::AcqRel);
-    let _disarm = Disarm(&w);
-    f(Some(Arc::clone(&w.flag)))
+    // `f` が panic しても見張りを解く。`watch` と同じく、後始末は `Drop` に置かない。
+    let out = std::panic::catch_unwind(AssertUnwindSafe(|| f(Some(Arc::clone(&w.flag)))));
+    w.armed.fetch_sub(1, Ordering::AcqRel);
+    out.unwrap_or_else(|p| std::panic::resume_unwind(p))
 }
 
 /// 見張りが評価を止めたなら、その理由（中断要求か時間の上限）。

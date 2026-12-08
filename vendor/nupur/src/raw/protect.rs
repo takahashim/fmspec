@@ -41,8 +41,13 @@ pub(crate) fn pending_exit() -> Option<Error> {
 }
 
 /// Resume the non-local exit `state` stands for, which a protected call
-/// caught: the one way a pending exit leaves the layer. Only `Error::raise`
-/// calls it, as a trampoline's last act, with nothing owned.
+/// caught: the one way a pending exit leaves the layer.
+///
+/// # Safety
+///
+/// A `longjmp` over every Rust frame up to Ruby's, which runs no
+/// destructor: only a trampoline's last act (`rb::method::raise`), with
+/// nothing owned on the way, and `state` one a protected call caught.
 #[inline]
 #[cfg_attr(
     dylint_lib = "nupur_lints",
@@ -51,8 +56,8 @@ pub(crate) fn pending_exit() -> Option<Error> {
         reason = "crate-private: only a trampoline's raise resumes an exit, with the GVL"
     )
 )]
-pub(crate) fn resume(state: c_int) -> ! {
-    // SAFETY: a trampoline's last act, under the GVL, with nothing owned.
+pub(crate) unsafe fn resume(state: c_int) -> ! {
+    // SAFETY: the contract; a trampoline holds the GVL.
     unsafe { nupur_sys::protect::resume(state) }
 }
 
@@ -80,7 +85,7 @@ pub(super) fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
 }
 
 /// [`call`] for a C call that allocates, and so can raise `NoMemoryError`:
-/// `rake oom`'s raise sweep may make it raise before the C call
+/// an OOM sweep's raise hook may make it raise before the C call
 /// (`injected_raise`), so the path that handles that `Err` is run. A call
 /// that cannot raise for want of memory is [`call`]'s.
 #[inline]
@@ -134,11 +139,15 @@ pub(crate) fn forget_errinfo(_: &Ruby) {
     unsafe { nupur_sys::protect::forget_errinfo() }
 }
 
-/// `rb_exc_raise`: raise `exc`. Raises, by design - only `Error::raise` calls
-/// it, with nothing owned.
+/// `rb_exc_raise`: raise `exc`. Raises, by design.
+///
+/// # Safety
+///
+/// As [`resume`]: a trampoline's last act, with nothing owned on the way,
+/// and `exc` an exception object.
 #[inline]
-pub(crate) fn exc_raise(exc: Value) -> ! {
-    // SAFETY: `exc` is a live exception object, a Ruby value and so the
-    // proof of the GVL; the one caller owns nothing.
+pub(crate) unsafe fn exc_raise(exc: Value) -> ! {
+    // SAFETY: the contract; `exc` is a live Ruby value, and so the proof of
+    // the GVL.
     unsafe { nupur_sys::protect::exc_raise(exc.as_sys()) }
 }

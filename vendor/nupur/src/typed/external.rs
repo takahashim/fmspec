@@ -10,6 +10,10 @@
 ///
 /// Memory Ruby does not allocate is otherwise invisible to it and never
 /// triggers a collection. A cell, so a payload read through `&T` reports.
+///
+/// The payload that holds one answers its [`reported`](Self::reported) from
+/// [`Payload::reported_external`](super::Payload::reported_external), whose
+/// default (0) would leave every report standing after the object is gone.
 #[derive(Default)]
 pub struct External(core::sync::atomic::AtomicUsize);
 
@@ -47,10 +51,11 @@ impl External {
 
     /// Record `to(then)` in place of `then` and report the difference.
     ///
-    /// A shareable payload is reached from several Ractors at once, each
-    /// holding its own lock and not a process-wide one, so the figure is
-    /// swapped by compare-and-exchange: the delta reported is always from
-    /// the figure it replaced, and two reports never count one change twice.
+    /// A shareable payload ([`TypedType::shareable`](super::TypedType::shareable))
+    /// is reached from several Ractors at once, each holding its own lock
+    /// and not a process-wide one, so the figure is swapped by
+    /// compare-and-exchange: the delta reported is always from the figure it
+    /// replaced, and two reports never count one change twice.
     fn move_to(&self, ruby: &crate::rb::Ruby, to: impl Fn(usize) -> usize) {
         use core::sync::atomic::Ordering::Relaxed;
         let mut then = self.0.load(Relaxed);

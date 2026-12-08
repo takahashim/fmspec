@@ -61,7 +61,7 @@ DSLの説明は [docs/dsl.md](docs/dsl.md) に、Railsアプリケーション�
 | `crates/fmspec-api` | JSONレベルのAPI。CLIとnative extensionが共有する |
 | `crates/fmspec-cli` | `fmspec` コマンド |
 | `fmspec-rails/` | Rails統合の別gem。DBの隔離、Active Job、リクエスト、時刻の固定 |
-| `vendor/nupur` | MakiriのNupurの写し。編集しない |
+| `vendor/nupur` | Nupur（https://github.com/takahashim/nupur）の写し。編集しない |
 | `reference/` | 比較テスト用のRubyの参照実装と、IRからTLA+への変換 |
 | `examples/models/` | IRの例 |
 | `examples/crash/` | プロセスのクラッシュ（`crash:`）の例。Railsでよく起きる不具合を、変種ごとに書いたもの |
@@ -105,15 +105,15 @@ rake test:tlc      # TLA+に変換したモデルと、第三者が書いたTLA+
 rake verus:mutants # 変異と assert(false) が証明に失敗することの検査（すべて回すと数時間かかる）
 rake lint          # rustfmt と clippy
 rake nupur:check   # Nupurの写しが、記録した内容（vendor/nupur.sha256）と一致することの検査
-rake nupur:upstream # Nupurの写しが、Makiriの固定したコミットの内容と一致することの検査
-rake nupur:lint    # Makiriの nupur_lints で拡張を検査する
+rake nupur:upstream # Nupurの写しが、Nupurの固定したコミットの内容と一致することの検査
+rake nupur:lint    # Nupurの nupur_lints で拡張を検査する
 ```
 
 `rake test:tlc` は `rake test` に含めない。tla2tools.jar を環境変数 `TLA2TOOLS` で指定しなければ、固定したリリースを `tmp/tlc` に取得する。
 `rake test:rails` の前に、`fmspec-rails` で `bundle install` を実行しておく。
 `rake verus:mutants` は変種ごとに crate 全体を検証し直すので、証明を変えたときに、変えたファイルに絞って実行する（例：`VERUS_MUTANTS_FILES=cert.rs,trace.rs rake verus:mutants`）。
 `rake verus` には Verus 0.2026.11.02.8bf68ee が必要で、実行ファイルを環境変数 `VERUS` で指定する。
-`rake nupur:upstream` と `rake nupur:lint` には、Makiriのチェックアウト（環境変数 `MAKIRI`、既定は `../makiri`）が必要である。`rake nupur:lint` には、さらに cargo-dylint が必要である。
+`rake nupur:upstream` には、Nupurのチェックアウト（環境変数 `NUPUR`、既定は `../nupur`）が必要である。`rake nupur:lint` には cargo-dylint 6.3.0 と dylint-link が必要で、lintは cargo-dylint が固定したコミットのNupurのリポジトリから取得する。
 何を証明し、何を信頼しているかは [docs/verification.md](docs/verification.md) にある。
 中核のコードで使うVerusの構文と書き方は [docs/verus.md](docs/verus.md) にある。
 性能の測り方と測定結果は [docs/performance.md](docs/performance.md) にある。
@@ -129,6 +129,6 @@ GitHub Actions（`.github/workflows/ci.yml`）で、上の検査を実行する�
 | `tlc` | TLCとの比較テスト。tla2tools.jar は `rakelib/tlc.rake` の `TLA2TOOLS_VERSION` のリリースを取得する |
 | `rails` | `fmspec-rails` のテスト。PostgreSQL を立て、分離レベル別のテストも skip させない |
 | `verus` | `rake verus:proof`（変異の検査を除いた証明）。Verus は `rakelib/verus.rake` の `VERUS_VERSION` のリリースを取得する |
-| `nupur` | `rake nupur:upstream` と `rake nupur:lint`。Makiri の固定コミット（`rakelib/nupur.rake` の `NUPUR_COMMIT`）を取得する |
+| `nupur` | `rake nupur:upstream` と `rake nupur:lint`。Nupur の固定コミット（`rakelib/nupur.rake` の `NUPUR_COMMIT`）を取得する |
 
 rakelib は UTF-8 のファイルを読むので、手元でもロケールを UTF-8 にしておく（例：`LANG=C.UTF-8`）。

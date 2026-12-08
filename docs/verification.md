@@ -330,20 +330,20 @@ lowering の関数は、型が合わない入力に `Fail::Type` を、局所変
 
 ## Nupurの写し
 
-RubyのC APIとのやりとりは、Makiriのバインディング層Nupurを通す。
-Nupurは公開crateではないので、Makiri v0.17.0.rc3（コミット `9ec094cf`）の `nupur` と `nupur_sys` を `vendor/nupur` に写して同梱している。
+RubyのC APIとのやりとりは、バインディング層Nupur（https://github.com/takahashim/nupur）を通す。
+Nupurはcrates.ioで公開されていないので、v0.20.0（コミット `1f5cda3b`）の `nupur` と `nupur_sys` を `vendor/nupur` に写して同梱している。
 写しは編集しない。
 
 | 検査 | 内容 |
 |---|---|
-| `rake nupur:check` | 写しの各ファイルが、記録したSHA-256（`vendor/nupur.sha256`）と一致する。Makiriのチェックアウトは要らない |
-| `rake nupur:upstream` | 記録した内容が、Makiriのチェックアウトにある固定コミットの内容と一致する |
-| `rake nupur:lint` | 型で表せないNupurの規則を、固定コミットの `nupur_lints` で拡張を検査する |
+| `rake nupur:check` | 写しの各ファイルが、記録したSHA-256（`vendor/nupur.sha256`）と一致する。Nupurのチェックアウトは要らない |
+| `rake nupur:upstream` | 記録した内容が、Nupurのチェックアウトにある固定コミットの内容と一致する |
+| `rake nupur:lint` | 型で表せないNupurの規則を、固定コミットの `nupur_lints` で検査する。対象は拡張と、Rubyに依存しないcrate（`dylint.toml` の `ruby_free`）である |
 
-`nupur_lints` は、GVLを解放した処理の中の `Cancel::requested` も報告する。
-これは中断要求を問い合わせるためのNupurの関数だが、lintはNupurの関数を一律に「Ruby-freeと分かっていない」と扱う。
-拡張では、各操作が共用する中断処理で `Cancel::requested` を呼び、その箇所に理由付きの `expect` を置いている。
-lintが直れば `expect` が満たされなくなり、`rake nupur:lint` が失敗する。
+`nupur_lints` は、GVLを解放した処理の本体が呼ぶ関数が、Rubyに依存しないcrateのものであることを確かめる。
+関数の値を通した呼び出しは確かめられないので、拡張の本体は `fmspec_api` の関数を直接呼ぶ。
+また、Rubyに依存しないcrateの `Drop` も、unwindしないことの証明のもとで実行することを求める。
+`fmspec-search` の見張りの後始末は、`Drop` に置かず、`catch_unwind` でpanicを受け止めてから行う。
 
 ## バージョン
 
@@ -352,7 +352,7 @@ lintが直れば `expect` が満たされなくなり、`rake nupur:lint` が失
 | Verus | 0.2026.11.02.8bf68ee（`rakelib/verus.rake` の `VERUS_VERSION`） |
 | `vstd`（cargoビルド用） | 0.0.0-2026-11-01-0251（`rakelib/verus.rake` の `VERUS_CRATES_VERSION`） |
 | Rust | 1.100.0（cargoビルド）、1.99.1（Verus）、nightly-2026-08-20（`nupur_lints`） |
-| Nupur | Makiri v0.17.0.rc3（`rakelib/nupur.rake` の `NUPUR_COMMIT`） |
+| Nupur | v0.20.0（`rakelib/nupur.rake` の `NUPUR_TAG` と `NUPUR_COMMIT`） |
 | Ruby | 3.3以上。開発は4.0.10 |
 | Rails（`fmspec-rails` のテスト） | 8.1.4.1、SQLite。分離レベル別のテストは PostgreSQL（CIでは17） |
 | json_schemer（IRのスキーマのテスト） | 2.5.0 |
