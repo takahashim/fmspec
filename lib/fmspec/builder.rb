@@ -296,46 +296,55 @@ module Fmspec
 
     # 構文木から作る式（invariant、guard など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
     # 「式の定義」）。ブロックは実行しない。式ブロックの中の `名前(引数, ...)` は、本体の引数の参照を呼び出しの引数に
-    # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数と、本体の中のブロックの引数だけである。
-    # 本体からは、それより前の定義を呼べる。
+    # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で
+    # 書く定数と、定義の位置の構築時の値だけである。本体からは、それより前の定義を呼べる。
     #
     #   define(:ready) { |c| c[:rdy] == c[:ack] }
     #   action(:send) { |s| guard { ready(s.in) } }
-    #
-    # 引数の型をキーワード引数に、戻り値の型を `returns:` に書いた定義は、再帰的な定義になる
-    # （docs/plans/recursive_define.md）。展開せず、IR の関数になる。本体は `decreases(減少量) { 式 }` の形で、
-    # 自分自身とそれより前の定義を呼べる。呼び出しのたびに、減少量が0以上で、呼び出し元より小さいことを検査する。
-    # 自分自身を呼ばない定義は、減少量を省いて本体に式だけを書ける（減少量は 0 になる）。
-    # 本体からは、定義の引数のほかに、定数を `const(:名前)` で参照でき、外側のローカル変数と Ruby の定数を
-    # 構築時の値として読める。
-    #
-    #   define(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
-    #     decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
-    #   end
     def define(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
       raise BuildError, "定義 #{name}: #{where}: ブロックが必要です" unless block
       unless name.is_a?(Symbol) && rest.empty?
-        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです（再帰的な定義では、引数と戻り値の型をキーワード引数に加えます）"
+        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです"
+      end
+      unless options.empty?
+        raise BuildError, "定義 #{name}: #{where}: 引数と戻り値の型を書いた定義は、function で書きます" \
+                          "（function(:#{name}, 引数: 型, ..., returns: 型)）"
       end
 
-      index = @ast_definitions.length
-      if options.empty?
-        @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
-                                                snapshot: @ast_snapshot, index: index)
-        return nil
+      @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
+                                              snapshot: @ast_snapshot, index: @ast_definitions.length)
+      nil
+    end
+
+    # IR の関数になる定義（docs/plans/recursive_define.md）。引数の型をキーワード引数に、戻り値の型を `returns:` に書く。
+    # 展開せず、呼び出しは IR の `call` になる。本体は `decreases(減少量) { 式 }` の形で、自分自身とそれより前の定義を
+    # 呼べる。呼び出しのたびに、減少量が0以上で、呼び出し元より小さいことを検査する。自分自身を呼ばない関数は、減少量を
+    # 省いて本体に式だけを書ける（減少量は 0 になる）。本体からは、関数の引数のほかに、定数を `const(:名前)` で参照でき、
+    # 外側のローカル変数と Ruby の定数を構築時の値として読める。
+    #
+    #   function(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
+    #     decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+    #   end
+    def function(name, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "関数 #{name}: #{where}: ブロックが必要です" unless block
+      unless name.is_a?(Symbol) && rest.empty?
+        raise BuildError, "関数 #{name}: #{where}: function の引数は、関数の名前のシンボルと、引数と戻り値の型です"
       end
 
       returns = options.fetch(:returns) do
-        raise BuildError, "定義 #{name}: #{where}: 再帰的な定義には、戻り値の型を returns: に書きます"
+        raise BuildError, "関数 #{name}: #{where}: 戻り値の型を returns: に書きます"
       end
       types = options.except(:returns).to_h do |parameter, type|
-        [parameter, Types.coerce(type, "定義 #{name} の引数 #{parameter}")]
+        [parameter, Types.coerce(type, "関数 #{name} の引数 #{parameter}")]
       end
       function = InvariantAST.function(builder: self, name: name, types: types,
-                                       returns: Types.coerce(returns, "定義 #{name} の戻り値"),
-                                       block: block, location: location, snapshot: @ast_snapshot, index: index)
+                                       returns: Types.coerce(returns, "関数 #{name} の戻り値"),
+                                       block: block, location: location, snapshot: @ast_snapshot,
+                                       index: @ast_definitions.length)
       @ast_definitions << function
       @functions << function.ir.merge("source" => source_of([location]))
       @ast_records << [function.record, nil, nil]

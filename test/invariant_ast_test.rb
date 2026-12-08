@@ -1038,12 +1038,10 @@ class InvariantAstTest < Minitest::Test
       assert_match pattern, error.message
       assert_match(/定義 \S+: #{Regexp.escape(__FILE__)}:\d+(:\d+)?: /, error.message)
     end
+    # 本体は構築時の値を読めるので、本体の中のブロックの引数は、外側のローカル変数と重ねない。
     outer = 1
-    defined.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）。展開する定義の本体は外側の値を参照できません。値は constant で宣言して const\(:名前\) で参照するか/) do
-      define(:f) { |x| x + outer }
-    end
-    defined.(/定義の本体に書ける Ruby の定数は、Set\[\.\.\.\] の Set だけです（LIMIT）/) do
-      define(:f) { |x| x < LIMIT }
+    defined.(/ブロックの引数 outer が、外側のローカル変数と重なっています/) do
+      define(:f) { |x| forall(:color) { |outer| x == outer } }
     end
     defined.(/ブロックの引数 x が、定義の引数と重なっています/) do
       define(:f) { |x| forall(:color) { |x| x == :red } }

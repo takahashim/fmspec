@@ -4,13 +4,17 @@
 //! 持たない `名前(引数, ...)` の呼び出しで、名前が `define` の定義の名前であるものは、定義の本体の式に引数を
 //! 代入した式を表す。ここでは、その展開を、展開の前の木と後の木の関係 [`expands`] として定める。
 //!
-//! - 定義は `{"name": 名前, "parameters": [引数の名前, ...], "body": 式}` で、記録の `"definitions"` に並ぶ
+//! - 定義は `{"name": 名前, "parameters": [引数の名前, ...], "body": 式, "values": [{"name", "value"}, ...]}` で、
+//!   記録の `"definitions"` に並ぶ。`"values"` は、本体が読んだ構築時の値（定義の位置のローカル変数と Ruby の定数）
 //! - 定義の本体は、それより前の定義だけを呼べる。本体を、それより前の定義で展開してから引数を代入するので、展開は
 //!   （定義の数, 木）の順で減り、停止する
-//! - 本体は閉じている（[`closed`]）。参照できるのは、定義の引数と、本体の中のブロックの引数だけである。
-//!   Rubyの定数は、`Set[...]` の受け手の `Set` だけを書ける
-//! - 代入で名前が捕まらない（[`hygienic`]）。本体の中のブロックの引数は、定義の引数とも、代入する引数の木に現れる
-//!   どの名前とも重ならない
+//! - 本体は閉じている（[`closed`]）。参照できるのは、定義の引数、本体の中のブロックの引数、定義の構築時の値の名前
+//!   だけである。Rubyの定数は、`Set[...]` の受け手の `Set` か、構築時の値の名前だけを書ける
+//! - 代入で名前が捕まらない（[`hygienic`]）。本体の中のブロックの引数は、定義の引数とも、構築時の値の名前とも、
+//!   代入する引数の木に現れるどの名前とも重ならない
+//! - 引数の代入と同時に、本体の構築時の値の参照を、定義の記録の値 `{"built": 値}` に置き換える（[`instantiated`]）。
+//!   値は定義の位置で読んだもので、呼び出しの位置の同じ名前の値とは別である。引数の木はそのまま写すので、引数の中の
+//!   ローカル変数は、呼び出し側の構築時の値として照らす
 //!
 //! 展開した木は、展開の前の木と同じく、[`crate::ir::ast::ast_rel`] でIRと照らす。
 //!
@@ -19,8 +23,8 @@
 //! 名前とも重ならず、代入で名前は捕まらない。
 
 #[cfg(verus_keep_ghost)]
-use crate::ir::ast::{name_of, names_in, str_list};
-use crate::ir::ast_check::{name_of_exec, names_in_exec};
+use crate::ir::ast::{name_of, names_in, str_list, values_of};
+use crate::ir::ast_check::{name_of_exec, names_in_exec, values_exec};
 #[cfg(verus_keep_ghost)]
 use crate::ir::ir::{lemma_arr_dec, lemma_get_dec, lemma_one_dec};
 #[cfg(verus_keep_ghost)]
@@ -49,6 +53,18 @@ pub open spec fn same(a: Json, x: Json) -> bool
         (Json::Obj(ms), Json::Obj(ns)) => ms@.len() == ns@.len() && forall|i: int|
             0 <= i < ms@.len() ==> (#[trigger] ms@[i]).key@ == ns@[i].key@ && same(ms@[i].value, ns@[i].value),
         _ => false,
+    }
+}
+
+/// Ruby の定数の参照 `{"constant": 名前}` なら、その名前。
+pub open spec fn constant_name(t: Json) -> Option<Seq<char>> {
+    match one(t) {
+        Some((k, v)) => if k == "constant"@ {
+            str_of(v)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -89,6 +105,61 @@ pub open spec fn substituted(t: Json, ps: Seq<Seq<char>>, eas: Seq<Json>, x: Jso
     }
 }
 
+/// 構築時の値の記録 `v`（`{"name", "value"}`）の値を、`{"built": 値}` として写した木が `x` である。
+/// `{"built": 値}` は展開だけが作る節点で、構文木の射影には現れない（[`crate::ir::ast::node_rel`]）。
+pub open spec fn built_node(v: Json, x: Json) -> bool {
+    get(v, "value"@) matches Some(val) && (one(x) matches Some((k, y)) && k == "built"@ && same(val, y))
+}
+
+/// `t` の中のローカル変数の参照のうち、名前が `ps[j]` のものを `eas[j]` に、そうでなく `vn[j]` のものを
+/// 構築時の値 `vals[j]` の `{"built": 値}`（[`built_node`]）に置き換えた木が `x` である。`Set` 以外の Ruby の定数の
+/// 参照も、構築時の値として同じように置き換え、名前が `vn` になければ対応しない。
+///
+/// 定義の呼び出しの展開で、本体の引数を代入し、本体が読んだ構築時の値をリテラルにする。代入する引数の木は
+/// そのまま写すので、引数の木の中のローカル変数（呼び出し側の構築時の値）は置き換えない。
+pub open spec fn instantiated(
+    t: Json,
+    ps: Seq<Seq<char>>,
+    eas: Seq<Json>,
+    vn: Seq<Seq<char>>,
+    vals: Seq<Json>,
+    x: Json,
+) -> bool
+    decreases t,
+    via instantiated_dec
+{
+    match local_name(t) {
+        Some(w) if index_of(ps, w) is Some => {
+            let j = index_of(ps, w)->Some_0;
+            0 <= j < eas.len() && same(eas[j], x)
+        },
+        Some(w) if index_of(vn, w) is Some => {
+            let j = index_of(vn, w)->Some_0;
+            0 <= j < vals.len() && built_node(vals[j], x)
+        },
+        _ => match constant_name(t) {
+            Some(w) if w != "Set"@ => match index_of(vn, w) {
+                Some(j) => 0 <= j < vals.len() && built_node(vals[j], x),
+                None => false,
+            },
+            _ => match (t, x) {
+            (Json::Arr(xs), Json::Arr(ys)) => xs@.len() == ys@.len() && forall|i: int|
+                0 <= i < xs@.len() ==> instantiated(#[trigger] xs@[i], ps, eas, vn, vals, ys@[i]),
+            (Json::Obj(ms), Json::Obj(ns)) => ms@.len() == ns@.len() && forall|i: int|
+                0 <= i < ms@.len() ==> (#[trigger] ms@[i]).key@ == ns@[i].key@ && instantiated(
+                    ms@[i].value,
+                    ps,
+                    eas,
+                    vn,
+                    vals,
+                    ns@[i].value,
+                ),
+            _ => same(t, x),
+        },
+        },
+    }
+}
+
 /// ブロック `{"block": {"parameters": [...], "body": [...]}}` なら、その引数の名前と本体。
 pub open spec fn block_parts(t: Json) -> Option<(Seq<Seq<char>>, Json)> {
     match one(t) {
@@ -108,14 +179,14 @@ pub open spec fn block_parts(t: Json) -> Option<(Seq<Seq<char>>, Json)> {
 }
 
 /// `t` は、名前の列 `scope` のもとで閉じている。ローカル変数の参照は `scope` か、それを囲むブロックの引数の名前で、
-/// Rubyの定数は `Set` だけである。
+/// Rubyの定数の参照は `Set` か、`scope` の名前である。
 pub open spec fn closed(t: Json, scope: Seq<Seq<char>>) -> bool
     decreases t,
     via closed_dec
 {
     match one(t) {
         Some((k, v)) if k == "local"@ => str_of(v) matches Some(w) && scope.contains(w),
-        Some((k, v)) if k == "constant"@ => str_of(v) == Some("Set"@),
+        Some((k, v)) if k == "constant"@ => str_of(v) matches Some(w) && (w == "Set"@ || scope.contains(w)),
         Some((k, b)) if k == "block"@ => block_parts(t) matches Some((ps, body)) && closed(body, scope + ps),
         _ => match t {
             Json::Arr(xs) => forall|i: int| 0 <= i < xs@.len() ==> closed(#[trigger] xs@[i], scope),
@@ -209,8 +280,9 @@ pub open spec fn def_parts(d: Json) -> Option<(Seq<Seq<char>>, Json)> {
 /// `x` は、`a` の中の定義 `defs` の呼び出しを、すべて展開した木である。
 ///
 /// `i` 番目の定義の呼び出し `f(a1, ...)` は、本体を最初の `i` 個の定義で展開した木 `eb` の、引数の名前に、
-/// 各引数を展開した木 `eas` を代入した木を表す。`eb` は閉じていて（[`closed`]）、代入で名前が捕まらない
-/// （[`hygienic`]）。呼び出しでない節点は、同じ形のまま子を展開する。
+/// 各引数を展開した木 `eas` を代入し、構築時の値の参照を定義の記録の値に置き換えた木を表す（[`instantiated`]）。
+/// `eb` は、引数と構築時の値の名前のもとで閉じていて（[`closed`]）、代入で名前が捕まらない（[`hygienic`]）。
+/// 呼び出しでない節点は、同じ形のまま子を展開する。
 pub open spec fn expands(a: Json, x: Json, defs: Seq<Json>) -> bool
     decreases defs.len(), a, 1nat,
     via expands_dec
@@ -254,9 +326,9 @@ pub open spec fn expands_call(
     &&& eas.len() == args.len()
     &&& expands(body, eb, defs.take(i as int))
     &&& forall|j: int| 0 <= j < args.len() ==> expands(#[trigger] args[j], eas[j], defs)
-    &&& closed(eb, ps)
-    &&& hygienic(eb, ps, eas)
-    &&& substituted(eb, ps, eas, x)
+    &&& closed(eb, ps + names_in(defs[i as int], "values"@))
+    &&& hygienic(eb, ps + names_in(defs[i as int], "values"@), eas)
+    &&& instantiated(eb, ps, eas, names_in(defs[i as int], "values"@), values_of(defs[i as int]), x)
 }
 
 /// let の記録 `{"name": 名前, "block": {"block": {"parameters": [], "body": [式]}}}` の名前と式。
@@ -366,6 +438,18 @@ proof fn same_dec(a: Json, x: Json) {
 
 #[via_fn]
 proof fn substituted_dec(t: Json, ps: Seq<Seq<char>>, eas: Seq<Json>, x: Json) {
+    lemma_children_dec(t);
+}
+
+#[via_fn]
+proof fn instantiated_dec(
+    t: Json,
+    ps: Seq<Seq<char>>,
+    eas: Seq<Json>,
+    vn: Seq<Seq<char>>,
+    vals: Seq<Json>,
+    x: Json,
+) {
     lemma_children_dec(t);
 }
 
@@ -572,6 +656,27 @@ fn local_name_exec(t: &Json) -> (r: Option<&Vec<char>>)
     }
 }
 
+/// Ruby の定数の参照の名前（[`constant_name`]）。
+fn constant_name_exec(t: &Json) -> (r: Option<&Vec<char>>)
+    ensures
+        match r {
+            Some(w) => constant_name(*t) == Some(w@),
+            None => constant_name(*t) is None,
+        },
+{
+    proof {
+        reveal_strlit("constant");
+    }
+    match one_exec(t) {
+        Some((k, v)) => if eqk(k, "constant") {
+            str_exec(v)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// ブロックの引数の名前と本体（[`block_parts`]）。
 fn block_parts_exec(t: &Json) -> (r: Option<(Vec<Vec<char>>, &Json)>)
     ensures
@@ -734,6 +839,135 @@ fn subst_exec(t: &Json, ps: &Vec<Vec<char>>, eas: &Vec<Json>) -> (r: Json)
     }
 }
 
+/// 構築時の値の記録 `v` の値を、`{"built": 値}` に写す（[`built_node`]）。値がなければ `None`。
+fn built_node_exec(v: &Json) -> (r: Option<Json>)
+    ensures
+        r matches Some(x) ==> built_node(*v, x),
+{
+    proof {
+        reveal_strlit("value");
+        reveal_strlit("built");
+    }
+    let val = match get_exec(v, "value") {
+        Some(val) => val,
+        None => return None,
+    };
+    let mut key: Vec<char> = Vec::new();
+    key.push('b');
+    key.push('u');
+    key.push('i');
+    key.push('l');
+    key.push('t');
+    let mut ms: Vec<Member> = Vec::new();
+    ms.push(Member { key, value: copy_exec(val) });
+    let x = Json::Obj(ms);
+    proof {
+        assert(ms@[0].key@ =~= "built"@);
+    }
+    Some(x)
+}
+
+/// 引数の名前 `ps` の参照に木 `eas` を代入し、構築時の値の名前 `vn` の参照を値 `vals` の `{"built": 値}` にする
+/// （[`instantiated`]）。値の記録に値がなければ `None`。
+fn inst_exec(t: &Json, ps: &Vec<Vec<char>>, eas: &Vec<Json>, vn: &Vec<Vec<char>>, vals: &Vec<Json>) -> (r: Option<Json>)
+    requires
+        ps@.len() == eas@.len(),
+        vn@.len() == vals@.len(),
+    ensures
+        r matches Some(x) ==> instantiated(*t, strs(ps@), eas@, strs(vn@), vals@, x),
+    decreases t,
+{
+    proof {
+        lemma_children_dec(*t);
+    }
+    if let Some(w) = local_name_exec(t) {
+        if let Some(j) = index_of_exec(ps, w) {
+            proof {
+                lemma_index_of_bound(strs(ps@), w@);
+            }
+            return Some(copy_exec(&eas[j]));
+        }
+        if let Some(j) = index_of_exec(vn, w) {
+            proof {
+                lemma_index_of_bound(strs(vn@), w@);
+            }
+            return built_node_exec(&vals[j]);
+        }
+    }
+    if let Some(w) = constant_name_exec(t) {
+        proof {
+            reveal_strlit("Set");
+        }
+        if !eqk(w, "Set") {
+            return match index_of_exec(vn, w) {
+                Some(j) => {
+                    proof {
+                        lemma_index_of_bound(strs(vn@), w@);
+                    }
+                    built_node_exec(&vals[j])
+                },
+                None => None,
+            };
+        }
+    }
+    match t {
+        Json::Arr(xs) => {
+            let mut ys: Vec<Json> = Vec::new();
+            let mut i = 0;
+            while i < xs.len()
+                invariant
+                    i <= xs@.len(),
+                    ys@.len() == i,
+                    ps@.len() == eas@.len(),
+                    vn@.len() == vals@.len(),
+                    *t == Json::Arr(*xs),
+                    forall|q: int| 0 <= q < xs@.len() ==> decreases_to!(*t => #[trigger] xs@[q]),
+                    forall|q: int|
+                        0 <= q < i ==> instantiated(#[trigger] xs@[q], strs(ps@), eas@, strs(vn@), vals@, ys@[q]),
+                decreases xs.len() - i,
+            {
+                match inst_exec(&xs[i], ps, eas, vn, vals) {
+                    Some(y) => ys.push(y),
+                    None => return None,
+                }
+                i += 1;
+            }
+            Some(Json::Arr(ys))
+        },
+        Json::Obj(ms) => {
+            let mut ns: Vec<Member> = Vec::new();
+            let mut i = 0;
+            while i < ms.len()
+                invariant
+                    i <= ms@.len(),
+                    ns@.len() == i,
+                    ps@.len() == eas@.len(),
+                    vn@.len() == vals@.len(),
+                    *t == Json::Obj(*ms),
+                    forall|q: int| 0 <= q < ms@.len() ==> decreases_to!(*t => (#[trigger] ms@[q]).value),
+                    forall|q: int|
+                        0 <= q < i ==> (#[trigger] ms@[q]).key@ == ns@[q].key@ && instantiated(
+                            ms@[q].value,
+                            strs(ps@),
+                            eas@,
+                            strs(vn@),
+                            vals@,
+                            ns@[q].value,
+                        ),
+                decreases ms.len() - i,
+            {
+                match inst_exec(&ms[i].value, ps, eas, vn, vals) {
+                    Some(v) => ns.push(Member { key: copy_chars(&ms[i].key), value: v }),
+                    None => return None,
+                }
+                i += 1;
+            }
+            Some(Json::Obj(ns))
+        },
+        _ => Some(copy_exec(t)),
+    }
+}
+
 /// 木 `t` が、名前の列 `scope` のもとで閉じているか（[`closed`]）。
 fn closed_exec(t: &Json, scope: &Vec<Vec<char>>) -> (r: bool)
     ensures
@@ -757,7 +991,7 @@ fn closed_exec(t: &Json, scope: &Vec<Vec<char>>) -> (r: bool)
         }
         if eqk(k, "constant") {
             return match str_exec(v) {
-                Some(w) => eqk(w, "Set"),
+                Some(w) => eqk(w, "Set") || contains_exec(scope, w),
                 None => false,
             };
         }
@@ -1176,10 +1410,29 @@ pub(crate) fn expand_exec(a: &Json, defs: &Vec<Json>, n: usize) -> (r: Option<Js
             }
             j += 1;
         }
-        if !closed_exec(&eb, &ps) || !hygienic_exec(&eb, &ps, &eas) {
+        // 本体が読んだ構築時の値。本体の中の参照は、引数を代入するときに、記録の値のリテラルにする。
+        proof {
+            reveal_strlit("values");
+        }
+        let vn = names_in_exec(&defs[i], "values");
+        let empty: Vec<Json> = Vec::new();
+        let vals = match values_exec(&defs[i], &empty) {
+            Some(v) => v,
+            None => return None,
+        };
+        if vn.len() != vals.len() {
             return None;
         }
-        let x = subst_exec(&eb, &ps, &eas);
+        let mut scope: Vec<Vec<char>> = Vec::new();
+        append_names(&mut scope, &ps);
+        append_names(&mut scope, &vn);
+        if !closed_exec(&eb, &scope) || !hygienic_exec(&eb, &scope, &eas) {
+            return None;
+        }
+        let x = match inst_exec(&eb, &ps, &eas, &vn, vals) {
+            Some(x) => x,
+            None => return None,
+        };
         proof {
             assert(dn[i as int] == defs@[i as int]);
             assert(dn.take(i as int) =~= defs@.take(i as int));

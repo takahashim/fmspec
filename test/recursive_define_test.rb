@@ -3,21 +3,21 @@
 require_relative "test_helper"
 require "fmspec"
 
-# 再帰的な定義（docs/plans/recursive_define.md）。引数と戻り値の型を書いた define は、展開せず IR の関数になる。
+# 関数（docs/plans/recursive_define.md）。引数と戻り値の型を書いた function は、展開せず IR の関数になる。
 class RecursiveDefineTest < Minitest::Test
   # List の i 番目以降の要素の和と、それを呼ぶ展開する定義。
   def sums(&block)
     Fmspec.define(:sums) do
       constant :bonus, int(0..5), 2
       define(:double) { |x| x * 2 }
-      define(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..29)) do |l, i|
+      function(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..29)) do |l, i|
         decreases(l.size - i) { ite(i >= l.size, const(:bonus), l[i] + sum_from(l, i + 1)) }
       end
-      define(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) do |l|
+      function(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) do |l|
         decreases(0) { double(sum_from(l, 0)) }
       end
       # 自分自身を呼ばない定義は、減少量を省ける。
-      define(:half, l: list_of(int(0..9), max: 3), returns: int(0..29)) { |l| twice(l) / 2 }
+      function(:half, l: list_of(int(0..9), max: 3), returns: int(0..29)) { |l| twice(l) / 2 }
       state :queue, list_of(int(0..9), max: 3), initial: []
       action :push, x: int(0..9) do |s, x|
         guard { s.queue.size < 3 }
@@ -66,7 +66,7 @@ class RecursiveDefineTest < Minitest::Test
 
   def test_a_result_outside_the_return_type_is_an_error
     model = Fmspec.define(:narrow) do
-      define(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..10)) do |l, i|
+      function(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..10)) do |l, i|
         decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
       end
       state :queue, list_of(int(0..9), max: 3), initial: []
@@ -90,7 +90,7 @@ class RecursiveDefineTest < Minitest::Test
     ]
     constant :input, bytes, []
     constant :expected, true
-    define(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
+    function(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
       decreases(r * 7 + (j - i)) do
         ite(const(:re)[r][:kind] == :empty, i == j,
             ite(const(:re)[r][:kind] == :byte, j == i + 1 && inp[i] == const(:re)[r][:c],
@@ -145,7 +145,7 @@ class RecursiveDefineTest < Minitest::Test
 
   def test_composition_prefixes_the_functions
     part = Fmspec.define(:part) do
-      define(:depth, n: int(0..3), returns: int(0..3)) do |n|
+      function(:depth, n: int(0..3), returns: int(0..3)) do |n|
         decreases(n) { ite(n == 0, 0, 1 + depth(n - 1)) }
       end
       state :n, int(0..3), initial: 0
@@ -179,68 +179,72 @@ class RecursiveDefineTest < Minitest::Test
       end
       assert_match pattern, error.message
     end
+    # 型を書いた定義は function で書く。define は展開する定義だけである。
+    rejected.(/引数と戻り値の型を書いた定義は、function で書きます/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
+    end
     rejected.(/戻り値の型を returns: に書きます/) do
-      define(:f, n: int(0..3)) { |n| decreases(n) { n } }
+      function(:f, n: int(0..3)) { |n| decreases(n) { n } }
     end
     rejected.(/ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（n, m）/) do
-      define(:f, n: int(0..3), m: int(0..3), returns: int(0..3)) { |m, n| decreases(n) { m } }
+      function(:f, n: int(0..3), m: int(0..3), returns: int(0..3)) { |m, n| decreases(n) { m } }
     end
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| ite(n == 0, 0, f(n - 1)) }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| ite(n == 0, 0, f(n - 1)) }
     end
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
-      define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
+      function(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
     end
     rejected.(/展開する定義の本体からは、それより前に定義したものだけを呼べます（f）/) do
       define(:g) { |x| f(x) }
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| g(n) }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| g(n) }
     end
     rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| (decreases(n) { n }) }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| (decreases(n) { n }) }
     end
     rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| ((decreases(n) { n })) }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| ((decreases(n) { n })) }
     end
     rejected.(/定義 f の本体: int の式が必要です/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }
     end
     rejected.(/decreases のブロックは引数を取りません/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { |x| x } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { |x| x } }
     end
     rejected.(/定義 f の減少量: int の式が必要です/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n == 0) { n } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n == 0) { n } }
     end
     rejected.(/減少量からは自分自身も呼べません（f）/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(f(n)) { n } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(f(n)) { n } }
     end
     rejected.(/呼び出し g は使えません/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { g(n) } }
-      define(:g, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { g(n) } }
+      function(:g, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
     end
     rejected.(/定義 f の本体: int の式が必要です/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
     end
     rejected.(/番号付きのブロックの引数（_1）は使えません。ブロックの引数に名前を付けます/) do
-      define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
+      function(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
     end
     rejected.(/番号付きのブロックの引数（_1）は使えません/) do
       define(:g) { |x| exists(int(0..3)) { _1 < x } }
     end
     label = "one"
     rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { ite(label == :one, n, 0) } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { ite(label == :one, n, 0) } }
     end
     rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
     end
     rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
       invariant(:i) { |s| decreases(s.n) { true } }
     end
     rejected.(/引数の名前 _10 は、量化の変数の名前と重なるので使えません/) do
-      define(:f, _10: int(0..3), returns: int(0..3)) { |_10| decreases(_10) { _10 } }
+      function(:f, _10: int(0..3), returns: int(0..3)) { |_10| decreases(_10) { _10 } }
     end
     rejected.(/const は式の関数の名前なので、定義の名前にできません/) do
-      define(:const, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
+      function(:const, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
     end
     rejected.(/decreases は式の関数の名前なので、定義の名前にできません/) do
       define(:decreases) { |n| n }
@@ -255,11 +259,11 @@ class RecursiveDefineTest < Minitest::Test
       invariant(:i) { |s| const(:n) == s.n }
     end
     rejected.(/定義 f の引数 n: int の式が必要です/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n == 0) == 0 }
     end
     rejected.(/f の引数は1個です（2個あります）/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n, 1) == 0 }
     end
   end
@@ -272,10 +276,10 @@ class RecursiveDefineTest < Minitest::Test
     model = Fmspec.define(:built) do
       last = WIDTH - 1
       bytes = list_of(int(0..9), max: WIDTH)
-      define(:big_from, l: bytes, i: int(0..WIDTH), returns: bool) do |l, i|
+      function(:big_from, l: bytes, i: int(0..WIDTH), returns: bool) do |l, i|
         decreases(WIDTH - i) { i < l.size && (l[i] > last || big_from(l, i + 1)) }
       end
-      define(:big_at, l: bytes, returns: bool) { |l| exists(int(0..last)) { |k| k < l.size && l[k] > last } }
+      function(:big_at, l: bytes, returns: bool) { |l| exists(int(0..last)) { |k| k < l.size && l[k] > last } }
       state :q, bytes, initial: []
       action :push, x: int(0..9) do |s, x|
         guard { s.q.size < WIDTH }
@@ -292,7 +296,7 @@ class RecursiveDefineTest < Minitest::Test
   # Ruby の定数は、量化の範囲の両端にも書ける。作り直したモデルと合成したモデルでも、値はリテラルのまま残る。
   def test_build_time_values_survive_rebuilds_and_composition
     model = Fmspec.define(:built) do
-      define(:any_big, l: list_of(int(0..9), max: WIDTH), returns: bool) do |l|
+      function(:any_big, l: list_of(int(0..9), max: WIDTH), returns: bool) do |l|
         exists(int(0..WIDTH)) { |k| k < l.size && l[k] > WIDTH }
       end
       constant :cap, int(0..3), 3
@@ -353,8 +357,8 @@ class RecursiveDefineTest < Minitest::Test
     limit = 2
     top = 3
     {
-      "本体" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) } },
-      "減少量" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| decreases(top - n) { n } } }
+      "本体" => -> { function(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) } },
+      "減少量" => -> { function(:capped, n: int(0..3), returns: int(0..3)) { |n| decreases(top - n) { n } } }
     }.each do |what, definition|
       error = assert_raises(Fmspec::InternalError, what) do
         Fmspec.define(:built) do

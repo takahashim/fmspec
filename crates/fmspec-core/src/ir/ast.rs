@@ -741,6 +741,10 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
         pair_rel(b, ir_op(e, "any"@), cx)
     } else if k == "call"@ {
         call_rel(b, e, cx)
+    } else if k == "built"@ {
+        // 定義の展開が、定義の本体の構築時の値の参照から作る節点 {"built": 値}（ast_expand.rs の instantiated）。
+        // 構文木の射影には現れない。値は、宣言の構築時の値と同じ規則（[`built_value_rel`]）でIRの式を表す
+        one(b) matches Some((k2, b2)) && built_value_rel(k2, b2, e)
     } else if k == "local"@ {
         // 量化の束縛変数は {"local": IRの名前}、インスタンスの番号を指す引数 i は {"int": 番号}。
         // ブロックの引数でなければ、操作の外側の名前（[`outer_rel`]）

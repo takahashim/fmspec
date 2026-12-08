@@ -36,7 +36,7 @@ Fmspec.define(:longest_match) do
   ]
 
   # input[i, j) が、表の r 番目の節点の言語に属する。
-  define(:matches, inp: bytes, r: int(0..15), i: int(0..5), j: int(0..5), returns: bool) do |inp, r, i, j|
+  function(:matches, inp: bytes, r: int(0..15), i: int(0..5), j: int(0..5), returns: bool) do |inp, r, i, j|
     decreases(r * 6 + (j - i)) do
       ite(const(:re)[r][:kind] == :eps, i == j,
           ite(const(:re)[r][:kind] == :set,
