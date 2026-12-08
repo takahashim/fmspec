@@ -43,7 +43,7 @@ lexer_kit は、CI で fmspec の版を固定している（`.github/workflows/c
 
 ### 実装
 
-- 変換器：`s.名前` の解決から、定数の分岐を除く。
+- 変換器：今の `const(:名前)` の解決（`Builder#ast_constant`）は、`s.名前` の解決（`Builder#ast_reference`）に委ねている。`ast_reference` から定数の分岐を除くと `const(:名前)` も解決できなくなるので、先に、定数の IR の参照（`{"const": 名前}`）を作る処理と、使った定数を `@ast_constants` に記録する処理を `ast_constant` に移す。そのうえで、`ast_reference` から定数の分岐を除き、定数の名前を書いたときのエラーに `const(:名前)` を案内する文を添える。
 - 中核：`ast.rs` の `s.名前` と `t.名前` の関係（状態変数でなければ `{"const": 名前}` とする分岐）を除き、`ast_check.rs` の対応する検査も除く。
 - 変異：定数の分岐を対象にしている変異があれば除く。
 
@@ -165,6 +165,7 @@ end
 - 最後の文が本体の式で、それより前の文は `名前 = 式` だけにする。条件を2行に分けて書く誤りを拒否する今の規則（ブロックの本体の式は1つ）は、代入でない文について保つ。
 - 書けるのは、式ブロックの本体の直下と、`function` の `decreases` のブロックの本体の直下である。減少量を省いた `function` では、本体の直下に書く。量化などの内側のブロックの中には書けない。
 - 式の制限は `let` と同じにする（量化などのブロックを含められない）。
+- 操作の名前付きの式（`名前 = expr { 式 }`、7）のブロックには書けない。`expr` の本体は、今の `let` と同じく式1つにする。途中の値は、別の `expr` に分けて名前を付ける（`subtotal = expr { s.sold + quantity }` と `total = expr { subtotal + 1 }`）。`expr` は操作全体に代入するので、本体の中の名前まで許すと、本体の中の名前を展開してから操作全体に代入する二段の順序が要り、中核の `let` の照合（本体が式1つであることを求める `let_parts`）も変わるからである。
 
 ### 右辺の環境
 
@@ -217,13 +218,28 @@ end
 
 そこで、呼ばれた順ではなく、呼び出しの位置で名前を決める。
 
-1. `choose` の中で、呼び出し元の位置（`caller_locations`）から、呼び出しの節点の `node_id` を得る（`RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location`）。Prism でコンパイルした CRuby では、この番号は Prism の節点の `node_id` と一致する（手元の Ruby 3.4 で確かめた）。
+1. `choose` の中で、呼び出し元の位置（`caller_locations`）から、呼び出しの節点の `node_id` を得る（`RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location`）。
 2. 仕様のファイルの写し（`Snapshot`）の構文木で、その `node_id` の `CallNode` を探す。
 3. その節点が、操作のブロックの直下の文 `名前 = choose(...)` の右辺であれば、その名前を選択の名前にする。そうでなければ（代入していない、ほかの式の中にある、操作のブロックの直下にない）、`Fmspec::BuildError` にする。
-4. 同じ節点から2度呼ばれたら、`Fmspec::BuildError` にする。
+4. 見つけた節点が `choose` の呼び出しで、その行が呼び出し元の行と同じであることを確かめる。違えば、`Fmspec::InternalError` にする。
+5. 同じ節点から2度呼ばれたら、`Fmspec::BuildError` にする。
 
-`node_id` を得られない処理系では、`choose` を使えない（エラーにする）。
-fmspec は、ブロックの範囲を得るのに、すでに CRuby の命令列の情報（`Locator.code_range`）に頼っている。
+### 節点の番号が一致する条件
+
+実行時の `node_id` が Prism の節点の `node_id` と一致するのは、Ruby のコードを Prism でコンパイルしたときだけである。
+Ruby 3.4.13 と 4.0.10 の既定の設定では一致した。
+3.3.14 の既定の設定と、3.4.13 を `--parser=parse.y` で動かしたときは、一致しなかった（番号は得られるが、別の節点を指す）。
+番号が得られるので、「番号を得られなければエラーにする」だけでは、この食い違いを見つけられない。
+
+そこで、次のようにする。
+
+- 対応する Ruby の下限を 3.4 に上げる（`fmspec.gemspec` の `required_ruby_version`、CI の Ruby の組、README と docs/verification.md の記載）。CI は 3.4 と 4.0 で検査する。
+- `choose` を呼んだときに、コードを Prism でコンパイルしているかを確かめる。`RUBY_DESCRIPTION` に `+PRISM` を含むかで判定でき、3.4.13 と 4.0.10 の既定の設定では含み、`--parser=parse.y` では含まないことを確かめた。含まなければ、`choose` は `Fmspec::BuildError` にし、Prism のパーサーで動かすよう案内する。
+- 4の行の照合は、判定を誤ったときの安全網である。
+
+parse.y でも動かすには、`RubyVM::AbstractSyntaxTree.of` で実行時と同じパーサーの構文木を得て、番号の節点の行と列の範囲を Prism の節点と照らす方法がある。
+同じ行に複数の `choose` があっても、列の範囲で区別できる。
+Ruby の下限を上げてよいので、この案では parse.y には対応しない。
 
 中核は、外側の名前の記録の `"choices"` を照らしているだけで、`choose` の引数は見ていないので、変わらない見込みである（実装のときに確かめる）。
 
@@ -303,6 +319,7 @@ fmspec の式には副作用がないので、計算した値は束縛しても�
 - 変換器：`ActionBuilder#let` を `expr` に改める。外側の名前を集める処理（`Locator.action_scope`）と、エラーの文を改める。`let` を書くと、`expr` で書くことを案内するエラーにする。
 - 中核：変わらない。宣言の記録の `"lets"` と、中核の `let_expands` などの内部の名前は、利用者に見えないので変えない。
 - 4の式ブロックの中の名前とは、互いに重ねない。
+- `expr` のブロックの本体は式1つで、4の `名前 = 式` は書けない（4を参照）。
 
 ## 含めないもの
 
