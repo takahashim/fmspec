@@ -378,6 +378,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],
   ["ir/ast_check.rs", "let want = eqk(k, \"true\");", "let want = eqk(k, \"false\");", "true と false を取り違える"],
   ["ir/ast_check.rs", "        return Some(cx.pid as i128);", "        return Some(cx.pid as i128 + 1);", "インスタンスの番号に、自分の次の番号を使う"],
+  ["ir/ast_check.rs", "                _ => AstCheck::Mismatch,\n            }\n        },\n    }\n}", "                _ => check_ast(bd, fb, &cx),\n            }\n        },\n    }\n}", "減少量を省いた定義で、IRの減少量が0かを確かめない"],
   ["ir/ast_check.rs", "        return if args.len() == 0 && is_var(e, i) {", "        return if is_var(e, i) {", "phase の引数を確かめない"],
   ["ir/ast_check.rs", "            if index_of_exec(&vs, l).is_none() {", "            if false {", "during の段階が段階の列にあるかを確かめない"],
   ["ir/ast_check.rs", "            if !is_phase_eq(&ys[t - j], i, &vs[t]) {", "            if !is_phase_eq(&ys[t - j], i, &vs[j]) {",

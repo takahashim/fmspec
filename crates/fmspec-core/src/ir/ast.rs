@@ -2236,18 +2236,32 @@ pub open spec fn fn_cx(ps: Seq<Seq<char>>, consts: Seq<Seq<char>>) -> AstCtx {
     }
 }
 
-/// 再帰的な定義の記録 `{"kind": "function", "name", "parameters": [引数の名前, ...], "body": decreases(減少量) { 式 }}` は、
-/// IRの同じ名前の関数に対応する。引数の名前の列がIRの関数の引数の名前の列と等しく、減少量と式が、引数をIRの同じ名前の
+/// 再帰的な定義の記録 `{"kind": "function", "name", "parameters": [引数の名前, ...], "body": 本体}` は、
+/// IRの同じ名前の関数に対応する。引数の名前の列がIRの関数の引数の名前の列と等しく、本体が、引数をIRの同じ名前の
 /// 局所変数とする文脈（[`fn_cx`]）で、IRの関数の `decreases` と `body` を表す。
+///
+/// - 本体が `decreases(減少量) { 式 }` なら、減少量がIRの `decreases` を、式がIRの `body` を表す
+/// - そうでなければ（減少量を省いた定義）、IRの `decreases` は整数 0 のリテラルで、本体の式がIRの `body` を表す。
+///   `decreases(0) { 式 }` と書いた定義と同じIRになる。自分自身を呼べば、減少量が減らないので評価エラーになる
+///
 /// 引数と戻り値の型は照らさない（操作の引数の型と同じく、構築時のRubyの値から作る）。
 pub open spec fn func_decl_rel(d: Json, ir: Json) -> bool {
     function_of(ir, name_of(d)) matches Some(f) && (get(d, "parameters"@) matches Some(pj) && str_list(pj) matches Some(ps)
-        && names_in(f, "params"@) == ps && (get(d, "body"@) matches Some(bd) && decreases_parts(bd) matches Some((m, blk))
-        && get(f, "decreases"@) is Some && get(f, "body"@) is Some && ast_rel(
-        m,
-        at(f, "decreases"@),
-        fn_cx(ps, names_in(ir, "constants"@)),
-    ) && gblock_rel(blk, at(f, "body"@), fn_cx(ps, names_in(ir, "constants"@)))))
+        && names_in(f, "params"@) == ps && (get(d, "body"@) matches Some(bd) && get(f, "decreases"@) is Some && get(
+        f,
+        "body"@,
+    ) is Some && match decreases_parts(bd) {
+        Some((m, blk)) => ast_rel(m, at(f, "decreases"@), fn_cx(ps, names_in(ir, "constants"@))) && gblock_rel(
+            blk,
+            at(f, "body"@),
+            fn_cx(ps, names_in(ir, "constants"@)),
+        ),
+        None => one(at(f, "decreases"@)) == Some(("int"@, Json::Int(0))) && ast_rel(
+            bd,
+            at(f, "body"@),
+            fn_cx(ps, names_in(ir, "constants"@)),
+        ),
+    }))
 }
 
 /// 宣言の記録は、記録が指すIRに対応する。

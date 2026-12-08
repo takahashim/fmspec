@@ -223,7 +223,8 @@ module Fmspec
 
     # 再帰的な定義（docs/plans/recursive_define.md）。展開せず、IR の関数 `ir` になる。`types` は引数の名前から型へ
     # （定義の引数の順）、`returns` は戻り値の型。`record` は中核に渡す宣言の記録
-    # {"kind" => "function", "name", "parameters", "body"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの射影。
+    # {"kind" => "function", "name", "parameters", "body"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの射影
+    # （減少量を省いた定義では、本体の式の射影）。
     Function = Struct.new(:name, :index, :types, :returns, :ir, :record) do
       def parameters = types.keys
     end
@@ -257,7 +258,7 @@ module Fmspec
     end
 
     # `Builder#define` から、引数の型と戻り値の型を書いた定義について呼ぶ。ブロックを特定し、本体
-    # `decreases(減少量) { 式 }` を変換して、再帰的な定義を返す。`types` は引数の名前から型へ、`returns` は戻り値の型。
+    # `decreases(減少量) { 式 }`（減少量を省いた定義では式だけ）を変換して、再帰的な定義を返す。`types` は引数の名前から型へ、`returns` は戻り値の型。
     #
     # 本体と減少量は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数だけである。
     # 本体からは、自分自身とそれより前の定義を、減少量からは、それより前の定義だけを呼べる。
@@ -845,6 +846,8 @@ module Fmspec
         @limit = nil
         # 再帰的な定義の本体を変換している間の、その定義 [名前, 番号, 引数の型, 戻り値の型]。本体から自分自身を呼べる。
         @function = nil
+        # 減少量を省いた定義の本体を変換している間の、その定義 [名前, 番号]。本体から自分自身を呼べない。
+        @unmeasured = nil
       end
 
       # 読んだ構築時の値。名前（文字列）から、リテラルの射影（中核の受理文法のJSON）へ。
@@ -866,14 +869,21 @@ module Fmspec
       end
 
       # 再帰的な定義のブロック `block` の本体 `decreases(減少量) { 式 }` を、[減少量の Int の式, 戻り値の型の式] に変換する。
+      # 本体が `decreases` の呼び出しでなければ、減少量を省いた定義として、本体の式を変換し、減少量を 0 にする
+      # （`decreases(0) { 式 }` と同じIR）。減少量を省いた定義は、自分自身を呼べない。
       # 引数は、IR の同じ名前の局所変数になる。
       def function_body(block, name, index, types, returns)
         @parameter = nil
         types.each { |parameter, type| @bound[parameter] = Expr.new({ "local" => parameter.to_s }, type.kind) }
         @open = types.keys
         call = body_of(block)
-        unless call.is_a?(Prism::CallNode) && call.name == :decreases && call.receiver.nil? && !call.safe_navigation?
-          fail_at(call, "再帰的な定義の本体は、decreases(減少量) { 式 } の形にします")
+        if parenthesized_decreases?(call)
+          fail_at(call, "decreases(減少量) { 式 } は、括弧で囲まずに本体に書きます")
+        end
+        unless call.is_a?(Prism::CallNode) && call.name == :decreases && call.receiver.nil?
+          @limit = index + 1
+          @unmeasured = [name, index]
+          return [Expr.lift(0), typed(call, returns.kind, "定義 #{name} の本体")]
         end
         inner = call.block
         fail_at(call, "decreases には、本体の式のブロックを直接付けます") unless inner.is_a?(Prism::BlockNode)
@@ -885,6 +895,17 @@ module Fmspec
         measure = checked(measure) { expression(measure).expect(:int, "定義 #{name} の減少量") }
         @limit = index + 1
         [measure, typed(body_of(inner), returns.kind, "定義 #{name} の本体")]
+      end
+
+      # 括弧で囲んだ `(decreases(...) { ... })`。
+      def parenthesized_decreases?(node)
+        return false unless node.is_a?(Prism::ParenthesesNode)
+
+        inner = node
+        while inner.is_a?(Prism::ParenthesesNode) || (inner.is_a?(Prism::StatementsNode) && inner.body.length == 1)
+          inner = inner.is_a?(Prism::ParenthesesNode) ? inner.body : inner.body.first
+        end
+        inner.is_a?(Prism::CallNode) && inner.name == :decreases && inner.receiver.nil?
       end
 
       # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
@@ -1267,6 +1288,13 @@ module Fmspec
         return instance_variable_reference(node) if instance_variable_reference?(node)
         return iteration(node) if iteration?(node)
         return function_call(node, *@function) if node.receiver.nil? && @function && name == @function.first
+        if node.receiver.nil? && @unmeasured && name == @unmeasured.first
+          # 展開する定義の本体の中（@limit がその定義の番号）からは、後の定義をそもそも呼べない。
+          if @limit > @unmeasured.last
+            fail_at(node, "自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます")
+          end
+          fail_at(node, "展開する定義の本体からは、それより前に定義したものだけを呼べます（#{name}）")
+        end
         if node.receiver.nil? && (definition = @builder.ast_definition(name))
           return function_call(node, definition.name, definition.index, definition.types, definition.returns) if definition.is_a?(Function)
 

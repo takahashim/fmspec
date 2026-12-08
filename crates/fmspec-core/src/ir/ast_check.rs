@@ -5154,6 +5154,7 @@ fn same_names(a: &Vec<Vec<char>>, b: &Vec<Vec<char>>) -> (r: bool)
 fn decreases_parts_exec(t: &Json) -> (r: Option<(&Json, &Json)>)
     ensures
         r matches Some((m, blk)) ==> decreases_parts(*t) == Some((*m, *blk)),
+        r is None ==> decreases_parts(*t) is None,
 {
     proof {
         reveal_strlit("call");
@@ -5249,10 +5250,7 @@ fn check_function(
         Some(x) => x,
         None => return AstCheck::Unsupported,
     };
-    let (m, blk) = match decreases_parts_exec(bd) {
-        Some(x) => x,
-        None => return AstCheck::Unsupported,
-    };
+    let parts = decreases_parts_exec(bd);
     let fm = match get_exec(f, "decreases") {
         Some(x) => x,
         None => return AstCheck::Mismatch,
@@ -5304,11 +5302,25 @@ fn check_function(
         assert(nochars@ =~= Seq::<char>::empty());
         assert(actx(cx) == fn_cx(strs(ps@), names_in(ir, "constants"@)));
     }
-    match check_ast(m, fm, &cx) {
-        AstCheck::Verified => {},
-        other => return other,
+    match parts {
+        Some((m, blk)) => {
+            match check_ast(m, fm, &cx) {
+                AstCheck::Verified => {},
+                other => return other,
+            }
+            check_gblock(blk, fb, &cx)
+        },
+        // 減少量を省いた定義：IRの減少量は整数 0 のリテラルで、本体の式がIRの本体を表す。
+        None => {
+            proof {
+                reveal_strlit("int");
+            }
+            match one_exec(fm) {
+                Some((k, Json::Int(0))) if eqk(k, "int") => check_ast(bd, fb, &cx),
+                _ => AstCheck::Mismatch,
+            }
+        },
     }
-    check_gblock(blk, fb, &cx)
 }
 
 /// 宣言の記録の列 `ds` の中に、名前 `n` の再帰的な定義の記録がある。
