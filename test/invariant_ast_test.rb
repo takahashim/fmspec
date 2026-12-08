@@ -1128,6 +1128,109 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
+  # 本体の途中の代入 `名前 = 式` は、式ブロックの直下と関数の本体に、最後の式の前にだけ書ける。
+  def test_body_local_errors_are_reported
+    rejected(/外側のローカル変数 outer には代入できません/) do
+      outer = 1
+      invariant(:i) do |s|
+        outer = s.n
+        outer > 0
+      end
+    end
+    rejected(/代入の右辺は、代入する名前 x を参照できません/) do
+      invariant(:i) do |s|
+        x = s.n + x
+        x > 0
+      end
+    end
+    rejected(/x は、この本体ですでに代入しています/) do
+      invariant(:i) do |s|
+        x = s.n
+        x = s.n + 1
+        x > 0
+      end
+    end
+    rejected(/s は、ブロックの引数か外側の名前と重なっています/) do
+      invariant(:i) do |s|
+        s = 1
+        s > 0
+      end
+    end
+    rejected(/ready は関数か定義の名前なので、代入する名前にできません/) do
+      define(:ready) { |x| x > 0 }
+      invariant(:i) do |s|
+        ready = s.n
+        ready > 0
+      end
+    end
+    rejected(/代入の右辺には、ブロック（量化や繰り返し）を書けません/) do
+      invariant(:i) do |s|
+        every = forall(:color) { |c| c == s.c }
+        every
+      end
+    end
+    rejected(/本体の最後には、代入ではなく式を書きます/) do
+      invariant(:i) do |s|
+        x = s.n > 0
+        y = x
+      end
+    end
+    rejected(/ブロックの本体は式1つにします（文が 2 個あります）/) do
+      invariant(:i) do |s|
+        s.n > 0
+        s.on
+      end
+    end
+    # 量化などの内側のブロックの中には書けない。
+    rejected(/ブロックの本体は式1つにします（文が 2 個あります）/) do
+      invariant(:i) do |s|
+        forall(:color) do |c|
+          same = c == s.c
+          same
+        end
+      end
+    end
+    # まだ代入していない名前は、Ruby ではメソッドの呼び出しになる。
+    rejected(/呼び出し later は使えません/) do
+      invariant(:i) do |s|
+        x = later + 1
+        later = s.n
+        x > 0
+      end
+    end
+    # let の本体は式1つのまま。展開する定義の本体も、式1つにする。
+    error = assert_raises(Fmspec::BuildError) do
+      base do
+        action :a do |s|
+          total = let do
+            y = s.n
+            y
+          end
+          update(:n) { total }
+        end
+      end
+    end
+    assert_match(/ブロックの本体は式1つにします（文が 2 個あります）。let の途中の値は、別の let に分けて名前を付けます/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      base do
+        define(:f) do |x|
+          y = x
+          y
+        end
+      end
+    end
+    assert_match(/定義の本体は式1つにします（文が 2 個あります）/, error.message)
+    error = assert_raises(Fmspec::BuildError) do
+      base do
+        function(:f, x: int(0..3), returns: int(0..3)) do |x|
+          y = x
+          decreases(0) { y }
+        end
+      end
+    end
+    assert_match(/decreases の前には代入を書けません。代入は decreases のブロックの中に書きます/, error.message)
+  end
+
   # let の本体の量化も、定義の本体の量化の中に入るなら、同じ名前の束縛変数を拒否する。
   def test_a_let_that_nests_a_binder_of_the_same_name_is_rejected
     error = assert_raises(Fmspec::BuildError) do

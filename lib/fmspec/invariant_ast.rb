@@ -302,18 +302,17 @@ module Fmspec
       if (fresh = parameters.find { |parameter| parameter.match?(/\A_\d+\z/) })
         fail_at.(node, "引数の名前 #{fresh} は、量化の変数の名前と重なるので使えません。別の名前にします")
       end
-      statements = node.body.is_a?(Prism::StatementsNode) ? node.body.body : [node.body].compact
-      fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
+      fail_at.(node, "関数の本体に式を書きます") if node.body.nil?
 
       build_time = BuildTime.new(block, snapshot.program)
-      closed!(statements.first, parameters, parameters, fail_at, build_time: build_time)
+      closed!(node.body, parameters, parameters, fail_at, build_time: build_time)
       compiler = Compiler.new(builder, block.source_location.first, what, build_time: build_time)
       measure, body = compiler.function_body(node, name, index, types, returns)
       ir = { "name" => name.to_s,
              "params" => types.map { |parameter, type| { "name" => parameter.to_s, "type" => type.to_ir } },
              "returns" => returns.to_ir, "decreases" => measure.node, "body" => body.node }
       record = { "kind" => "function", "name" => name.to_s, "parameters" => parameters.map(&:to_s),
-                 "body" => Projection.node(statements.first), "values" => value_records(compiler.values) }
+                 "body" => Projection.node(node), "values" => value_records(compiler.values) }
       Function.new(name, index, types, returns, ir, record)
     end
 
@@ -355,6 +354,12 @@ module Fmspec
           end
         end
         closed!(node.body, scope + names, parameters, fail_at, build_time: build_time, expanded: expanded) if node.body
+      when Prism::StatementsNode
+        # 本体の途中の代入 `名前 = 式` の名前は、後の文から参照できる。
+        node.body.each do |statement|
+          closed!(statement, scope, parameters, fail_at, build_time: build_time, expanded: expanded)
+          scope += [statement.name] if statement.is_a?(Prism::LocalVariableWriteNode)
+        end
       else
         node.compact_child_nodes.each do |child|
           closed!(child, scope, parameters, fail_at, build_time: build_time, expanded: expanded)
@@ -468,6 +473,9 @@ module Fmspec
         # if/elsif/else と条件演算子は、同じ IfNode になる。elsif は、偽の枝の IfNode である。
         when Prism::IfNode then { "if" => [node(node.predicate), *(Conditional.branches(node) or unexpected(node)).map { |branch| node(branch) }] }
         when Prism::LocalVariableReadNode then { "local" => node.name.to_s }
+        # 本体の途中の代入 `名前 = 式`。depth は、代入先の変数を宣言したスコープまでの深さ（0 なら、そのブロックの変数）。
+        when Prism::LocalVariableWriteNode
+          { "write" => { "name" => node.name.to_s, "depth" => node.depth, "value" => node(node.value) } }
         when Prism::CallNode then { "call" => call(node) }
         else unexpected(node)
         end
@@ -920,6 +928,8 @@ module Fmspec
         # domain のときの、前の公開引数の式（位置の順）。ブロックの2つ目以降の引数が指す。
         @domain = domain
         @lets = lets
+        # 本体の途中の代入の名前から、[右辺の構文木, 代入した位置の環境] へ。参照した位置で、右辺をその環境で変換する。
+        @locals = {}
         @build_time = build_time
         # 読んだ構築時の値。名前から、リテラルの射影へ。
         @values = {}
@@ -956,7 +966,7 @@ module Fmspec
 
       # BlockNode を、`kind` の式に変換する。`kind` が nil なら、式から型を決める。
       def convert_value(block, kind = :bool)
-        body = prepare(block)
+        body = prepare(block, locals: true)
         return expression(body) if kind.nil?
         return typed(body, kind, "#{@what} の本体") unless kind == :bool
 
@@ -972,7 +982,7 @@ module Fmspec
         @parameter = nil
         types.each { |parameter, type| @bound[parameter] = Expr.new({ "local" => parameter.to_s }, type.kind) }
         @open = types.keys
-        call = body_of(block)
+        call = body_of(block, locals: true)
         if parenthesized_decreases?(call)
           fail_at(call, "decreases(減少量) { 式 } は、括弧で囲まずに本体に書きます")
         end
@@ -980,6 +990,9 @@ module Fmspec
           @limit = index + 1
           @unmeasured = [name, index]
           return [Expr.lift(0), typed(call, returns.kind, "定義 #{name} の本体")]
+        end
+        unless @locals.empty?
+          fail_at(call, "decreases の前には代入を書けません。代入は decreases のブロックの中に書きます")
         end
         inner = call.block
         fail_at(call, "decreases には、本体の式のブロックを直接付けます") unless inner.is_a?(Prism::BlockNode)
@@ -990,7 +1003,7 @@ module Fmspec
         @limit = index
         measure = checked(measure) { expression(measure).expect(:int, "定義 #{name} の減少量") }
         @limit = index + 1
-        [measure, typed(body_of(inner), returns.kind, "定義 #{name} の本体")]
+        [measure, typed(body_of(inner, locals: true), returns.kind, "定義 #{name} の本体")]
       end
 
       # 括弧で囲んだ `(decreases(...) { ... })`。
@@ -1006,7 +1019,7 @@ module Fmspec
 
       # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
       def let_body(block)
-        body = prepare(block)
+        body = prepare(block, locals: "let の途中の値は、別の let に分けて名前を付けます")
         convert_node(body)
         body
       end
@@ -1014,7 +1027,7 @@ module Fmspec
       private
 
       # ブロックの引数を読み、本体のただ1つの式を返す。
-      def prepare(block)
+      def prepare(block, locals:)
         if @state && @contract
           @parameter = @state
           count = @contract[:output] ? 1..2 : 1..1
@@ -1037,7 +1050,7 @@ module Fmspec
         else
           @parameter = parameter(block)
         end
-        body_of(block)
+        body_of(block, locals: locals)
       end
 
       # ブロックの、ただ1つの通常の位置引数の名前。
@@ -1069,13 +1082,46 @@ module Fmspec
         end
       end
 
-      # ブロックの本体の、ただ1つの式。
-      def body_of(block)
+      # ブロックの本体の式。`locals` が true なら、最後の式の前に `名前 = 式` の代入を書ける（本体の途中の値の名前）。
+      # 文字列なら、代入を書けない位置で、本体が式1つでないときの案内である。
+      def body_of(block, locals: false)
         body = block.body
         statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
         return statements.first if statements.length == 1
+        unless locals == true && statements.length > 1 && statements[...-1].all?(Prism::LocalVariableWriteNode)
+          hint = case locals
+                 when true then "途中の値には、最後の式の前に 名前 = 式 の代入で名前を付けます"
+                 when String then locals
+                 end
+          fail_at(block, ["ブロックの本体は式1つにします（文が #{statements.length} 個あります）", hint].compact.join("。"))
+        end
 
-        fail_at(block, "ブロックの本体は式1つにします（文が #{statements.length} 個あります）")
+        *writes, last = statements
+        writes.each { |write| local_write(write) }
+        fail_at(last, "本体の最後には、代入ではなく式を書きます") if last.is_a?(Prism::LocalVariableWriteNode)
+        last
+      end
+
+      # 本体の途中の代入 `名前 = 式`。右辺は、代入した位置の環境で、参照した位置ごとに変換する。
+      def local_write(node)
+        name = node.name
+        fail_at(node, "外側のローカル変数 #{name} には代入できません。別の名前にします") unless node.depth.zero?
+        fail_at(node, "#{name} は、この本体ですでに代入しています。代入は名前ごとに1回にします") if @locals.key?(name)
+        if FUNCTIONS.key?(name) || name == DECREASES || @builder.ast_definition(name)
+          fail_at(node, "#{name} は関数か定義の名前なので、代入する名前にできません。別の名前にします")
+        end
+        if name == @parameter || name == @next || name == @out || [@bound, @outer, @lets, @instances, @arguments].any? { |names| names&.key?(name) }
+          fail_at(node, "#{name} は、ブロックの引数か外側の名前と重なっています。別の名前にします")
+        end
+        Locator.walk(node.value) do |child|
+          fail_at(child, "代入の右辺には、ブロック（量化や繰り返し）を書けません") if child.is_a?(Prism::BlockNode)
+          if child.is_a?(Prism::LocalVariableReadNode) && child.name == name
+            fail_at(child, "代入の右辺は、代入する名前 #{name} を参照できません")
+          end
+        end
+        env = environment
+        within(env) { convert_node(node.value) }
+        @locals = @locals.merge(name => [node.value, env])
       end
 
       # 型の決まった式。
@@ -1275,6 +1321,10 @@ module Fmspec
         return @bound.fetch(node.name) if @bound.key?(node.name)
         return @outer.fetch(node.name) if @outer.key?(node.name)
         return within(let_environment) { convert_node(@lets.fetch(node.name)) } if @lets.key?(node.name)
+        if @locals&.key?(node.name)
+          value, env = @locals.fetch(node.name)
+          return within(env) { convert_node(value) }
+        end
         return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
 
         if @next && node.name == @next
@@ -1447,7 +1497,7 @@ module Fmspec
         caller = environment
         # 本体の構築時の値は、定義の位置で読み、定義の記録に残す（展開する前にリテラルにする値）。
         body = [{}, {}, {}, nil, nil, nil, definition.parameters.zip(arguments.map { |a| [a, caller] }).to_h,
-                definition.index, definition.build_time, definition.values]
+                definition.index, definition.build_time, definition.values, {}]
         value = within(body) { convert_node(definition.body) }
         definition.used = true
         value
@@ -1478,7 +1528,7 @@ module Fmspec
 
       # 名前を解決する環境。`@build_time` と `@values` は、構築時の値を読む位置と、読んだ値の記録である。展開する定義の
       # 本体を変換する間は、定義の位置のものに替える。
-      ENVIRONMENT = %i[@bound @outer @instances @parameter @next @out @arguments @limit @build_time @values].freeze
+      ENVIRONMENT = %i[@bound @outer @instances @parameter @next @out @arguments @limit @build_time @values @locals].freeze
 
       # 名前を解決する環境。
       def environment = ENVIRONMENT.map { |variable| instance_variable_get(variable) }
@@ -1486,7 +1536,7 @@ module Fmspec
       # let の本体を変換する環境。操作のブロックの直下と同じで、束縛変数も遷移後の状態も見えない。
       def let_environment
         top = { :@bound => {}, :@outer => @outer, :@instances => {}, :@parameter => @state, :@build_time => @build_time,
-                :@values => @values }
+                :@values => @values, :@locals => {} }
         ENVIRONMENT.map { |variable| top[variable] }
       end
 

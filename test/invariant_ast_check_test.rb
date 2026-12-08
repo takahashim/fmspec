@@ -1727,6 +1727,75 @@ class InvariantAstCheckTest < Minitest::Test
     end
   end
 
+  # 本体の途中の代入 `名前 = 式`。後の文から名前で参照でき、参照は右辺の式を表す。式ブロック、遷移契約、
+  # 関数の本体（減少量のブロックの中と、減少量を省いた本体）に書ける。
+  def body_locals
+    Fmspec.define(:body_locals) do
+      state :n, int(0..9), initial: 0
+      state :l, list_of(int(0..3), max: 3), initial: []
+      function(:twice, x: int(0..9), returns: int(0..18)) do |x|
+        y = x + x
+        y
+      end
+      function(:sum_from, l: list_of(int(0..3), max: 3), i: int(0..3), returns: int(0..9)) do |l, i|
+        decreases(l.size - i) do
+          rest = i + 1
+          i >= l.size ? 0 : l[i] + sum_from(l, rest)
+        end
+      end
+      action :inc do |s|
+        guard do
+          after = s.n + 1
+          after <= 9
+        end
+        update(:n) do
+          a = s.n + 1
+          b = a * 1
+          b
+        end
+        ensures(:grows) do |t|
+          now = t.n
+          now > s.n
+        end
+      end
+      invariant(:bounded) do |s|
+        total = sum_from(s.l, 0)
+        total <= 9 && forall(s.l) { |x| x <= total }
+      end
+    end
+  end
+
+  def test_body_locals_are_verified_and_match_the_expected_ir
+    built = body_locals
+    assert(built.ast_checks.values.all?("verified"), built.ast_checks.inspect)
+    assert_equal 6, built.ast_checks.size
+    ir = built.to_ir
+    action = ir["actions"].first
+    assert_equal({ "le" => [{ "add" => [{ "var" => 0 }, { "int" => 1 }] }, { "int" => 9 }] }, action["guard"])
+    assert_equal({ "mul" => [{ "add" => [{ "var" => 0 }, { "int" => 1 }] }, { "int" => 1 }] }, action["updates"].first["expr"])
+    twice = ir["functions"].find { |f| f["name"] == "twice" }
+    assert_equal({ "add" => [{ "local" => "x" }, { "local" => "x" }] }, twice["body"])
+  end
+
+  # 中核は、射影の代入を名前の参照に代入してからIRと照らす。外側の変数への代入（depth が 0 でない）や、
+  # 右辺の違う代入は、IRと対応しないか、対応を定めていない構文として扱う。
+  def test_a_wrong_body_local_is_detected
+    original = Fmspec::InvariantAST::Projection.method(:node)
+    tampers = {
+      "外側の変数への代入" => ->(tree) { tree.key?("write") ? { "write" => tree["write"].merge("depth" => 1) } : tree },
+      "右辺" => lambda do |tree|
+        tree.key?("write") && tree["write"]["name"] == "a" ? { "write" => tree["write"].merge("value" => { "integer" => 2 }) } : tree
+      end,
+      "名前" => ->(tree) { tree.key?("write") && tree["write"]["name"] == "b" ? { "write" => tree["write"].merge("name" => "a") } : tree }
+    }
+    tampers.each do |what, tamper|
+      Fmspec::InvariantAST::Projection.define_singleton_method(:node) { |node| tamper.(original.(node)) }
+      assert_raises(Fmspec::InternalError, what) { body_locals }
+    end
+  ensure
+    Fmspec::InvariantAST::Projection.define_singleton_method(:node, original)
+  end
+
   # 名前付きの式（let）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
   def lets
     Fmspec.define(:lets) do

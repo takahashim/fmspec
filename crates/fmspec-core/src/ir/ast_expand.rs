@@ -18,6 +18,10 @@
 //!
 //! 展開した木は、展開の前の木と同じく、[`crate::ir::ast::ast_rel`] でIRと照らす。
 //!
+//! ブロックの本体の途中の代入 `{"write": {"name", "depth", "value"}}` は、定義の展開と let の代入の前に、
+//! 後の文の名前の参照に右辺を代入する（[`localized`]）。代入の名前は互いにもブロックの引数とも重ならず、
+//! 右辺は自分と後の名前を参照せず、代入で名前は捕まらない。
+//!
 //! 操作の記録の `"lets": [{"name", "block"}, ...]` は、`let` で名前を付けた式である。定義の展開の前に、記録の中の
 //! let の名前の参照に、その式を代入する（[`let_expands`]）。let の式は前の let だけを参照でき、名前は互いにも外側の
 //! 名前とも重ならず、代入で名前は捕まらない。
@@ -431,6 +435,124 @@ pub open spec fn let_expands(d: Json, y: Json) -> bool {
     }
 }
 
+// ---- 本体の途中の代入 ----
+
+/// 本体の代入の文 `{"write": {"name": 名前, "depth": 0, "value": 式}}` の名前と右辺。`depth` は Prism の、
+/// 代入先の変数を宣言したスコープまでの深さで、0 なら、代入を書いたブロックの変数である。
+pub open spec fn write_parts(s: Json) -> Option<(Seq<char>, Json)> {
+    match one(s) {
+        Some((k, w)) => if k == "write"@ && get(w, "depth"@) == Some(Json::Int(0)) {
+            match (get(w, "name"@), get(w, "value"@)) {
+                (Some(nj), Some(v)) => match str_of(nj) {
+                    Some(n) => Some((n, v)),
+                    None => None,
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 本体の文が2つ以上のブロックの、引数の名前、最後の文より前の文の列、最後の文。
+pub open spec fn local_block(t: Json) -> Option<(Seq<Seq<char>>, Seq<Json>, Json)> {
+    match block_parts(t) {
+        Some((ps, body)) => match arr(body) {
+            Some(xs) => if xs.len() >= 2 {
+                Some((ps, xs.take(xs.len() - 1), xs[xs.len() - 1]))
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `i` 番目の代入の文 `w` は、名前 `ns[i]` に右辺を代入する。右辺の前の代入の名前の参照に、それらの式を代入した木が
+/// `ebs[i]` で、代入で名前は捕まらない。右辺は、自分と後の代入の名前を参照しない（Ruby では、代入する前の変数は nil で、
+/// まだ代入していない名前はメソッドの呼び出しである）。
+pub open spec fn local_expanded(w: Json, ns: Seq<Seq<char>>, i: int, ebs: Seq<Json>) -> bool {
+    local_substituted(w, ns, i, ebs) && local_fresh(w, ns, i)
+}
+
+/// `i` 番目の代入の文 `w` の名前が `ns[i]` で、右辺に前の代入を代入した木が `ebs[i]` である。
+pub open spec fn local_substituted(w: Json, ns: Seq<Seq<char>>, i: int, ebs: Seq<Json>) -> bool {
+    match write_parts(w) {
+        Some((n, v)) => n == ns[i] && substituted(v, ns.take(i), ebs.take(i), ebs[i]) && hygienic(v, ns.take(i), ebs.take(i)),
+        None => false,
+    }
+}
+
+/// `i` 番目の代入の文 `w` の右辺は、`ns` の `i` 番目以降の名前を参照しない。
+pub open spec fn local_fresh(w: Json, ns: Seq<Seq<char>>, i: int) -> bool {
+    match write_parts(w) {
+        Some((_n, v)) => forall|j: int| i <= j < ns.len() ==> !mentions(v, #[trigger] ns[j]),
+        None => false,
+    }
+}
+
+/// 代入の文の列 `ws` の名前が `ns` で、前の代入を代入した右辺が `ebs` である。名前は互いに重ならず、
+/// ブロックの引数 `ps` とも重ならない。
+pub open spec fn locals_expanded(ws: Seq<Json>, ns: Seq<Seq<char>>, ebs: Seq<Json>, ps: Seq<Seq<char>>) -> bool {
+    &&& ns.len() == ws.len()
+    &&& ebs.len() == ws.len()
+    &&& forall|i: int| 0 <= i < ws.len() ==> #[trigger] local_expanded(ws[i], ns, i, ebs)
+    &&& forall|i: int, j: int| 0 <= i < j < ns.len() ==> #[trigger] ns[i] != #[trigger] ns[j]
+    &&& forall|i: int| 0 <= i < ns.len() ==> !ps.contains(#[trigger] ns[i])
+}
+
+/// ブロックの要素 `z` は、要素 `m` と同じで、`"body"` だけを、最後の式 `e` に代入の式を代入した木の1つの文にする。
+pub open spec fn body_member(m: Member, z: Member, e: Json, ns: Seq<Seq<char>>, ebs: Seq<Json>) -> bool {
+    &&& m.key@ == z.key@
+    &&& if m.key@ == "body"@ {
+        z.value matches Json::Arr(ys) && ys@.len() == 1 && substituted(e, ns, ebs, ys@[0])
+    } else {
+        same(m.value, z.value)
+    }
+}
+
+/// `x` は、ブロック `t` の本体を、最後の式 `e` に代入の式を代入した木だけにしたブロックである。
+pub open spec fn block_with_body(t: Json, x: Json, e: Json, ns: Seq<Seq<char>>, ebs: Seq<Json>) -> bool {
+    match (t, x) {
+        (Json::Obj(ms), Json::Obj(zs)) => ms@.len() == 1 && zs@.len() == 1 && ms@[0].key@ == zs@[0].key@ && match (
+            ms@[0].value,
+            zs@[0].value,
+        ) {
+            (Json::Obj(bs), Json::Obj(cs)) => bs@.len() == cs@.len() && forall|i: int|
+                0 <= i < bs@.len() ==> body_member(#[trigger] bs@[i], cs@[i], e, ns, ebs),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// `x` は、`t` の中の、本体の途中に代入の文 `名前 = 式` を持つブロックの、名前の参照に右辺を代入した木である。
+///
+/// 代入の文のあるブロックは、最後の式の代入の名前の参照に、右辺（前の代入を代入したもの）を代入した式だけを
+/// 本体にしたブロックになる。代入の名前は、互いにもブロックの引数とも重ならず、右辺は自分と後の名前を参照せず、
+/// 代入で名前は捕まらない。そうしたブロックの中は、たどらない（代入は、式ブロックの直下にだけ書く）。
+/// ほかの節点は、同じ形のまま子をたどる。
+pub open spec fn localized(t: Json, x: Json) -> bool
+    decreases t,
+    via localized_dec
+{
+    match local_block(t) {
+        Some((ps, ws, e)) => exists|ns: Seq<Seq<char>>, ebs: Seq<Json>|
+            #[trigger] let_witness(ns, ebs) && locals_expanded(ws, ns, ebs, ps) && hygienic(e, ns, ebs)
+                && block_with_body(t, x, e, ns, ebs),
+        None => match (t, x) {
+            (Json::Arr(xs), Json::Arr(ys)) => xs@.len() == ys@.len() && forall|i: int|
+                0 <= i < xs@.len() ==> localized(#[trigger] xs@[i], ys@[i]),
+            (Json::Obj(ms), Json::Obj(ns)) => ms@.len() == ns@.len() && forall|i: int|
+                0 <= i < ms@.len() ==> (#[trigger] ms@[i]).key@ == ns@[i].key@ && localized(ms@[i].value, ns@[i].value),
+            _ => same(t, x),
+        },
+    }
+}
+
 #[via_fn]
 proof fn same_dec(a: Json, x: Json) {
     lemma_children_dec(a);
@@ -450,6 +572,11 @@ proof fn instantiated_dec(
     vals: Seq<Json>,
     x: Json,
 ) {
+    lemma_children_dec(t);
+}
+
+#[via_fn]
+proof fn localized_dec(t: Json, x: Json) {
     lemma_children_dec(t);
 }
 
@@ -1706,6 +1833,272 @@ pub fn expand_lets(d: &Json) -> (r: Option<Json>)
         assert(lets_expanded(ls@, strs(ns@), ebs@, outer_names(*d)));
     }
     Some(y)
+}
+
+/// 代入の文の名前と右辺（[`write_parts`]）。
+fn write_parts_exec(s: &Json) -> (r: Option<(&Vec<char>, &Json)>)
+    ensures
+        r matches Some((n, v)) ==> write_parts(*s) == Some((n@, *v)),
+{
+    proof {
+        reveal_strlit("write");
+        reveal_strlit("depth");
+        reveal_strlit("name");
+        reveal_strlit("value");
+    }
+    let (k, w) = match one_exec(s) {
+        Some(x) => x,
+        None => return None,
+    };
+    if !eqk(k, "write") {
+        return None;
+    }
+    match get_exec(w, "depth") {
+        Some(Json::Int(0)) => {},
+        _ => return None,
+    }
+    match (get_exec(w, "name"), get_exec(w, "value")) {
+        (Some(nj), Some(v)) => match str_exec(nj) {
+            Some(n) => Some((n, v)),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// 本体の文が2つ以上のブロックの、引数の名前と本体の文の列（[`local_block`]）。
+fn local_block_exec(t: &Json) -> (r: Option<(Vec<Vec<char>>, &Vec<Json>)>)
+    ensures
+        match r {
+            Some((ps, xs)) => xs@.len() >= 2 && local_block(*t) == Some(
+                (strs(ps@), xs@.take(xs@.len() - 1), xs@[xs@.len() - 1]),
+            ),
+            None => local_block(*t) is None,
+        },
+{
+    let (ps, body) = match block_parts_exec(t) {
+        Some(x) => x,
+        None => return None,
+    };
+    match arr_exec(body) {
+        Some(xs) => if xs.len() >= 2 {
+            Some((ps, xs))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// 本体の途中の代入を、名前の参照に代入する（[`localized`]）。代入できなければ `None`。
+pub fn localize(t: &Json) -> (r: Option<Json>)
+    ensures
+        r matches Some(x) ==> localized(*t, x),
+    decreases t,
+{
+    proof {
+        lemma_children_dec(*t);
+    }
+    if let Some((ps, xs)) = local_block_exec(t) {
+        return localize_block(t, &ps, xs);
+    }
+    match t {
+        Json::Arr(xs) => {
+            let mut ys: Vec<Json> = Vec::new();
+            let mut i = 0;
+            while i < xs.len()
+                invariant
+                    i <= xs@.len(),
+                    ys@.len() == i,
+                    *t == Json::Arr(*xs),
+                    forall|q: int| 0 <= q < xs@.len() ==> decreases_to!(*t => #[trigger] xs@[q]),
+                    forall|q: int| 0 <= q < i ==> localized(#[trigger] xs@[q], ys@[q]),
+                decreases xs.len() - i,
+            {
+                match localize(&xs[i]) {
+                    Some(y) => ys.push(y),
+                    None => return None,
+                }
+                i += 1;
+            }
+            Some(Json::Arr(ys))
+        },
+        Json::Obj(ms) => {
+            let mut ns: Vec<Member> = Vec::new();
+            let mut i = 0;
+            while i < ms.len()
+                invariant
+                    i <= ms@.len(),
+                    ns@.len() == i,
+                    *t == Json::Obj(*ms),
+                    forall|q: int| 0 <= q < ms@.len() ==> decreases_to!(*t => (#[trigger] ms@[q]).value),
+                    forall|q: int|
+                        0 <= q < i ==> (#[trigger] ms@[q]).key@ == ns@[q].key@ && localized(ms@[q].value, ns@[q].value),
+                decreases ms.len() - i,
+            {
+                match localize(&ms[i].value) {
+                    Some(v) => ns.push(Member { key: copy_chars(&ms[i].key), value: v }),
+                    None => return None,
+                }
+                i += 1;
+            }
+            Some(Json::Obj(ns))
+        },
+        _ => Some(copy_exec(t)),
+    }
+}
+
+/// 本体の途中に代入のあるブロック `t`（引数 `ps`、本体の文 `xs`）の、代入を最後の式に代入したブロック。
+fn localize_block(t: &Json, ps: &Vec<Vec<char>>, xs: &Vec<Json>) -> (r: Option<Json>)
+    requires
+        xs@.len() >= 2,
+        local_block(*t) == Some((strs(ps@), xs@.take(xs@.len() - 1), xs@[xs@.len() - 1])),
+    ensures
+        r matches Some(x) ==> localized(*t, x),
+{
+    let k = xs.len() - 1;
+    let ghost ws = xs@.take(k as int);
+    let mut ns: Vec<Vec<char>> = Vec::new();
+    let mut ebs: Vec<Json> = Vec::new();
+    let mut i = 0;
+    while i < k
+        invariant
+            k == xs@.len() - 1,
+            ws == xs@.take(k as int),
+            i <= k,
+            ns@.len() == i,
+            ebs@.len() == i,
+            forall|q: int| 0 <= q < i ==> #[trigger] local_substituted(ws[q], strs(ns@), q, ebs@),
+            forall|q: int, p: int| 0 <= q < p < i ==> #[trigger] strs(ns@)[q] != #[trigger] strs(ns@)[p],
+            forall|q: int| 0 <= q < i ==> !strs(ps@).contains(#[trigger] strs(ns@)[q]),
+        decreases k - i,
+    {
+        let (n, v) = match write_parts_exec(&xs[i]) {
+            Some(x) => x,
+            None => return None,
+        };
+        if contains_exec(&ns, n) || contains_exec(ps, n) || !hygienic_exec(v, &ns, &ebs) {
+            return None;
+        }
+        let eb = subst_exec(v, &ns, &ebs);
+        let ghost ns0 = strs(ns@);
+        let ghost ebs0 = ebs@;
+        ns.push(copy_chars(n));
+        ebs.push(eb);
+        proof {
+            assert(ws[i as int] == xs@[i as int]);
+            assert(strs(ns@) =~= ns0.push(n@));
+            assert(ebs@ =~= ebs0.push(eb));
+            assert forall|q: int| 0 <= q <= i implies strs(ns@).take(q) =~= ns0.take(q) && ebs@.take(q) =~= ebs0.take(
+                q,
+            ) by {}
+            assert(ns0.take(i as int) =~= ns0);
+            assert(ebs0.take(i as int) =~= ebs0);
+            assert forall|q: int| 0 <= q < i + 1 implies #[trigger] local_substituted(ws[q], strs(ns@), q, ebs@) by {
+                assert(strs(ns@).take(q) =~= ns0.take(q));
+                assert(ebs@.take(q) =~= ebs0.take(q));
+                if q < i {
+                    assert(local_substituted(ws[q], ns0, q, ebs0));
+                }
+            }
+            assert forall|q: int, p: int| 0 <= q < p < i + 1 implies #[trigger] strs(ns@)[q] != #[trigger] strs(
+                ns@,
+            )[p] by {
+                if p == i {
+                    assert(ns0[q] != n@);
+                }
+            }
+        }
+        i += 1;
+    }
+    // 右辺は、自分と後の代入の名前を参照しない。
+    let mut i = 0;
+    while i < k
+        invariant
+            k == xs@.len() - 1,
+            ws == xs@.take(k as int),
+            i <= k,
+            ns@.len() == k,
+            forall|q: int| 0 <= q < i ==> #[trigger] local_fresh(ws[q], strs(ns@), q),
+        decreases k - i,
+    {
+        let (_n, v) = match write_parts_exec(&xs[i]) {
+            Some(x) => x,
+            None => return None,
+        };
+        let mut names: Vec<Vec<char>> = Vec::new();
+        collect_mentions(v, &mut names);
+        let mut j = i;
+        while j < k
+            invariant
+                i <= j <= k,
+                ns@.len() == k,
+                forall|w: Seq<char>| mentions(*v, w) ==> #[trigger] strs(names@).contains(w),
+                forall|p: int| i <= p < j ==> !mentions(*v, #[trigger] strs(ns@)[p]),
+            decreases k - j,
+        {
+            if contains_exec(&names, &ns[j]) {
+                return None;
+            }
+            j += 1;
+        }
+        proof {
+            assert(ws[i as int] == xs@[i as int]);
+            assert(local_fresh(ws[i as int], strs(ns@), i as int));
+        }
+        i += 1;
+    }
+    let e = &xs[k];
+    if !hygienic_exec(e, &ns, &ebs) {
+        return None;
+    }
+    let (ms, bs) = match t {
+        Json::Obj(ms) => if ms.len() == 1 {
+            match &ms[0].value {
+                Json::Obj(bs) => (ms, bs),
+                _ => return None,
+            }
+        } else {
+            return None;
+        },
+        _ => return None,
+    };
+    let mut cs: Vec<Member> = Vec::new();
+    let mut q = 0;
+    while q < bs.len()
+        invariant
+            q <= bs@.len(),
+            cs@.len() == q,
+            ns@.len() == ebs@.len(),
+            forall|p: int| 0 <= p < q ==> body_member(#[trigger] bs@[p], cs@[p], *e, strs(ns@), ebs@),
+        decreases bs.len() - q,
+    {
+        proof {
+            reveal_strlit("body");
+        }
+        let v = if eqk(&bs[q].key, "body") {
+            let mut ys: Vec<Json> = Vec::new();
+            ys.push(subst_exec(e, &ns, &ebs));
+            Json::Arr(ys)
+        } else {
+            copy_exec(&bs[q].value)
+        };
+        cs.push(Member { key: copy_chars(&bs[q].key), value: v });
+        q += 1;
+    }
+    let mut zs: Vec<Member> = Vec::new();
+    zs.push(Member { key: copy_chars(&ms[0].key), value: Json::Obj(cs) });
+    let x = Json::Obj(zs);
+    proof {
+        assert(let_witness(strs(ns@), ebs@));
+        assert forall|q: int| 0 <= q < ws.len() implies #[trigger] local_expanded(ws[q], strs(ns@), q, ebs@) by {
+            assert(local_substituted(ws[q], strs(ns@), q, ebs@));
+            assert(local_fresh(ws[q], strs(ns@), q));
+        }
+        assert(locals_expanded(ws, strs(ns@), ebs@, strs(ps@)));
+        assert(block_with_body(*t, x, *e, strs(ns@), ebs@));
+    }
+    Some(x)
 }
 
 } // verus!
