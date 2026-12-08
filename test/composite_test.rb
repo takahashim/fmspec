@@ -47,7 +47,7 @@ class CompositeTest < Minitest::Test
       state :balance, map_of(item, int(0..2)), initial: { bread: 1 }
 
       action :deposit, k: item do |s, k|
-        current = let { ite(s.balance.key?(k), s.balance[k], 0) }
+        current = let { s.balance.key?(k) ? s.balance[k] : 0 }
         guard { current < limit }
         update(:balance) { s.balance.put(k, current + 1) }
       end
@@ -212,13 +212,13 @@ class CompositeTest < Minitest::Test
       action :swap, out: domain { |s| s.seated }, inn: domain { |s, out| s.waiting.delete(out) } do |s, out, inn|
         guard { s.seated.size >= least }
         update(:waiting) { s.waiting.add(out).delete(inn) }
-        update(:seated) { ite(s.seated[1] == out, s.seated.pop.push(inn), s.seated.shift.push(inn)) }
+        update(:seated) { s.seated[1] == out ? s.seated.pop.push(inn) : s.seated.shift.push(inn) }
       end
 
       action :leave do |s|
         victim = choose(:victim, domain { s.seated })
         update(:waiting) { s.waiting.add(victim) }
-        update(:seated) { ite(s.seated.first == victim, s.seated.shift, s.seated.pop) }
+        update(:seated) { s.seated.first == victim ? s.seated.shift : s.seated.pop }
       end
 
       invariant(:everyone) { |s| forall(:user) { |x| s.waiting.include?(x) || s.seated.include?(x) } }
@@ -269,7 +269,7 @@ class CompositeTest < Minitest::Test
 
       action :add, x: item do |s, x|
         update(:items) { s.items.add(x) }
-        update(:history) { ite(s.history.size < 2, s.history.push(x), s.history.shift.push(x)) }
+        update(:history) { s.history.size < 2 ? s.history.push(x) : s.history.shift.push(x) }
       end
     end
   end

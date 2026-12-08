@@ -374,6 +374,9 @@ VERUS_MUTANTS = [
   ["ir/ir_check.rs", "(Some(x), None) => inits.len() == 1 && check_top(x, &inits[0], ns, 0, 0),", "(Some(x), None) => inits.len() >= 1 && check_top(x, &inits[0], ns, 0, 0),", "initial の候補を1つに限らない"],
   ["ir/ir_json.rs", "Json::Int(n) => *n >= 0 && (*n as u128) == (x as u128),", "Json::Int(n) => (*n as u128) == (x as u128),", "負の数を添字として受け入れる"],
   # 式ブロックの構文木とIRの対応の検査
+  ["ir/ast_check.rs", "    } else if eqk(k, \"if\") {\n        match ir_op_exec(e, \"ite\") {", "    } else if eqk(k, \"if\") {\n        match ir_op_exec(e, \"any\") {", "if を ite 以外のIRと照らす"],
+  ["ir/ast_check.rs", "            Some(ys) => if ys.len() == 3 {\n                let r = check_list(b, ys, 0, cx);", "            Some(ys) => if true {\n                let r = check_list(b, ys, 0, cx);", "if の ite の引数の数を確かめない"],
+  ["ir/ast_check.rs", "                let r = check_list(b, ys, 0, cx);\n                proof {\n                    assert(ys@.skip(0) =~= ys@);\n                }\n                r\n            } else {\n                AstCheck::Mismatch", "                let r = check_list(b, ys, 1, cx);\n                proof {\n                    assert(ys@.skip(0) =~= ys@);\n                }\n                r\n            } else {\n                AstCheck::Mismatch", "if の条件を照らさない"],
   ["ir/ast_check.rs", "    } else if eqk(name, \"<=\") {\n        Some(\"le\")", "    } else if eqk(name, \"<=\") {\n        Some(\"lt\")", "<= を lt にする"],
   ["ir/ast_check.rs", "Some((k, x)) => eqk(k, \"var\") && is_nat(x, i),", "Some((k, _)) => eqk(k, \"var\"),", "状態変数の添字を確かめない"],
   ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],
@@ -419,7 +422,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "                    Some(x) => chars_eq(x, l),", "                    Some(_) => true,", "Record のフィールドの名前を確かめない"],
   ["ir/ast_check.rs", "                Some(Json::Int(m)) => *m == n,", "                Some(Json::Int(_)) => true,", "Tuple の番号を確かめない"],
   ["ir/ast_check.rs", "        Some(\"is_some\")", "        Some(\"is_none\")", "some? を is_none にする"],
-  ["ir/ast_check.rs", "        Some((\"ite\", 3))", "        Some((\"ite\", 2))", "ite の引数の数を変える"],
+  ["ir/ast_check.rs", "        Some((\"implies\", 2))", "        Some((\"implies\", 1))", "implies の引数の数を変える"],
   ["ir/ast_check.rs", "        i += 1;\n        k += 1;", "        i += 1;", "式の列の比べる位置を進めない"],
   ["ir/ast_check.rs", "match ir_op_exec(e, \"tuple\") {", "match ir_op_exec(e, \"list\") {", "Tuple の値を list にする"],
   ["ir/ast_check.rs", "                Some(s) => chars_eq(s, p),", "                Some(_) => true,", "受け手がブロックの引数かを確かめない"],

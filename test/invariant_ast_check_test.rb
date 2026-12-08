@@ -60,7 +60,7 @@ class InvariantAstCheckTest < Minitest::Test
       invariant(:arithmetic) { |s| (s.n + 1) * 2 - const(:limit) / 2 % 3 >= -1 }
       invariant(:logic) { |s| !(s.n < 3) && s.on || s.n != const(:limit) && (s.on == false) }
       invariant(:label) { |s| s.c == :red && :green != s.c }
-      invariant(:conditional) { |s| implies(s.on, ite(s.n > 0, s.c, s.c) == :red) }
+      invariant(:conditional) { |s| implies(s.on, (s.n > 0 ? s.c : s.c) == :red) }
     end
     assert_equal({ "arithmetic" => "verified", "logic" => "verified", "label" => "verified",
                    "conditional" => "verified" }, checked.ast_checks)
@@ -132,13 +132,13 @@ class InvariantAstCheckTest < Minitest::Test
       "オペランドの順" => ->(node) { node.key?("add") ? { "add" => node["add"].reverse } : node },
       "&& と ||" => ->(node) { node.key?("all") ? { "any" => node["all"] } : node },
       "ラベル" => ->(node) { node["enum"] ? { "enum" => node["enum"].merge("variant" => "green") } : node },
-      "ite の枝" => ->(node) { node.key?("ite") ? { "ite" => node["ite"].values_at(0, 2, 1) } : node },
+      "if の枝" => ->(node) { node.key?("ite") ? { "ite" => node["ite"].values_at(0, 2, 1) } : node },
       "implies の向き" => ->(node) { node.key?("implies") ? { "implies" => node["implies"].reverse } : node }
     }
     tampers.each do |what, tamper|
       error = assert_raises(Fmspec::InternalError, what) do
         with_converter(tamper) do
-          model { invariant(:i) { |s| s.n + 1 <= const(:limit) && !s.on && implies(s.on, ite(s.on, s.n, 2) == 1 && s.c == :red) } }
+          model { invariant(:i) { |s| s.n + 1 <= const(:limit) && !s.on && implies(s.on, (s.on ? s.n : 2) == 1 && s.c == :red) } }
         end
       end
       assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
@@ -272,7 +272,7 @@ class InvariantAstCheckTest < Minitest::Test
       state :n, int(0..3), initial_in: 0..3
       state :on, bool, initial_in: [false, true]
       initially { |s| s.n < 2 && (s.on || s.n == 0) }
-      action(:step) { |s| update(:n) { ite(s.n < 3, s.n + 1, 0) } }
+      action(:step) { |s| update(:n) { s.n < 3 ? s.n + 1 : 0 } }
       monitors.times do |i|
         responds(:"done#{i}", within: 3) do
           trigger { |s| s.on }
@@ -429,7 +429,7 @@ class InvariantAstCheckTest < Minitest::Test
         on_crash do |s|
           guard { s.faults < 2 }
           guard { s.queue < 3 || id == 0 }
-          update(:queue) { ite(s.holding, s.queue + 1, s.queue) }
+          update(:queue) { s.holding ? s.queue + 1 : s.queue }
           update(:faults) { s.faults + 1 }
         end
       end
@@ -468,7 +468,7 @@ class InvariantAstCheckTest < Minitest::Test
       state :on, bool, initial_in: [false, true]
       initially { |s| s.n < 3 } if initially
       action :step do |s|
-        update(:n) { ite(s.n < 3, s.n + 1, 0) }
+        update(:n) { s.n < 3 ? s.n + 1 : 0 }
         update(:on) { !s.on }
       end
       responds(:first, within: 3) do
@@ -588,7 +588,7 @@ class InvariantAstCheckTest < Minitest::Test
       end
       action(:set) do |s|
         guard { s.flag.reached(:half) && s.x == 0 }
-        update(:x) { ite(s.flag.during(:on, :half), 1, 0) }
+        update(:x) { s.flag.during(:on, :half) ? 1 : 0 }
       end
       invariant(:settled) { |s| implies(s.x == 1, s.flag.reached(:half)) }
     end
@@ -806,7 +806,7 @@ class InvariantAstCheckTest < Minitest::Test
       end
       process :worker, count: 2 do |id|
         step(:pick) do |s|
-          z = choose(:z, domain { ite(id == 0, s.items, s.seen) })
+          z = choose(:z, domain { id == 0 ? s.items : s.seen })
           update(:seen) { s.seen.add(z) }
         end
       end
@@ -960,7 +960,7 @@ class InvariantAstCheckTest < Minitest::Test
           returns { true }
         end
         on_reject do
-          update(:rejected) { ite(s.rejected < 9, s.rejected + 1, s.rejected) }
+          update(:rejected) { s.rejected < 9 ? s.rejected + 1 : s.rejected }
           returns { false }
         end
       end
@@ -1037,7 +1037,7 @@ class InvariantAstCheckTest < Minitest::Test
       action :purchase, quantity: 1..2 do |s, quantity|
         allowed = choose(:allowed, bool)
         guard { s.sold + quantity <= 4 }
-        update(:sold) { ite(allowed, s.sold + quantity, s.sold) }
+        update(:sold) { allowed ? s.sold + quantity : s.sold }
         returns(bool) { allowed }
         ensures(:grows) { |t, ok| t.sold >= s.sold && implies(ok, t.sold == s.sold + quantity) }
         ensures(:bounded) { |t| t.sold <= 4 || !allowed }
@@ -1206,7 +1206,7 @@ class InvariantAstCheckTest < Minitest::Test
       end
       action :take, i: node do |s, i|
         guard { owned(s.inp, s.owner[i]) }
-        update(:owner) { s.owner.put(i, ite(ready(s.inp), :a, :b)) }
+        update(:owner) { s.owner.put(i, ready(s.inp) ? :a : :b) }
       end
       invariant(:sane) { |s| forall(:node) { |j| owned(s.inp, j) || !ready(s.inp) } }
     end
@@ -1524,7 +1524,7 @@ class InvariantAstCheckTest < Minitest::Test
         step(:a2) { |_s| update(:turn) { other } }
         step(:a3) do |s|
           guard { !s.c[other] || s.turn == this }
-          update(:seen) { ite(s.seen < 3, s.seen + 1, s.seen) }
+          update(:seen) { s.seen < 3 ? s.seen + 1 : s.seen }
         end
         step(:a4) do |s|
           guard { s.seen >= 0 }
@@ -1574,7 +1574,7 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 2 do |id|
         local :counted, bool, initial: false
         step(:work) do |s|
-          update(:total) { ite(s.worker[id].counted, s.total, min(s.total + 1, 4)) }
+          update(:total) { s.worker[id].counted ? s.total : min(s.total + 1, 4) }
           update(:counted) { true }
         end
       end
@@ -1652,7 +1652,7 @@ class InvariantAstCheckTest < Minitest::Test
           again = choose(:again, bool)
           goto(:a) { again && s.n < 2 }
           goto(:c) { s.seen }
-          update(:n) { ite(s.n < 3, s.n + 1, s.n) }
+          update(:n) { s.n < 3 ? s.n + 1 : s.n }
         end
         step(:b) { |_s| update(:seen) { true } }
         step(:c) do |s|
@@ -1742,7 +1742,7 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 1 do |_id|
         step(:a) do |s|
           half = let { s.n / 2 }
-          update(:n) { ite(half > 0, half, s.n) }
+          update(:n) { half > 0 ? half : s.n }
         end
       end
     end

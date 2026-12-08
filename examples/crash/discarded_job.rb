@@ -27,7 +27,7 @@ module CrashExamples
           step(:save) { |_s| update(:order) { :paid } }
           if variant == :after_discard
             # 再試行が尽きたあとのクラッシュ（ジョブを捨てるとき）にだけ、注文を failed にする。
-            on_crash { |s| update(:order) { ite(s.job[id].crashes == 2, :failed, s.order) } }
+            on_crash { |s| update(:order) { s.job[id].crashes == 2 ? :failed : s.order } }
           end
         end
 

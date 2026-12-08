@@ -75,8 +75,8 @@ class DslTest < Minitest::Test
     rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) { invariant(:i) { |s| s.n + 1 } }
     rejected(/eq: 同じ型の式どうしを比べます（int と bool）/) { invariant(:i) { |s| s.n == s.on } }
     rejected(/列挙型 color に :blue はありません/) { invariant(:i) { |s| s.c == :blue } }
-    rejected(/ite: 2つの枝は同じ型にします/) { invariant(:i) { |s| ite(s.on, 1, true) == 1 } }
-    rejected(/ite の条件: bool の式が必要/) { invariant(:i) { |s| ite(s.n, 1, 2) == 1 } }
+    rejected(/if: 2つの枝は同じ型にします/) { invariant(:i) { |s| (s.on ? 1 : true) == 1 } }
+    rejected(/if の条件: bool の式が必要/) { invariant(:i) { |s| (s.n ? 1 : 2) == 1 } }
     rejected(/invariant の式に使えない構文です（StringNode）/) { invariant(:i) { |s| s.n == "x" } }
     rejected(/整数リテラルが符号付き64ビット整数に収まりません/) { invariant(:i) { |s| s.n < 9_223_372_036_854_775_808 } }
     rejected(/状態の参照 s.n には、引数もブロックも付けられません/) { invariant(:i) { |s| s.n(1) > 0 } }
@@ -145,13 +145,13 @@ class DslTest < Minitest::Test
     end
   end
 
-  # ラベルだけの出力は型が決まらないので（test_actions）、label はラベルと Enum の式の ite を返す。
+  # ラベルだけの出力は型が決まらないので（test_actions）、label はラベルと Enum の式の条件演算子を返す。
   def test_output_types_are_inferred_from_the_expression
     model = base do
       action(:count) { |s| returns { s.n + 1 } }
       action(:flag) { |s| returns { s.on } }
       action(:shade) { |s| returns { s.c } }
-      action(:label) { |s| returns { ite(s.on, s.c, :green) } }
+      action(:label) { |s| returns { s.on ? s.c : :green } }
       action(:ranged) { |s| returns(int(0..3)) { s.n } }
     end
     types = model.to_ir["actions"].map { |a| a["output"]["type"] }

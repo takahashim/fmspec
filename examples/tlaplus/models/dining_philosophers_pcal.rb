@@ -37,8 +37,13 @@ Fmspec.define(:dining_philosophers_pcal) do
       dirty_right = let { holds_right && !s.forks[right][:clean] }
       can_eat = let { holds_left && holds_right && s.forks[left][:clean] && s.forks[right][:clean] }
       update(:forks) do
-        ite(dirty_left, s.forks.put(left, { holder: lp, clean: true }),
-            ite(dirty_right, s.forks.put(right, { holder: rp, clean: true }), s.forks))
+        if dirty_left
+          s.forks.put(left, { holder: lp, clean: true })
+        elsif dirty_right
+          s.forks.put(right, { holder: rp, clean: true })
+        else
+          s.forks
+        end
       end
       goto(:eat) { s.hungry && can_eat }
       goto(:think) { !s.hungry }

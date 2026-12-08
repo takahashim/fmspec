@@ -22,7 +22,7 @@ class ResponseTest < Minitest::Test
         guard { s.queued && (ok || s.tries < 2) }
         update(:queued) { !ok }
         update(:done) { ok }
-        update(:tries) { ite(ok, s.tries, s.tries + 1) }
+        update(:tries) { ok ? s.tries : s.tries + 1 }
       end
       # 時間だけが進む。
       action :tick do |s|

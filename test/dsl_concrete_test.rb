@@ -186,7 +186,7 @@ class DslConcreteTest < Minitest::Test
 
       action :request, id: 7..7 do |_s, _id|
         allowed = choose(:allowed, bool)
-        returns(result) { ite(allowed, :success, :forbidden) }
+        returns(result) { allowed ? :success : :forbidden }
         ensures(:succeeds) { |_after, out| out == :success }
       end
     end,
@@ -233,7 +233,7 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :refill do |s|
-        update(:other) { ite(s.other.empty?, Set[:bread, :milk], s.other.delete(:milk)) }
+        update(:other) { s.other.empty? ? Set[:bread, :milk] : s.other.delete(:milk) }
       end
 
       invariant(:small) { |s| s.items.size <= 2 }
@@ -256,7 +256,7 @@ class DslConcreteTest < Minitest::Test
 
       action :swap, out: domain { |s| s.seated }, inn: domain { |s, out| s.waiting.delete(out) } do |s, out, inn|
         guard { s.seated.size == 2 }
-        update(:seated) { ite(s.seated[0] == out, s.seated.pop.pop.push(inn).push(s.seated[1]), s.seated.pop.push(inn)) }
+        update(:seated) { s.seated[0] == out ? s.seated.pop.pop.push(inn).push(s.seated[1]) : s.seated.pop.push(inn) }
         update(:waiting) { s.waiting.delete(inn).add(out) }
       end
 
@@ -332,7 +332,7 @@ class DslConcreteTest < Minitest::Test
       initially { |s| s.a != s.b }
       define(:inverse) { |x| 10 / x }
       define(:positive) { |x| inverse(x) > 0 }
-      define(:either) { |x, y| ite(x > 0, x, y) }
+      define(:either) { |x, y| x > 0 ? x : y }
 
       action :step, d: -2..2 do |s, d|
         guard { s.n != 0 && inverse(s.n) > d }
@@ -352,9 +352,9 @@ class DslConcreteTest < Minitest::Test
 
       action :lazy, d: -1..1 do |s, d|
         ratio = let { 1 / d }
-        twice = let { ite(d == 0, 0, ratio + d) }
+        twice = let { d == 0 ? 0 : ratio + d }
         guard { s.n == 0 || twice >= 0 }
-        update(:count) { ite(d == 0, s.count, 0) }
+        update(:count) { d == 0 ? s.count : 0 }
       end
 
       action :paint, c: color do |s, c|
@@ -368,7 +368,7 @@ class DslConcreteTest < Minitest::Test
       invariant(:any_all) { |s| any(s.a == :red, 1 / s.n > 0, false) && all(s.count >= 0, implies(s.n > 0, s.n < 4), true) }
       invariant(:pending) { |s| exists(const(:menu)) { |k| 1 / s.n > 0 } || forall(:color) { |k| 10 / s.n < 5 } }
       invariant(:arguments_lazy) { |s| either(s.n + 1, 1 / s.n) != 9 }
-      invariant(:deferred) { |s| forall(:color) { |k| ite(k == s.a, 1 / s.n > 0, s.n < 0) } }
+      invariant(:deferred) { |s| forall(:color) { |k| k == s.a ? 1 / s.n > 0 : s.n < 0 } }
       terminal { |s| s.count == limit && s.n % 2 == 1 }
     end,
 
@@ -404,7 +404,7 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :overflow, x: -1..1 do |s, x|
-        update(:o) { ite(x == 0, nil, some(x * 4_611_686_018_427_387_904 * 2)) }
+        update(:o) { x == 0 ? nil : some(x * 4_611_686_018_427_387_904 * 2) }
       end
 
       invariant(:first) { |s| s.l.first == 1 }

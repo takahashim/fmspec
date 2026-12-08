@@ -23,8 +23,8 @@ Fmspec.define(:german_control) do
 
   action :send_req, i: node, exclusive: bool do |s, i, exclusive|
     guard { s.chan1[i] == :empty }
-    guard { ite(exclusive, s.cache[i] != :e, s.cache[i] == :i) }
-    update(:chan1) { s.chan1.put(i, ite(exclusive, :req_e, :req_s)) }
+    guard { exclusive ? s.cache[i] != :e : s.cache[i] == :i }
+    update(:chan1) { s.chan1.put(i, exclusive ? :req_e : :req_s) }
   end
 
   action :recv_req, i: node do |s, i|
@@ -59,7 +59,7 @@ Fmspec.define(:german_control) do
   action :send_gnt, i: node do |s, i|
     guard { s.cur_cmd != :empty && s.cur_ptr == some(i) && s.chan2[i] == :empty && !s.ex_gntd }
     guard { implies(s.cur_cmd == :req_e, s.shr_set.empty?) }
-    update(:chan2) { s.chan2.put(i, ite(s.cur_cmd == :req_s, :gnt_s, :gnt_e)) }
+    update(:chan2) { s.chan2.put(i, s.cur_cmd == :req_s ? :gnt_s : :gnt_e) }
     update(:shr_set) { s.shr_set.add(i) }
     update(:ex_gntd) { s.cur_cmd == :req_e }
     update(:cur_cmd) { :empty }
@@ -68,7 +68,7 @@ Fmspec.define(:german_control) do
 
   action :recv_gnt, i: node do |s, i|
     guard { s.chan2[i] == :gnt_s || s.chan2[i] == :gnt_e }
-    update(:cache) { s.cache.put(i, ite(s.chan2[i] == :gnt_s, :s, :e)) }
+    update(:cache) { s.cache.put(i, s.chan2[i] == :gnt_s ? :s : :e) }
     update(:chan2) { s.chan2.put(i, :empty) }
   end
 

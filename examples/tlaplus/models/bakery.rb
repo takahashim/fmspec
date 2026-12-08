@@ -30,17 +30,17 @@ Fmspec.define(:bakery) do
 
     step(:e1) do |s|
       again = choose(:again, bool)
-      update(:flag) { s.flag.put(me, ite(again, !s.flag[me], true)) }
-      update(:unchecked) { ite(again, s.unchecked, others) }
-      update(:max) { ite(again, s.max, 0) }
+      update(:flag) { s.flag.put(me, again ? !s.flag[me] : true) }
+      update(:unchecked) { again ? s.unchecked : others }
+      update(:max) { again ? s.max : 0 }
       goto(:e1) { again }
     end
 
     step(:e2) do |s|
-      i = choose(:i, domain { ite(s.unchecked.empty?, Set[me], s.unchecked) })
+      i = choose(:i, domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = let { s.unchecked.empty? }
-      update(:unchecked) { ite(empty, s.unchecked, s.unchecked.delete(i)) }
-      update(:max) { ite(empty || s.num[i] <= s.max, s.max, s.num[i]) }
+      update(:unchecked) { empty ? s.unchecked : s.unchecked.delete(i) }
+      update(:max) { empty || s.num[i] <= s.max ? s.max : s.num[i] }
       goto(:e2) { !empty }
     end
 
@@ -54,16 +54,16 @@ Fmspec.define(:bakery) do
 
     step(:e4) do |s|
       again = choose(:again, bool)
-      update(:flag) { s.flag.put(me, ite(again, !s.flag[me], false)) }
-      update(:unchecked) { ite(again, s.unchecked, others) }
+      update(:flag) { s.flag.put(me, again ? !s.flag[me] : false) }
+      update(:unchecked) { again ? s.unchecked : others }
       goto(:e4) { again }
     end
 
     step(:w1) do |s|
-      i = choose(:i, domain { ite(s.unchecked.empty?, Set[me], s.unchecked) })
+      i = choose(:i, domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = let { s.unchecked.empty? }
       guard { empty || !s.flag[i] }
-      update(:nxt) { ite(empty, s.nxt, i) }
+      update(:nxt) { empty ? s.nxt : i }
       goto(:cs) { empty }
     end
 
@@ -80,7 +80,7 @@ Fmspec.define(:bakery) do
     step(:exit) do |s|
       again = choose(:again, bool)
       k = choose(:k, nat)
-      update(:num) { s.num.put(me, ite(again, k, 0)) }
+      update(:num) { s.num.put(me, again ? k : 0) }
       goto(:exit) { again }
       goto :ncs
     end

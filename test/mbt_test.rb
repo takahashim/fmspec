@@ -212,7 +212,7 @@ class MbtTest < Minitest::Test
         charged = let { response != :declined }
         # 同じ注文への2回目の請求は、冪等キーによって新しい決済にならない。
         update(:paid) { response == :ok }
-        update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
+        update(:charges) { charged ? max(s.charges, 1) : s.charges }
       end
 
       invariant(:no_double_charge) { |s| s.charges <= 1 }

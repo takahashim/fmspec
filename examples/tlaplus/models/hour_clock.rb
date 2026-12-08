@@ -4,5 +4,5 @@
 Fmspec.define(:hour_clock) do
   state :hr, int(1..12), initial_in: 1..12
 
-  action(:tick) { |s| update(:hr) { ite(s.hr != 12, s.hr + 1, 1) } }
+  action(:tick) { |s| update(:hr) { s.hr != 12 ? s.hr + 1 : 1 } }
 end

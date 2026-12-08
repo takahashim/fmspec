@@ -89,7 +89,7 @@ process :worker, count: 2, crash: :abort do |id|
   end
   step(:work) { |s| update(:count) { s.count + 1 } }
   step(:unlock) { |_s| update(:holder) { -1 } }
-  on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } }
+  on_crash { |s| update(:holder) { s.holder == id ? -1 : s.holder } }
 end
 ```
 
@@ -272,7 +272,7 @@ Active Jobの再試行も `perform` の最初からやり直すので、`restart
 ```ruby
 process :job, crash: :restart, retries: 2 do |id|
   # ...
-  on_crash { |s| update(:order) { ite(s.job[id].crashes == 2, :failed, s.order) } }
+  on_crash { |s| update(:order) { s.job[id].crashes == 2 ? :failed : s.order } }
 end
 ```
 

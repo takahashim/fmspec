@@ -57,8 +57,8 @@ class SchemaTest < Minitest::Test
         update(:who) { some(u) }
         update(:seen) { s.seen.add(u) }
         update(:log) { s.log.push(u) }
-        update(:tally) { s.tally.put(u, ite(s.tally.key?(u), s.tally[u], 0)) }
-        update(:calls) { ite(d[1], s.calls, s.calls) }
+        update(:tally) { s.tally.put(u, s.tally.key?(u) ? s.tally[u] : 0) }
+        update(:calls) { d[1] ? s.calls : s.calls }
         returns(int(0..3)) { s.n }
         ensures(:grows) { |after, out| after.n >= out }
       end
@@ -68,7 +68,7 @@ class SchemaTest < Minitest::Test
         guard { !const(:staff).include?(u) && s.who.some? }
         update(:seen) { s.seen.delete(victim) }
         update(:who) { nil }
-        update(:log) { ite(s.log.empty?, s.log, s.log.shift) }
+        update(:log) { s.log.empty? ? s.log : s.log.shift }
         update(:tally) { s.tally.delete(u) }
         update(:pos) { { x: s.pos[:y], y: s.pos[:x] } }
       end

@@ -12,9 +12,9 @@ class FunctionBindingTest < Minitest::Test
 
     action :feed, byte: int(0..3) do |s, byte|
       guard { s.phase != :done }
-      update(:phase) { ite(s.phase == :length, ite(byte == 0, :done, :body), ite(s.remaining == 1, :done, :body)) }
-      update(:remaining) { ite(s.phase == :length, byte, s.remaining - 1) }
-      returns(bool) { ite(s.phase == :length, byte == 0, s.remaining == 1) }
+      update(:phase) { s.phase == :length ? (byte == 0 ? :done : :body) : s.remaining == 1 ? :done : :body }
+      update(:remaining) { s.phase == :length ? byte : s.remaining - 1 }
+      returns(bool) { s.phase == :length ? byte == 0 : s.remaining == 1 }
     end
   end
 

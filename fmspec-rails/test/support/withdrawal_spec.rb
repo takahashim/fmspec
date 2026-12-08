@@ -62,9 +62,9 @@ module WithdrawalSpec
         end
 
         step(:commit) do |s|
-          update(:balance) { ite(s.wrote, s.pending, s.balance) }
-          update(:version) { ite(s.wrote, s.version + 1, s.version) }
-          update(:withdrawn) { ite(s.wrote, s.withdrawn + 1, s.withdrawn) }
+          update(:balance) { s.wrote ? s.pending : s.balance }
+          update(:version) { s.wrote ? s.version + 1 : s.version }
+          update(:withdrawn) { s.wrote ? s.withdrawn + 1 : s.withdrawn }
           update(:locker) { -1 }
         end
       end

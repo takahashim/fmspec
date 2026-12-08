@@ -16,7 +16,7 @@ Fmspec.define(:missionaries_and_cannibals) do
 
   action :move, boat: set_of(person) do |s, boat|
     here = let { s.bank_of_boat }
-    there = let { ite(here == :e, :w, :e) }
+    there = let { here == :e ? :w : :e }
     left = let { s.who_is_on_bank[here].difference(boat) }
     arrived = let { s.who_is_on_bank[there].union(boat) }
     guard { boat.subset?(s.who_is_on_bank[here]) }

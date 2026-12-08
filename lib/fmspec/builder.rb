@@ -325,7 +325,7 @@ module Fmspec
     # 外側のローカル変数と Ruby の定数を構築時の値として読める。
     #
     #   function(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
-    #     decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+    #     decreases(l.size - i) { i >= l.size ? 0 : l[i] + sum_from(l, i + 1) }
     #   end
     def function(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
@@ -885,7 +885,7 @@ module Fmspec
 
     # 名前付きの式。`total = let { s.sold + quantity }` と書くと、後に書く
     # 操作の式ブロックで、total をこの式として参照できる。ブロックの書き方は guard と同じで、式の型は参照した
-    # 位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。式には、ブロック（量化や繰り返し）を
+    # 位置で決まる（`c ? :a : :b` のような、相手から型が決まる式も書ける）。式には、ブロック（量化や繰り返し）を
     # 書けない。式ブロックの中だけで参照でき、nil を返す。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|

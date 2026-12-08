@@ -104,7 +104,7 @@ module Bench
     process :incr, count: 4 do
       local :seen, int(0..9), initial: 0
       step(:load) { |s| update(:seen) { s.count } }
-      step(:store) { |s| update(:count) { ite(s.seen < 9, s.seen + 1, s.seen) } }
+      step(:store) { |s| update(:count) { s.seen < 9 ? s.seen + 1 : s.seen } }
     end
     invariant(:bounded) { |s| s.count <= 9 }
   end

@@ -465,6 +465,8 @@ module Fmspec
         when Prism::RangeNode then { (node.exclude_end? ? "exclusive_range" : "range") => [node(node.left), node(node.right)] }
         when Prism::AndNode then { "and" => [node(node.left), node(node.right)] }
         when Prism::OrNode then { "or" => [node(node.left), node(node.right)] }
+        # if/elsif/else と条件演算子は、同じ IfNode になる。elsif は、偽の枝の IfNode である。
+        when Prism::IfNode then { "if" => [node(node.predicate), *(Conditional.branches(node) or unexpected(node)).map { |branch| node(branch) }] }
         when Prism::LocalVariableReadNode then { "local" => node.name.to_s }
         when Prism::CallNode then { "call" => call(node) }
         else unexpected(node)
@@ -513,6 +515,23 @@ module Fmspec
 
       def unexpected(node)
         raise InternalError, "invariant: 構文木を写せません（#{node.class.name.split('::').last}）"
+      end
+    end
+
+    # 式として書いた if と条件演算子の枝。射影と変換器が同じ枝を読む。
+    module Conditional
+      module_function
+
+      # 真の枝と偽の枝の式。枝が式1つでなければ nil。elsif なら、偽の枝はその IfNode である。
+      def branches(node)
+        otherwise = node.subsequent
+        otherwise = single(otherwise.statements) if otherwise.is_a?(Prism::ElseNode)
+        on_true = single(node.statements)
+        [on_true, otherwise] if on_true && otherwise
+      end
+
+      def single(statements)
+        statements.body.first if statements.is_a?(Prism::StatementsNode) && statements.body.length == 1
       end
     end
 
@@ -804,7 +823,7 @@ module Fmspec
     # | a < b、a <= b、a > b、a >= b | lt、le、gt、ge | Int × Int → Bool |
     # | a == b、a != b | eq、ne | 同じ型同士 → Bool |
     # | a && b、a \|\| b、!a | all、any、not | オペランドは Bool、結果も Bool |
-    # | ite(c, a, b) | ite | c は Bool、枝は同じ型 |
+    # | if c then a else b end、c ? a : b | ite | c は Bool、枝は同じ型。else は必ず書く。elsif は偽の枝の if |
     # | implies(a, b) | implies | オペランドは Bool、結果も Bool |
     # | x[k] | get、at、field、nth | Map はキーの式、List は位置の式、Record はシンボルリテラル、Tuple は整数リテラル |
     # | o.some?、o.none? | is_some、is_none | Option → Bool |
@@ -826,7 +845,7 @@ module Fmspec
     #
     # シンボルリテラル（Enum のラベル）、配列リテラル（Tuple の値）、Hash リテラル（Record の値）、Set[...]（Set の値）、
     # nil（値のない Option）は、それだけでは型が決まらない。
-    # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝、更新式と出力）にだけ書ける。
+    # 相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の if の枝、更新式と出力）にだけ書ける。
     #
     # プロセスのインスタンスは、IR では別々の状態変数なので、束縛変数を添字にして引けない。
     # `s.プロセス.all? { |w, i| 式 }` は、変換時にインスタンスの数だけ本体を並べる。`w.name` はそのインスタンスの状態に、
@@ -844,8 +863,8 @@ module Fmspec
       # nil で書いた、値のない Option と、型の決まらないリテラルを包んだ some(...)（`some(:alice)` など）。
       Nothing = Struct.new(:node)
       SomeLiteral = Struct.new(:value, :node)
-      # 両方の枝が型の決まらないリテラルの ite。型が決まる場所で、枝をその型で読む。
-      Conditional = Struct.new(:condition, :on_true, :on_false, :node)
+      # 両方の枝が型の決まらないリテラルの if。型が決まる場所で、枝をその型で読む。
+      Branches = Struct.new(:condition, :on_true, :on_false, :node)
 
       ARITHMETIC = { :+ => "add", :- => "sub", :* => "mul", :/ => "div", :% => "mod" }.freeze
       ORDERING = { :< => "lt", :<= => "le", :> => "gt", :>= => "ge" }.freeze
@@ -853,7 +872,7 @@ module Fmspec
       # 受け手のない呼び出しで書く関数。
       # 量化の範囲に書く型の名前。定義の名前にはできない。
       TYPE_NAMES = %i[int bool option].freeze
-      FUNCTIONS = { ite: :conditional, implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
+      FUNCTIONS = { implies: :implication, some: :some, forall: :quantifier, exists: :quantifier,
                     all: :junction, any: :junction,
                     min: :extremum, max: :extremum, const: :constant_reference }.freeze
       # 再帰的な定義の本体の最も外側にだけ書ける呼び出し。定義の名前にはできない。
@@ -871,10 +890,9 @@ module Fmspec
       TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: "forall(範囲) { |x| 式 }",
                   any?: "exists(範囲) { |x| 式 }" }.freeze
       SYNTAX = {
-        Prism::IfNode => "if と条件演算子は使えません。ite(条件, 真の値, 偽の値) を使います",
-        Prism::UnlessNode => "unless は使えません。ite(条件, 真の値, 偽の値) を使います",
-        Prism::CaseNode => "case は使えません。ite(条件, 真の値, 偽の値) を使います",
-        Prism::CaseMatchNode => "case/in は使えません。ite(条件, 真の値, 偽の値) を使います",
+        Prism::UnlessNode => "unless は使えません。if 条件 ... else ... end を使います",
+        Prism::CaseNode => "case は使えません。if 条件 ... elsif 条件 ... else ... end を使います",
+        Prism::CaseMatchNode => "case/in は使えません。if 条件 ... elsif 条件 ... else ... end を使います",
         Prism::LocalVariableWriteNode => "代入は使えません",
         Prism::InstanceVariableWriteNode => "代入は使えません",
         Prism::GlobalVariableWriteNode => "代入は使えません",
@@ -886,7 +904,7 @@ module Fmspec
         Prism::SelfNode => "self は使えません"
       }.freeze
       VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
-                   "ite、implies、some、min、max、all、any、forall、exists、const、[]、some?、none?、include?、empty?、" \
+                   "if と条件演算子、implies、some、min、max、all、any、forall、exists、const、[]、some?、none?、include?、empty?、" \
                    "size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、" \
                    "union、intersection、difference、subset? です"
 
@@ -1065,7 +1083,7 @@ module Fmspec
         value = convert_node(node)
         return value if value.is_a?(Expr)
 
-        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の ite の枝）にだけ書けます")
+        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の if の枝）にだけ書けます")
       end
 
       # `kind` の式。型の決まらないリテラルは、`kind` で読む。
@@ -1077,7 +1095,7 @@ module Fmspec
       # 型の決まらないリテラルを、`kind` の式にする。
       def elaborate(value, kind)
         return value if value.is_a?(Expr)
-        if value.is_a?(Conditional)
+        if value.is_a?(Branches)
           on_true = elaborate(value.on_true, kind)
           on_false = elaborate(value.on_false, kind)
           return checked(value.node) { Functions.ite(value.condition, on_true, on_false) }
@@ -1130,10 +1148,10 @@ module Fmspec
 
       # 式の API に渡す値。ラベルは Symbol、Tuple の値と Set の値は Array、Record の値は Hash にする。
       # Set の値を Array にするのは、同じ要素を2度書いたときも、書いた要素をそのまま IR に並べるためである。
-      # 要素の ite は、`kind` の要素の型で式にする（`{ cmd: ite(c, :a, :b), ... }` など）。
+      # 要素の ite は、`kind` の要素の型で式にする（`{ cmd: c ? :a : :b, ... }` など）。
       def raw(value, kind = nil)
         case value
-        when Conditional
+        when Branches
           fail_at(value.node, "#{describe(value)} の型が決まりません") unless kind
 
           elaborate(value, kind)
@@ -1163,7 +1181,7 @@ module Fmspec
       def describe(value)
         case value
         when Label then "Enum のラベル #{value.value.inspect}"
-        when Conditional then "両方の枝が型の決まらないリテラルの ite"
+        when Branches then "両方の枝が型の決まらないリテラルの if"
         when RecordLiteral then "Hash で書いた Record の値"
         when SetLiteral then "Set[...] で書いた Set の値"
         when Nothing then "nil"
@@ -1191,6 +1209,7 @@ module Fmspec
         when Prism::ParenthesesNode then parentheses(node)
         when Prism::AndNode then logical(node, "&&")
         when Prism::OrNode then logical(node, "||")
+        when Prism::IfNode then conditional(node)
         when Prism::CallNode then call(node)
         when Prism::LocalVariableReadNode then local(node)
         else fail_at(node, SYNTAX[node.class] || "invariant の式に使えない構文です（#{node.class.name.split('::').last}）")
@@ -1637,13 +1656,19 @@ module Fmspec
         fail_at(node, "呼び出し #{node.name} は使えません。Ruby のヘルパーは呼べません。#{VOCABULARY}")
       end
 
+      # 式として書いた if/elsif/else と、条件演算子 c ? a : b。IR の ite になる。
       def conditional(node)
-        condition, on_true, on_false = arguments(node, 3)
-        c = expression(condition)
+        if node.if_keyword_loc&.slice == "if" && node.end_keyword_loc.nil?
+          fail_at(node, "後置の if は使えません。if 条件 ... else ... end か、条件 ? 真の値 : 偽の値 で書きます")
+        end
+        fail_at(node, "if には else を書きます。else のない if は、条件が偽のときの値が決まりません") if node.subsequent.nil?
+        on_true, on_false = Conditional.branches(node)
+        fail_at(node, "if の枝は式1つにします") unless on_true && on_false
+        c = expression(node.predicate)
         a = convert_node(on_true)
         b = convert_node(on_false)
         # 型の決まらないリテラル（Enum のラベル、Tuple の値）の枝は、もう一方の枝の型で読む。
-        return Conditional.new(c, a, b, node) unless a.is_a?(Expr) || b.is_a?(Expr)
+        return Branches.new(c, a, b, node) unless a.is_a?(Expr) || b.is_a?(Expr)
 
         a = elaborate(a, b.kind) unless a.is_a?(Expr)
         b = elaborate(b, a.kind) unless b.is_a?(Expr)
@@ -1864,7 +1889,7 @@ module Fmspec
         checked(node) { receiver.public_send(node.name, *values) }
       end
 
-      # 複合型のメソッドの引数の型。型の決まらないリテラル（ite も含む）は、この型で読む。
+      # 複合型のメソッドの引数の型。型の決まらないリテラル（if も含む）は、この型で読む。
       # 受け手の型にないメソッドは nil にし、式の API の誤りの報告に任せる。
       def argument_kinds(name, kind)
         case kind

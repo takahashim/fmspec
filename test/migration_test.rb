@@ -37,17 +37,17 @@ class MigrationTest < Minitest::Test
 
       action :write do |s|
         by_new = choose(:by_new, bool)
-        guard { s.writes < 2 && ite(by_new, s.new_instances > 0, s.new_instances < 2) }
+        guard { s.writes < 2 && (by_new ? s.new_instances > 0 : s.new_instances < 2) }
         version = let { s.writes + 1 }
         update(:writes) { version }
         update(:old_name) { version }
-        update(:new_name) { ite(by_new && s.rename.reached(:dual_write), version, s.new_name) }
+        update(:new_name) { by_new && s.rename.reached(:dual_write) ? version : s.new_name }
       end
 
       action :backfill do |s|
         ok = choose(:ok, bool)
         guard { s.rename.during(:dual_write) && !s.backfilled }
-        update(:new_name) { ite(ok, s.old_name, s.new_name) }
+        update(:new_name) { ok ? s.old_name : s.new_name }
         update(:backfilled) { ok }
       end
     end

@@ -1933,13 +1933,10 @@ fn function_key_exec(name: &Vec<char>) -> (r: Option<(&'static str, usize)>)
         },
 {
     proof {
-        reveal_strlit("ite");
         reveal_strlit("implies");
         reveal_strlit("some");
     }
-    if eqk(name, "ite") {
-        Some(("ite", 3))
-    } else if eqk(name, "implies") {
+    if eqk(name, "implies") {
         Some(("implies", 2))
     } else if eqk(name, "some") {
         Some(("some", 1))
@@ -2112,6 +2109,8 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
         reveal_strlit("any");
         reveal_strlit("local");
         reveal_strlit("built");
+        reveal_strlit("if");
+        reveal_strlit("ite");
     }
     if is_lit_kind(k) {
         check_lit(k, b, e)
@@ -2125,6 +2124,19 @@ fn check_node<'a>(k: &Vec<char>, b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r:
                 r
             },
             None => check_list_value(b, e, cx),
+        }
+    } else if eqk(k, "if") {
+        match ir_op_exec(e, "ite") {
+            Some(ys) => if ys.len() == 3 {
+                let r = check_list(b, ys, 0, cx);
+                proof {
+                    assert(ys@.skip(0) =~= ys@);
+                }
+                r
+            } else {
+                AstCheck::Mismatch
+            },
+            None => AstCheck::Mismatch,
         }
     } else if eqk(k, "constant") {
         match str_exec(b) {

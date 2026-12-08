@@ -46,7 +46,7 @@ module TestModels
 
       action :request, id: 7..7 do |_s, _id|
         allowed = choose(:allowed, bool)
-        returns(result) { ite(allowed, :success, :forbidden) }
+        returns(result) { allowed ? :success : :forbidden }
         ensures(:succeeds) { |_after, out| out == :success }
       end
     end
@@ -85,8 +85,8 @@ module TestModels
   def big
     Fmspec.define(:big) do
       state :big, int(0..Fmspec::I64_MAX), initial: Fmspec::I64_MAX
-      invariant(:ite_false_verified) { |s| ite(false, s.big + 1 > 0, true) }
-      invariant(:ite_true_error) { |s| ite(true, s.big + 1 > 0, true) }
+      invariant(:ite_false_verified) { |s| false ? s.big + 1 > 0 : true }
+      invariant(:ite_true_error) { |s| true ? s.big + 1 > 0 : true }
       invariant(:and_false_violated) { |s| false && s.big + 1 > 0 }
       invariant(:or_true_verified) { |s| true || s.big + 1 > 0 }
       invariant(:implies_false_verified) { |s| implies(false, s.big + 1 > 0) }

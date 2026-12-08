@@ -153,7 +153,7 @@ class CrashMbtTest < Minitest::Test
         end
         step(:work) { |s| update(:count) { s.count + 1 } }
         step(:unlock) { |_s| update(:holder) { -1 } }
-        on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } }
+        on_crash { |s| update(:holder) { s.holder == id ? -1 : s.holder } }
       end
     end
     db = Struct.new(:holder, :count, :setups)
