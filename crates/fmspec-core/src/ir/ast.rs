@@ -499,6 +499,8 @@ pub open spec fn process_of(r: Json, cx: AstCtx) -> Option<(Seq<char>, nat)> {
 /// - 整数リテラル
 /// - プロセスのステップで、プロセスのブロックの引数の名前：インスタンスの番号（[`outer_rel`] と同じ）
 /// - 整数の構築時の値の名前：記録の値（[`built_rel`] と同じく、状態を指す引数の名前は除く）
+/// - Rubyの定数 `{"constant": 名前}`：記録の値。定数の名前は大文字で始まり、引数やローカル変数の名前と重ならないので、
+///   それらの名前は除かない
 ///
 /// ブロックの引数、操作の公開引数、内部選択を代入した局所変数の名前は、記号的な値なので番号にしない。
 pub open spec fn instance_number(a: Json, cx: AstCtx) -> Option<int> {

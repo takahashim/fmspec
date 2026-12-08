@@ -259,7 +259,7 @@ module Fmspec
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
       closed!(statements.first, parameters, parameters, fail_at,
-              outer: BuildTime.new(block, Locator.enclosing_block(snapshot.program, node)))
+              outer: -> { BuildTime.new(block, Locator.enclosing_block(snapshot.program, node)) })
       Definition.new(name, index, parameters, statements.first, false)
     end
 
@@ -324,7 +324,8 @@ module Fmspec
     # 本体が、名前の列 `scope` のもとで閉じていること。`parameters` は定義の引数の名前。
     #
     # `build_time` を渡せば（再帰的な定義）、引数でもブロックの引数でもないローカル変数と Ruby の定数は、構築時の値として
-    # 変換器が読むので、ここでは拒否しない。展開する定義では `outer` に外側の値を渡し、エラーの案内にだけ使う。
+    # 変換器が読むので、ここでは拒否しない。展開する定義では `outer` に外側の値を返す手続きを渡し、エラーの案内にだけ
+    # 使う（外側の値を探すのはプログラム全体をたどるので、拒否するときにだけ呼ぶ）。
     def closed!(node, scope, parameters, fail_at, build_time: nil, outer: nil)
       case node
       when Prism::LocalVariableReadNode
@@ -336,11 +337,11 @@ module Fmspec
         end
         fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{name}）") if build_time
         fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{name}）" \
-                       "#{OUTER_HINT if outer&.defined?(name)}")
+                       "#{OUTER_HINT if outer&.call&.defined?(name)}")
       when Prism::ConstantReadNode
         unless node.name == :Set || build_time
           fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）" \
-                         "#{OUTER_HINT if outer&.constant?(node.name)}")
+                         "#{OUTER_HINT if outer&.call&.constant?(node.name)}")
         end
       when Prism::BlockNode
         names = definition_parameters(node) || []
@@ -1505,7 +1506,8 @@ module Fmspec
                   fail_at(node, message) if [@arguments, @bound, @lets].any? { |names| names&.key?(node.name) }
                   local(node)
                 when Prism::ConstantReadNode
-                  fail_at(node, message) unless @build_time&.constant?(node.name)
+                  fail_at(node, message) unless @build_time
+                  fail_at(node, "定数 #{node.name} は定義されていません") unless @build_time.constant?(node.name)
                   build_time(node)
                 else
                   fail_at(node, message)

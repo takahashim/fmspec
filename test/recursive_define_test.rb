@@ -313,6 +313,36 @@ class RecursiveDefineTest < Minitest::Test
     assert_equal %w[left.any_big right.any_big], composed.to_ir.fetch("functions").map { |f| f["name"] }
   end
 
+  # プロセスのインスタンスの番号にも、整数の Ruby の定数を書ける。記録の値を書き換えれば、中核が拒否する。
+  SECOND = 1
+
+  def test_a_constant_names_a_process_instance
+    build = lambda do
+      Fmspec.define(:racy) do
+        state :count, int(0..2), initial: 0
+        process :incr, count: 2 do
+          local :seen, int(0..2), initial: 0
+          step(:load) { |s| update(:seen) { s.count } }
+          step(:store) { |s| update(:count) { s.seen + 1 } }
+        end
+        invariant(:second_done) { |s| implies(s.incr[SECOND].done, s.count >= 1) }
+      end
+    end
+    model = build.call
+    assert_includes JSON.generate(model.to_ir), "incr[1].pc"
+    assert_equal :verified, model.check.status
+
+    original = Fmspec::InvariantAST.method(:convert)
+    Fmspec::InvariantAST.define_singleton_method(:convert) do |**options|
+      expr, record, values = original.call(**options)
+      [expr, record, values.transform_values { { "integer" => 0 } }]
+    end
+    error = assert_raises(Fmspec::InternalError) { build.call }
+    assert_match(/構文木と対応しません/, error.message)
+  ensure
+    Fmspec::InvariantAST.define_singleton_method(:convert, original) if original
+  end
+
   # 記録に添えた構築時の値が、IRのリテラルと合わなければ、中核が拒否する。本体の値も、減少量の値も確かめる。
   def test_a_wrong_build_time_value_of_a_function_is_detected
     original = Fmspec::InvariantAST::Function.instance_method(:record)
