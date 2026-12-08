@@ -11,7 +11,7 @@ class ConstantsTest < Minitest::Test
     state :sold, int(0..capacity + 1), initial: 0
 
     action :purchase, quantity: 1..2 do |s, quantity|
-      guard { s.sold + quantity <= s.capacity }
+      guard { s.sold + quantity <= const(:capacity) }
       update(:sold) { s.sold + quantity }
     end
 
@@ -20,7 +20,7 @@ class ConstantsTest < Minitest::Test
       update(:sold) { s.sold - 1 }
     end
 
-    invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+    invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
   end
 
   def counter(&block)
@@ -54,7 +54,7 @@ class ConstantsTest < Minitest::Test
       state :sold, int(0..capacity + 1), initial: 0
 
       action :purchase, quantity: 1..2 do |s, quantity|
-        guard { s.sold + quantity <= s.capacity }
+        guard { s.sold + quantity <= const(:capacity) }
         update(:sold) { s.sold + quantity }
       end
 
@@ -63,7 +63,7 @@ class ConstantsTest < Minitest::Test
         update(:sold) { s.sold - 1 }
       end
 
-      invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+      invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
     end
     overridden = Tickets.with(capacity: 4)
     assert_equal without_sources(direct.to_ir), without_sources(overridden.to_ir)
@@ -96,7 +96,7 @@ class ConstantsTest < Minitest::Test
       constant :menu, set_of(item), Set[:apple]
       constant :favorite, :apple
       state :x, bool, initial: false
-      invariant(:listed) { |s| s.menu.include?(s.favorite) || s.x }
+      invariant(:listed) { |s| const(:menu).include?(const(:favorite)) || s.x }
     end
     # 不変条件は定数を名前で参照するので、上書きした値はIRの定数の宣言に現れる。
     assert_includes JSON.generate(menu.to_ir["constants"]), '"variant":"apple"'
@@ -133,7 +133,7 @@ class ConstantsTest < Minitest::Test
       a = constant :a, 1
       b = constant :b, false
       state :x, int(0..a), initial: 0
-      invariant(:fine) { |s| s.b || s.x == s.x }
+      invariant(:fine) { |s| const(:b) || s.x == s.x }
     end
     results = model.sweep(a: [1, 2], b: [false, true]) { |m| m.overrides }
     assert_equal [[{ a: 1, b: false }, { a: 1, b: false }], [{ a: 1, b: true }, { a: 1, b: true }],

@@ -52,7 +52,16 @@ class DslTest < Minitest::Test
         ensures(:e) { |_after| true }
       end
     end
-    rejected(/未定義の状態変数または定数です: missing/) { invariant(:i) { |s| s.missing > 0 } }
+    rejected(/未定義の状態変数です: missing/) { invariant(:i) { |s| s.missing > 0 } }
+    # 定数は const(:名前) で参照する。s.名前 と t.名前 は状態変数だけを指す。
+    rejected(/定数 limit は const\(:limit\) で参照します/) { invariant(:i) { |s| s.n <= s.limit } }
+    rejected(/定数 limit は const\(:limit\) で参照します/) do
+      action :a do |s|
+        update(:n) { s.n }
+        ensures(:e) { |t| t.n <= t.limit }
+      end
+    end
+    rejected(/未定義の定数です: missing/) { invariant(:i) { |s| s.n <= const(:missing) } }
     rejected(/未定義の状態変数です: missing/) { action(:a) { |_s| update(:missing) { 1 } } }
     rejected(/terminal は1つだけ/) do
       terminal { |_s| true }

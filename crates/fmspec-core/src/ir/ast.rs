@@ -1016,8 +1016,8 @@ pub open spec fn on_next(b: Json, cx: AstCtx) -> bool {
 
 /// 呼び出し（中身 `b`）は、IRの式 `e` を表す。
 ///
-/// - `s.名前`：名前が状態変数なら `{"var": 添字}`（最初に見つかった添字）、そうでなく定数なら `{"const": 名前}`
-/// - 遷移契約の `t.名前`：名前が状態変数なら `{"next": 添字}`、そうでなく定数なら `{"const": 名前}`
+/// - `s.名前`：名前が状態変数で、`{"var": 添字}`（最初に見つかった添字）。定数は `const(:名前)` で書き、`s.名前` では表さない
+/// - 遷移契約の `t.名前`：名前が状態変数で、`{"next": 添字}`
 /// - 受け手のない `f(a, ...)`：[`function_key`] のキーで `{キー: [a, ...]}`
 /// - 受け手のない `all(a, b, c, ...)` と `any(...)`（引数は3個以上）：`{"all": [a, b, c, ...]}` と `{"any": [...]}`
 /// - 受け手がインスタンス（[`instance_of`]）の `r.name`：[`member_rel`]
@@ -1038,9 +1038,7 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                 } else {
                     match index_of(cx.states, name) {
                     Some(i) => var_of(e) == Some(i as nat),
-                    None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
-                        name,
-                    )),
+                    None => false,
                     }
                 }
             } else if on_next(b, cx) {
@@ -1051,9 +1049,7 @@ pub open spec fn call_rel(b: Json, e: Json, cx: AstCtx) -> bool
                 } else {
                     match index_of(cx.states, name) {
                     Some(i) => index_ref(e, "next"@) == Some(i as nat),
-                    None => index_of(cx.consts, name) is Some && (one(e) matches Some((k, x)) && k == "const"@ && str_of(x) == Some(
-                        name,
-                    )),
+                    None => false,
                     }
                 }
             } else if set_ctor(b) {

@@ -148,7 +148,7 @@ Tickets = Fmspec.define(:tickets) do
   constant :capacity, 3
 
   action :purchase, quantity: 1..2 do |s, quantity|
-    guard { s.sold + quantity <= s.capacity }
+    guard { s.sold + quantity <= const(:capacity) }
     update(:sold) { s.sold + quantity }
   end
 
@@ -157,7 +157,7 @@ Tickets = Fmspec.define(:tickets) do
     update(:sold) { s.sold - 1 }
   end
 
-  invariant(:capacity_respected) { |s| s.sold <= s.capacity }
+  invariant(:capacity_respected) { |s| s.sold <= const(:capacity) }
 end
 
 Tickets.check(max_states: 10_000)

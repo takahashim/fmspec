@@ -52,7 +52,7 @@ class SchemaTest < Minitest::Test
       initially { |s| s.n < 1 || !s.seen.empty? }
 
       action :visit, u: user, d: tuple(0..1, bool) do |s, u, d|
-        guard { s.n < s.limit && s.log.size < 2 }
+        guard { s.n < const(:limit) && s.log.size < 2 }
         update(:n) { s.n + d[0] }
         update(:who) { some(u) }
         update(:seen) { s.seen.add(u) }
@@ -65,7 +65,7 @@ class SchemaTest < Minitest::Test
 
       action :leave, u: domain { |s| s.seen } do |s, u|
         victim = choose(:victim, domain { s.seen })
-        guard { !s.staff.include?(u) && s.who.some? }
+        guard { !const(:staff).include?(u) && s.who.some? }
         update(:seen) { s.seen.delete(victim) }
         update(:who) { nil }
         update(:log) { ite(s.log.empty?, s.log, s.log.shift) }
@@ -104,8 +104,8 @@ class SchemaTest < Minitest::Test
       constant :enabled, false
       constant :default, color, :red
       state :c, color, initial: :red
-      invariant(:constants) { |s| s.enabled || s.c != s.default }
-      invariant(:labelled) { |s| !s.enabled && s.c == :red }
+      invariant(:constants) { |s| const(:enabled) || s.c != const(:default) }
+      invariant(:labelled) { |s| !const(:enabled) && s.c == :red }
     end
     composed = Fmspec.compose(:pair, left: model, right: model)
 

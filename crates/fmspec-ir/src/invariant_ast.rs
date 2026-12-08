@@ -74,10 +74,11 @@ mod tests {
         check_invariant_ast(&records, &ir(expr))?.first().copied()
     }
 
-    // s.n + 1 <= s.limit && !s.on
+    // s.n + 1 <= const(:limit) && !s.on
     fn body() -> Value {
         let sum = call(state("n"), "+", vec![json!({"integer": 1})]);
-        let le = call(sum, "<=", vec![state("limit")]);
+        let limit = call(Value::Null, "const", vec![json!({"symbol": "limit"})]);
+        let le = call(sum, "<=", vec![limit]);
         let not = call(json!({"parentheses": [state("on")]}), "!", vec![]);
         json!({"and": [le, not]})
     }

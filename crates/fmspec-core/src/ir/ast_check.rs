@@ -2705,7 +2705,7 @@ fn is_on_next<'a>(b: &Json, cx: &Cx<'a>) -> (r: bool)
     }
 }
 
-/// 状態変数でない名前 `name` が、定数の参照 `{"const": name}` を表すかを確かめる。
+/// `const(:name)` の名前 `name` が、定数の参照 `{"const": name}` を表すかを確かめる。
 fn check_const_ref<'a>(name: &Vec<char>, e: &Json, cx: &Cx<'a>) -> (r: AstCheck)
     ensures
         r is Verified ==> index_of(strs(cx.consts@), name@) is Some && (one(*e) matches Some((k, x)) && k == "const"@
@@ -2842,20 +2842,7 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
             } else {
                 AstCheck::Mismatch
             },
-            None => match index_of_exec(cx.consts, name) {
-                Some(_) => match one_exec(e) {
-                    Some((k, x)) => if eqk(k, "const") && match str_exec(x) {
-                        Some(s) => chars_eq(s, name),
-                        None => false,
-                    } {
-                        AstCheck::Verified
-                    } else {
-                        AstCheck::Mismatch
-                    },
-                    None => AstCheck::Mismatch,
-                },
-                None => AstCheck::Unsupported,
-            },
+            None => AstCheck::Unsupported,
         }
     } else if is_on_next(b, cx) {
         if args.len() != 0 {
@@ -2878,7 +2865,7 @@ fn check_call<'a>(b: &'a Json, e: &'a Json, cx: &Cx<'a>) -> (r: AstCheck)
             } else {
                 AstCheck::Mismatch
             },
-            None => check_const_ref(name, e, cx),
+            None => AstCheck::Unsupported,
         }
     } else if is_set_ctor(b) {
         if !eqk(name, "[]") {
