@@ -31,11 +31,11 @@ Fmspec.define(:dining_philosophers_pcal) do
     rp = right_philosopher.(me)
 
     step(:loop) do |s|
-      holds_left = let { s.forks[left][:holder] == me }
-      holds_right = let { s.forks[right][:holder] == me }
-      dirty_left = let { holds_left && !s.forks[left][:clean] }
-      dirty_right = let { holds_right && !s.forks[right][:clean] }
-      can_eat = let { holds_left && holds_right && s.forks[left][:clean] && s.forks[right][:clean] }
+      holds_left = expr { s.forks[left][:holder] == me }
+      holds_right = expr { s.forks[right][:holder] == me }
+      dirty_left = expr { holds_left && !s.forks[left][:clean] }
+      dirty_right = expr { holds_right && !s.forks[right][:clean] }
+      can_eat = expr { holds_left && holds_right && s.forks[left][:clean] && s.forks[right][:clean] }
       update(:forks) do
         if dirty_left
           s.forks.put(left, { holder: lp, clean: true })

@@ -38,7 +38,7 @@ class MigrationTest < Minitest::Test
       action :write do |s|
         by_new = choose(bool)
         guard { s.writes < 2 && (by_new ? s.new_instances > 0 : s.new_instances < 2) }
-        version = let { s.writes + 1 }
+        version = expr { s.writes + 1 }
         update(:writes) { version }
         update(:old_name) { version }
         update(:new_name) { by_new && s.rename.reached(:dual_write) ? version : s.new_name }

@@ -12,13 +12,13 @@ Fmspec.define(:die_hard) do
   action(:empty_big_jug) { |_s| update(:big) { 0 } }
 
   action :small_to_big do |s|
-    poured = let { min(s.big + s.small, 5) }
+    poured = expr { min(s.big + s.small, 5) }
     update(:big) { poured }
     update(:small) { s.small - (poured - s.big) }
   end
 
   action :big_to_small do |s|
-    poured = let { min(s.big + s.small, 3) }
+    poured = expr { min(s.big + s.small, 3) }
     update(:small) { poured }
     update(:big) { s.big - (poured - s.small) }
   end

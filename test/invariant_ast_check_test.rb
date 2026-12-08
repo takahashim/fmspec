@@ -1618,12 +1618,12 @@ class InvariantAstCheckTest < Minitest::Test
           action(:look, i: 0..1) { |s, i| guard { s.worker[i].done } }
         end
       end,
-      "let の名前" => lambda do
+      "expr の名前" => lambda do
         Fmspec.define(:numbers) do
           state :k, int(0..1), initial: 0
           process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
           action(:look) do |s|
-            k = let { s.k }
+            k = expr { s.k }
             guard { s.worker[k].done }
           end
         end
@@ -1803,21 +1803,21 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec::InvariantAST::Projection.define_singleton_method(:node, original)
   end
 
-  # 名前付きの式（let）。後の let と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
+  # 名前付きの式（expr）。後の expr と式ブロックから名前で参照でき、遷移契約とプロセスのステップでも使える。
   def lets
     Fmspec.define(:lets) do
       state :n, int(0..5), initial: 0
       action :add, k: 1..2 do |s, k|
         extra = choose(int(0..1))
-        total = let { s.n + k }
-        more = let { total + extra }
+        total = expr { s.n + k }
+        more = expr { total + extra }
         guard { more <= 5 }
         update(:n) { more }
         ensures(:grows) { |t| t.n == more }
       end
       process :worker, count: 1 do |_id|
         step(:a) do |s|
-          half = let { s.n / 2 }
+          half = expr { s.n / 2 }
           update(:n) { half > 0 ? half : s.n }
         end
       end
@@ -1832,8 +1832,8 @@ class InvariantAstCheckTest < Minitest::Test
     assert_equal fixture(:lets), without_source(ast, "actions", "contracts")
   end
 
-  # 中核は、let の記録の式を代入した記録をIRと照らす。式を書き換えれば対応せず、名前が外側の名前や
-  # ほかの let と重なれば、対応を定めていない構文として扱う。
+  # 中核は、expr の記録の式を代入した記録をIRと照らす。式を書き換えれば対応せず、名前が外側の名前や
+  # ほかの expr と重なれば、対応を定めていない構文として扱う。
   def test_a_wrong_let_is_detected
     original = Fmspec::ActionBuilder.instance_method(:ast_records)
     rename = ->(names) { ->(ls) { ls.each_with_index.map { |l, i| l.merge("name" => names.fetch(i, l["name"])) } } }
@@ -1860,50 +1860,69 @@ class InvariantAstCheckTest < Minitest::Test
   # rubocop:disable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
   def test_let_ast_errors_are_reported
     cases = {
-      /let は、操作のブロックに `名前 = let \{ 式 \}` の文として書きます/ => lambda do
+      /名前付きの式は、名前 = expr \{ 式 \} と書きます（let は expr に改めました）/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action(:add) { |s| total = let { s.n } }
+        end
+      end,
+      /expr は、操作のブロックに `名前 = expr \{ 式 \}` の文として書きます/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
-            let { s.n }
+            expr { s.n }
             update(:n) { s.n }
           end
         end
       end,
-      /let の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
+      /expr の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
         Fmspec.define(:lets) do
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
-          action(:add) { |s| all = let { forall(:node) { |j| j == :a } && s.n > 0 } }
+          action(:add) { |s| all = expr { forall(:node) { |j| j == :a } && s.n > 0 } }
         end
       end,
-      /let の式は、定義する名前 total を参照できません/ => lambda do
+      /expr の式は、定義する名前 total を参照できません/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
-          action(:add) { |_s| total = let { total } }
+          action(:add) { |_s| total = expr { total } }
         end
       end,
-      /let で定義した total に、2回以上代入しています/ => lambda do
+      /expr で定義した total に、2回以上代入しています/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
-            total = let { s.n }
-            total = let { s.n + 1 }
+            total = expr { s.n }
+            total = expr { s.n + 1 }
             update(:n) { total }
           end
         end
       end,
-      /let は引数を取りません/ => lambda do
+      # 式ブロックの本体の途中の値の名前は、expr の名前と重ねられない。
+      /expr で定義した total に、2回以上代入しています/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
-          action(:add) { |s| total = let(:x) { s.n } }
+          action :add do |s|
+            total = expr { s.n }
+            guard do
+              total = 1
+              total > 0
+            end
+          end
         end
       end,
-      /let は on_accept と on_reject の外に書きます/ => lambda do
+      /expr は引数を取りません/ => lambda do
+        Fmspec.define(:lets) do
+          state :n, int(0..5), initial: 0
+          action(:add) { |s| total = expr(:x) { s.n } }
+        end
+      end,
+      /expr は on_accept と on_reject の外に書きます/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
             accept_if { s.n > 0 }
-            on_accept { total = let { s.n } }
+            on_accept { total = expr { s.n } }
           end
         end
       end,
@@ -1912,7 +1931,7 @@ class InvariantAstCheckTest < Minitest::Test
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
           action :add do |s|
-            total = let { s.n }
+            total = expr { s.n }
             guard { forall(:node) { |total| total == :a } }
             update(:n) { total }
           end

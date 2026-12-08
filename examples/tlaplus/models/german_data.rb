@@ -44,14 +44,14 @@ Fmspec.define(:german_data) do
 
   action :recv_gnt, i: node do |s, i|
     guard { s.chan2[i][:cmd] == :gnt_s || s.chan2[i][:cmd] == :gnt_e }
-    granted = let { s.chan2[i][:cmd] == :gnt_s ? :s : :e }
+    granted = expr { s.chan2[i][:cmd] == :gnt_s ? :s : :e }
     update(:cache) { s.cache.put(i, { state: granted, data: s.chan2[i][:data] }) }
     update(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
   end
 
   action :send_inv_ack, i: node do |s, i|
     guard { s.chan2[i][:cmd] == :inv && s.chan3[i][:cmd] == :empty }
-    written = let { s.cache[i][:state] == :e ? s.cache[i][:data] : nil }
+    written = expr { s.cache[i][:state] == :e ? s.cache[i][:data] : nil }
     update(:chan2) { s.chan2.put(i, { cmd: :empty, data: nil }) }
     update(:chan3) { s.chan3.put(i, { cmd: :inv_ack, data: written }) }
     update(:cache) { s.cache.put(i, { state: :i, data: nil }) }
@@ -85,7 +85,7 @@ Fmspec.define(:german_data) do
   action :send_gnt, i: node do |s, i|
     guard { s.cur_cmd != :empty && s.cur_ptr == some(i) && s.chan2[i][:cmd] == :empty && !s.ex_gntd }
     guard { implies(s.cur_cmd == :req_e, s.shr_set.empty?) }
-    granted = let { s.cur_cmd == :req_s ? :gnt_s : :gnt_e }
+    granted = expr { s.cur_cmd == :req_s ? :gnt_s : :gnt_e }
     update(:chan2) { s.chan2.put(i, { cmd: granted, data: some(s.mem_data) }) }
     update(:shr_set) { s.shr_set.add(i) }
     update(:ex_gntd) { s.cur_cmd == :req_e }

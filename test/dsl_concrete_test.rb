@@ -346,13 +346,13 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :div, d: -2..2 do |s, d|
-        q = let { s.n / d }
+        q = expr { s.n / d }
         update(:n) { max(q, -3) }
       end
 
       action :lazy, d: -1..1 do |s, d|
-        ratio = let { 1 / d }
-        twice = let { d == 0 ? 0 : ratio + d }
+        ratio = expr { 1 / d }
+        twice = expr { d == 0 ? 0 : ratio + d }
         guard { s.n == 0 || twice >= 0 }
         update(:count) { d == 0 ? s.count : 0 }
       end
