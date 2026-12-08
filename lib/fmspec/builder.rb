@@ -306,7 +306,8 @@ module Fmspec
     # （docs/plans/recursive_define.md）。展開せず、IR の関数になる。本体は `decreases(減少量) { 式 }` の形で、
     # 自分自身とそれより前の定義を呼べる。呼び出しのたびに、減少量が0以上で、呼び出し元より小さいことを検査する。
     # 自分自身を呼ばない定義は、減少量を省いて本体に式だけを書ける（減少量は 0 になる）。
-    # 本体からは、定義の引数のほかに、定数を `const(:名前)` で参照できる。
+    # 本体からは、定義の引数のほかに、定数を `const(:名前)` で参照でき、外側のローカル変数と Ruby の定数を
+    # 構築時の値として読める。
     #
     #   define(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
     #     decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }

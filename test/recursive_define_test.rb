@@ -220,9 +220,12 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/定義 f の本体: int の式が必要です/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
     end
-    outer = 1
-    rejected.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）/) do
-      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n + outer } }
+    rejected.(/定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（_1）/) do
+      define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
+    end
+    label = "one"
+    rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { ite(label == :one, n, 0) } }
     end
     rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
@@ -256,6 +259,51 @@ class RecursiveDefineTest < Minitest::Test
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n, 1) == 0 }
     end
+  end
+
+  # 再帰的な定義の本体と減少量は、外側の Ruby のローカル変数と定数を、構築時の値として読む。
+  # 量化の範囲の両端にも書ける。
+  WIDTH = 3
+
+  def test_a_recursive_definition_reads_build_time_values
+    model = Fmspec.define(:built) do
+      last = WIDTH - 1
+      bytes = list_of(int(0..9), max: WIDTH)
+      define(:big_from, l: bytes, i: int(0..WIDTH), returns: bool) do |l, i|
+        decreases(WIDTH - i) { i < l.size && (l[i] > last || big_from(l, i + 1)) }
+      end
+      define(:big_at, l: bytes, returns: bool) { |l| exists(int(0..last)) { |k| k < l.size && l[k] > last } }
+      state :q, bytes, initial: []
+      action :push, x: int(0..9) do |s, x|
+        guard { s.q.size < WIDTH }
+        update(:q) { s.q.push(x) }
+      end
+      invariant(:same) { |s| big_from(s.q, 0) == big_at(s.q) }
+    end
+    assert_equal :verified, model.check.status
+    big_from, big_at = model.to_ir.fetch("functions")
+    assert_equal({ "sub" => [{ "int" => 3 }, { "local" => "i" }] }, big_from["decreases"])
+    assert_equal({ "int" => { "min" => 0, "max" => 2 } }, big_at["body"]["exists"]["type"])
+  end
+
+  # 記録に添えた構築時の値が、IRのリテラルと合わなければ、中核が拒否する。
+  def test_a_wrong_build_time_value_of_a_function_is_detected
+    original = Fmspec::InvariantAST::Function.instance_method(:record)
+    Fmspec::InvariantAST::Function.define_method(:record) do
+      record = original.bind(self).call
+      record.merge("values" => record["values"].map { |v| v.merge("value" => { "integer" => 7 }) })
+    end
+    limit = 2
+    error = assert_raises(Fmspec::InternalError) do
+      Fmspec.define(:built) do
+        define(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) }
+        state :n, int(0..3), initial: 0
+        invariant(:i) { |s| capped(s.n) <= 2 }
+      end
+    end
+    assert_match(/構文木と対応しません/, error.message)
+  ensure
+    Fmspec::InvariantAST::Function.define_method(:record, original)
   end
 
   # 中核は、再帰的な定義の記録をIRの同じ名前の関数と照らす。記録の本体を書き換えれば対応せず、

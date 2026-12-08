@@ -1039,7 +1039,7 @@ class InvariantAstTest < Minitest::Test
       assert_match(/定義 \S+: #{Regexp.escape(__FILE__)}:\d+(:\d+)?: /, error.message)
     end
     outer = 1
-    defined.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）/) do
+    defined.(/定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（outer）。構築時の値を使うには、引数と戻り値の型を書いた定義にします/) do
       define(:f) { |x| x + outer }
     end
     defined.(/定義の本体に書ける Ruby の定数は、Set\[\.\.\.\] の Set だけです（LIMIT）/) do

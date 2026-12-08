@@ -5271,10 +5271,18 @@ fn check_function(
         binds.push(BoundExec { name: &ps[i], process: &ps[i], id: 0, number: false, quant: true, ir: Some(&ps[i]) });
         i += 1;
     }
+    proof {
+        reveal_strlit("values");
+    }
+    let vn = names_in_exec(d, "values");
     let none: Vec<Vec<char>> = Vec::new();
     let nochars: Vec<char> = Vec::new();
     let nocounts: Vec<usize> = Vec::new();
     let novals: Vec<Json> = Vec::new();
+    let vals = match values_exec(d, &novals) {
+        Some(v) => v,
+        None => return AstCheck::Mismatch,
+    };
     let cx = Cx {
         p: &nochars,
         states: &none,
@@ -5286,8 +5294,8 @@ fn check_function(
         locals: &none,
         choices: &none,
         post: &none,
-        vnames: &none,
-        vals: &novals,
+        vnames: &vn,
+        vals,
         phases: &novals,
         pname: &nochars,
         pid: 0,
@@ -5300,7 +5308,7 @@ fn check_function(
         assert(nats(nocounts@) =~= Seq::<nat>::empty());
         assert(novals@ =~= Seq::<Json>::empty());
         assert(nochars@ =~= Seq::<char>::empty());
-        assert(actx(cx) == fn_cx(strs(ps@), names_in(ir, "constants"@)));
+        assert(actx(cx) == fn_cx(strs(ps@), names_in(ir, "constants"@), names_in(*d, "values"@), values_of(*d)));
     }
     match parts {
         Some((m, blk)) => {

@@ -184,7 +184,12 @@ module Fmspec
         @root = chain.first&.last
       end
 
-      def defined?(name) = @binding.local_variable_defined?(name)
+      # 番号付きのブロックの引数（`_1`）は、ローカル変数として問い合わせると NameError になるので、偽とする。
+      def defined?(name)
+        @binding.local_variable_defined?(name)
+      rescue NameError
+        false
+      end
 
       def value(name) = @binding.local_variable_get(name)
 
@@ -260,7 +265,8 @@ module Fmspec
     # `Builder#define` から、引数の型と戻り値の型を書いた定義について呼ぶ。ブロックを特定し、本体
     # `decreases(減少量) { 式 }`（減少量を省いた定義では式だけ）を変換して、再帰的な定義を返す。`types` は引数の名前から型へ、`returns` は戻り値の型。
     #
-    # 本体と減少量は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数だけである。
+    # 本体と減少量は閉じている。参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で書く定数と、
+    # 外側のローカル変数と Ruby の定数の構築時の値だけである。
     # 本体からは、自分自身とそれより前の定義を、減少量からは、それより前の定義だけを呼べる。
     def function(builder:, name:, types:, returns:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
@@ -288,14 +294,15 @@ module Fmspec
       statements = node.body.is_a?(Prism::StatementsNode) ? node.body.body : [node.body].compact
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
-      closed!(statements.first, parameters, parameters, fail_at)
-      compiler = Compiler.new(builder, block.source_location.first, what)
+      build_time = BuildTime.new(block, Locator.enclosing_block(snapshot.program, node))
+      closed!(statements.first, parameters, parameters, fail_at, build_time)
+      compiler = Compiler.new(builder, block.source_location.first, what, build_time: build_time)
       measure, body = compiler.function_body(node, name, index, types, returns)
       ir = { "name" => name.to_s,
              "params" => types.map { |parameter, type| { "name" => parameter.to_s, "type" => type.to_ir } },
              "returns" => returns.to_ir, "decreases" => measure.node, "body" => body.node }
       record = { "kind" => "function", "name" => name.to_s, "parameters" => parameters.map(&:to_s),
-                 "body" => Projection.node(statements.first) }
+                 "body" => Projection.node(statements.first), "values" => value_records(compiler.values) }
       Function.new(name, index, types, returns, ir, record)
     end
 
@@ -314,22 +321,32 @@ module Fmspec
     end
 
     # 本体が、名前の列 `scope` のもとで閉じていること。`parameters` は定義の引数の名前。
-    def closed!(node, scope, parameters, fail_at)
+    #
+    # `build_time` を渡せば（再帰的な定義）、引数でもブロックの引数でもないローカル変数と Ruby の定数は、構築時の値として
+    # 変換器が読むので、ここでは拒否しない。
+    def closed!(node, scope, parameters, fail_at, build_time = nil)
       case node
       when Prism::LocalVariableReadNode
-        unless scope.include?(node.name)
-          fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{node.name}）")
+        unless scope.include?(node.name) || build_time&.defined?(node.name)
+          if build_time
+            fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{node.name}）")
+          end
+          fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{node.name}）。" \
+                         "構築時の値を使うには、引数と戻り値の型を書いた定義にします")
         end
       when Prism::ConstantReadNode
-        fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）") unless node.name == :Set
+        unless node.name == :Set || build_time
+          fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）。" \
+                         "構築時の値を使うには、引数と戻り値の型を書いた定義にします")
+        end
       when Prism::BlockNode
         names = definition_parameters(node) || []
         names.each do |name|
           fail_at.(node, "ブロックの引数 #{name} が、定義の引数と重なっています。別の名前にします") if parameters.include?(name)
         end
-        closed!(node.body, scope + names, parameters, fail_at) if node.body
+        closed!(node.body, scope + names, parameters, fail_at, build_time) if node.body
       else
-        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at) }
+        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at, build_time) }
       end
     end
 
