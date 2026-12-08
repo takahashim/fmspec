@@ -1273,6 +1273,9 @@ class InvariantAstCheckTest < Minitest::Test
       limit = 3
       define(:below) { |x| x < limit }
       define(:stepped) { |x| x + STEP }
+      # 量化の範囲の端の構築時の値も、定義の記録の値になる。
+      define(:upto) { |x| exists(int(0...limit)) { |i| x == i } }
+      invariant(:small) { |s| upto(s.n) || s.n >= limit }
       [8].each do |limit| # rubocop:disable Lint/ShadowingOuterLocalVariable
         action :inc do |s|
           guard { below(limit) && below(s.n) }
@@ -1284,7 +1287,9 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_expanded_definitions_read_build_time_values_where_they_are_defined
     built = expanded_with_values
-    assert_equal({ [:guard, "inc"] => "verified", [:update, "inc", "n"] => "verified" }, built.ast_checks)
+    assert_equal({ "small" => "verified", [:guard, "inc"] => "verified", [:update, "inc", "n"] => "verified" }, built.ast_checks)
+    # int(0...limit) の limit は、定義の記録の値 3 になる。
+    assert_equal({ "int" => { "min" => 0, "max" => 2 } }, built.to_ir["invariants"].first["expr"]["any"].first["exists"]["type"])
     action = built.to_ir["actions"].first
     assert_equal({ "all" => [{ "lt" => [{ "int" => 8 }, { "int" => 3 }] }, { "lt" => [{ "var" => 0 }, { "int" => 3 }] }] },
                  action["guard"])
@@ -1899,7 +1904,7 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end,
       # 式ブロックの本体の途中の値の名前は、expr の名前と重ねられない。
-      /expr で定義した total に、2回以上代入しています/ => lambda do
+      /操作 add の expr: .*expr で定義した total に、2回以上代入しています/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|

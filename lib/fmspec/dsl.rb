@@ -56,7 +56,7 @@ module Fmspec
     raise BuildError, "Fmspec.define にはブロックが必要です" unless block
 
     # invariant が変換するソースの写し。作り直すときも、ここで読んだ内容を使う。
-    snapshot = InvariantAST::Snapshot.take(block.source_location&.first)
+    snapshot = InvariantAST::Snapshot.take(block.source_location&.first, anchor: block)
     definition = lambda do |overrides|
       builder = Builder.new(name, overrides, ast_snapshot: snapshot)
       builder.instance_eval(&block)

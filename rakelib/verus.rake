@@ -382,6 +382,7 @@ VERUS_MUTANTS = [
   ["ir/ast_check.rs", "    let last = if exclusive {\n        h - 1\n    } else {", "    let last = if exclusive {\n        h\n    } else {", "int の ... の終わりから1を引かない"],
   ["ir/ast_check.rs", "    l <= last && int_type_is_exec(t, l, last)", "    int_type_is_exec(t, l, last)", "int の空の範囲を受け付ける"],
   ["ir/ast_check.rs", "            Some((&xs[0], &xs[1], exclusive))", "            Some((&xs[0], &xs[1], false))", "int の ... を .. と読む"],
+  ["ir/ast_check.rs", "    if eqk(k, \"built\") {\n        return match integer_of_exec(x) {", "    if false {\n        return match integer_of_exec(x) {", "範囲の端の展開した構築時の値を整数にしない"],
   ["ir/ast_check.rs", "    } else if eqk(name, \"<=\") {\n        Some(\"le\")", "    } else if eqk(name, \"<=\") {\n        Some(\"lt\")", "<= を lt にする"],
   ["ir/ast_check.rs", "Some((k, x)) => eqk(k, \"var\") && is_nat(x, i),", "Some((k, _)) => eqk(k, \"var\"),", "状態変数の添字を確かめない"],
   ["ir/ast_check.rs", "if eqk(key, \"int\") && *m == n {", "if eqk(key, \"int\") {", "整数リテラルの値を確かめない"],

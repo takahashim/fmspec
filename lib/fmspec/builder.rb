@@ -280,7 +280,7 @@ module Fmspec
       raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
       unless rest.empty? && options.empty?
         raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです。" \
-                          "外側の値は constant で宣言して、名前で参照します"
+                          "外側の値は constant で宣言して、const(:名前) で参照します"
       end
 
       claim(name, "不変条件", :invariant)

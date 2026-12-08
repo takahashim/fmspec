@@ -17,17 +17,32 @@ module Fmspec
       attr_reader :path
 
       # 定義ブロックのあるファイルを読む。読めなければ nil（invariant を使ったときにエラーにする）。
-      def self.take(file)
+      # `anchor` は定義ブロックで、VM の節点の番号と写しの構文木の番号が一致するかを確かめるのに使う（`numbered?`）。
+      def self.take(file, anchor: nil)
         return unless file && File.file?(file) && File.readable?(file)
 
-        new(File.expand_path(file), File.binread(file))
+        new(File.expand_path(file), File.binread(file), anchor && RubyVM::InstructionSequence.of(anchor)&.to_a&.dig(4))
       rescue SystemCallError, IOError
         nil
       end
 
-      def initialize(path, source)
+      def initialize(path, source, anchor = nil)
         @path = path
         @source = source
+        @anchor = anchor
+      end
+
+      # VM が実行時に使う節点の番号（`node_id_for_backtrace_location`）が、写しの構文木の番号と同じ付け方か。
+      # VM は Ruby に組み込みの Prism で、写しは prism gem で解析するので、版が違えば番号がずれうる。
+      # 定義ブロックの命令列の番号が、写しで同じ位置（行と列）の BlockNode を指すことで確かめる。
+      def numbered?
+        return @numbered if defined?(@numbered)
+
+        misc = @anchor
+        block = misc && misc[:parser] == :prism ? node(misc[:node_id]) : nil
+        location = block.is_a?(Prism::BlockNode) ? block.location : nil
+        @numbered = !location.nil? &&
+                    [location.start_line, location.start_column, location.end_line, location.end_column] == misc[:code_location]
       end
 
       # 写しの構文木の、番号 `id` の節点。なければ nil。
@@ -242,16 +257,19 @@ module Fmspec
     Definition = Struct.new(:name, :index, :parameters, :body, :used, :build_time, :values) do
       # 中核に渡す定義の記録 {"name", "parameters", "body", "values"}。本体は、展開したときに変換できたので写せる。
       # 中核は、展開するときに、本体の構築時の値の参照を "values" の値のリテラルにしてから、引数を代入する。
+      # 本体の射影は変わらないので一度だけ作る。値の記録は、展開で読んだ値が増えうるので毎回作る。
       def projection
-        { "name" => name.to_s, "parameters" => parameters.map(&:to_s), "body" => Projection.node(body),
+        @body_projection ||= Projection.node(body)
+        { "name" => name.to_s, "parameters" => parameters.map(&:to_s), "body" => @body_projection,
           "values" => InvariantAST.value_records(values) }
       end
     end
 
     # 再帰的な定義（docs/plans/recursive_define.md）。展開せず、IR の関数 `ir` になる。`types` は引数の名前から型へ
     # （定義の引数の順）、`returns` は戻り値の型。`record` は中核に渡す宣言の記録
-    # {"kind" => "function", "name", "parameters", "body", "values"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの
-    # 射影（減少量を省いた定義では、本体の式の射影）、`values` は本体と減少量が読んだ構築時の値。
+    # {"kind" => "function", "name", "parameters", "body", "values"} で、`body` は関数のブロック全体の射影
+    # {"block": {"parameters", "body": [...]}}（中核は fn_body で、本体の途中の値と `decreases(減少量) { 式 }` を読む）、
+    # `values` は本体と減少量が読んだ構築時の値。
     Function = Struct.new(:name, :index, :types, :returns, :ir, :record) do
       def parameters = types.keys
     end
@@ -784,6 +802,10 @@ module Fmspec
         rescue BuildError => e
           raise BuildError, "#{head}: #{e.message}"
         end
+        unless snapshot.numbered?
+          raise BuildError, "#{head}: 実行中の Ruby と prism gem（#{Prism::VERSION}）で、構文木の節点の番号が一致しません。" \
+                            "Ruby に組み込みの Prism と同じ版の prism gem を使います"
+        end
         call = snapshot.node(id)
         unless call.is_a?(Prism::CallNode) && call.name == :choose &&
                (call.location.start_line..call.location.end_line).cover?(location.lineno)
@@ -955,7 +977,7 @@ module Fmspec
         Prism::GlobalVariableWriteNode => "代入は使えません",
         Prism::ClassVariableWriteNode => "代入は使えません",
         Prism::ConstantWriteNode => "代入は使えません",
-        Prism::ConstantReadNode => "Ruby の定数は参照できません。constant で宣言して、名前で参照します",
+        Prism::ConstantReadNode => "Ruby の定数は参照できません。constant で宣言して、const(:名前) で参照します",
         Prism::ConstantPathNode => "Ruby の定数は、A::B の形では参照できません。constant で宣言するか、名前だけで参照します",
         Prism::LambdaNode => "lambda は使えません",
         Prism::SelfNode => "self は使えません"
@@ -1124,11 +1146,23 @@ module Fmspec
       # 新しく束縛する名前が、外側の名前と重ならないこと。
       def fresh!(block, names)
         names.each do |name|
-          next unless name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
-                      @lets.key?(name) || name == @next || name == @out || names.count(name) > 1
-
-          fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
+          if name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
+             @lets.key?(name) || @locals&.key?(name) || name == @next || name == @out || names.count(name) > 1
+            fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
+          end
+          # 本体の途中の値は、参照した位置に右辺を代入して中核と照らす。右辺が参照する名前を束縛すると、代入した右辺の
+          # 名前が束縛変数に捕まるので、拒否する（中核の localized の衛生条件）。
+          local = @locals&.find { |_, (value, _)| reads?(value, name) }&.first
+          if local
+            fail_at(block, "束縛変数 #{name} は、本体の途中の値 #{local} の右辺が参照する名前と重なっています。別の名前にします")
+          end
         end
+      end
+
+      # 式 `node` が、ローカル変数 `name` を読むか。
+      def reads?(node, name)
+        Locator.walk(node) { |child| return true if child.is_a?(Prism::LocalVariableReadNode) && child.name == name }
+        false
       end
 
       # ブロックの本体の式。`locals` が true なら、最後の式の前に `名前 = 式` の代入を書ける（本体の途中の値の名前）。
@@ -1377,7 +1411,7 @@ module Fmspec
         return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
 
         if @next && node.name == @next
-          fail_at(node, "#{node.name} は遷移後の状態です。#{node.name}.名前 で状態変数と定数を参照します")
+          fail_at(node, "#{node.name} は遷移後の状態です。#{node.name}.名前 で状態変数を、const(:名前) で定数を参照します")
         end
 
         if @instances.key?(node.name)
@@ -1386,11 +1420,11 @@ module Fmspec
         end
 
         if node.name == @parameter
-          fail_at(node, "#{node.name} は状態です。#{node.name}.名前 で状態変数と定数を参照します")
+          fail_at(node, "#{node.name} は状態です。#{node.name}.名前 で状態変数を、const(:名前) で定数を参照します")
         end
         return build_time(node) if @build_time&.defined?(node.name)
 
-        fail_at(node, "ローカル変数 #{node.name} は参照できません。constant で宣言して、#{@parameter}.名前 で参照します")
+        fail_at(node, "ローカル変数 #{node.name} は参照できません。constant で宣言して、const(:名前) で参照します")
       end
 
       # 構築時の値（ローカル変数か Ruby の定数の値）を、リテラルとして読む。
@@ -1413,7 +1447,7 @@ module Fmspec
         value = constant ? @build_time.constant_value(name) : @build_time.value(name)
         if Placeholder === value # rubocop:disable Style/CaseEquality
           fail_at(node, "#{what} には、操作のブロックの状態、引数、内部選択が入っています。" \
-                        "式ブロックからは、ブロックの引数と、choose の名前と同じ局所変数の名前で参照します")
+                        "式ブロックからは、ブロックの引数と、名前 = choose(型) で代入した局所変数の名前で参照します")
         end
         if value.is_a?(Types::Enum)
           # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は使えない）。
