@@ -331,7 +331,7 @@ lowering の関数は、型が合わない入力に `Fail::Type` を、局所変
 ## Nupurの写し
 
 RubyのC APIとのやりとりは、バインディング層Nupur（https://github.com/takahashim/nupur）を通す。
-Nupurはcrates.ioで公開されていないので、v0.19.0（コミット `39b979f0`）の `nupur` と `nupur_sys` を `vendor/nupur` に写して同梱している。
+Nupurはcrates.ioで公開されていないので、v0.20.0（コミット `1f5cda3b`）の `nupur` と `nupur_sys` を `vendor/nupur` に写して同梱している。
 写しは編集しない。
 
 | 検査 | 内容 |
@@ -352,7 +352,7 @@ Nupurはcrates.ioで公開されていないので、v0.19.0（コミット `39b
 | Verus | 0.2026.11.02.8bf68ee（`rakelib/verus.rake` の `VERUS_VERSION`） |
 | `vstd`（cargoビルド用） | 0.0.0-2026-11-01-0251（`rakelib/verus.rake` の `VERUS_CRATES_VERSION`） |
 | Rust | 1.100.0（cargoビルド）、1.99.1（Verus）、nightly-2026-08-20（`nupur_lints`） |
-| Nupur | v0.19.0（`rakelib/nupur.rake` の `NUPUR_TAG` と `NUPUR_COMMIT`） |
+| Nupur | v0.20.0（`rakelib/nupur.rake` の `NUPUR_TAG` と `NUPUR_COMMIT`） |
 | Ruby | 3.3以上。開発は4.0.10 |
 | Rails（`fmspec-rails` のテスト） | 8.1.4.1、SQLite。分離レベル別のテストは PostgreSQL（CIでは17） |
 | json_schemer（IRのスキーマのテスト） | 2.5.0 |

@@ -19,8 +19,8 @@ require "open3"
 require "shellwords"
 
 # ---- the extension's settings ----
-NUPUR_TAG = "v0.19.0"
-NUPUR_COMMIT = "39b979f0493cfe075310e0dca4151b8280319313"
+NUPUR_TAG = "v0.20.0"
+NUPUR_COMMIT = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7"
 # The extension's crate (cargo's -p) and a source file of it to touch, so a
 # lint run checks it afresh.
 NUPUR_LINT_PACKAGE = "fmspec_ext"
@@ -131,9 +131,12 @@ namespace :nupur do
     puts out
     abort "nupur: cargo dylint failed" unless status.success?
     # dylint exits 0 when it found no library (a metadata table in the wrong
-    # manifest) or no package: only a crate it checked counts.
-    abort "nupur: dylint found no nupur_lints to run" if out.include?("No libraries were found")
-    abort "nupur: dylint did not check #{NUPUR_LINT_PACKAGE}" unless out.match?(/Checking #{Regexp.escape(NUPUR_LINT_PACKAGE)} v/)
+    # manifest) or no package: only a crate it checked counts. Read without
+    # colour: under CARGO_TERM_COLOR=always an escape code splits "Checking"
+    # from the crate's name.
+    plain = out.gsub(/\e\[[0-9;]*m/, "")
+    abort "nupur: dylint found no nupur_lints to run" if plain.include?("No libraries were found")
+    abort "nupur: dylint did not check #{NUPUR_LINT_PACKAGE}" unless plain.match?(/Checking #{Regexp.escape(NUPUR_LINT_PACKAGE)} v/)
     puts "nupur: the extension passed nupur_lints"
   end
 end

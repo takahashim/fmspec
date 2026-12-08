@@ -28,7 +28,7 @@ publish = false
 # rake nupur:lint が実行する nupur_lints。cargo-dylint が Nupur のリポジトリから取得する。
 # rev は rakelib/nupur.rake の NUPUR_COMMIT と同じにする（nupur:lint が確かめる）。
 [workspace.metadata.dylint]
-libraries = [{ git = "https://github.com/takahashim/nupur", rev = "39b979f0493cfe075310e0dca4151b8280319313", pattern = "lints/nupur_lints" }]
+libraries = [{ git = "https://github.com/takahashim/nupur", rev = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7", pattern = "lints/nupur_lints" }]
 
 # Nupur が前提とするlintの設定（仕様書 §3.2）。Nupur の写しと拡張が `[lints] workspace = true` で使う。
 # panic は Ruby の内部エラーの例外になるが、頼まれていない内部エラーなので、新しく増やすときは理由を付けて allow する。

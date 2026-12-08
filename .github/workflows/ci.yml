@@ -184,7 +184,4 @@ jobs:
           (cd "$RUNNER_TEMP/nupur/lints" && rustup toolchain install)
       - run: cargo install --locked cargo-dylint@6.3.0 dylint-link@6.3.0
       - run: rake nupur:upstream
-      # nupur:lint は cargo の出力から「Checking fmspec_ext v」を探すので、色付けのコードを入れない。
       - run: rake nupur:lint
-        env:
-          CARGO_TERM_COLOR: never
