@@ -24,6 +24,12 @@ class DslTest < Minitest::Test
   def test_types_and_initial_values
     rejected(/整数型の範囲が不正です/) { state :x, int(3..0), initial: 0 }
     rejected(/符号付き64ビット整数に収めます/) { state :x, int(0..(2**63)), initial: 0 }
+    # 終わりを含まない範囲も、1を引く前の終わりが64ビット整数に収まることを確かめる。
+    rejected(/符号付き64ビット整数に収めます: 0\.\.\.9223372036854775808/) { state :x, int(0...(2**63)), initial: 0 }
+    rejected(/整数型の範囲が不正です: 0\.\.\.0/) { state :x, int(0...0), initial: 0 }
+    rejected(/整数型の範囲が不正です: -9223372036854775808\.\.\.-9223372036854775808/) do
+      state :x, int(Fmspec::I64_MIN...Fmspec::I64_MIN), initial: 0
+    end
     rejected(/初期値 4 が int\(0\.\.3\) の範囲外/) { state :x, int(0..3), initial: 4 }
     rejected(/整数が必要です/) { state :x, int(0..3), initial: true }
     rejected(/true か false が必要です/) { state :x, bool, initial: 0 }

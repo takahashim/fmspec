@@ -1184,13 +1184,13 @@ pub open spec fn is_type(a: Json) -> bool {
         || call_name(c) == "option"@))
 }
 
-/// 範囲 `a..b` の構文木の、両端。
-pub open spec fn range_of(a: Json) -> Option<(Json, Json)> {
+/// 範囲 `a..b`（`a...b`）の構文木の、両端と、終わりを含まないか。
+pub open spec fn range_of(a: Json) -> Option<(Json, Json, bool)> {
     match one(a) {
-        Some((k, x)) => if k == "range"@ {
+        Some((k, x)) => if k == "range"@ || k == "exclusive_range"@ {
             match arr(x) {
                 Some(xs) => if xs.len() == 2 {
-                    Some((xs[0], xs[1]))
+                    Some((xs[0], xs[1], k == "exclusive_range"@))
                 } else {
                     None
                 },
@@ -1200,6 +1200,15 @@ pub open spec fn range_of(a: Json) -> Option<(Json, Json)> {
             None
         },
         None => None,
+    }
+}
+
+/// 範囲の終わり `h` から求める、範囲の最後の値。終わりを含まない範囲（`...`）なら1を引く。
+pub open spec fn range_last(h: int, exclusive: bool) -> int {
+    if exclusive {
+        h - 1
+    } else {
+        h
     }
 }
 
@@ -1218,7 +1227,9 @@ pub open spec fn int_type_is(t: Json, l: int, h: int) -> bool {
 /// - `:名前`：`{"enum": 名前}`
 /// - `bool`：`{"bool": {}}`
 /// - `int(下限..上限)`：`{"int": {"min": 下限, "max": 上限}}`。両端は、インスタンスの番号と同じく、整数リテラル、
-///   プロセスのブロックの引数、整数の構築時の値のどれか（[`instance_number`]）
+///   プロセスのブロックの引数、整数の構築時の値のどれか（[`instance_number`]）。`int(下限...終わり)` は、終わりから
+///   1を引いた範囲（[`range_last`]）。範囲は空でない。IRの整数は64ビット整数なので、書いた両端と1を引いた終わりが
+///   64ビット整数に収まることは、[`int_type_is`] から従う（docs/plans/notation_revision.md の6）
 pub open spec fn base_type_rel(a: Json, t: Json, cx: AstCtx) -> bool {
     match symbol_of(a) {
         Some(l) => one(t) matches Some((tk, tv)) && tk == "enum"@ && str_of(tv) == Some(l),
@@ -1228,8 +1239,8 @@ pub open spec fn base_type_rel(a: Json, t: Json, cx: AstCtx) -> bool {
                     && ms@.len() == 0))
             } else if call_name(c) == "int"@ {
                 call_args(c).len() == 1 && match range_of(call_args(c)[0]) {
-                    Some((lo, hi)) => match (instance_number(lo, cx), instance_number(hi, cx)) {
-                        (Some(l), Some(h)) => int_type_is(t, l, h),
+                    Some((lo, hi, exclusive)) => match (instance_number(lo, cx), instance_number(hi, cx)) {
+                        (Some(l), Some(h)) => l <= range_last(h, exclusive) && int_type_is(t, l, range_last(h, exclusive)),
                         _ => false,
                     },
                     None => false,

@@ -3037,26 +3037,28 @@ fn is_type_exec(a: &Json) -> (r: bool)
 }
 
 /// 範囲の両端（[`range_of`] の実行版）。
-fn range_of_exec(a: &Json) -> (r: Option<(&Json, &Json)>)
+fn range_of_exec(a: &Json) -> (r: Option<(&Json, &Json, bool)>)
     ensures
         match r {
-            Some((x, y)) => range_of(*a) == Some((*x, *y)),
+            Some((x, y, e)) => range_of(*a) == Some((*x, *y, e)),
             None => range_of(*a) is None,
         },
 {
     proof {
         reveal_strlit("range");
+        reveal_strlit("exclusive_range");
     }
     let (k, x) = match one_exec(a) {
         Some(kx) => kx,
         None => return None,
     };
-    if !eqk(k, "range") {
+    let exclusive = eqk(k, "exclusive_range");
+    if !eqk(k, "range") && !exclusive {
         return None;
     }
     match arr_exec(x) {
         Some(xs) => if xs.len() == 2 {
-            Some((&xs[0], &xs[1]))
+            Some((&xs[0], &xs[1], exclusive))
         } else {
             None
         },
@@ -3140,7 +3142,7 @@ fn base_type_rel_exec<'a>(a: &'a Json, t: &'a Json, cx: &Cx<'a>) -> (r: bool)
     if !eqk(name, "int") || args.len() != 1 {
         return false;
     }
-    let (lo, hi) = match range_of_exec(&args[0]) {
+    let (lo, hi, exclusive) = match range_of_exec(&args[0]) {
         Some(r) => r,
         None => return false,
     };
@@ -3152,7 +3154,16 @@ fn base_type_rel_exec<'a>(a: &'a Json, t: &'a Json, cx: &Cx<'a>) -> (r: bool)
         Some(h) => h,
         None => return false,
     };
-    int_type_is_exec(t, l, h)
+    // 終わりを含まない範囲の終わりが64ビット整数の最小値なら、1を引けない（引いた値は IR の整数にならない）。
+    if exclusive && h <= i64::MIN as i128 {
+        return false;
+    }
+    let last = if exclusive {
+        h - 1
+    } else {
+        h
+    };
+    l <= last && int_type_is_exec(t, l, last)
 }
 
 /// 型の書き方が、IRの型を表すかを確かめる（[`type_rel`]）。
