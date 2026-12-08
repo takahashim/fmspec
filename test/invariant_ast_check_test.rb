@@ -729,6 +729,7 @@ class InvariantAstCheckTest < Minitest::Test
   # 型を範囲にする量化と、単項のマイナス。int の範囲の両端には、構築時の整数の値も書ける。
   def typed_quantifiers
     top = 1
+    size = 3
     Fmspec.define(:typed_quantifiers) do
       enum(:color, :red, :green)
       state :x, int(-1..1), initial: 0
@@ -736,6 +737,7 @@ class InvariantAstCheckTest < Minitest::Test
       invariant(:ints) { |s| exists(int(-1..top)) { |i| i == s.x && -i >= -1 } }
       invariant(:bools) { |s| forall(bool) { |b| b || !b } }
       invariant(:options) { |_s| forall(option(:color)) { |o| o.none? || o.some? } && exists(option(int(0..1))) { |o| o.none? } }
+      invariant(:below) { |_s| forall(int(0...size)) { |i| i < size } }
     end
   end
 
@@ -745,12 +747,14 @@ class InvariantAstCheckTest < Minitest::Test
     ir = model.to_ir
     assert_equal({ "int" => { "min" => -1, "max" => 1 } }, ir["invariants"][0]["expr"]["exists"]["type"])
     assert_equal({ "sub" => [{ "int" => 0 }, { "var" => 0 }] }, ir["actions"][0]["updates"][0]["expr"])
+    assert_equal({ "int" => { "min" => 0, "max" => 2 } }, ir["invariants"][3]["expr"]["forall"]["type"])
     assert_equal :verified, model.check.status
   end
 
   def test_a_wrong_typed_quantifier_is_detected
     tampers = {
       "int の上限" => ->(node) { node == { "int" => { "min" => -1, "max" => 1 } } ? { "int" => { "min" => -1, "max" => 0 } } : node },
+      "... の終わりを含める" => ->(node) { node == { "int" => { "min" => 0, "max" => 2 } } ? { "int" => { "min" => 0, "max" => 3 } } : node },
       "bool を enum に" => ->(node) { node == { "bool" => {} } ? { "enum" => "color" } : node },
       "option の中" => ->(node) { node == { "option" => { "enum" => "color" } } ? { "option" => { "bool" => {} } } : node },
       "型を in に" => ->(node) { node.key?("type") && node["type"] == { "bool" => {} } ? node.except("type").merge("in" => { "bool" => true }) : node },
@@ -763,10 +767,13 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_typed_quantifier_errors_are_reported
     cases = {
-      "端を含まない範囲" => [/int の範囲は、両端を含む 下限..上限 で書きます/, "forall(int(0...2)) { |i| i >= 0 }"],
+      "端のない範囲" => [/int の範囲は、下限..上限 か 下限...終わり で書きます/, "forall(int(0..)) { |i| i >= 0 }"],
+      "空の範囲" => [/int の範囲: 整数型の範囲が不正です: 0...0/, "forall(int(0...0)) { |i| i >= 0 }"],
+      "64ビットの外の終わり" => [/int の範囲: 整数型の範囲は符号付き64ビット整数に収めます: 0...9223372036854775808/,
+                                "forall(int(0...9_223_372_036_854_775_808)) { |i| i >= 0 }"],
       "式の端" => [/int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/,
                    "forall(int(0..s.x)) { |i| i >= 0 }"],
-      "逆の範囲" => [/int の範囲は、下限を上限以下にします（2..0）/, "forall(int(2..0)) { |i| i >= 0 }"],
+      "逆の範囲" => [/int の範囲: 整数型の範囲が不正です: 2..0/, "forall(int(2..0)) { |i| i >= 0 }"],
       "option の入れ子" => [/option の中に option は書けません/, "forall(option(option(bool))) { |o| o.none? }"],
       "bool の引数" => [/bool の引数は0個です/, "forall(bool(1)) { |b| b }"]
     }

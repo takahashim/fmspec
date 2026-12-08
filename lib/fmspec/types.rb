@@ -380,11 +380,26 @@ module Fmspec
           raise BuildError, "#{what}: 範囲は両端が整数でなければなりません: #{spec.inspect}"
         end
 
-        Int.new(spec.begin, spec.exclude_end? ? spec.end - 1 : spec.end)
+        int_range(spec.begin, spec.end, spec.exclude_end?)
       else
         raise BuildError, "#{what}: 型が必要です（int(0..3)、bool、enum、tuple、record、option、set_of、map_of、list_of、" \
                           "または整数の範囲）: #{spec.inspect}"
       end
+    end
+
+    # 範囲 `low..high`（`exclusive` なら `low...high`）の整数型。型の範囲と量化の範囲で同じ順に確かめる
+    # （docs/plans/notation_revision.md の6）。書いた両端が64ビット整数に収まることを、`...` の終わりから1を引く前に
+    # 確かめ、引いた後で空の範囲を拒否する。
+    def int_range(low, high, exclusive)
+      written = "#{low}#{exclusive ? '...' : '..'}#{high}"
+      unless [low, high].all? { |bound| bound.between?(I64_MIN, I64_MAX) }
+        raise BuildError, "整数型の範囲は符号付き64ビット整数に収めます: #{written}"
+      end
+
+      last = exclusive ? high - 1 : high
+      raise BuildError, "整数型の範囲が不正です: #{written}" if last < I64_MIN || low > last
+
+      Int.new(low, last)
     end
 
     def kind_name(kind)

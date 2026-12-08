@@ -1852,7 +1852,7 @@ module Fmspec
           (node.is_a?(Prism::CallNode) && node.receiver.nil? && node.block.nil? && TYPE_NAMES.include?(node.name))
       end
 
-      # 量化の範囲の型。`int(下限..上限)` の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書く。
+      # 量化の範囲の型。`int(下限..上限)` と `int(下限...終わり)` の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書く。
       # option の中は、入れ子のない型（Enum の名前、bool、int）に限る。
       def domain_type(node, nested: false)
         return enum_type(node) if node.is_a?(Prism::SymbolNode)
@@ -1865,12 +1865,15 @@ module Fmspec
           Types::BOOL
         when :int
           range = arguments(node, 1).first
-          unless range.is_a?(Prism::RangeNode) && !range.exclude_end? && range.left && range.right
-            fail_at(range, "int の範囲は、両端を含む 下限..上限 で書きます")
+          unless range.is_a?(Prism::RangeNode) && range.left && range.right
+            fail_at(range, "int の範囲は、下限..上限 か 下限...終わり で書きます")
           end
           low, high = [range.left, range.right].map { |bound| type_bound(bound) }
-          fail_at(range, "int の範囲は、下限を上限以下にします（#{low}..#{high}）") if low > high
-          Types::Int.new(low, high)
+          begin
+            Types.int_range(low, high, range.exclude_end?)
+          rescue BuildError => e
+            fail_at(range, "int の範囲: #{e.message}")
+          end
         else
           fail_at(node, "option の中に option は書けません") if nested
           Types::Option.new(domain_type(arguments(node, 1).first, nested: true))
