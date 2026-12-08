@@ -19,7 +19,7 @@ class SessionTest < Minitest::Test
 
       action :start do |s|
         guard { s.phase == :init }
-        to_a = choose(:to_a, bool)
+        to_a = choose(bool)
         update(:phase) { to_a ? :a : :b }
         update(:started) { true }
       end

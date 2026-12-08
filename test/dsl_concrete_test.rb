@@ -185,7 +185,7 @@ class DslConcreteTest < Minitest::Test
       state :x, int(0..0), initial: 0
 
       action :request, id: 7..7 do |_s, _id|
-        allowed = choose(:allowed, bool)
+        allowed = choose(bool)
         returns(result) { allowed ? :success : :forbidden }
         ensures(:succeeds) { |_after, out| out == :success }
       end
@@ -272,7 +272,7 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :pick do |s|
-        u = choose(:u, domain { s.waiting })
+        u = choose(domain { s.waiting })
         update(:waiting) { s.waiting.delete(u) }
         update(:seated) { s.seated.push(u) }
       end

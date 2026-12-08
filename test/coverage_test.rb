@@ -69,7 +69,7 @@ class CoverageTest < Minitest::Test
       state :flips, int(0..1), initial: 0
       action :flip do |s|
         guard { s.flips == 0 }
-        heads = choose(:heads, bool)
+        heads = choose(bool)
         update(:x) { heads ? 1 : 0 }
         update(:flips) { 1 }
       end

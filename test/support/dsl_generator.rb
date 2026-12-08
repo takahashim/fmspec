@@ -417,11 +417,11 @@ class DslGenerator
     if chance(0.3)
       if !collections.empty? && chance(0.3)
         src, ct = pick(collections)
-        body << "c0 = choose(:c0, domain { #{src} })"
+        body << "c0 = choose(domain { #{src} })"
         scope += [["c0", ct[1]]]
       else
         t = param_type
-        body << "c0 = choose(:c0, #{type_src(t)})"
+        body << "c0 = choose(#{type_src(t)})"
         scope += [["c0", t]]
       end
     end

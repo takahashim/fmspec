@@ -864,7 +864,7 @@ module Fmspec
     def enum(name, *labels) = @model.enum(name, *labels)
 
     # 遷移の有効性。複数書くと、すべてが真のときに有効になる。ブロックは実行せず、本体の式1つを IR に変換する。
-    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、`名前 = choose(:名前, ...)` で
+    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、`名前 = choose(...)` で
     # 代入した内部選択を、そのままの名前で参照する。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|
@@ -960,11 +960,27 @@ module Fmspec
       nil
     end
 
-    # 内部選択を宣言する。`allowed = choose(:allowed, bool)` と同じ名前の局所変数に代入し、式ブロックの中で
-    # その名前で参照する。ドメインに domain を渡すと、その Set か List の要素から選ぶ
-    # （`victim = choose(:victim, domain { s.users })`）。
-    def choose(name, domain)
+    # 内部選択を宣言する。`allowed = choose(bool)` と操作のブロックの文として書き、代入先の局所変数の名前を
+    # 内部選択の名前にする。式ブロックの中では、その名前で参照する。ドメインに domain を渡すと、その Set か List の
+    # 要素から選ぶ（`victim = choose(domain { s.users })`）。
+    #
+    # 名前は、呼ばれた順ではなく、呼び出しの位置の構文木の節点で決める（docs/plans/notation_revision.md の5）。
+    def choose(domain = nil, *rest, **options)
+      location = caller_locations(1, 1)&.first
+      head = "操作 #{@name} の内部選択: #{location && "#{location.path}:#{location.lineno}"}"
+      if domain.is_a?(Symbol)
+        raise BuildError, "#{head}: choose(:#{domain}, 型) は、#{domain} = choose(型) と書きます。" \
+                          "代入先の局所変数の名前が、内部選択の名前になります"
+      end
+      raise BuildError, "#{head}: choose の引数は、型か domain { ... } の1つです" unless domain && rest.empty? && options.empty?
+
       top_level!("choose")
+      name, call = InvariantAST::Locator.choice_name(@model.ast_snapshot, location, ast_owner, head)
+      if (@choice_calls ||= []).any? { |seen| seen.equal?(call) }
+        raise BuildError, "#{head}: 同じ choose が2回以上実行されました。choose は、#{ast_owner} のブロックの直下に、" \
+                          "1回だけ実行される文として書きます"
+      end
+      @choice_calls << call
       choose!(name, domain)
       Placeholder.new("操作 #{@name} の内部選択 #{name}")
     end
@@ -972,7 +988,7 @@ module Fmspec
     # 内部選択の動的ドメイン。choose の2つ目の引数に渡す。ブロックは guard と同じく
     # 引数を取らず、操作のブロックの引数と、それより前の内部選択を代入した局所変数を参照する。
     #
-    #   i = choose(:i, domain { s.unchecked })
+    #   i = choose(domain { s.unchecked })
     def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, "操作 #{@name} の内部選択のドメイン: ブロックが必要です" unless block

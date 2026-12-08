@@ -65,7 +65,7 @@ jobs:
       fail-fast: false
       matrix:
         # 下限（fmspec.gemspec の required_ruby_version）と開発版。
-        ruby: ["3.3", "4.0"]
+        ruby: ["3.4", "4.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master

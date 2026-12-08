@@ -165,7 +165,7 @@ end
 | `guard { 式 }` | 遷移の有効性。複数書くと、すべてが真のときに有効になる。省略すれば常に有効 |
 | `update(:名前) { 式 }` | 状態更新。同時代入で、式は遷移前の状態で評価する。書かなかった変数は維持する。1つの状態変数には1つだけ書ける |
 | `unchanged` | 状態を変えないことの明示 |
-| `名前 = choose(:名前, 型)` | 内部選択。型の代わりに `domain { 式 }` を渡すと、その式（SetかList）の要素から選ぶ |
+| `名前 = choose(型)` | 内部選択。型の代わりに `domain { 式 }` を渡すと、その式（SetかList）の要素から選ぶ |
 | `returns(型) { 式 }` | 出力。型は省略でき、省略すると式から決まる（整数は範囲なし）。出力の型は bool、整数、列挙型に限る |
 | `名前 = let { 式 }` | 名前付きの式（「名前付きの式」） |
 | `ensures(:名前) { \|t, out\| 式 }` | 遷移契約。この操作のすべての有効な遷移で成り立つべき事後条件 |
@@ -175,7 +175,8 @@ end
 `ensures` 以外のブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択と let の名前を、そのままの名前で参照する。
 
 - 式ブロックを受け取るメソッドは、操作のブロックに直接書く。ほかのブロックの中や、別のメソッドからは呼べない（`update` と `returns` は、「受理と拒否」の `on_accept` と `on_reject` の中にも書ける）。
-- 内部選択は、`allowed = choose(:allowed, bool)` のように、選択と同じ名前の局所変数に一度だけ代入して参照する。
+- 内部選択は、`allowed = choose(bool)` のように、操作のブロックの直下の文で局所変数に一度だけ代入して参照する。代入先の局所変数の名前が、内部選択の名前になる。
+  `choose` は、呼び出しの位置の構文木の節点から代入の文を探す。そのため、Ruby を Prism のパーサーで動かしている必要がある（Ruby 3.4 以降の既定。`--parser=parse.y` では拒否する）。
 - `update` の引数は、更新する状態変数の名前のシンボルリテラル1つである。
 - 操作のブロックの中で、ブロックの引数に代入すると拒否する。
 
@@ -203,13 +204,13 @@ end
 result = enum(:result, :success, :forbidden)
 
 action :request, id: 7..7 do |_s, _id|
-  allowed = choose(:allowed, bool)
+  allowed = choose(bool)
   returns(result) { allowed ? :success : :forbidden }
   ensures(:succeeds) { |_t, out| out == :success }
 end
 ```
 
-内部選択のドメインは、`choose(:i, domain { s.unchecked })` のように `domain` のブロックで書ける。
+内部選択のドメインは、`i = choose(domain { s.unchecked })` のように `domain` のブロックで書ける。
 このブロックは `guard` と同じく引数を取らず、それより前の内部選択も参照できる。
 
 遷移契約のブロックは、遷移後の状態と、出力を宣言した操作なら出力を引数に取る。
@@ -236,7 +237,7 @@ let の式は参照した位置で変換するので、型は参照した位置�
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  extra = choose(:extra, int(0..1))
+  extra = choose(int(0..1))
   total = let { s.sold + quantity }
   more = let { total + extra }
   guard { more <= const(:capacity) }
@@ -768,7 +769,7 @@ PlusCal と違い、同じステップの `update` の結果は条件に現れ�
 
 ```ruby
 step(:loop) do |s|
-  can_eat = choose(:can_eat, bool)
+  can_eat = choose(bool)
   goto(:eat) { s.hungry && can_eat }
   goto(:think) { !s.hungry }
   goto :loop

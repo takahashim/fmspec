@@ -29,7 +29,7 @@
 | `ensures(:名前) { \|t, out\| 式 }` | 同じ書き方。ブロックの中は今の式の書き方にする |
 | `goto :行き先, 条件` | `goto(:行き先) { 条件 }`（条件のない `goto :行き先` はそのまま） |
 | 公開引数の `a: ->(s) { 式 }` | `a: domain { \|s\| 式 }` |
-| `x = choose(:x, 式)` | `x = choose(:x, domain { 式 })`（型を渡す `choose` はそのまま） |
+| `x = choose(式)` | `x = choose(domain { 式 })`（型を渡す `choose` はそのまま） |
 
 `invariant`、`terminal`、`initially`、`holds`、`trigger`、`response`、`map` は、宣言の書き方は同じで、ブロックの中の式を次の節のとおりに書き換える。
 移行の途中に試行版としてあった `invariant_ast` や `guard_ast` のような `_ast` の付いた宣言は、`_ast` を外した名前にする（`goto_ast` は `goto`）。

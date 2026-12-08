@@ -9,7 +9,7 @@ Gem::Specification.new do |spec|
   spec.summary = "Executable formal specifications in Ruby, model-checked by a verified Rust engine"
   spec.description = "Write state-transition specifications in a Ruby DSL and check their invariants " \
                      "exhaustively. Verdicts come from an evidence checker verified with Verus."
-  spec.required_ruby_version = ">= 3.3"
+  spec.required_ruby_version = ">= 3.4"
 
   # ソースインストールでは、エンジンのcrate、拡張、Nupur の写しをすべて同梱して cargo でビルドする。
   # ネットワークから取るのは crates.io の依存だけで、Nupur のリポジトリは要らない（仕様書 §3.2）。

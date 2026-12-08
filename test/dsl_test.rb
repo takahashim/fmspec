@@ -93,7 +93,7 @@ class DslTest < Minitest::Test
     end
     rejected(/操作 a のブロックは \|s, x, y\| を受け取ります/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
     rejected(/操作 a の引数 x: 型が必要です/) { action(:a, x: [1, 2]) { |_s, _x| unchanged } }
-    rejected(/引数 x は定義済み/) { action(:a, x: 0..1) { |_s, _x| choose(:x, bool) } }
+    rejected(/引数 x は定義済み/) { action(:a, x: 0..1) { |_s, _x| x = choose(bool) } }
     rejected(/returns が重複/) do
       action :a do |s|
         returns { s.n }
@@ -166,14 +166,54 @@ class DslTest < Minitest::Test
     uses = {
       "s.n + 1" => proc { |s, _x| s.n + 1 },
       "x == 1" => proc { |_s, x| x == 1 },
-      "!x" => proc { |_s, x| !x },
-      "choose" => proc { |_s, _x| choose(:c, bool).to_s }
+      "!x" => proc { |_s, x| !x }
     }
     uses.each do |name, block|
       error = assert_raises(Fmspec::BuildError, name) do
         base { action(:a, x: int(0..1), &block) }
       end
       assert_match(/値を持ちません/, error.message, name)
+    end
+    rejected(/値を持ちません/) do
+      action :a do |_s|
+        c = choose(bool)
+        c.to_s
+      end
+    end
+  end
+
+  # 内部選択の名前は、`名前 = choose(型)` の代入先の局所変数の名前になる。
+  def test_choice_names_come_from_the_assignment
+    model = base do
+      action :a do |s|
+        allowed = choose(bool)
+        victim = choose(
+          int(0..2)
+        )
+        guard { allowed && victim > 0 }
+        unchanged
+      end
+    end
+    assert_equal %w[allowed victim], model.to_ir["actions"][0]["choices"].map { |c| c["name"] }
+  end
+
+  def test_choice_errors
+    rejected(/choose\(:x, 型\) は、x = choose\(型\) と書きます/) { action(:a) { |_s| x = choose(:x, bool) } }
+    rejected(/choose の引数は、型か domain/) { action(:a) { |_s| x = choose(bool, bool) } }
+    rejected(/choose の引数は、型か domain/) { action(:a) { |_s| x = choose } }
+    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) do
+      action(:a) { |_s| (x = choose(bool)) if true }
+    end
+    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) { action(:a) { |_s| choose(bool) } }
+    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) do
+      action(:a) { |_s| [1].each { x = choose(bool) } }
+    end
+    rejected(/同じ choose が2回以上実行されました/) do
+      runs = 0
+      action :a do |_s|
+        x = choose(bool)
+        redo if (runs += 1) < 2
+      end
     end
   end
 end
