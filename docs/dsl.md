@@ -302,7 +302,7 @@ terminal { |s| s.sold == s.capacity }
 |---|---|---|
 | `invariant(:名前)`、`terminal`、`initially` | 状態 `\|s\|` | Bool |
 | `define(:名前)` | 定義の引数 `\|a, b\|` | 呼び出した位置で決まる |
-| `define(:名前, 引数: 型, ..., returns: 型)` | 定義の引数 `\|a, b\|` | `returns` の型。本体は `decreases(減少量) { 式 }` |
+| `define(:名前, 引数: 型, ..., returns: 型)` | 定義の引数 `\|a, b\|` | `returns` の型。本体は `decreases(減少量) { 式 }`（自分自身を呼ばない定義では式だけ） |
 | 公開引数の `domain` | 状態と、それより前の公開引数 `\|s, a\|` | SetかList |
 | `guard`、`accept_if`、`goto(:行き先)` | なし | Bool |
 | `update(:状態変数)` | なし | 状態変数の型 |
