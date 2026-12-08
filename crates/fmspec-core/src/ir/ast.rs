@@ -530,6 +530,25 @@ pub open spec fn instance_number(a: Json, cx: AstCtx) -> Option<int> {
                     },
                     None => None,
                 }
+            } else if k == "constant"@ {
+                // Ruby の定数は、整数の構築時の値（ローカル変数や引数と名前が重ならない）
+                match str_of(x) {
+                    Some(w) => match index_of(cx.vnames, w) {
+                        Some(i) => if i < cx.vals.len() {
+                            match get(cx.vals[i], "value"@) {
+                                Some(v) => match integer_of(v) {
+                                    Some(n) => Some(n as int),
+                                    None => None,
+                                },
+                                None => None,
+                            }
+                        } else {
+                            None
+                        },
+                        None => None,
+                    },
+                    None => None,
+                }
             } else {
                 None
             },
@@ -2237,7 +2256,7 @@ pub open spec fn fn_cx(ps: Seq<Seq<char>>, consts: Seq<Seq<char>>, vnames: Seq<S
     }
 }
 
-/// 再帰的な定義の記録 `{"kind": "function", "name", "parameters": [引数の名前, ...], "body": 本体}` は、
+/// 再帰的な定義の記録 `{"kind": "function", "name", "parameters": [引数の名前, ...], "body": 本体, "values": 構築時の値}` は、
 /// IRの同じ名前の関数に対応する。引数の名前の列がIRの関数の引数の名前の列と等しく、本体が、引数をIRの同じ名前の
 /// 局所変数とし、記録に添えた構築時の値 `"values"` を読む文脈（[`fn_cx`]）で、IRの関数の `decreases` と `body` を表す。
 ///
@@ -2270,7 +2289,7 @@ pub open spec fn func_decl_rel(d: Json, ir: Json) -> bool {
 /// - 不変条件と終端条件 `{"kind", "name", "block"}`：ブロックが、記録が指すIRの式（[`decl_target`]）に対応する
 /// - 操作の guard、更新式、出力 `{"kind", "name", "scope", ...}`：IRの同じ名前の操作に対応する（[`act_rel`]）
 /// - 遷移契約：[`contract_rel`]
-/// - 再帰的な定義 `{"kind": "function", "name", "parameters", "body"}`：IRの同じ名前の関数に対応する（[`func_decl_rel`]）
+/// - 再帰的な定義 `{"kind": "function", "name", "parameters", "body", "values"}`：IRの同じ名前の関数に対応する（[`func_decl_rel`]）
 ///
 /// プロセスのインスタンスの数は `procs` と `counts` で読む。
 pub open spec fn decl_rel(d: Json, ir: Json, procs: Seq<Seq<char>>, counts: Seq<nat>) -> bool {

@@ -1240,6 +1240,7 @@ fn instance_number_exec<'a>(a: &'a Json, cx: &Cx<'a>) -> (r: Option<i128>)
 {
     proof {
         reveal_strlit("local");
+        reveal_strlit("constant");
         reveal_strlit("value");
     }
     if let Some(n) = integer_of_exec(a) {
@@ -1249,18 +1250,19 @@ fn instance_number_exec<'a>(a: &'a Json, cx: &Cx<'a>) -> (r: Option<i128>)
         Some(kx) => kx,
         None => return None,
     };
-    if !eqk(k, "local") {
+    let constant = eqk(k, "constant");
+    if !eqk(k, "local") && !constant {
         return None;
     }
     let w = match str_exec(x) {
         Some(w) => w,
         None => return None,
     };
-    if lookup_exec(cx, w).is_some() || index_of_exec(cx.params, w).is_some() || index_of_exec(cx.locals, w).is_some()
-        || chars_eq(w, cx.p) {
+    if !constant && (lookup_exec(cx, w).is_some() || index_of_exec(cx.params, w).is_some() || index_of_exec(cx.locals, w).is_some()
+        || chars_eq(w, cx.p)) {
         return None;
     }
-    if cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {
+    if !constant && cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {
         return Some(cx.pid as i128);
     }
     let vi = match index_of_exec(cx.vnames, w) {

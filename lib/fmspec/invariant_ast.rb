@@ -228,8 +228,8 @@ module Fmspec
 
     # 再帰的な定義（docs/plans/recursive_define.md）。展開せず、IR の関数 `ir` になる。`types` は引数の名前から型へ
     # （定義の引数の順）、`returns` は戻り値の型。`record` は中核に渡す宣言の記録
-    # {"kind" => "function", "name", "parameters", "body"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの射影
-    # （減少量を省いた定義では、本体の式の射影）。
+    # {"kind" => "function", "name", "parameters", "body", "values"} で、`body` は `decreases(減少量) { 式 }` の呼び出しの
+    # 射影（減少量を省いた定義では、本体の式の射影）、`values` は本体と減少量が読んだ構築時の値。
     Function = Struct.new(:name, :index, :types, :returns, :ir, :record) do
       def parameters = types.keys
     end
@@ -258,7 +258,8 @@ module Fmspec
       statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
-      closed!(statements.first, parameters, parameters, fail_at)
+      closed!(statements.first, parameters, parameters, fail_at,
+              outer: BuildTime.new(block, Locator.enclosing_block(snapshot.program, node)))
       Definition.new(name, index, parameters, statements.first, false)
     end
 
@@ -295,7 +296,7 @@ module Fmspec
       fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
 
       build_time = BuildTime.new(block, Locator.enclosing_block(snapshot.program, node))
-      closed!(statements.first, parameters, parameters, fail_at, build_time)
+      closed!(statements.first, parameters, parameters, fail_at, build_time: build_time)
       compiler = Compiler.new(builder, block.source_location.first, what, build_time: build_time)
       measure, body = compiler.function_body(node, name, index, types, returns)
       ir = { "name" => name.to_s,
@@ -323,32 +324,38 @@ module Fmspec
     # 本体が、名前の列 `scope` のもとで閉じていること。`parameters` は定義の引数の名前。
     #
     # `build_time` を渡せば（再帰的な定義）、引数でもブロックの引数でもないローカル変数と Ruby の定数は、構築時の値として
-    # 変換器が読むので、ここでは拒否しない。
-    def closed!(node, scope, parameters, fail_at, build_time = nil)
+    # 変換器が読むので、ここでは拒否しない。展開する定義では `outer` に外側の値を渡し、エラーの案内にだけ使う。
+    def closed!(node, scope, parameters, fail_at, build_time: nil, outer: nil)
       case node
       when Prism::LocalVariableReadNode
-        unless scope.include?(node.name) || build_time&.defined?(node.name)
-          if build_time
-            fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{node.name}）")
-          end
-          fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{node.name}）。" \
-                         "構築時の値を使うには、引数と戻り値の型を書いた定義にします")
+        name = node.name
+        return if scope.include?(name) || build_time&.defined?(name)
+
+        if name.match?(/\A_\d\z/)
+          fail_at.(node, "番号付きのブロックの引数（#{name}）は使えません。ブロックの引数に名前を付けます（例: { |x| ... }）")
         end
+        fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{name}）") if build_time
+        fail_at.(node, "定義の本体から参照できるのは、定義の引数と、本体の中のブロックの引数だけです（#{name}）" \
+                       "#{OUTER_HINT if outer&.defined?(name)}")
       when Prism::ConstantReadNode
         unless node.name == :Set || build_time
-          fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）。" \
-                         "構築時の値を使うには、引数と戻り値の型を書いた定義にします")
+          fail_at.(node, "定義の本体に書ける Ruby の定数は、Set[...] の Set だけです（#{node.name}）" \
+                         "#{OUTER_HINT if outer&.constant?(node.name)}")
         end
       when Prism::BlockNode
         names = definition_parameters(node) || []
         names.each do |name|
           fail_at.(node, "ブロックの引数 #{name} が、定義の引数と重なっています。別の名前にします") if parameters.include?(name)
         end
-        closed!(node.body, scope + names, parameters, fail_at, build_time) if node.body
+        closed!(node.body, scope + names, parameters, fail_at, build_time: build_time, outer: outer) if node.body
       else
-        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at, build_time) }
+        node.compact_child_nodes.each { |child| closed!(child, scope, parameters, fail_at, build_time: build_time, outer: outer) }
       end
     end
+
+    # 展開する定義の本体で、外側の値を参照したときの案内。
+    OUTER_HINT = "。展開する定義の本体は外側の値を参照できません。値は constant で宣言して const(:名前) で参照するか、" \
+                 "引数と戻り値の型を書いた定義にして構築時の値として読みます"
 
     # 定義の展開を、射影の上で行う（中核の `expands` と同じ形）。変換器は構文木の上で展開するので、ここでは
     # 代入で名前が捕まらないこと（中核の `hygienic`）を確かめるためにだけ使う。
@@ -1482,18 +1489,29 @@ module Fmspec
         checked(node) { @builder.ast_instance_reference(process, instance_number(number, process), node.name) }
       end
 
-      # インスタンスの番号。ローカル変数は、ブロックの引数と let の名前を除き、値が整数に決まるものに限る。
+      # インスタンスの番号。
       def instance_number(number, process)
-        return number.value if number.is_a?(Prism::IntegerNode)
+        integer_value(number, "プロセス #{process} のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、" \
+                              "整数の構築時の値で書きます")
+      end
 
-        message = "プロセス #{process} のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、" \
-                  "整数の構築時の値で書きます"
-        symbolic = [@arguments, @bound, @lets].any? { |names| names&.key?(number.name) }
-        fail_at(number, message) if !number.is_a?(Prism::LocalVariableReadNode) || symbolic
+      # インスタンスの番号と量化の範囲の両端に書く整数（中核の `instance_number`）。整数リテラルか、値が整数に決まる
+      # ローカル変数（ブロックの引数と let の名前を除く）か、値が整数の Ruby の定数で書く。
+      def integer_value(node, message)
+        return node.value if node.is_a?(Prism::IntegerNode)
 
-        value = local(number)
+        value = case node
+                when Prism::LocalVariableReadNode
+                  fail_at(node, message) if [@arguments, @bound, @lets].any? { |names| names&.key?(node.name) }
+                  local(node)
+                when Prism::ConstantReadNode
+                  fail_at(node, message) unless @build_time&.constant?(node.name)
+                  build_time(node)
+                else
+                  fail_at(node, message)
+                end
         literal = value.is_a?(Expr) ? value.node : nil
-        fail_at(number, message) unless literal.is_a?(Hash) && literal.keys == ["int"]
+        fail_at(node, message) unless literal.is_a?(Hash) && literal.keys == ["int"]
 
         literal.fetch("int")
       end
@@ -1670,17 +1688,7 @@ module Fmspec
 
       # 型の範囲の端。インスタンスの番号と同じく、値が整数に決まるものに限る。
       def type_bound(bound)
-        return bound.value if bound.is_a?(Prism::IntegerNode)
-
-        message = "int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます"
-        symbolic = [@arguments, @bound, @lets].any? { |names| names&.key?(bound.name) } if bound.respond_to?(:name)
-        fail_at(bound, message) if !bound.is_a?(Prism::LocalVariableReadNode) || symbolic
-
-        value = local(bound)
-        literal = value.is_a?(Expr) ? value.node : nil
-        fail_at(bound, message) unless literal.is_a?(Hash) && literal.keys == ["int"]
-
-        literal.fetch("int")
+        integer_value(bound, "int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます")
       end
 
       def enum_type(node)

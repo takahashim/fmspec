@@ -220,8 +220,11 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/定義 f の本体: int の式が必要です/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
     end
-    rejected.(/定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（_1）/) do
+    rejected.(/番号付きのブロックの引数（_1）は使えません。ブロックの引数に名前を付けます/) do
       define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
+    end
+    rejected.(/番号付きのブロックの引数（_1）は使えません/) do
+      define(:g) { |x| exists(int(0..3)) { _1 < x } }
     end
     label = "one"
     rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
@@ -286,7 +289,31 @@ class RecursiveDefineTest < Minitest::Test
     assert_equal({ "int" => { "min" => 0, "max" => 2 } }, big_at["body"]["exists"]["type"])
   end
 
-  # 記録に添えた構築時の値が、IRのリテラルと合わなければ、中核が拒否する。
+  # Ruby の定数は、量化の範囲の両端にも書ける。作り直したモデルと合成したモデルでも、値はリテラルのまま残る。
+  def test_build_time_values_survive_rebuilds_and_composition
+    model = Fmspec.define(:built) do
+      define(:any_big, l: list_of(int(0..9), max: WIDTH), returns: bool) do |l|
+        exists(int(0..WIDTH)) { |k| k < l.size && l[k] > WIDTH }
+      end
+      constant :cap, int(0..3), 3
+      state :q, list_of(int(0..9), max: WIDTH), initial: []
+      action :push, x: int(0..9) do |s, x|
+        guard { s.q.size < s.cap }
+        update(:q) { s.q.push(x) }
+      end
+      invariant(:ok) { |s| any_big(s.q) || forall(int(0..WIDTH)) { |k| k >= s.q.size || s.q[k] <= WIDTH } }
+    end
+    rebuilt = model.with(cap: 2)
+    composed = Fmspec.compose(:both, left: model, right: rebuilt)
+    [model, rebuilt, composed].each do |m|
+      assert_equal :verified, m.check.status
+      body = JSON.generate(m.to_ir.fetch("functions").first["body"])
+      assert_includes body, '"type":{"int":{"min":0,"max":3}}'
+    end
+    assert_equal %w[left.any_big right.any_big], composed.to_ir.fetch("functions").map { |f| f["name"] }
+  end
+
+  # 記録に添えた構築時の値が、IRのリテラルと合わなければ、中核が拒否する。本体の値も、減少量の値も確かめる。
   def test_a_wrong_build_time_value_of_a_function_is_detected
     original = Fmspec::InvariantAST::Function.instance_method(:record)
     Fmspec::InvariantAST::Function.define_method(:record) do
@@ -294,14 +321,20 @@ class RecursiveDefineTest < Minitest::Test
       record.merge("values" => record["values"].map { |v| v.merge("value" => { "integer" => 7 }) })
     end
     limit = 2
-    error = assert_raises(Fmspec::InternalError) do
-      Fmspec.define(:built) do
-        define(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) }
-        state :n, int(0..3), initial: 0
-        invariant(:i) { |s| capped(s.n) <= 2 }
+    top = 3
+    {
+      "本体" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) } },
+      "減少量" => -> { define(:capped, n: int(0..3), returns: int(0..3)) { |n| decreases(top - n) { n } } }
+    }.each do |what, definition|
+      error = assert_raises(Fmspec::InternalError, what) do
+        Fmspec.define(:built) do
+          instance_exec(&definition)
+          state :n, int(0..3), initial: 0
+          invariant(:i) { |s| capped(s.n) <= 3 }
+        end
       end
+      assert_match(/構文木と対応しません/, error.message, what)
     end
-    assert_match(/構文木と対応しません/, error.message)
   ensure
     Fmspec::InvariantAST::Function.define_method(:record, original)
   end
