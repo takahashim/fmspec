@@ -17,7 +17,7 @@ Fmspec.define(:dining_philosophers) do
   end
 
   action :take_right, p: phil do |s, p|
-    right = let { p % n + 1 }
+    right = expr { p % n + 1 }
     guard { implies(p % 2 == 1, s.philosophers[p] == Set[p]) }
     guard { s.forks.include?(right) }
     update(:forks) { s.forks.delete(right) }
@@ -25,7 +25,7 @@ Fmspec.define(:dining_philosophers) do
   end
 
   action :release, p: phil do |s, p|
-    right = let { p % n + 1 }
+    right = expr { p % n + 1 }
     guard { s.philosophers[p] == Set[p, right] }
     update(:forks) { s.forks.union(Set[p, right]) }
     update(:philosophers) { s.philosophers.put(p, Set[]) }

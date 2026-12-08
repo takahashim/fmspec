@@ -11,7 +11,7 @@
 #
 # トレーシング版の生成器が書いていた次の書き方は、AST版に対応するものがないので生成しない。
 #
-# - 式の中の let（操作の let と、モデルの define で代える）
+# - 式の中の expr（操作の expr と、モデルの define で代える）
 # - Set の演算子（|、&、-、+、<=）。メソッド（union、intersection、difference、subset?）で書く
 # - 型.value(値)、型[:ラベル]、none(型)。List と Map の値のリテラル
 # - 入れ子の option の型の量化（option(option(bool)) など）
@@ -24,11 +24,11 @@ class DslGenerator
     @locals = 0
     # define の定義。[名前, 引数の型の列, 本体の型, 本体を展開すると量化を含むか] の列。
     @definitions = []
-    # 定義の呼び出しを含む let の名前。
+    # 定義の呼び出しを含む expr の名前。
     @calling_lets = []
     # 定義を呼べるか。
     @call = true
-    # 量化を書けるか（let の式には書けない）。
+    # 量化を書けるか（expr の式には書けない）。
     @quantify = true
   end
 
@@ -234,7 +234,7 @@ class DslGenerator
 
   # define の定義の呼び出し。本体の型が t の定義がなければ nil。
   #
-  # 量化を含む定義の引数には、定義の呼び出し（それを含む let の参照も）を書かない。展開すると量化の中に
+  # 量化を含む定義の引数には、定義の呼び出し（それを含む expr の参照も）を書かない。展開すると量化の中に
   # 同じ名前の束縛変数の量化が入れ子になり、変換器が BuildError にするからである
   # （例: define(:f) { |a| exists(:color) { |c| a } } と f(f(true))）。
   def call_definition(t, scope, depth)
@@ -432,7 +432,7 @@ class DslGenerator
       t = pick([[:int, 0, 0], [:bool]])
       value = t[0] == :int ? int_expr(scope, 2) : bool_expr(scope, 2)
       @calling_lets << "l#{i}" if value.match?(/\bf\d+\(/) || @calling_lets.any? { |l| value.match?(/\b#{l}\b/) }
-      body << "l#{i} = let { #{value} }"
+      body << "l#{i} = expr { #{value} }"
       scope += [["l#{i}", t]]
     ensure
       @quantify = true

@@ -15,10 +15,10 @@ Fmspec.define(:missionaries_and_cannibals) do
   define(:safe) { |c, m, group| group.subset?(c) || group.intersection(c).size <= group.intersection(m).size }
 
   action :move, boat: set_of(person) do |s, boat|
-    here = let { s.bank_of_boat }
-    there = let { here == :e ? :w : :e }
-    left = let { s.who_is_on_bank[here].difference(boat) }
-    arrived = let { s.who_is_on_bank[there].union(boat) }
+    here = expr { s.bank_of_boat }
+    there = expr { here == :e ? :w : :e }
+    left = expr { s.who_is_on_bank[here].difference(boat) }
+    arrived = expr { s.who_is_on_bank[there].union(boat) }
     guard { boat.subset?(s.who_is_on_bank[here]) }
     guard { boat.size >= 1 && boat.size <= 2 }
     guard { safe(const(:cannibals), const(:missionaries), left) && safe(const(:cannibals), const(:missionaries), arrived) }

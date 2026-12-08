@@ -14,7 +14,7 @@ require "prism"
 # 評価の失敗は例外（EvalError）にする。構文木を左から評価するので、演算はオペランドの失敗を記述順に伝え、
 # 打ち切る演算（&&、||、implies、if、all、any）は、評価したオペランドの失敗だけを伝える。
 # 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
-# let の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
+# expr の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
 module ConcreteDsl
   # この解釈器が扱わない書き方（process、migration、responds、トレーシング版の式など）。
   class Unsupported < StandardError; end
@@ -272,7 +272,7 @@ module ConcreteDsl
   # ---- 式ブロックのソース ----
 
   # 式ブロックの構文木と、ブロックの引数の名前と、構築時の値を読む束縛。
-  # `path` は、BlockNode を含むノードの列（外側から順に）。let の名前を読むのに使う。
+  # `path` は、BlockNode を含むノードの列（外側から順に）。expr の名前を読むのに使う。
   Block = Struct.new(:node, :params, :binding, :path) do
     # ブロックの本体の、ただ1つの式。
     def body = ConcreteDsl.single(node.body)
@@ -348,7 +348,7 @@ module ConcreteDsl
 
   # ---- 式の評価 ----
 
-  # 名前を参照した位置で評価する式（let の名前と、define の定義の引数）。
+  # 名前を参照した位置で評価する式（expr の名前と、define の定義の引数）。
   Thunk = Struct.new(:node, :env)
 
   # 状態（遷移前か遷移後）。`s.名前` で、状態変数と定数の値を読む。
@@ -903,11 +903,11 @@ module ConcreteDsl
       nil
     end
 
-    # `名前 = let { 式 }` の名前は、構文木の代入から読む。
-    def let(&block)
+    # `名前 = expr { 式 }` の名前は、構文木の代入から読む。
+    def expr(&block)
       found = ConcreteDsl.block(block)
       write = found.path[-2]
-      raise BuildError, "let は代入の文に書く" unless write.is_a?(Prism::LocalVariableWriteNode)
+      raise BuildError, "expr は代入の文に書く" unless write.is_a?(Prism::LocalVariableWriteNode)
 
       @lets << [write.name, found]
       nil

@@ -28,8 +28,8 @@ Checkout = Fmspec.define(:checkout) do
   action :run_job do |s|
     response = choose(responses)
     guard { s.queued && (response != :declined || s.charges == 0) }
-    calls = let { s.status == :pending }
-    charged = let { calls && (response == :ok || response == :timeout_charged) }
+    calls = expr { s.status == :pending }
+    charged = expr { calls && (response == :ok || response == :timeout_charged) }
     update(:queued) { calls && (response == :timeout_lost || response == :timeout_charged) }
     update(:charges) { charged ? max(s.charges, 1) : s.charges }
     update(:status) { calls && response == :ok ? :paid : s.status }

@@ -4,7 +4,7 @@ require_relative "test_helper"
 require "fmspec"
 require "set"
 
-# 複合型、量化、let、除算の DSL。IRへの変換と、検査の結果を確かめる。
+# 複合型、量化、expr、除算の DSL。IRへの変換と、検査の結果を確かめる。
 class CompositeTest < Minitest::Test
   def basket
     Fmspec.define(:basket) do
@@ -47,7 +47,7 @@ class CompositeTest < Minitest::Test
       state :balance, map_of(item, int(0..2)), initial: { bread: 1 }
 
       action :deposit, k: item do |s, k|
-        current = let { s.balance.key?(k) ? s.balance[k] : 0 }
+        current = expr { s.balance.key?(k) ? s.balance[k] : 0 }
         guard { current < limit }
         update(:balance) { s.balance.put(k, current + 1) }
       end

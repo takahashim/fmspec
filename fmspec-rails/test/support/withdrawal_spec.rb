@@ -39,7 +39,7 @@ module WithdrawalSpec
         if isolation == :snapshot
           step(:write) do |s|
             guard { implies(row_locks, s.locker == -1 || s.locker == id) }
-            conflict = let { s.version != s.seen_version }
+            conflict = expr { s.version != s.seen_version }
             accept_if { !conflict }
             on_accept do
               update(:locker) { id }

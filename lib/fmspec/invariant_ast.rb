@@ -134,8 +134,8 @@ module Fmspec
     # 式ブロックは step のブロックに書き、process のブロックの引数（インスタンスの番号）を整数として参照できる。
     # 外側の名前の記録の "process" に、プロセスの情報とブロックの引数の名前（なければ空）を添える。
     #
-    # `lets` は let で定義した名前から、本体の式の構文木への Hash で、呼んだ時点のもの。式ブロックが let の
-    # 名前を参照すると、その位置で本体の式を変換する。let のときは、式の代わりに本体の式の構文木を返し、
+    # `lets` は expr で定義した名前から、本体の式の構文木への Hash で、呼んだ時点のもの。式ブロックが expr の
+    # 名前を参照すると、その位置で本体の式を変換する。expr のときは、式の代わりに本体の式の構文木を返し、
     # 返す値の最後に定義する名前を添える（ほかは nil）。
     def convert_in_action(builder:, block:, location:, snapshot:, args:, choices:, method:, what:, name: nil, kind: :bool,
                           contract: nil, process: nil, lets: {}, owner: :action)
@@ -145,7 +145,7 @@ module Fmspec
       scope = Locator.action_scope(chain, head, method, owner: owner, step: !process.nil?)
       parameter = scope.delete("process_parameter")
       let_names = scope.delete("lets")
-      defined = method == :let ? Locator.let_name!(chain.last.last, node, head) : nil
+      defined = method == :expr ? Locator.let_name!(chain.last.last, node, head) : nil
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
         raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
@@ -705,7 +705,7 @@ module Fmspec
         choices = writes.select { |_name, nodes| nodes.length == 1 && choice_write?(nodes.first) }.keys
         lets = writes.select { |_name, nodes| nodes.any? { |node| let_write?(node) } }
         lets.each do |name, nodes|
-          raise BuildError, "#{head}: let で定義した #{name} に、2回以上代入しています" if nodes.length > 1
+          raise BuildError, "#{head}: expr で定義した #{name} に、2回以上代入しています" if nodes.length > 1
         end
         scope = { "parameters" => parameters, "choices" => choices, "lets" => lets.keys }
         scope["process_parameter"] = process_parameter(chain.first(index), head) if step
@@ -736,20 +736,20 @@ module Fmspec
 
       def let_write?(node)
         value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
-        value.is_a?(Prism::CallNode) && value.name == :let && value.receiver.nil?
+        value.is_a?(Prism::CallNode) && value.name == :expr && value.receiver.nil?
       end
 
-      # let のブロック `block` を値とする、操作のブロック `owner` の文 `名前 = let { 式 }` の名前。
+      # expr のブロック `block` を値とする、操作のブロック `owner` の文 `名前 = expr { 式 }` の名前。
       # 式は、ブロック（量化や繰り返し）を含まず、自分の名前を参照しない。
       def let_name!(owner, block, head)
         statements = owner.body.is_a?(Prism::StatementsNode) ? owner.body.body : []
         write = statements.find { |statement| let_write?(statement) && statement.value.block.equal?(block) }
-        raise BuildError, "#{head}: let は、操作のブロックに `名前 = let { 式 }` の文として書きます" unless write
+        raise BuildError, "#{head}: expr は、操作のブロックに `名前 = expr { 式 }` の文として書きます" unless write
 
         walk(block.body) do |node|
-          raise BuildError, "#{head}: let の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
+          raise BuildError, "#{head}: expr の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
           if node.is_a?(Prism::LocalVariableReadNode) && node.name == write.name
-            raise BuildError, "#{head}: let の式は、定義する名前 #{write.name} を参照できません"
+            raise BuildError, "#{head}: expr の式は、定義する名前 #{write.name} を参照できません"
           end
         end
         write.name
@@ -971,7 +971,7 @@ module Fmspec
       # `contract` は遷移契約（ensures）のときに渡す {output: 出力の型か nil}。ブロックは遷移後の状態と、
       # 出力があれば出力を引数に取る。
       # `build_time` は構築時の値（[`BuildTime`]）。読んだ値は `values` に残す。
-      # `lets` は、let で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
+      # `lets` は、expr で定義した名前から本体の式の構文木へ。参照した位置で、操作のブロックの環境で変換する。
       def initialize(builder, file, what, state: nil, outer: {}, contract: nil, build_time: nil, lets: {}, domain: nil)
         @builder = builder
         # domain のときの、前の公開引数の式（位置の順）。ブロックの2つ目以降の引数が指す。
@@ -990,7 +990,7 @@ module Fmspec
         @outer = outer.dup
         # 量化の束縛変数と、インスタンスの番号。名前から式へ。
         @bound = {}
-        # 作っているIRで、いま中にいる量化の束縛変数の名前。定義の引数や let の本体は、呼び出し側の環境で変換するが、
+        # 作っているIRで、いま中にいる量化の束縛変数の名前。定義の引数や expr の本体は、呼び出し側の環境で変換するが、
         # IRでは定義の本体の量化の中に入るので、名前の環境（@bound など）とは別に、IRの入れ子で数える。
         @open = []
         # プロセスのインスタンスを指す変数。名前から [プロセス名, 番号] へ。
@@ -1066,9 +1066,9 @@ module Fmspec
         inner.is_a?(Prism::CallNode) && inner.name == :decreases && inner.receiver.nil?
       end
 
-      # let の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
+      # expr の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
       def let_body(block)
-        body = prepare(block, locals: "let の途中の値は、別の let に分けて名前を付けます")
+        body = prepare(block, locals: "expr の途中の値は、別の expr に分けて名前を付けます")
         convert_node(body)
         body
       end
@@ -1582,7 +1582,7 @@ module Fmspec
       # 名前を解決する環境。
       def environment = ENVIRONMENT.map { |variable| instance_variable_get(variable) }
 
-      # let の本体を変換する環境。操作のブロックの直下と同じで、束縛変数も遷移後の状態も見えない。
+      # expr の本体を変換する環境。操作のブロックの直下と同じで、束縛変数も遷移後の状態も見えない。
       def let_environment
         top = { :@bound => {}, :@outer => @outer, :@instances => {}, :@parameter => @state, :@build_time => @build_time,
                 :@values => @values, :@locals => {} }
@@ -1680,7 +1680,7 @@ module Fmspec
       end
 
       # インスタンスの番号と量化の範囲の両端に書く整数（中核の `instance_number`）。整数リテラルか、値が整数に決まる
-      # ローカル変数（ブロックの引数と let の名前を除く）か、値が整数の Ruby の定数で書く。
+      # ローカル変数（ブロックの引数と expr の名前を除く）か、値が整数の Ruby の定数で書く。
       def integer_value(node, message)
         return node.value if node.is_a?(Prism::IntegerNode)
 
@@ -1820,7 +1820,7 @@ module Fmspec
         variable = parameter(block)
         fresh!(block, [variable])
         if @open.include?(variable)
-          fail_at(block, "束縛変数 #{variable} は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります。" \
+          fail_at(block, "束縛変数 #{variable} は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります。" \
                          "どちらかを別の名前にします")
         end
 

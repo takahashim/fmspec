@@ -22,7 +22,7 @@ Fmspec.define(:internal_memory) do
 
   action :req, p: proc_t, write: bool, a: adr, v: val do |s, p, write, a, v|
     guard { s.ctl[p] == :rdy }
-    request = let { { op: write ? :wr : :rd, adr: some(a), val: write ? some(v) : nil } }
+    request = expr { { op: write ? :wr : :rd, adr: some(a), val: write ? some(v) : nil } }
     update(:mem_int) { [p, request] }
     update(:buf) { s.buf.put(p, request) }
     update(:ctl) { s.ctl.put(p, :busy) }
@@ -30,8 +30,8 @@ Fmspec.define(:internal_memory) do
 
   action :do, p: proc_t do |s, p|
     guard { s.ctl[p] == :busy }
-    b = let { s.buf[p] }
-    wr = let { b[:op] == :wr }
+    b = expr { s.buf[p] }
+    wr = expr { b[:op] == :wr }
     update(:mem) { wr ? s.mem.put(b[:adr].unwrap, b[:val].unwrap) : s.mem }
     update(:buf) { s.buf.put(p, wr ? no_val : { op: :value, adr: nil, val: some(s.mem[b[:adr].unwrap]) }) }
     update(:ctl) { s.ctl.put(p, :done) }

@@ -25,9 +25,9 @@ Checkout = Fmspec.define(:checkout) do
     # 決済済みの注文に、決済APIが「拒否」を返すことはない。
     guard { s.queued && (response != :declined || s.charges == 0) }
     # 支払い済みの注文では、ジョブは決済APIを呼ばずに終わる。
-    calls = let { s.status == :pending }
-    charged = let { calls && (response == :ok || response == :timeout_charged) }
-    paid = let { calls && response == :ok }
+    calls = expr { s.status == :pending }
+    charged = expr { calls && (response == :ok || response == :timeout_charged) }
+    paid = expr { calls && response == :ok }
     update(:queued) { calls && (response == :timeout_lost || response == :timeout_charged) }
     # 再試行の請求は、冪等キーによって新しい決済にならない。
     update(:charges) { charged ? max(s.charges, 1) : s.charges }
@@ -38,7 +38,7 @@ Checkout = Fmspec.define(:checkout) do
   # 決済APIからの payment.succeeded。決済が行われたあとなら、何度でも届きうる。
   action :webhook do |s|
     guard { s.charges >= 1 }
-    pays = let { s.status == :pending }
+    pays = expr { s.status == :pending }
     update(:status) { pays ? :paid : s.status }
     update(:fulfillments) { pays ? min(s.fulfillments + 1, 2) : s.fulfillments }
   end

@@ -38,7 +38,7 @@ Fmspec.define(:bakery) do
 
     step(:e2) do |s|
       i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
-      empty = let { s.unchecked.empty? }
+      empty = expr { s.unchecked.empty? }
       update(:unchecked) { empty ? s.unchecked : s.unchecked.delete(i) }
       update(:max) { empty || s.num[i] <= s.max ? s.max : s.num[i] }
       goto(:e2) { !empty }
@@ -61,15 +61,15 @@ Fmspec.define(:bakery) do
 
     step(:w1) do |s|
       i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
-      empty = let { s.unchecked.empty? }
+      empty = expr { s.unchecked.empty? }
       guard { empty || !s.flag[i] }
       update(:nxt) { empty ? s.nxt : i }
       goto(:cs) { empty }
     end
 
     step(:w2) do |s|
-      ours = let { s.num[me] }
-      theirs = let { s.num[s.nxt] }
+      ours = expr { s.num[me] }
+      theirs = expr { s.num[s.nxt] }
       guard { theirs == 0 || ours < theirs || (ours == theirs && s.nxt > me) }
       update(:unchecked) { s.unchecked.delete(s.nxt) }
       goto :w1

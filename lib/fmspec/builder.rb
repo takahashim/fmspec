@@ -777,7 +777,7 @@ module Fmspec
       @ast_contracts = []
       # 操作の式ブロックが読んだ構築時の値。名前からリテラルの射影へ。
       @ast_values = {}
-      # let の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
+      # expr の、名前とブロックの射影の記録の列と、名前から本体の式の構文木への Hash。
       @ast_lets = []
       @let_bodies = {}
       # domain の記録の列（公開引数のドメインと、内部選択のドメインの {"index", "block"}）。
@@ -883,27 +883,36 @@ module Fmspec
       nil
     end
 
-    # 名前付きの式。`total = let { s.sold + quantity }` と書くと、後に書く
+    # 名前付きの式。`total = expr { s.sold + quantity }` と書くと、後に書く
     # 操作の式ブロックで、total をこの式として参照できる。ブロックの書き方は guard と同じで、式の型は参照した
     # 位置で決まる（`c ? :a : :b` のような、相手から型が決まる式も書ける）。式には、ブロック（量化や繰り返し）を
     # 書けない。式ブロックの中だけで参照でき、nil を返す。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|
-    #     total = let { s.sold + quantity }
-    #     guard { total <= s.capacity }
+    #     total = expr { s.sold + quantity }
+    #     guard { total <= const(:capacity) }
     #     update(:sold) { total }
     #   end
-    def let(*rest, **options, &block)
+    #
+    # 内部の名前（宣言の記録の "lets"、中核の let_expands など）は let のまま変えない（docs/plans/notation_revision.md の7）。
+    def expr(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "操作 #{@name} の let: #{where}: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の let: #{where}: let は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, "操作 #{@name} の expr: #{where}: ブロックが必要です" unless block
+      raise BuildError, "操作 #{@name} の expr: #{where}: expr は引数を取りません" unless rest.empty? && options.empty?
 
-      top_level!("let")
-      body, projection, name = convert_ast(block, location, :let, "操作 #{@name} の let", kind: nil)
+      top_level!("expr")
+      body, projection, name = convert_ast(block, location, :expr, "操作 #{@name} の expr", kind: nil)
       @let_bodies[name] = body
       @ast_lets << { "name" => name.to_s, "block" => projection }
       nil
+    end
+
+    # 以前の名前付きの式の書き方。`expr` で書くことを案内する。
+    def let(*)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, "操作 #{@name} の let: #{location && "#{location.path}:#{location.lineno}"}: " \
+                        "名前付きの式は、名前 = expr { 式 } と書きます（let は expr に改めました）"
     end
 
     # 状態更新。`update(:sold) { s.sold + quantity }`。同時代入で、書かれていない変数は維持する。
@@ -1058,7 +1067,7 @@ module Fmspec
     # 操作の式ブロックを直接書くブロックのメソッド名。
     def ast_owner = :action
 
-    # 操作の式ブロックを変換し、[式, ブロックの射影, let なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
+    # 操作の式ブロックを変換し、[式, ブロックの射影, expr なら定義する名前] を返す。外側の名前の記録は @ast_scope に残す。
     def convert_ast(block, location, method, what, name: nil, kind: :bool, contract: nil)
       choices = @choices.each_with_index.to_h { |(choice, type), i| [choice, Expr.new({ "choice" => i }, type.kind)] }
       expr, projection, @ast_scope, values, defined = InvariantAST.convert_in_action(

@@ -1113,7 +1113,7 @@ class InvariantAstTest < Minitest::Test
       invariant(:i) { |_s| forall(:color) { |c| other(c) } }
     end
     # 引数の式の量化が、展開で本体の同じ名前の束縛変数の量化の中に入る展開も拒否する。
-    rejected(/束縛変数 c は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります/, :composite) do
+    rejected(/束縛変数 c は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります/, :composite) do
       define(:every) { |x| forall(:color) { |c| x } }
       invariant(:i) { |_s| every(every(true)) }
     end
@@ -1198,11 +1198,11 @@ class InvariantAstTest < Minitest::Test
         x > 0
       end
     end
-    # let の本体は式1つのまま。展開する定義の本体も、式1つにする。
+    # expr の本体は式1つのまま。展開する定義の本体も、式1つにする。
     error = assert_raises(Fmspec::BuildError) do
       base do
         action :a do |s|
-          total = let do
+          total = expr do
             y = s.n
             y
           end
@@ -1210,7 +1210,7 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/ブロックの本体は式1つにします（文が 2 個あります）。let の途中の値は、別の let に分けて名前を付けます/, error.message)
+    assert_match(/ブロックの本体は式1つにします（文が 2 個あります）。expr の途中の値は、別の expr に分けて名前を付けます/, error.message)
     error = assert_raises(Fmspec::BuildError) do
       base do
         define(:f) do |x|
@@ -1231,7 +1231,7 @@ class InvariantAstTest < Minitest::Test
     assert_match(/decreases の前には代入を書けません。代入は decreases のブロックの中に書きます/, error.message)
   end
 
-  # let の本体の量化も、定義の本体の量化の中に入るなら、同じ名前の束縛変数を拒否する。
+  # expr の本体の量化も、定義の本体の量化の中に入るなら、同じ名前の束縛変数を拒否する。
   def test_a_let_that_nests_a_binder_of_the_same_name_is_rejected
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.define(:nested_let) do
@@ -1239,12 +1239,12 @@ class InvariantAstTest < Minitest::Test
         state :n, int(0..1), initial: 0
         define(:every) { |x| forall(:color) { |c| x } }
         action :go do |_s|
-          v = let { every(true) }
+          v = expr { every(true) }
           guard { every(v) }
         end
       end
     end
-    assert_match(/操作 go の guard: .*束縛変数 c は、定義か let の展開で、同じ名前の束縛変数の量化の中に入ります/, error.message)
+    assert_match(/操作 go の guard: .*束縛変数 c は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります/, error.message)
   end
 
   def test_process_state_errors_are_reported
