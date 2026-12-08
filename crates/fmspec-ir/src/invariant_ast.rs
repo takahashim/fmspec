@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn functions_and_predicates_keep_their_operands_in_order() {
         let f = |name: &str, args: Vec<Value>| call(Value::Null, name, args);
-        let ite = f("ite", vec![state("on"), state("n"), json!({"integer": 2})]);
+        let ite = json!({"if": [state("on"), state("n"), {"integer": 2}]});
         let ok = json!({"ite": [{"var": 1}, {"var": 0}, {"int": 2}]});
         let swapped = json!({"ite": [{"var": 1}, {"int": 2}, {"var": 0}]});
         assert_eq!(status(ite.clone(), ok), Some(AstStatus::Verified));

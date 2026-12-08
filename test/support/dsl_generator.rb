@@ -141,7 +141,7 @@ class DslGenerator
       base = found.empty? ? pick(options) : pick(found + options)
       return base if base.nil? || depth.zero? || chance(0.5)
 
-      chance(0.5) ? "ite(#{bool_expr(scope, depth - 1)}, #{typed(t, scope, depth - 1)}, #{base})" : "ite(#{bool_expr(scope, depth - 1)}, #{base}, #{typed(t, scope, depth - 1)})"
+      chance(0.5) ? "(#{bool_expr(scope, depth - 1)} ? #{typed(t, scope, depth - 1)} : #{base})" : "(#{bool_expr(scope, depth - 1)} ? #{base} : #{typed(t, scope, depth - 1)})"
     else
       composite(t, scope, depth)
     end
@@ -170,7 +170,7 @@ class DslGenerator
     when 3 then "(#{sub.()} #{pick(%w[/ %])} #{sub.()})"
     when 4 then chance(0.5) ? "(0 - #{sub.()})" : "(-(#{sub.()}))"
     when 5 then "#{pick(%w[min max])}(#{sub.()}, #{sub.()})"
-    when 6 then "ite(#{bool_expr(scope, depth - 1)}, #{sub.()}, #{sub.()})"
+    when 6 then "(#{bool_expr(scope, depth - 1)} ? #{sub.()} : #{sub.()})"
     when 7 then call_definition([:int], scope, depth) || "(#{sub.()} + 1)"
     else pick(extract([:int], scope, depth) + ["(#{sub.()} + 1)"])
     end
@@ -268,7 +268,7 @@ class DslGenerator
     when 5 then "!(#{free([:bool], scope, d)})"
     when 6 then "#{pick(%w[all any])}(#{Array.new(@rng.rand(3..4)) { free([:bool], scope, d) }.join(', ')})"
     when 7 then "implies(#{free([:bool], scope, d)}, #{free([:bool], scope, d)})"
-    when 8 then "ite(#{bool_expr(scope, d)}, #{free([:bool], scope, d)}, #{free([:bool], scope, d)})"
+    when 8 then "(#{bool_expr(scope, d)} ? #{free([:bool], scope, d)} : #{free([:bool], scope, d)})"
     when 9
       return "(#{int_leaf(scope)} >= 0)" unless @quantify
 
@@ -320,7 +320,7 @@ class DslGenerator
     return src if d.zero? || chance(0.7)
 
     built = expr(t, scope, d)
-    built.start_with?("ite(") || built.match?(/\A[\w.]+\z/) ? built : "(#{built})"
+    built.match?(/\A[\w.]+\z/) ? built : "(#{built})"
   end
 
   # 複合型の式。参照がなければ nil。
@@ -339,22 +339,22 @@ class DslGenerator
       when 1 then "#{base}.delete(#{typed(t[1], scope, d)})"
       when 2 then "#{base}.#{pick(%w[union intersection difference])}(#{typed(t, scope, d)})"
       when 3 then keys.empty? ? "#{base}.union(#{typed(t, scope, d)})" : pick(keys)
-      else "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
+      else "(#{bool_expr(scope, d)} ? #{base} : #{typed(t, scope, d)})"
       end
     when :map
       case @rng.rand(3)
       when 0 then "#{base}.put(#{typed(t[1], scope, d)}, #{typed(t[2], scope, d)})"
       when 1 then "#{base}.delete(#{typed(t[1], scope, d)})"
-      else "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
+      else "(#{bool_expr(scope, d)} ? #{base} : #{typed(t, scope, d)})"
       end
     when :list
       case @rng.rand(3)
       when 0 then "#{base}.push(#{typed(t[1], scope, d)})"
       when 1 then "#{base}.#{pick(%w[pop shift])}"
-      else "ite(#{bool_expr(scope, d)}, #{typed(t, scope, d)}, #{base})"
+      else "(#{bool_expr(scope, d)} ? #{typed(t, scope, d)} : #{base})"
       end
     else
-      "ite(#{bool_expr(scope, d)}, #{base}, #{typed(t, scope, d)})"
+      "(#{bool_expr(scope, d)} ? #{base} : #{typed(t, scope, d)})"
     end
   end
 

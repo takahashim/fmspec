@@ -38,14 +38,17 @@ Fmspec.define(:longest_match) do
   # input[i, j) が、表の r 番目の節点の言語に属する。
   function(:matches, inp: bytes, r: int(0..15), i: int(0..5), j: int(0..5), returns: bool) do |inp, r, i, j|
     decreases(r * 6 + (j - i)) do
-      ite(const(:re)[r][:kind] == :eps, i == j,
-          ite(const(:re)[r][:kind] == :set,
-              j == i + 1 && const(:re)[r][:lo] <= inp[i] && inp[i] <= const(:re)[r][:hi],
-              ite(const(:re)[r][:kind] == :cat,
-                  exists(int(0..5)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) },
-                  ite(const(:re)[r][:kind] == :alt,
-                      matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j),
-                      i == j || exists(int(0..5)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }))))
+      if const(:re)[r][:kind] == :eps
+        i == j
+      elsif const(:re)[r][:kind] == :set
+        j == i + 1 && const(:re)[r][:lo] <= inp[i] && inp[i] <= const(:re)[r][:hi]
+      elsif const(:re)[r][:kind] == :cat
+        exists(int(0..5)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) }
+      elsif const(:re)[r][:kind] == :alt
+        matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j)
+      else
+        i == j || exists(int(0..5)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }
+      end
     end
   end
 
@@ -68,7 +71,7 @@ Fmspec.define(:longest_match) do
   action :step, i: int(0..3), l: int(1..5) do |s, i, l|
     guard { s.pos < s.inp.size && chosen(s.inp, s.pos, i, l) }
     update(:pos) { s.pos + l }
-    update(:out) { ite(const(:rules)[i][:skip], s.out, s.out.push([i, s.pos, l])) }
+    update(:out) { const(:rules)[i][:skip] ? s.out : s.out.push([i, s.pos, l]) }
   end
 
   # どの規則も一致しなければ、INVALID のトークンを1バイトで出す。

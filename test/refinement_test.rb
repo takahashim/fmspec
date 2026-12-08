@@ -70,7 +70,7 @@ class RefinementTest < Minitest::Test
 
     Fmspec.refinement(:r, concrete: concrete, abstract: abstract) do
       map(:count) { |s| s.count }
-      map(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
+      map(:finished) { |s| (s.pc_a == :done ? 1 : 0) + (s.pc_b == :done ? 1 : 0) }
     end
   end
 
@@ -202,14 +202,14 @@ class RefinementTest < Minitest::Test
       color = enum(:color, :red, :green)
       state :x, color, initial: :red
       action :flip do |s|
-        update(:x) { ite(s.x == :red, :green, :red) }
+        update(:x) { s.x == :red ? :green : :red }
       end
     end
     abstract = Fmspec.define(:a) do
       color = enum(:color, :red, :green)
       state :y, color, initial: :red
       action :flip do |s|
-        update(:y) { ite(s.y == :red, :green, :red) }
+        update(:y) { s.y == :red ? :green : :red }
       end
     end
     result = Fmspec.refinement(:colors, concrete: concrete, abstract: abstract) { map(:y) { |s| s.x } }.check

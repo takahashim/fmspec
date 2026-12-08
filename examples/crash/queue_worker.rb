@@ -41,11 +41,11 @@ module CrashExamples
           if budget
             on_crash do |s|
               guard { s.faults < budget }
-              update(:queue) { ite(s.holding, s.queue + returned, s.queue) }
+              update(:queue) { s.holding ? s.queue + returned : s.queue }
               update(:faults) { s.faults + 1 }
             end
           else
-            on_crash { |s| update(:queue) { ite(s.holding, s.queue + returned, s.queue) } }
+            on_crash { |s| update(:queue) { s.holding ? s.queue + returned : s.queue } }
           end
         end
 

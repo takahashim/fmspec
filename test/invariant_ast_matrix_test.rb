@@ -77,16 +77,17 @@ class InvariantAstMatrixTest < Minitest::Test
              "const(:enabled) && (s.n > 0)"],
     "||" => ["s.on || s.up", "false || s.on"],
     const: ["const(:limit) == s.n", "const(:enabled)", "const(:origin) == s.t", "const(:default) == :red"],
-    ite: ["ite(s.on, s.n, 2) == 0",
-          "ite(s.on, s.c, s.d) == :red",
-          "ite(s.on, s.up, false)",
-          "ite(s.on, :green, s.c) == s.d",
-          "s.d == ite(s.on, :red, :green)"],
+    if: ["(s.on ? s.n : 2) == 0",
+         "(s.on ? s.c : s.d) == :red",
+         "s.on ? s.up : false",
+         "(s.on ? :green : s.c) == s.d",
+         "s.d == (s.on ? :red : :green)",
+         "if s.on then s.n elsif s.up then 1 else 2 end == 0"],
     all: ["all(s.on, s.up, s.n > 0)",
           "all(s.n > 0, any(s.on, s.up, s.c == :red), const(:enabled), !s.up)"],
     any: ["any(s.on, s.up, s.n == s.k)"],
     implies: ["implies(s.on, s.up)", "implies(s.n > 0, const(:enabled))"],
-    some: ["s.o == some(s.c)", "s.p != some(:red)", "s.o == ite(s.on, some(:green), nil)"],
+    some: ["s.o == some(s.c)", "s.p != some(:red)", "s.o == (s.on ? some(:green) : nil)"],
     forall: ["forall(:color) { |x| s.m[x] <= 2 }",
              "forall(s.set) { |x| s.c == x }",
              "forall(s.m) { |x| s.m[x] > 0 }",
@@ -185,7 +186,7 @@ class InvariantAstMatrixTest < Minitest::Test
     called = (generated_rows + hand_written_rows).flat_map { |_, ast| calls_in(ast) }.uniq
     names = Compiler::ARITHMETIC.keys + Compiler::ORDERING.keys + Compiler::EQUALITY.keys + Compiler::FUNCTIONS.keys +
             Compiler::ITERATIONS + Compiler::PREDICATES + Compiler::ACCESSORS + Compiler::COLLECTION_METHODS.keys +
-            %i[[] include? ! && ||]
+            %i[[] include? ! && || if]
     assert_empty names - called
     # == と != は、受理するすべての型で行を持つ。
     assert_equal %i[int bool enum tuple option record set map list].sort, EQUALITY_OPERANDS.keys.sort
@@ -201,6 +202,7 @@ class InvariantAstMatrixTest < Minitest::Test
       when Prism::CallNode then found << node.name
       when Prism::AndNode then found << :"&&"
       when Prism::OrNode then found << :"||"
+      when Prism::IfNode then found << :if
       end
       stack.concat(node.compact_child_nodes)
     end

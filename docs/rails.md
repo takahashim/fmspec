@@ -31,14 +31,14 @@ Checkout = Fmspec.define(:checkout) do
     calls = let { s.status == :pending }
     charged = let { calls && (response == :ok || response == :timeout_charged) }
     update(:queued) { calls && (response == :timeout_lost || response == :timeout_charged) }
-    update(:charges) { ite(charged, max(s.charges, 1), s.charges) }
-    update(:status) { ite(calls && response == :ok, :paid, s.status) }
+    update(:charges) { charged ? max(s.charges, 1) : s.charges }
+    update(:status) { calls && response == :ok ? :paid : s.status }
   end
 
   # 決済APIからのWebhook。決済が行われたあとなら、何度でも届きうる。
   action :webhook do |s|
     guard { s.charges >= 1 }
-    update(:status) { ite(s.status == :pending, :paid, s.status) }
+    update(:status) { s.status == :pending ? :paid : s.status }
   end
 
   invariant(:no_double_charge) { |s| s.charges <= 1 }

@@ -204,7 +204,7 @@ result = enum(:result, :success, :forbidden)
 
 action :request, id: 7..7 do |_s, _id|
   allowed = choose(:allowed, bool)
-  returns(result) { ite(allowed, :success, :forbidden) }
+  returns(result) { allowed ? :success : :forbidden }
   ensures(:succeeds) { |_t, out| out == :success }
 end
 ```
@@ -232,7 +232,7 @@ end
 操作の中の式に名前を付けるには、`let` を使う。
 `名前 = let { 式 }` を操作のブロックの文として書くと、後に書く式ブロックの中で、その名前を式として参照できる。
 参照は、名前を let の式に置き換えた式を表す。
-let の式は参照した位置で変換するので、型は参照した位置で決まる（`ite(c, :a, :b)` のような、相手から型が決まる式も書ける）。
+let の式は参照した位置で変換するので、型は参照した位置で決まる（`c ? :a : :b` のような、相手から型が決まる式も書ける）。
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
@@ -273,7 +273,7 @@ end
 ```
 
 この操作は1つの操作としてIRになる。
-`order` の更新は `ite(受理条件, :cancelled, order)`、出力は `ite(受理条件, :success, :forbidden)` である。
+`order` の更新は `受理条件 ? :cancelled : order`、出力は `受理条件 ? :success : :forbidden` と同じ式である。
 `guard` と違い、受理条件が偽でも遷移は有効で、状態と出力が検査の対象になる。
 
 - `accept_if` は1つだけ書ける。`on_accept` と `on_reject` は、`accept_if` の後に書く。
@@ -331,7 +331,7 @@ terminal { |s| s.sold == const(:capacity) }
 | `a && b`、`a \|\| b`、`!a` | 論理積、論理和、否定。左から評価し、結果が決まれば右を評価しない |
 | `implies(a, b)` | 含意。`a` が偽なら `b` を評価しない |
 | `all(a, b, c, ...)`、`any(a, b, c, ...)` | 3個以上の式の論理積と論理和。左から評価し、結果が決まれば残りを評価しない。2個は `&&` と `\|\|` で、1個は式そのもので書く |
-| `ite(条件, x, y)` | 条件式。選ばれた枝だけを評価する |
+| `if 条件 then x elsif 条件 then y else z end`、`条件 ? x : y` | 条件式。条件に続いて、選ばれた枝だけを評価する。`else` は必ず書き、枝は式1つにする |
 | `min(a, b)`、`max(a, b)` | 整数の小さいほう、大きいほう。`min(s.n + 1, 2)` は2で飽和する増分になる |
 | `some(x)` | 値 `x` を持つOption |
 | `x[k]` など、複合型のメソッド | 「複合型の式」 |
@@ -396,8 +396,8 @@ invariant(:no_milk_alone) { |s| implies(s.items.include?(:milk), s.items.size ==
 
 これらのリテラルは、それだけでは型が決まらないので、相手から型が決まる場所にだけ書ける。
 配列リテラルがTupleとListのどちらの値か、HashリテラルがRecordとMapのどちらの値かも、相手の型で決まる。
-相手から型が決まる場所は、`==` と `!=` のオペランド（もう一方が式のとき）、`update` の更新式、型を書いた `returns`、Mapの添字、`include?`、`add`、`push`、`put` などの引数、もう一方が式の `ite` の枝である。
-`ite` の両方の枝がリテラルの場合は、その `ite` 全体の相手から型が決まる（`ite(c, :red, :green) == s.light` など）。
+相手から型が決まる場所は、`==` と `!=` のオペランド（もう一方が式のとき）、`update` の更新式、型を書いた `returns`、Mapの添字、`include?`、`add`、`push`、`put` などの引数、もう一方が式の条件式の枝である。
+条件式の両方の枝がリテラルの場合は、その条件式全体の相手から型が決まる（`(c ? :red : :green) == s.light` など）。
 型の決まらない場所に書くと、`Fmspec::BuildError` になる。
 型をRubyの値で書く `型.value(値)` は使えない。
 
@@ -413,7 +413,7 @@ action :step_right do |s|
 end
 
 action :flip do |s|
-  update(:pair) { ite(s.pair[1], [0, false], [1, true]) }
+  update(:pair) { s.pair[1] ? [0, false] : [1, true] }
 end
 ```
 
@@ -493,7 +493,7 @@ end
 - 本体の構築時の値は定義を書いた位置で読み、呼び出しの位置の同じ名前の値とは別である。`limit = 3` の後の `define(:below) { |x| x < limit }` を、`limit = 8` のブロックの中から `below(limit)` と呼ぶと、`8 < 3` の式になる（引数の `limit` は呼び出しの位置の値）。
 - 本体からは、それより前に定義したものだけを呼べる。自分自身は呼べない。自分自身を呼ぶには、関数にする。
 - 本体の中のブロックの引数は、定義の引数とも、定義の外側のローカル変数とも、呼び出しの引数の式に現れる名前とも重ならないようにする。重なると、展開で名前が捕まるので拒否する（`forall(:node) { |j| other(j) }` の `other` の本体が `|j|` を束縛する場合など）。
-- 定義の名前は、`ite`、`forall`、`const`、`decreases` のような式の関数の名前と、`int`、`bool`、`option` のような型の名前にはできない。同じ名前を2度定義することもできない。
+- 定義の名前は、`implies`、`forall`、`const`、`decreases` のような式の関数の名前と、`int`、`bool`、`option` のような型の名前にはできない。同じ名前を2度定義することもできない。
 - 定義の引数の式や let の本体の量化が、展開で定義の本体の量化の中に入るとき、両方の束縛変数の名前が同じなら拒否する（`f(f(true))` で、`f` の本体が `forall(:color) { |c| a }` の場合など）。
 
 ### 関数
@@ -507,7 +507,7 @@ end
 ```ruby
 # List の i 番目以降の要素の和。
 function(:sum_from, l: list_of(int(0..9), max: 4), i: int(0..4), returns: int(0..36)) do |l, i|
-  decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+  decreases(l.size - i) { i >= l.size ? 0 : l[i] + sum_from(l, i + 1) }
 end
 
 invariant(:small_total) { |s| sum_from(s.queue, 0) <= 20 }
@@ -545,13 +545,17 @@ bytes = list_of(int(0..255), max: 6)
 # inp の区間 [i, j) が、表の r 番目の節点の言語に属するか。j <= inp.size で呼ぶ。
 function(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
   decreases(r * 7 + (j - i)) do
-    ite(const(:re)[r][:kind] == :empty, i == j,
-    ite(const(:re)[r][:kind] == :byte, j == i + 1 && inp[i] == const(:re)[r][:c],
-    ite(const(:re)[r][:kind] == :cat,
-        exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) },
-    ite(const(:re)[r][:kind] == :alt,
-        matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j),
-        i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }))))
+    if const(:re)[r][:kind] == :empty
+      i == j
+    elsif const(:re)[r][:kind] == :byte
+      j == i + 1 && inp[i] == const(:re)[r][:c]
+    elsif const(:re)[r][:kind] == :cat
+      exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) }
+    elsif const(:re)[r][:kind] == :alt
+      matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j)
+    else
+      i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }
+    end
   end
 end
 ```
@@ -569,7 +573,7 @@ end
 
 | 構文 | 代わりの書き方 |
 |---|---|
-| `if`、`unless`、条件演算子、`case` | `ite(条件, x, y)` |
+| `unless`、後置の `if`、`case` | `if 条件 then x else y end` か `条件 ? x : y` |
 | `and`、`or`、`not` | `&&`、`\|\|`、`!` |
 | `a.eq(b)`、`a.ne(b)`、`a.not_`、`a.implies(b)` | `a == b`、`a != b`、`!a`、`implies(a, b)` |
 | SetやListの `c.all? { ... }`、`c.any? { ... }` | `forall(c) { ... }`、`exists(c) { ... }` |
@@ -828,7 +832,7 @@ process :worker, count: 2, crash: :abort do |id|
   step(:work) { |s| update(:count) { s.count + 1 } }
   step(:unlock) { |_s| update(:holder) { -1 } }
   # 接続が切れると、DBはロックを解放する。
-  on_crash { |s| update(:holder) { ite(s.holder == id, -1, s.holder) } }
+  on_crash { |s| update(:holder) { s.holder == id ? -1 : s.holder } }
 end
 ```
 
@@ -967,7 +971,7 @@ end
 # Counter は、2つの作業者のプログラムカウンタを状態変数 pc_a と pc_b に持つ具体モデル（test/refinement_test.rb）。
 R = Fmspec.refinement(:counter_refines_atomic, concrete: Counter, abstract: Atomic) do
   map(:count) { |s| s.count }
-  map(:finished) { |s| ite(s.pc_a == :done, 1, 0) + ite(s.pc_b == :done, 1, 0) }
+  map(:finished) { |s| (s.pc_a == :done ? 1 : 0) + (s.pc_b == :done ? 1 : 0) }
 end
 
 R.check.refines?

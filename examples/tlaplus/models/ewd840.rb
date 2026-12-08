@@ -23,14 +23,14 @@ Fmspec.define(:ewd840) do
   action :pass_token, i: 1..(n - 1) do |s, i|
     guard { s.tpos == i && (!s.active[i] || s.color[i] == :black || s.tcolor == :black) }
     update(:tpos) { i - 1 }
-    update(:tcolor) { ite(s.color[i] == :black, :black, s.tcolor) }
+    update(:tcolor) { s.color[i] == :black ? :black : s.tcolor }
     update(:color) { s.color.put(i, :white) }
   end
 
   action :send_msg, i: node, j: node do |s, i, j|
     guard { s.active[i] && i != j }
     update(:active) { s.active.put(j, true) }
-    update(:color) { s.color.put(i, ite(j > i, :black, s.color[i])) }
+    update(:color) { s.color.put(i, j > i ? :black : s.color[i]) }
   end
 
   action :deactivate, i: node do |s, i|

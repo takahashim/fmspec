@@ -394,12 +394,12 @@ module Fmspec
 
     # 条件に続いて、選ばれた枝だけを評価する条件式。
     def ite(condition, on_true, on_false)
-      c = Expr.lift(condition).expect(:bool, "ite の条件")
+      c = Expr.lift(condition).expect(:bool, "if の条件")
       # 片方が Symbol や複合型のリテラルなら、もう片方の式の型で読む。
       a = Expr.lift(on_true, on_false.is_a?(Expr) ? on_false.kind : nil)
       b = Expr.lift(on_false, a.kind)
       unless a.kind == b.kind
-        raise BuildError, "ite: 2つの枝は同じ型にします（#{Types.kind_name(a.kind)} と #{Types.kind_name(b.kind)}）"
+        raise BuildError, "if: 2つの枝は同じ型にします（#{Types.kind_name(a.kind)} と #{Types.kind_name(b.kind)}）"
       end
 
       Expr.new({ "ite" => [c.node, a.node, b.node] }, a.kind)

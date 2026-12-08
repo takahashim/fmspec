@@ -92,7 +92,7 @@ class InvariantAstTest < Minitest::Test
       invariant(:eq) { |s| s.n == 1 }
       invariant(:ne) { |s| s.n != 1 }
       invariant(:logic) { |s| !(s.n < 0) && s.on || false }
-      invariant(:conditional) { |s| ite(s.on, s.n, 0) == 0 }
+      invariant(:conditional) { |s| (s.on ? s.n : 0) == 0 }
       invariant(:boolean) { |s| s.on == true }
     end
 
@@ -222,8 +222,8 @@ class InvariantAstTest < Minitest::Test
     rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
       invariant(:i) { |_s| :red }
     end
-    rejected(/両方の枝が型の決まらないリテラルの ite は、相手から型が決まる場所/) do
-      invariant(:i) { |s| ite(s.on, :red, :green) }
+    rejected(/両方の枝が型の決まらないリテラルの if は、相手から型が決まる場所/) do
+      invariant(:i) { |s| s.on ? :red : :green }
     end
   end
 
@@ -261,11 +261,11 @@ class InvariantAstTest < Minitest::Test
     rejected(/!: bool の式が必要ですが、int の式です/) do
       invariant(:i) { |s| !s.n }
     end
-    rejected(/ite の条件: bool の式が必要/) do
-      invariant(:i) { |s| ite(s.n, 1, 2) == 1 }
+    rejected(/if の条件: bool の式が必要/) do
+      invariant(:i) { |s| (s.n ? 1 : 2) == 1 }
     end
-    rejected(/ite: 2つの枝は同じ型にします/) do
-      invariant(:i) { |s| ite(s.on, 1, true) == 1 }
+    rejected(/if: 2つの枝は同じ型にします/) do
+      invariant(:i) { |s| (s.on ? 1 : true) == 1 }
     end
     rejected(/同じ型の式どうしを比べます/) do
       invariant(:i) { |s| s.n == s.on }
@@ -297,14 +297,44 @@ class InvariantAstTest < Minitest::Test
     rejected(/Ruby の定数は、A::B の形では参照できません/) do
       invariant(:i) { |_s| Fmspec::I64_MAX > 0 }
     end
-    rejected(/if と条件演算子は使えません/) do
-      invariant(:i) { |s| s.n > 0 ? true : false }
+    # if は式として書き、else を必ず書く。ite は取り除いた。
+    rejected(/if には else を書きます/) do
+      invariant(:i) do |s|
+        if s.on
+          true
+        end
+      end
     end
-    rejected(/引数展開とキーワード引数は使えません/) do
-      invariant(:i) { |s| ite(*[s.on, true, false]) }
+    rejected(/if には else を書きます/) do
+      invariant(:i) do |s|
+        if s.on
+          true
+        elsif s.n > 0
+          false
+        end
+      end
     end
-    rejected(/ite の引数は3個です（2個あります）/) do
-      invariant(:i) { |s| ite(s.on, true) }
+    rejected(/後置の if は使えません/) do
+      invariant(:i) { |s| true if s.on }
+    end
+    rejected(/if の枝は式1つにします/) do
+      invariant(:i) do |s|
+        if s.on
+          s.n > 0
+          true
+        else
+          false
+        end
+      end
+    end
+    rejected(/unless は使えません。if 条件 \.\.\. else \.\.\. end を使います/) do
+      invariant(:i) { |s| unless s.on then true else false end }
+    end
+    rejected(/case は使えません/) do
+      invariant(:i) { |s| case s.n when 0 then true else false end }
+    end
+    rejected(/呼び出し ite は使えません/) do
+      invariant(:i) { |s| ite(s.on, true, false) }
     end
     rejected(/メソッド呼び出し map は使えません/) do
       invariant(:i) do |s|
@@ -732,10 +762,10 @@ class InvariantAstTest < Minitest::Test
       invariant(:i) { |_s| false || 1 / 0 == 0 }
     }
     assert_equal :verified, check_ast {
-      invariant(:i) { |_s| ite(false, 1 / 0 == 0, true) }
+      invariant(:i) { |_s| false ? 1 / 0 == 0 : true }
     }
     assert_equal :error, check_ast {
-      invariant(:i) { |_s| ite(true, 1 / 0 == 0, true) }
+      invariant(:i) { |_s| true ? 1 / 0 == 0 : true }
     }
   end
 
@@ -749,10 +779,10 @@ class InvariantAstTest < Minitest::Test
       invariant(:p) { |s| implies(true, s.big + 1 > 0) }
     }
     assert_equal :verified, check_ast {
-      invariant(:p) { |s| ite(false, s.big + 1 > 0, true) }
+      invariant(:p) { |s| false ? s.big + 1 > 0 : true }
     }
     assert_equal :error, check_ast {
-      invariant(:p) { |s| ite(true, s.big + 1 > 0, true) }
+      invariant(:p) { |s| true ? s.big + 1 > 0 : true }
     }
     assert_equal :violated, check_ast {
       invariant(:p) { |s| false && s.big + 1 > 0 }
@@ -937,8 +967,8 @@ class InvariantAstTest < Minitest::Test
     rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
       invariant(:i) { |_s| [1, 2] == [1, 2] }
     end
-    rejected(/両方の枝が型の決まらないリテラルの ite は、相手から型が決まる場所/, :composite) do
-      invariant(:i) { |s| ite(s.n > 0, [1, :red], [2, :green]) }
+    rejected(/両方の枝が型の決まらないリテラルの if は、相手から型が決まる場所/, :composite) do
+      invariant(:i) { |s| s.n > 0 ? [1, :red] : [2, :green] }
     end
     rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
       invariant(:i) { |s| s.t == [*[1], :red] }
@@ -1053,7 +1083,7 @@ class InvariantAstTest < Minitest::Test
       end
     end
     defined.(/定義のブロックは、通常の位置引数だけを受け取ります/) { define(:f) { |x, y = 1| x + y } }
-    defined.(/ite は式の関数の名前なので、定義の名前にできません/) { define(:ite) { |x| x } }
+    defined.(/implies は式の関数の名前なので、定義の名前にできません/) { define(:implies) { |x| x } }
     defined.(/f は定義済みです/) do
       define(:f) { |x| x }
       define(:f) { |x| x }

@@ -15,6 +15,8 @@
 //! - `{"local": 名前}`：ローカル変数の参照（ブロックの引数を含む）
 //! - `{"parentheses": [文, ...]}`：括弧
 //! - `{"and": [左, 右]}`、`{"or": [左, 右]}`：`&&` と `||`
+//! - `{"if": [条件, 真の枝, 偽の枝]}`：`if`/`elsif`/`else` と条件演算子 `c ? a : b`。枝は式1つで、`elsif` は
+//!   偽の枝の `if` である
 //! - `{"call": {"receiver", "name", "arguments": [...], "block", "safe_navigation"}}`：メソッド呼び出し。
 //!   演算子（`a + b`、`!a`、`a == b`）も、受け手と引数を持つ呼び出しである。`receiver` と `block` は無ければ `null`。
 //!
@@ -23,7 +25,7 @@
 //! - `{"hash": [[キー, 値], ...]}`：Hash リテラル（キーと値の組だけを持つもの）、`{"constant": 名前}`：定数の参照
 //!
 //! 対応を定める構文は、整数と真偽値のリテラル、Enum のラベル、Tuple の値、Record の値、`Set[...]`、`nil`、状態変数と定数の参照、括弧、
-//! `&&`、`||`、`!`、整数の演算、比較、`ite`、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
+//! `&&`、`||`、`!`、整数の演算、比較、`if` と条件演算子、`implies`、`some`、`some?`、`none?`、`empty?`、`include?`、`[]`、
 //! プロセスのインスタンスの状態の参照、インスタンスをたどる書き方（`all?`、`any?`、`count`）、
 //! 量化（`forall`、`exists`）、定数の参照 `const(:名前)`、再帰的な定義の呼び出し（[`fn_call_rel`]）である。
 //! 複合型のメソッドと `min`、`max` も含む。
@@ -314,9 +316,7 @@ pub open spec fn minmax_key(name: Seq<char>) -> Option<Seq<char>> {
 
 /// 受け手のない呼び出しで書く関数の名前と、IRのキーと、引数の数。
 pub open spec fn function_key(name: Seq<char>) -> Option<(Seq<char>, nat)> {
-    if name == "ite"@ {
-        Some(("ite"@, 3))
-    } else if name == "implies"@ {
+    if name == "implies"@ {
         Some(("implies"@, 2))
     } else if name == "some"@ {
         Some(("some"@, 1))
@@ -720,6 +720,9 @@ pub open spec fn node_rel(k: Seq<char>, b: Json, e: Json, cx: AstCtx) -> bool
     } else if k == "array"@ {
         // Tuple の値 [a, b, ...] は {"tuple": [a, b, ...]}、List の値は {"list": {..., "items": [a, b, ...]}}（[`list_value_rel`]）
         (ir_op(e, "tuple"@) matches Some(ys) && args_rel(b, ys, cx)) || list_value_rel(b, e, cx)
+    } else if k == "if"@ {
+        // if と条件演算子は {"ite": [条件, 真の枝, 偽の枝]}
+        ir_op(e, "ite"@) matches Some(ys) && ys.len() == 3 && args_rel(b, ys, cx)
     } else if k == "constant"@ {
         // Ruby の定数は、構築時の値（[`built_rel`]）
         str_of(b) matches Some(w) && built_rel(w, e, cx)

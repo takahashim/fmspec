@@ -11,7 +11,7 @@ class RecursiveDefineTest < Minitest::Test
       constant :bonus, int(0..5), 2
       define(:double) { |x| x * 2 }
       function(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..29)) do |l, i|
-        decreases(l.size - i) { ite(i >= l.size, const(:bonus), l[i] + sum_from(l, i + 1)) }
+        decreases(l.size - i) { i >= l.size ? const(:bonus) : l[i] + sum_from(l, i + 1) }
       end
       function(:twice, l: list_of(int(0..9), max: 3), returns: int(0..58)) do |l|
         decreases(0) { double(sum_from(l, 0)) }
@@ -67,10 +67,10 @@ class RecursiveDefineTest < Minitest::Test
   def test_a_result_outside_the_return_type_is_an_error
     model = Fmspec.define(:narrow) do
       function(:sum_from, l: list_of(int(0..9), max: 3), i: int(0..3), returns: int(0..10)) do |l, i|
-        decreases(l.size - i) { ite(i >= l.size, 0, l[i] + sum_from(l, i + 1)) }
+        decreases(l.size - i) { i >= l.size ? 0 : l[i] + sum_from(l, i + 1) }
       end
       state :queue, list_of(int(0..9), max: 3), initial: []
-      action(:push, x: int(0..9)) { |s, x| update(:queue) { ite(s.queue.size < 3, s.queue.push(x), s.queue) } }
+      action(:push, x: int(0..9)) { |s, x| update(:queue) { s.queue.size < 3 ? s.queue.push(x) : s.queue } }
       invariant(:any) { |s| sum_from(s.queue, 0) >= 0 }
     end
     result = model.check
@@ -92,13 +92,17 @@ class RecursiveDefineTest < Minitest::Test
     constant :expected, true
     function(:matches, inp: bytes, r: int(0..7), i: int(0..6), j: int(0..6), returns: bool) do |inp, r, i, j|
       decreases(r * 7 + (j - i)) do
-        ite(const(:re)[r][:kind] == :empty, i == j,
-            ite(const(:re)[r][:kind] == :byte, j == i + 1 && inp[i] == const(:re)[r][:c],
-                ite(const(:re)[r][:kind] == :cat,
-                    exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) },
-                    ite(const(:re)[r][:kind] == :alt,
-                        matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j),
-                        i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }))))
+        if const(:re)[r][:kind] == :empty
+          i == j
+        elsif const(:re)[r][:kind] == :byte
+          j == i + 1 && inp[i] == const(:re)[r][:c]
+        elsif const(:re)[r][:kind] == :cat
+          exists(int(0..6)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) }
+        elsif const(:re)[r][:kind] == :alt
+          matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j)
+        else
+          i == j || exists(int(0..6)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }
+        end
       end
     end
     state :done, bool, initial: false
@@ -146,7 +150,7 @@ class RecursiveDefineTest < Minitest::Test
   def test_composition_prefixes_the_functions
     part = Fmspec.define(:part) do
       function(:depth, n: int(0..3), returns: int(0..3)) do |n|
-        decreases(n) { ite(n == 0, 0, 1 + depth(n - 1)) }
+        decreases(n) { n == 0 ? 0 : 1 + depth(n - 1) }
       end
       state :n, int(0..3), initial: 0
       action(:inc) { |s| guard { s.n < 3 }; update(:n) { s.n + 1 } }
@@ -190,7 +194,7 @@ class RecursiveDefineTest < Minitest::Test
       function(:f, n: int(0..3), m: int(0..3), returns: int(0..3)) { |m, n| decreases(n) { m } }
     end
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
-      function(:f, n: int(0..3), returns: int(0..3)) { |n| ite(n == 0, 0, f(n - 1)) }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 ? 0 : f(n - 1) }
     end
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
       function(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
@@ -232,7 +236,7 @@ class RecursiveDefineTest < Minitest::Test
     end
     label = "one"
     rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
-      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { ite(label == :one, n, 0) } }
+      function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { label == :one ? n : 0 } }
     end
     rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
@@ -357,7 +361,7 @@ class RecursiveDefineTest < Minitest::Test
     limit = 2
     top = 3
     {
-      "本体" => -> { function(:capped, n: int(0..3), returns: int(0..3)) { |n| ite(n > limit, limit, n) } },
+      "本体" => -> { function(:capped, n: int(0..3), returns: int(0..3)) { |n| n > limit ? limit : n } },
       "減少量" => -> { function(:capped, n: int(0..3), returns: int(0..3)) { |n| decreases(top - n) { n } } }
     }.each do |what, definition|
       error = assert_raises(Fmspec::InternalError, what) do

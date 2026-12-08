@@ -12,7 +12,7 @@ require "prism"
 # 具体的な値ごとに評価し直す。
 #
 # 評価の失敗は例外（EvalError）にする。構文木を左から評価するので、演算はオペランドの失敗を記述順に伝え、
-# 打ち切る演算（&&、||、implies、ite、all、any）は、評価したオペランドの失敗だけを伝える。
+# 打ち切る演算（&&、||、implies、if、all、any）は、評価したオペランドの失敗だけを伝える。
 # 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
 # let の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
 module ConcreteDsl
@@ -288,6 +288,14 @@ module ConcreteDsl
     statements.first
   end
 
+  # 式の if（条件演算子も同じ）の、真の枝と偽の枝。elsif は、偽の枝の if である。else は必ず書く。
+  def branches(node)
+    raise BuildError, "if には else を書く" if node.subsequent.nil?
+
+    otherwise = node.subsequent
+    [single(node.statements), otherwise.is_a?(Prism::IfNode) ? otherwise : single(otherwise.statements)]
+  end
+
   # ブロックの範囲と一致する BlockNode を、ブロックのファイルの構文木から探す。範囲は CRuby の命令列から得る。
   def block(proc)
     file, = proc.source_location
@@ -354,6 +362,7 @@ module ConcreteDsl
       when Prism::ParenthesesNode then value(ConcreteDsl.single(node.body), env, expect)
       when Prism::AndNode then bool(truth(node.left, env) && truth(node.right, env))
       when Prism::OrNode then bool(truth(node.left, env) || truth(node.right, env))
+      when Prism::IfNode then conditional(node, env, expect)
       when Prism::LocalVariableReadNode then local(node.name, env, expect)
       when Prism::CallNode then call(node, env, expect)
       else raise Unsupported, "構文 #{node.class}"
@@ -366,6 +375,7 @@ module ConcreteDsl
       when Prism::IntegerNode then T::ANY_INT
       when Prism::TrueNode, Prism::FalseNode, Prism::AndNode, Prism::OrNode then T::BOOL
       when Prism::ParenthesesNode then type_of(ConcreteDsl.single(node.body), env)
+      when Prism::IfNode then ConcreteDsl.branches(node).then { |a, b| type_of(a, env) || type_of(b, env) }
       when Prism::LocalVariableReadNode
         case (entry = env[node.name])
         when Val then entry.type
@@ -462,14 +472,18 @@ module ConcreteDsl
       collection_method(node, value(node.receiver, env), arguments(node), env)
     end
 
+    # 式の if。条件を評価し、選んだ枝だけを評価する。型の決まらないリテラルの枝は、もう一方の枝の型で読む。
+    def conditional(node, env, expect)
+      on_true, on_false = ConcreteDsl.branches(node)
+      type = expect || type_of(on_true, env) || type_of(on_false, env)
+      chosen = value(truth(node.predicate, env) ? on_true : on_false, env, type)
+      Val.new(chosen.type || type, chosen.value)
+    end
+
     # 受け手のない呼び出し。
     def function(node, env, expect)
       args = arguments(node)
       case node.name
-      when :ite
-        type = expect || type_of(args[1], env) || type_of(args[2], env)
-        chosen = value(truth(args[0], env) ? args[1] : args[2], env, type)
-        Val.new(chosen.type || type, chosen.value)
       when :implies then bool(!truth(args[0], env) || truth(args[1], env))
       when :all then bool(args.all? { |a| truth(a, env) })
       when :any then bool(args.any? { |a| truth(a, env) })
@@ -654,7 +668,6 @@ module ConcreteDsl
       args = arguments(node)
       if node.receiver.nil?
         case node.name
-        when :ite then type_of(args[1], env) || type_of(args[2], env)
         when :some then (inner = type_of(args[0], env)) && T::Option.new(inner)
         when :min, :max then T::ANY_INT
         when :implies, :all, :any, :forall, :exists then T::BOOL

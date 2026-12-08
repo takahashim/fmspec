@@ -70,7 +70,7 @@ class CoverageTest < Minitest::Test
       action :flip do |s|
         guard { s.flips == 0 }
         heads = choose(:heads, bool)
-        update(:x) { ite(heads, 1, 0) }
+        update(:x) { heads ? 1 : 0 }
         update(:flips) { 1 }
       end
       action :spend do |s|

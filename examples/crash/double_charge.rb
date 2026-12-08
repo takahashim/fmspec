@@ -30,7 +30,7 @@ module CrashExamples
           end
           if variant == :idempotent
             step(:charge) do |s|
-              update(:charges) { ite(s.key_used, s.charges, s.charges + 1) }
+              update(:charges) { s.key_used ? s.charges : s.charges + 1 }
               update(:key_used) { true }
             end
           else
