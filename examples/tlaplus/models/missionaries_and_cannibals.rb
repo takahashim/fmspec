@@ -6,8 +6,8 @@
 Fmspec.define(:missionaries_and_cannibals) do
   person = enum(:person, :m1, :m2, :m3, :c1, :c2, :c3)
   side = enum(:side, :e, :w)
-  constant :missionaries, set_of(person), Set[:m1, :m2, :m3]
-  constant :cannibals, set_of(person), Set[:c1, :c2, :c3]
+  constant :MISSIONARIES, set_of(person), Set[:m1, :m2, :m3]
+  constant :CANNIBALS, set_of(person), Set[:c1, :c2, :c3]
   state :bank_of_boat, side, initial: :e
   state :who_is_on_bank, map_of(side, set_of(person)), initial: { e: Set[:m1, :m2, :m3, :c1, :c2, :c3], w: Set[] }
 
@@ -21,7 +21,7 @@ Fmspec.define(:missionaries_and_cannibals) do
     arrived = expr { s.who_is_on_bank[there].union(boat) }
     guard { boat.subset?(s.who_is_on_bank[here]) }
     guard { boat.size >= 1 && boat.size <= 2 }
-    guard { safe(const(:cannibals), const(:missionaries), left) && safe(const(:cannibals), const(:missionaries), arrived) }
+    guard { safe(const(:CANNIBALS), const(:MISSIONARIES), left) && safe(const(:CANNIBALS), const(:MISSIONARIES), arrived) }
     update(:bank_of_boat) { there }
     update(:who_is_on_bank) { s.who_is_on_bank.put(here, left).put(there, arrived) }
   end

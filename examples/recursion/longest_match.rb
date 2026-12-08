@@ -15,7 +15,7 @@ Fmspec.define(:longest_match) do
   # 規則の番号（4 は INVALID）、開始の位置、長さ。
   token = tuple(int(0..4), int(0..5), int(0..5))
 
-  constant :re, list_of(pattern, max: 16), [
+  constant :RE, list_of(pattern, max: 16), [
     { kind: :set, lo: 97, hi: 122, a: 0, b: 0 }, #  0 [a-z]
     { kind: :set, lo: 48, hi: 57, a: 0, b: 0 },  #  1 [0-9]
     { kind: :alt, lo: 0, hi: 0, a: 0, b: 1 },    #  2 [a-z0-9]
@@ -31,30 +31,30 @@ Fmspec.define(:longest_match) do
     { kind: :alt, lo: 0, hi: 0, a: 10, b: 11 }   # 12 op
   ]
   # 規則の列：ident、number、ws（skip）、op。
-  constant :rules, list_of(rule, max: 4), [
+  constant :RULES, list_of(rule, max: 4), [
     { root: 4, skip: false }, { root: 6, skip: false }, { root: 9, skip: true }, { root: 12, skip: false }
   ]
 
   # input[i, j) が、表の r 番目の節点の言語に属する。
   function(:matches, inp: bytes, r: int(0..15), i: int(0..5), j: int(0..5), returns: bool) do |inp, r, i, j|
     decreases(r * 6 + (j - i)) do
-      if const(:re)[r][:kind] == :eps
+      if const(:RE)[r][:kind] == :eps
         i == j
-      elsif const(:re)[r][:kind] == :set
-        j == i + 1 && const(:re)[r][:lo] <= inp[i] && inp[i] <= const(:re)[r][:hi]
-      elsif const(:re)[r][:kind] == :cat
-        exists(int(0..5)) { |k| i <= k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, const(:re)[r][:b], k, j) }
-      elsif const(:re)[r][:kind] == :alt
-        matches(inp, const(:re)[r][:a], i, j) || matches(inp, const(:re)[r][:b], i, j)
+      elsif const(:RE)[r][:kind] == :set
+        j == i + 1 && const(:RE)[r][:lo] <= inp[i] && inp[i] <= const(:RE)[r][:hi]
+      elsif const(:RE)[r][:kind] == :cat
+        exists(int(0..5)) { |k| i <= k && k <= j && matches(inp, const(:RE)[r][:a], i, k) && matches(inp, const(:RE)[r][:b], k, j) }
+      elsif const(:RE)[r][:kind] == :alt
+        matches(inp, const(:RE)[r][:a], i, j) || matches(inp, const(:RE)[r][:b], i, j)
       else
-        i == j || exists(int(0..5)) { |k| i < k && k <= j && matches(inp, const(:re)[r][:a], i, k) && matches(inp, r, k, j) }
+        i == j || exists(int(0..5)) { |k| i < k && k <= j && matches(inp, const(:RE)[r][:a], i, k) && matches(inp, r, k, j) }
       end
     end
   end
 
   # 規則 i が、位置 pos から長さ l（1以上）のバイトの列に一致する。
   define(:candidate) do |inp, pos, i, l|
-    i < const(:rules).size && l >= 1 && pos + l <= inp.size && matches(inp, const(:rules)[i][:root], pos, pos + l)
+    i < const(:RULES).size && l >= 1 && pos + l <= inp.size && matches(inp, const(:RULES)[i][:root], pos, pos + l)
   end
 
   # 候補 (i, l) が選ばれる。l が最大で、長さが同じなら i が最小。
@@ -71,7 +71,7 @@ Fmspec.define(:longest_match) do
   action :step, i: int(0..3), l: int(1..5) do |s, i, l|
     guard { s.pos < s.inp.size && chosen(s.inp, s.pos, i, l) }
     update(:pos) { s.pos + l }
-    update(:out) { const(:rules)[i][:skip] ? s.out : s.out.push([i, s.pos, l]) }
+    update(:out) { const(:RULES)[i][:skip] ? s.out : s.out.push([i, s.pos, l]) }
   end
 
   # どの規則も一致しなければ、INVALID のトークンを1バイトで出す。
