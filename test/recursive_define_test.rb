@@ -191,12 +191,15 @@ class RecursiveDefineTest < Minitest::Test
     rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
       define(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
     end
-    rejected.(/定義の本体からは、それより前に定義したものだけを呼べます/) do
+    rejected.(/展開する定義の本体からは、それより前に定義したものだけを呼べます（f）/) do
       define(:g) { |x| f(x) }
       define(:f, n: int(0..3), returns: int(0..3)) { |n| g(n) }
     end
     rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| (decreases(n) { n }) }
+    end
+    rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
+      define(:f, n: int(0..3), returns: int(0..3)) { |n| ((decreases(n) { n })) }
     end
     rejected.(/定義 f の本体: int の式が必要です/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }

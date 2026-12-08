@@ -901,8 +901,10 @@ module Fmspec
       def parenthesized_decreases?(node)
         return false unless node.is_a?(Prism::ParenthesesNode)
 
-        inner = node.body
-        inner = inner.body.first if inner.is_a?(Prism::StatementsNode) && inner.body.length == 1
+        inner = node
+        while inner.is_a?(Prism::ParenthesesNode) || (inner.is_a?(Prism::StatementsNode) && inner.body.length == 1)
+          inner = inner.is_a?(Prism::ParenthesesNode) ? inner.body : inner.body.first
+        end
         inner.is_a?(Prism::CallNode) && inner.name == :decreases && inner.receiver.nil?
       end
 
@@ -1291,7 +1293,7 @@ module Fmspec
           if @limit > @unmeasured.last
             fail_at(node, "自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます")
           end
-          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます。減少量からは自分自身も呼べません（#{name}）")
+          fail_at(node, "展開する定義の本体からは、それより前に定義したものだけを呼べます（#{name}）")
         end
         if node.receiver.nil? && (definition = @builder.ast_definition(name))
           return function_call(node, definition.name, definition.index, definition.types, definition.returns) if definition.is_a?(Function)
