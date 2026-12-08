@@ -7,6 +7,8 @@
 # - verus:trusted   信頼する項目（assume、admit、external_body など）が1つもない。
 # - verus:contract  未検証コードから呼べる公開関数が、前提条件（requires）を持たない（仕様書 §3.1）。
 # - verus:imports   使われない use がない。ghost コードでだけ使う #[cfg(verus_keep_ghost)] の use も調べる。
+# - verus:anchors   変異と assert(false) の目印が、それぞれのファイルにちょうど1回ずつ現れる。
+#                   証明を変えて目印がずれたことを、時間のかかる verus:mutants を待たずに見つける。
 # - verus:mutants   検査を1つ壊した変異と、到達点に assert(false) を置いた変種が、証明に失敗する。
 #
 # `rake verus` と `rake verus:proof` は、変異の検査を除いて、証明とその他の検査だけを行う。
@@ -621,12 +623,12 @@ VERUS_CANARIES = [
   ["value/encoding.rs", "        assert(s.skip(prefix.len() as int) == last);", "lemma_models_enc_seq の帰納"],
   ["value/encoding.rs", "            assert(rows =~= Seq::new(n, |_i: int| None::<SVal>));", "lemma_default_len のMap"],
   ["value/encoding.rs", "            assert(n * w >= 1) by (nonlinear_arith)", "lemma_width_pos のMap"],
-  ["kernel/eval.rs", "    to_bool(eval(e, c))\n}", "eval_prop"],
+  ["kernel/eval.rs", "    to_bool(eval(e, c, st))\n}", "eval_prop"],
   ["kernel/eval.rs", "    if i < tys.len() && i < xs.len() {\n        Ok(decode_value(&tys[i], xs[i]))", "lookup_value"],
   ["kernel/eval.rs", "        assert(ls@.subrange(0, n as int) =~= ls0);\n        x = x + 1;", "quant のループの末尾"],
   ["kernel/eval.rs", "                if pend.is_none() {", "quant の本体の評価の失敗"],
   ["kernel/eval.rs", "        (-(t as i128) - 1, d - (r0 as i128) - 1)", "pos_divmod の負の被除数"],
-  ["kernel/eval.rs", "                let r = eval_in(b, c, ls);", "eval_in の let"],
+  ["kernel/eval.rs", "                let r = eval_in(b, c, ls, st);", "eval_in の let"],
   ["kernel/step.rs", "            match &act.output {\n                None => StepR::To(t, None),", "step の更新の後"],
   ["kernel/step.rs", "        v = v + 1;\n    }\n    assert(covers_prefix", "enum_rec のループの末尾"],
   ["kernel/step.rs", "    None\n}\n\n/// 状態 `s` での操作 `a` の有効な遷移を、引数の辞書順に列挙する。", "enum_rec の出口"],
@@ -638,13 +640,13 @@ VERUS_CANARIES = [
   ["kernel/cert.rs", "        lemma_reach_in_cert(m, c, cert, p, (n - 1) as nat);", "lemma_reach_in_cert の帰納"],
   ["kernel/cert.rs", "        assert(in_cert(cert, m.inits@[i]@));", "lemma_reach_in_cert の初期状態"],
   ["kernel/cert.rs", "            Ok(ts.len() > 0)", "check_action の受理"],
-  ["kernel/cert.rs", "    if c.deadlock && !enabled {\n        match eval_terminal(m, s) {", "check_state の操作の後"],
+  ["kernel/cert.rs", "    if c.deadlock && !enabled {\n        let rt = eval_terminal(m, s, st);", "check_state の操作の後"],
   ["kernel/cert.rs", "            lemma_inductive_without_swaps(*m, *c, cert@);", "check_certificate の受理"],
   ["kernel/trace.rs", "        assert(step_ok(*m, *c, start@, steps@, k as int));\n        k = k + 1;", "replay のステップの受理"],
   ["kernel/trace.rs", "    true\n}\n\nfn result_is", "is_stuck の受理"],
-  ["kernel/trace.rs", "    if check_claim(m, c, start, steps, claim) {\n        None", "check_trace の受理"],
-  ["kernel/gate.rs", "            match check_certificate(m, c, &cert.states) {", "decide の証明書の検査の前"],
-  ["kernel/gate.rs", "    decide_wf(model.raw(), c, ev)\n}", "decide"],
+  ["kernel/trace.rs", "    if check_claim(m, c, start, steps, claim, st) {\n        None", "check_trace の受理"],
+  ["kernel/gate.rs", "            match check_certificate(m, c, &cert.states, st) {", "decide の証明書の検査の前"],
+  ["kernel/gate.rs", "    decide_wf(model.raw(), c, ev, st)\n}", "decide"],
   ["kernel/gate.rs", "    match validate_raw(m) {\n        Err(e) => Verdict {", "decide_raw"],
   ["kernel/cert.rs", "        k = k + 1;\n        left = left - 1;", "check_states_range のループの末尾"],
   ["kernel/gate.rs", "        Some(Verdict::of(VerdictKind::Verified))\n    }", "CertCheck::advance の受理"],
@@ -754,7 +756,7 @@ VERUS_CANARIES = [
   ["ir/ast_check.rs", "    Some(name)\n}\n\n/// 受け手が `s.移行`", "qualifier_of_exec"],
   ["ir/ast_check.rs", "    int_type_is_exec(t, l, h)\n}", "base_type_rel_exec"],
   ["ir/ast_check.rs", "        if !chars_eq(&a[i], &b[i]) {", "strs_eq のループ"],
-  ["ir/ast_check.rs", "    if cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {\n        return Some(cx.pid as i128);", "instance_number_exec"],
+  ["ir/ast_check.rs", "    if !constant && cx.pparam.len() > 0 && chars_eq(w, cx.pparam) {\n        return Some(cx.pid as i128);", "instance_number_exec"],
   ["ir/ast_check.rs", "        let bd = cx.binds[i];", "ir_fresh_exec のループ"],
   ["ir/ast_check.rs", "            assert(actx(cj) == iter_cx(actx(*cx), w@, numv, pn@, j as nat));", "check_iter のループ"],
   ["ir/ast_check.rs", "            assert forall|q: int, k: nat| 0 <= q < i + 1 && k < counts[q] implies index_of(", "check_procs のループ"],
@@ -983,6 +985,17 @@ namespace :verus do
   end
 
   desc "検査を壊した変異と assert(false) が、証明に失敗することを確かめる"
+  desc "変異と assert(false) の目印が、ちょうど1回ずつ現れることを確かめる"
+  task :anchors do
+    sources = Hash.new { |h, f| h[f] = File.read(File.join(VERUS_CRATE, "src", f), encoding: Encoding::UTF_8) }
+    stale = (VERUS_MUTANTS.map { |f, from, _, d| [f, from, d] } + VERUS_CANARIES).filter_map do |file, anchor, description|
+      count = sources[file].scan(anchor).length
+      "#{file}: #{description}: #{count} 件" unless count == 1
+    end
+    abort "verus: 目印が1件でない変異と assert(false) がある。rakelib/verus.rake を更新する\n#{stale.join("\n")}" unless stale.empty?
+    puts "verus: 変異 #{VERUS_MUTANTS.length} 件と assert(false) #{VERUS_CANARIES.length} 件の目印は、どれも1回ずつ現れる"
+  end
+
   task mutants: :version do
     # VERUS_MUTANTS_FILES（カンマ区切りの、src からのパスかファイル名）があれば、そのファイルの変異と assert(false) だけを検査する。
     files = ENV.fetch("VERUS_MUTANTS_FILES", "").split(",").map(&:strip).reject(&:empty?)
@@ -1017,7 +1030,7 @@ end
 namespace :verus do
   # 変異と assert(false) の検査（verus:mutants）を除いたもの。CI では push と PR ごとにこれを実行する。
   desc "中核の証明だけを検証する（変異と assert(false) の検査を除く）"
-  task proof: %w[verus:version verus:trusted verus:coverage verus:layers verus:contract verus:imports] do
+  task proof: %w[verus:version verus:trusted verus:coverage verus:layers verus:contract verus:imports verus:anchors] do
     ok, verified, errors, out = verus_run(VERUS_CRATE)
     puts out.lines.grep(/verification results|^(error|warning)/)
     abort "verus: 証明に失敗した\n#{out}" unless ok && errors&.zero?
