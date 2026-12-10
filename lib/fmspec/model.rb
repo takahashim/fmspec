@@ -13,8 +13,9 @@ module Fmspec
     # `with` で上書きした定数の値。定数の名前（Symbol）から値への Hash。
     attr_reader :overrides
 
-    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil)
+    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil, leads: [])
       @name = name
+      @leads = leads.dup.freeze
       @reach_ir = reach_ir && Model.deep_freeze(reach_ir)
       @reachability = nil
       @ast_checks = ast_checks.dup.freeze
@@ -84,10 +85,33 @@ module Fmspec
       bad = options.keys & %i[deadlock actions invariants contracts certificate]
       raise ArgumentError, "reachability は #{bad.join(', ')} を受け付けません" unless bad.empty?
 
-      probe = (@reachability ||= Model.new(@name, @reach_ir, ghosts: @ghosts, processes: @processes))
+      probe = probe_model
       wanted.to_h do |name|
         result = probe.check(invariants: ["reachable.#{name}"], contracts: [], **{ symmetry: false }.merge(options))
         [name.to_sym, Reachability.new(name.to_sym, result)]
+      end
+    end
+
+    # 上限のない応答 `leads_to` の反例探索（docs/plans/liveness.md の段階1）。到達可能な状態と遷移のグラフの上で、
+    # トリガーのあとに応答が真にならない公平な実行（閉路か、有効な遷移のない状態で終わる有限の実行）を探す。
+    # 宣言の名前から `Liveness::Result` への Hash を返す。探索器の報告で、判定ゲートが検査した値ではない。
+    #
+    # `names` は対象の名前の配列（省略時はすべて）。`max_states`、`max_time_ms`、`max_eval_depth`、`max_eval_calls` は
+    # `check` と同じ。
+    def liveness(names = nil, max_states: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil)
+      wanted = names ? Array(names).map(&:to_sym) : @leads.map { |l| l[:name] }
+      unknown = wanted - @leads.map { |l| l[:name] }
+      raise ArgumentError, "宣言していない leads_to です: #{unknown.join(', ')}" unless unknown.empty?
+
+      wanted.to_h do |name|
+        spec = @leads.find { |l| l[:name] == name }
+        options = { "trigger" => "leads_to.#{name}.trigger", "response" => "leads_to.#{name}.response",
+                    "fair" => spec[:fair] }
+        options["max_states"] = max_states if max_states
+        options["max_time_ms"] = max_time_ms if max_time_ms
+        eval_options(options, max_eval_depth, max_eval_calls)
+        body = TestRun.graph_body(probe_model.send(:native).liveness(JSON.generate(options)))
+        [name, Liveness::Result.new(name, body)]
       end
     end
 
@@ -306,6 +330,10 @@ module Fmspec
 
         loaded
       end
+    end
+
+    def probe_model
+      @reachability ||= Model.new(@name, @reach_ir, ghosts: @ghosts, processes: @processes)
     end
 
     def describe = JSON.parse(native.describe)

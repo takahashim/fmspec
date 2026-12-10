@@ -975,6 +975,43 @@ Jobs.check.verified?
 これは有界の性質であり、一般的な非有界活性や公平性を保証するものではない。
 有効な遷移がなくなる状態は、`deadlock: true` で検査する。
 
+
+## 上限のない応答
+
+`leads_to` は、トリガーが真になった状態から、公平な実行で、応答がいつか必ず真になるという性質を書く。
+`responds` と違って期限を書かない。`leads_to` は反例を探す段階だけが実装済みで、検証済みの主張（`:verified`）は返さない。
+
+```ruby
+Jobs = Fmspec.define(:jobs) do
+  # ...
+  leads_to(:settled, fair: [:succeed]) do
+    trigger { |s| s.queued }
+    response { |s| s.done }
+  end
+end
+
+Jobs.liveness[:settled].status # => :no_counterexample
+```
+
+- `trigger` と `response` は、状態を受け取って Bool の式を返す式ブロックである（今は操作の名前は書けない）。
+- `fair:` は、弱公平性を仮定する操作の名前の配列である。公平な操作が、ある位置から先ずっと有効なら、その操作は無限回実行される。引数の組ごとではなく、操作単位の仮定である。公平性を仮定しない操作（クラッシュ、環境の入力など）は、いつまでも実行されなくてもよい。
+
+`Model#liveness(names = nil, max_states: nil, max_time_ms: nil)` が、宣言の名前から `Fmspec::Liveness::Result` への Hash を返す。
+
+| 状態 | 意味 |
+|---|---|
+| `:counterexample` | 公平な反例がある。`initial`、`steps`、`loop_start` に反例を持つ |
+| `:no_counterexample` | グラフを集めきり、公平な反例がない。検証済みの主張ではない |
+| `:unknown` | 状態数、時間の上限などで、グラフを集めきれなかった |
+
+反例は次のどちらかである。
+
+- 閉路を含む実行：`steps` の `loop_start` 番目から最後までが閉路で、最後の状態が閉路の始点に戻る。閉路の中で、`fair:` の各操作は実行されるか、閉路のどこかの状態で有効でない。
+- 有限の実行：`loop_start` が `nil` で、最後の状態に有効な遷移がない。トリガーのあと、応答が真にならないまま終わる。終端条件（`terminal`）は考慮しない。
+
+到達可能な状態と遷移のグラフを集めて探す、探索器の報告であり、判定ゲートが検査した値ではない。
+述語は、`reachable` と同じく、安全性の検査に入れない別のモデルの不変条件にする。構文木とIRの対応は、不変条件と同じ検査で確かめる。
+
 ## 移行
 
 `migration` は、スキーマや機能フラグを段階的に切り替える手順を、段階の列として書く（仕様書 §12.5）。

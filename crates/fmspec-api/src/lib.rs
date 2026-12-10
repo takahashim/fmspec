@@ -8,6 +8,7 @@
 mod coverage;
 mod human;
 mod inject;
+mod liveness;
 mod options;
 mod refine;
 mod report;
@@ -32,6 +33,7 @@ use std::time::Instant;
 pub use coverage::{coverage, test_paths};
 pub use fmspec_ir::{LoadError, Model, Refinement};
 pub use human::human;
+pub use liveness::liveness;
 pub use refine::{describe_refinement, refine};
 pub use session::Session;
 

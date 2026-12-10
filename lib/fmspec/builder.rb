@@ -43,6 +43,8 @@ module Fmspec
       # `reachable` の宣言。IR の不変条件 `{"name": "reachable.名前", "expr": {"not": [式]}}` の形で、
       # 安全性の検査のモデルには入れない（`Model#reachability` が使う）。
       @reachables = []
+      # `leads_to` の宣言。{name:, fair:}。述語は @reachables の `leads_to.名前.trigger` と `.response`。
+      @leads = []
       # invariant の宣言の記録。[登録した宣言, ブロックの射影] の列。
       @ast_records = []
       # define の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
@@ -481,6 +483,36 @@ module Fmspec
       nil
     end
 
+    # 上限のない応答（docs/plans/liveness.md）。トリガーが真になった状態から、`fair:` の操作を弱公平とする実行で、
+    # 応答がいつか必ず真になる。トリガーと応答は、状態を受け取って Bool を返すブロックで書く。
+    # 検査は `Model#liveness`（探索器の報告で、判定ゲートの検査を受けない）。安全性の検査（`check`）には入らない。
+    #
+    #   leads_to(:settled, fair: [:work]) do
+    #     trigger { |s| s.queued }
+    #     response { |s| s.done }
+    #   end
+    def leads_to(name, fair: [], &block)
+      raise BuildError, "上限のない応答 #{name}: ブロックが必要です" unless block
+      raise BuildError, "上限のない応答の名前はシンボルです: #{name.inspect}" unless name.is_a?(Symbol)
+
+      body = Liveness::Body.new(self, name)
+      body.instance_eval(&block)
+      %i[trigger response].each do |what|
+        raise BuildError, "上限のない応答 #{name} には #{what} が必要です" unless body.parts.key?(what)
+      end
+
+      %i[trigger response].each do |what|
+        qualified = :"leads_to.#{name}.#{what}"
+        claim(qualified, "不変条件", :invariant)
+        expr, projection, values, location = body.parts.fetch(what)
+        entry = { "name" => qualified.to_s, "expr" => expr, "source" => source_of([location]) }
+        @reachables << entry
+        @ast_records << [entry, projection, values]
+      end
+      @leads << { name: name, fair: Array(fair).map(&:to_s) }
+      nil
+    end
+
     # ---- 組み立て ----
 
     # 名前を、状態変数（`ref` は "var" か "next"）または定数の式にする。
@@ -555,7 +587,7 @@ module Fmspec
       reach_ir = @reachables.empty? ? nil : ir.merge("invariants" => ir["invariants"] + @reachables)
       Model.new(@name.to_sym, ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
                                   processes: @processes, definition: definition, overrides: @overrides,
-                                  ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir)
+                                  ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir, leads: @leads)
     end
 
     # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの
