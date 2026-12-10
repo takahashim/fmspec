@@ -1242,6 +1242,7 @@ fn instance_number_exec<'a>(a: &'a Json, cx: &Cx<'a>) -> (r: Option<i128>)
         reveal_strlit("local");
         reveal_strlit("constant");
         reveal_strlit("value");
+        reveal_strlit("built");
     }
     if let Some(n) = integer_of_exec(a) {
         return Some(n as i128);
@@ -1250,6 +1251,12 @@ fn instance_number_exec<'a>(a: &'a Json, cx: &Cx<'a>) -> (r: Option<i128>)
         Some(kx) => kx,
         None => return None,
     };
+    if eqk(k, "built") {
+        return match integer_of_exec(x) {
+            Some(n) => Some(n as i128),
+            None => None,
+        };
+    }
     let constant = eqk(k, "constant");
     if !eqk(k, "local") && !constant {
         return None;

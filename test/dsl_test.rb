@@ -203,6 +203,21 @@ class DslTest < Minitest::Test
     assert_equal %w[allowed victim], model.to_ir["actions"][0]["choices"].map { |c| c["name"] }
   end
 
+  # choose の名前は、VM の節点の番号で写しの構文木を引いて決める。番号の付け方が写しと違えば、名前を決めずに拒否する。
+  def test_choice_names_need_the_same_node_numbering
+    snapshot = Fmspec::InvariantAST::Snapshot.take(__FILE__, anchor: proc { 1 })
+    assert snapshot.numbered?
+    shifted = Fmspec::InvariantAST::Snapshot.new(snapshot.path, File.binread(__FILE__),
+                                                 { parser: :prism, node_id: 1, code_location: [1, 0, 1, 1] })
+    refute shifted.numbered?
+    refute Fmspec::InvariantAST::Snapshot.new(snapshot.path, File.binread(__FILE__), nil).numbered?
+    original = Fmspec::InvariantAST::Snapshot.instance_method(:numbered?)
+    Fmspec::InvariantAST::Snapshot.define_method(:numbered?) { false }
+    rejected(/構文木の節点の番号が一致しません/) { action(:a) { |_s| x = choose(bool) } }
+  ensure
+    Fmspec::InvariantAST::Snapshot.define_method(:numbered?, original) if original
+  end
+
   def test_choice_errors
     rejected(/choose\(:x, 型\) は、x = choose\(型\) と書きます/) { action(:a) { |_s| x = choose(:x, bool) } }
     rejected(/choose の引数は、型か domain/) { action(:a) { |_s| x = choose(bool, bool) } }
