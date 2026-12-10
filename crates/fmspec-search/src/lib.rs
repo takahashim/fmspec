@@ -14,6 +14,7 @@ mod claim;
 mod gate;
 pub mod graph;
 pub mod inconsistency;
+pub mod liveness;
 pub mod refine;
 pub mod session;
 pub mod shrink;
@@ -27,6 +28,7 @@ pub use check::{check, check_evidence, sample, Internal, Outcome, Sampled, Statu
 pub use gate::{evidence_cost, judge, GateOptions};
 pub use graph::{explore, input_of, test_paths, Edge, Graph, GraphOptions, Paths, TestPath};
 pub use inconsistency::Inconsistency;
+pub use liveness::{leads_to, Counterexample, LeadsTo};
 pub use refine::{ref_status, refine, RefOutcome, RefStatus};
 pub use session::{
     Covered, InputCheck, Inputs, ModelError, NextInput, Observed, Outcome as PossibleOutcome, Seen, SeenOutput, Session,

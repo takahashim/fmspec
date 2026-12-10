@@ -97,6 +97,7 @@ enum Search<'a> {
     Simulate(&'a fmspec_api::Model),
     VerifyCertificate(&'a fmspec_api::Model, &'a str),
     Coverage(&'a fmspec_api::Model),
+    Liveness(&'a fmspec_api::Model),
     TestPaths(&'a fmspec_api::Model),
     Shrink(&'a fmspec_api::Model, &'a str),
     Refine(&'a fmspec_api::Refinement),
@@ -132,6 +133,7 @@ fn search(ruby: &Ruby, options: Json, task: Search<'_>) -> Result<Value, Error> 
                 fmspec_api::verify_certificate(m, certificate, &options, interrupt)
             }
             Search::Coverage(m) => fmspec_api::coverage(m, &options, interrupt),
+            Search::Liveness(m) => fmspec_api::liveness(m, &options, interrupt),
             Search::TestPaths(m) => fmspec_api::test_paths(m, &options, interrupt),
             Search::Shrink(m, trace) => fmspec_api::shrink(m, trace, &options, interrupt),
             Search::Refine(r) => fmspec_api::refine(r, &options, interrupt),
@@ -163,6 +165,14 @@ fn model_verify_certificate(ruby: &Ruby, this: Value, certificate: Value, option
     let options = read_json(ruby, options)?;
     let model: &fmspec_api::Model = &handle.data().model;
     search(ruby, options, Search::VerifyCertificate(model, &certificate))
+}
+
+/// `#liveness(options_json)`: 上限のない応答の公平な反例を探す（探索器の報告）。
+fn model_liveness(ruby: &Ruby, this: Value, options: Value) -> Result<Value, Error> {
+    let handle = MODEL.check(this)?;
+    let options = read_json(ruby, options)?;
+    let model: &fmspec_api::Model = &handle.data().model;
+    search(ruby, options, Search::Liveness(model))
 }
 
 /// `#coverage(options_json)`: テストで確実に通った状態と遷移を、到達可能な状態と遷移と比べる。
@@ -335,6 +345,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     model.define_method("replay", method!(model_replay, 2))?;
     model.define_method("shrink", method!(model_shrink, 2))?;
     model.define_method("coverage", method!(model_coverage, 1))?;
+    model.define_method("liveness", method!(model_liveness, 1))?;
     model.define_method("test_paths", method!(model_test_paths, 1))?;
 
     let session = native.define_data_class(ruby, "Session", None)?;
