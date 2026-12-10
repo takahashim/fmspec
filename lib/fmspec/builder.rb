@@ -40,6 +40,9 @@ module Fmspec
       @ast_constants = {}
       @actions = []
       @invariants = []
+      # `reachable` の宣言。IR の不変条件 `{"name": "reachable.名前", "expr": {"not": [式]}}` の形で、
+      # 安全性の検査のモデルには入れない（`Model#reachability` が使う）。
+      @reachables = []
       # invariant の宣言の記録。[登録した宣言, ブロックの射影] の列。
       @ast_records = []
       # define の定義（InvariantAST::Definition）の列。宣言した順に並ぶ。
@@ -294,6 +297,30 @@ module Fmspec
       nil
     end
 
+    # 到達できることの検査（docs/plans/reachability.md）。ブロックが真になる状態に到達できるかを、
+    # `Model#reachability` が検査する。安全性の検査（`check`）には入らない。
+    # 意味は「不変条件 ¬p が破れる」と同じなので、IR では `reachable.名前` の不変条件（`{"not": [p]}`）に還元する。
+    #
+    #   reachable(:stock_exhausted) { |s| s.stock == 0 }
+    def reachable(name, *rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      where = location && "#{location.path}:#{location.lineno}"
+      raise BuildError, "到達できることの検査 #{name}: #{where}: ブロックが必要です" unless block
+      unless name.is_a?(Symbol) && rest.empty? && options.empty?
+        raise BuildError, "到達できることの検査 #{name}: #{where}: reachable の引数は、名前のシンボル1つです"
+      end
+
+      qualified = :"reachable.#{name}"
+      claim(qualified, "不変条件", :invariant)
+      expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
+                                                      snapshot: @ast_snapshot, method: :reachable,
+                                                      what: "到達できることの検査 #{name}")
+      entry = { "name" => qualified.to_s, "expr" => { "not" => [expr] }, "source" => source_of([location]) }
+      @reachables << entry
+      @ast_records << [{ "kind" => "reachable", "name" => qualified.to_s }, projection, values]
+      nil
+    end
+
     # 構文木から作る式（invariant、guard など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
     # 「式の定義」）。ブロックは実行しない。式ブロックの中の `名前(引数, ...)` は、本体の引数の参照を呼び出しの引数に
     # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で
@@ -523,9 +550,12 @@ module Fmspec
       raise BuildError, "宣言していない定数は上書きできません: #{unknown.join(', ')}" unless unknown.empty?
 
       ir = to_ir
+      # 構文木とIRの対応は、到達できることの検査の不変条件を加えたIRと照らす。加えるのは不変条件の末尾だけなので、
+      # ほかの宣言の対応は変わらない。
+      reach_ir = @reachables.empty? ? nil : ir.merge("invariants" => ir["invariants"] + @reachables)
       Model.new(@name.to_sym, ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
                                   processes: @processes, definition: definition, overrides: @overrides,
-                                  ast_checks: check_invariant_ast(ir))
+                                  ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir)
     end
 
     # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの

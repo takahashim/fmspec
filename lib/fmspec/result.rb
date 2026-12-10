@@ -31,6 +31,38 @@ module Fmspec
     def to_json(*) = JSON.generate(@raw)
   end
 
+  # `Model#reachability` の、`reachable` 1つの結果。
+  #
+  # 状態は :reached（到達できる）、:unreachable（到達できない）、:unknown（上限などでどちらとも言えない）、
+  # :error（到達する途中で評価が失敗した）のどれか。:reached と :error では `trace` に最短のトレースがあり、
+  # `result` は、述語の否定を不変条件とした検査の結果（判定ゲートの判定）である。
+  class Reachability
+    attr_reader :name, :result
+
+    def initialize(name, result)
+      @name = name
+      @result = result
+    end
+
+    def status
+      case @result.status
+      when :violated then :reached
+      when :verified then :unreachable
+      when :error then :error
+      else :unknown
+      end
+    end
+
+    %i[reached unreachable unknown error].each do |state|
+      define_method(:"#{state}?") { status == state }
+    end
+
+    def trace = @result.trace
+
+    # :unknown の理由（:max_states、:max_depth など）。
+    def reason = @result.reason
+  end
+
   # 検査の結果（仕様書 §8.3）。
   #
   # :verified、:violated、:error は、エンジンの判定ゲートが証拠を検査してから返した判定である。

@@ -1729,6 +1729,8 @@ pub open spec fn monitor_target(d: Json, ir: Json, trigger: bool) -> Option<Json
 /// - `{"kind": "initial", "wrapped": n}`：IRの初期条件から、2要素の `all` の1つ目を `n` 回たどった式（[`conj_left`]）
 /// - `{"kind": "holds", "name"}`：IRの同じ名前の不変条件の式 `{"implies": [段階の条件, 式]}` の、2つ目の式
 ///   （移行の `holds`。段階の条件は、展開が作る）
+/// - `{"kind": "reachable", "name"}`：IRの同じ名前の不変条件の式 `{"not": [式]}` の、中の式
+///   （到達できることの検査 `reachable`。不変条件にしたときの否定は、展開が作る）
 /// - `{"kind": "trigger"}` と `{"kind": "response"}`：有界応答性のモニタの初期条件の、トリガーと応答の式（[`monitor_target`]）
 pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
     match get(d, "kind"@) {
@@ -1743,6 +1745,21 @@ pub open spec fn decl_target(d: Json, ir: Json) -> Option<Json> {
                     Some(e) => match ir_op(e, "implies"@) {
                         Some(ys) => if ys.len() == 2 {
                             Some(ys[1])
+                        } else {
+                            None
+                        },
+                        None => None,
+                    },
+                    None => None,
+                },
+                _ => None,
+            }
+        } else if str_of(x) == Some("reachable"@) {
+            match (index_of(names_in(ir, "invariants"@), name_of(d)), opt_arr(ir, "invariants"@)) {
+                (Some(i), Some(is)) => match get(is[i], "expr"@) {
+                    Some(e) => match ir_op(e, "not"@) {
+                        Some(ys) => if ys.len() == 1 {
+                            Some(ys[0])
                         } else {
                             None
                         },
