@@ -13,8 +13,10 @@ module Fmspec
     # `with` で上書きした定数の値。定数の名前（Symbol）から値への Hash。
     attr_reader :overrides
 
-    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {})
+    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil)
       @name = name
+      @reach_ir = reach_ir && Model.deep_freeze(reach_ir)
+      @reachability = nil
       @ast_checks = ast_checks.dup.freeze
       @definition = definition
       @overrides = overrides.dup.freeze
@@ -59,6 +61,34 @@ module Fmspec
       options["max_check_cost"] = max_check_cost if max_check_cost
       options["certificate"] = true if certificate
       result(native.check(JSON.generate(options)))
+    end
+
+    # 到達できることの検査（docs/plans/reachability.md）。`reachable` の宣言ごとに、述語が真になる状態に到達できるかを、
+    # 述語の否定を不変条件とするモデルの検査で判定する。結果は、宣言の名前から Reachability への Hash である。
+    #
+    #   :reached      到達できる。`trace` は、最短のトレース（判定ゲートが再生して確かめた違反のトレース）
+    #   :unreachable  探索が完走し、到達できる状態のどれでも述語が偽である（証明書を判定ゲートが検査した）
+    #   :unknown      状態数、深さ、時間の上限などで、どちらとも言えない
+    #   :error        到達する途中で、操作か述語の評価が失敗した
+    #
+    # `names` は対象の名前の配列（省略時はすべて）。ほかのオプションは `check` と同じ（`deadlock`、`actions`、
+    # `invariants`、`contracts` を除く）。安全性の判定（`check`）は、`reachable` に左右されない。
+    def reachability(names = nil, **options)
+      return {} if @reach_ir.nil?
+
+      known = @reach_ir["invariants"].map { |i| i["name"] }.grep(/\Areachable\./).map { |n| n.delete_prefix("reachable.") }
+      wanted = names ? Array(names).map(&:to_s) : known
+      unknown = wanted - known
+      raise ArgumentError, "宣言していない reachable です: #{unknown.join(', ')}" unless unknown.empty?
+
+      bad = options.keys & %i[deadlock actions invariants contracts certificate]
+      raise ArgumentError, "reachability は #{bad.join(', ')} を受け付けません" unless bad.empty?
+
+      probe = (@reachability ||= Model.new(@name, @reach_ir, ghosts: @ghosts, processes: @processes))
+      wanted.to_h do |name|
+        result = probe.check(invariants: ["reachable.#{name}"], contracts: [], **{ symmetry: false }.merge(options))
+        [name.to_sym, Reachability.new(name.to_sym, result)]
+      end
     end
 
     # ランダムシミュレーション（仕様書 §9）。成功は :sampled で、網羅性の主張はない。

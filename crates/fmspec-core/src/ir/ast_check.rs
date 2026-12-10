@@ -5493,6 +5493,8 @@ fn check_declaration(
         reveal_strlit("trigger");
         reveal_strlit("response");
         reveal_strlit("holds");
+        reveal_strlit("reachable");
+        reveal_strlit("not");
         reveal_strlit("implies");
         reveal_strlit("block");
         reveal_strlit("expr");
@@ -5608,7 +5610,7 @@ fn check_declaration(
         };
         return check_block(block, e, states, consts, procs, counts, &vn, vals, phs);
     }
-    if !eqk(kind, "invariant") && !eqk(kind, "holds") {
+    if !eqk(kind, "invariant") && !eqk(kind, "holds") && !eqk(kind, "reachable") {
         return AstCheck::Unsupported;
     }
     let name = name_of_exec(d);
@@ -5628,6 +5630,16 @@ fn check_declaration(
         return match ir_op_exec(expr, "implies") {
             Some(ys) => if ys.len() == 2 {
                 check_block(block, &ys[1], states, consts, procs, counts, &vn, vals, phs)
+            } else {
+                AstCheck::Mismatch
+            },
+            None => AstCheck::Mismatch,
+        };
+    }
+    if eqk(kind, "reachable") {
+        return match ir_op_exec(expr, "not") {
+            Some(ys) => if ys.len() == 1 {
+                check_block(block, &ys[0], states, consts, procs, counts, &vn, vals, phs)
             } else {
                 AstCheck::Mismatch
             },

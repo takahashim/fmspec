@@ -98,7 +98,7 @@ module Fmspec
         key, what = case record["kind"]
                     when "terminal" then [:terminal, "終端条件"]
                     when "initial" then [:initial, "初期条件"]
-                    when "holds" then [record["name"], "不変条件 #{record['name']}"]
+                    when "holds", "reachable" then [record["name"], "不変条件 #{record['name']}"]
                     when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
                                                      "有界応答性 #{record['name']} の #{record['kind']}"]
                     when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
@@ -887,7 +887,7 @@ module Fmspec
         # returns の引数は出力の型で、trigger と response の引数は操作の名前で、holds の引数は名前と段階で、
         # Ruby の式として評価する
         # （構文木の変換の対象ではない）。
-        return if %i[returns trigger response holds].include?(method)
+        return if %i[returns trigger response holds reachable].include?(method)
 
         unless NAMED.key?(method)
           raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments

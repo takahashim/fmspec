@@ -302,6 +302,40 @@ terminal { |s| s.sold == const(:CAPACITY) }
 `terminal` は1つだけ書ける。
 `terminal` が真になる状態は、有効な遷移がなくてもデッドロックとみなさない。
 
+
+## 到達できることの検査
+
+`reachable` は、述語が真になる状態に到達できるかを検査する宣言である。
+不変条件は「悪いことが起きない」という主張なので、guard が強すぎて操作や状態に一度も至らなくても `:verified` になる。
+`reachable` は、検証が空虚になっていないかを確かめるのに使う。
+
+```ruby
+Shop = Fmspec.define(:shop) do
+  # ...
+  reachable(:stock_exhausted) { |s| s.stock == 0 }
+  reachable(:paid_then_cancelled) { |s| s.paid && s.cancelled }
+end
+
+Shop.check.verified?                       # 安全性の判定。reachable には左右されない
+Shop.reachability[:stock_exhausted].status # => :reached
+```
+
+ブロックは `invariant` と同じ、状態を受け取って Bool の式を返す式ブロックである。
+`Model#reachability(names = nil, **オプション)` が、宣言の名前から `Fmspec::Reachability` への Hash を返す。
+`names` で対象を選べ、オプションは `check` の `max_states:`、`max_depth:`、`max_time_ms:` などと同じである。
+
+| 状態 | 意味 | 証拠 |
+|---|---|---|
+| `:reached` | 到達できる | `trace`：最短のトレース。判定ゲートが再生して確かめる |
+| `:unreachable` | 到達できる状態のどれでも偽 | 探索が完走し、証明書を判定ゲートが検査した |
+| `:unknown` | 上限で打ち切った（`reason` に理由） | なし |
+| `:error` | 到達する途中で操作か述語の評価が失敗した | `trace` |
+
+「p に到達できない」は「不変条件 ¬p が成り立つ」と同じなので、`reachable` は IR では不変条件 `reachable.名前`（式は `{"not": [p]}`）に還元する。
+この不変条件は、`check`、`simulate`、適合性検査のモデルには入れず、`reachability` が使う別のモデルにだけ入れる。
+構文木とIRの対応は、`invariant` と同じ検査で確かめる（記録の `kind` は `reachable`）。
+`reachability` は述語ごとに探索するので、述語の数だけ探索の時間がかかる。
+
 ## 式
 
 式ブロックは、次の宣言に渡すブロックである。
