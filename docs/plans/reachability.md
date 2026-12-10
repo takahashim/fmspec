@@ -54,15 +54,18 @@ result.dead_actions                   # => [:refund]（到達可能などの状�
 
 ## 一度も実行できない操作
 
-`dead_actions` は、この段階では実装していない。
-「操作の有効な遷移がない」ことを不変条件に還元するには、式の中で操作の有効性を参照できる必要があり、docs/plans/transition_properties.md の `enabled` に依存する。
-`enabled` ができたら、`reachable` と同じ還元で足す。
+`Model#dead_actions` は、カバレッジが使う到達可能な状態と遷移のグラフ（`fmspec-api` の `coverage`）から、到達可能な遷移が0件の操作を返す。
+探索器の報告であり、判定ゲートの検査を受けない。探索が完走しなかったときは `nil` を返す。
+
+判定ゲートの検査を受ける形にするには、式の中で操作の有効性を参照できる必要がある（`enabled`、docs/plans/transition_properties.md）。
+`enabled` の展開は、IR の操作の `guard` の引数の参照を量化の局所変数に置き換える変換で、その正しさを中核が確かめる必要があり、大きな変更になる。
+`enabled` ができたら、`reachable` と同じ還元（`reachable(:fired) { |s| enabled(:操作) }` の否定）で、検証済みの形にできる。
 
 ## 段階
 
 1. **還元と判定**：`reachable` の宣言、`Model#reachability`、構文木とIRの対応の検査（記録の `kind: "reachable"`）。実装済み。
 2. **文書と例**：docs/dsl.md を更新した。docs/verification.md の表と `examples/` への追加は、まだである。
-3. **一度も実行できない操作**：`enabled`（docs/plans/transition_properties.md）に依存する。
+3. **一度も実行できない操作**：`Model#dead_actions`（探索器の報告）。実装済み。判定ゲートの検査を受ける形は `enabled`（docs/plans/transition_properties.md）に依存する。
 4. **複数の述語を1回の探索で**：必要になったときに、探索器と判定ゲートを広げる。
 
 ## 決めたこと

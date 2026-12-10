@@ -336,6 +336,12 @@ Shop.reachability[:stock_exhausted].status # => :reached
 構文木とIRの対応は、`invariant` と同じ検査で確かめる（記録の `kind` は `reachable`）。
 `reachability` は述語ごとに探索するので、述語の数だけ探索の時間がかかる。
 
+`Model#dead_actions(actions: nil, max_states: nil, max_time_ms: nil)` は、到達できるどの状態でも有効な遷移がない操作（一度も実行できない操作）の名前の配列を返す。
+guard が強すぎて、その操作に関する不変条件が一度も試されないまま `:verified` になっていないかを確かめる。
+到達可能な状態と遷移のグラフを数えた、探索器の報告であり、判定ゲートが検査した値ではない。
+探索が上限で終わらなかったときは、`nil` を返す。
+`process` のクラッシュの操作は、`max_crashes:` などの仮定によっては、実行できないことが正しい場合がある。
+
 ## 式
 
 式ブロックは、次の宣言に渡すブロックである。

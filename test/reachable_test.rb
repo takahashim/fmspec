@@ -79,4 +79,13 @@ class ReachableTest < Minitest::Test
       end
     end
   end
+
+  def test_dead_actions
+    assert_equal [:dead], shop.dead_actions
+    assert_empty shop.dead_actions(actions: [:buy])
+  end
+
+  def test_dead_actions_is_nil_when_exploration_is_incomplete
+    assert_nil shop.dead_actions(max_states: 2)
+  end
 end

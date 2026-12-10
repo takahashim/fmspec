@@ -91,6 +91,25 @@ module Fmspec
       end
     end
 
+    # 一度も実行できない操作（docs/plans/reachability.md）。到達できるどの状態でも、その操作の有効な遷移がない。
+    # guard が強すぎて、その操作に関する不変条件が一度も試されないまま `:verified` になっていないかを確かめる。
+    #
+    # 到達可能な状態と遷移のグラフを探索して数えた、探索器の報告である。判定ゲートが検査した値ではない
+    # （`check` の判定とは別の扱い）。探索が上限（`max_states`、`max_time_ms`）で終わらなかったときは、
+    # 実行できると分かっていない操作が残っていても「実行できない」とは言えないので、nil を返す。
+    # `actions` で対象の操作を選べる。
+    def dead_actions(actions: nil, max_states: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil)
+      options = { "seen" => { "states" => [], "transitions" => [] } }
+      options["actions"] = Array(actions).map(&:to_s) if actions
+      options["max_states"] = max_states if max_states
+      options["max_time_ms"] = max_time_ms if max_time_ms
+      eval_options(options, max_eval_depth, max_eval_calls)
+      body = TestRun.graph_body(native.coverage(JSON.generate(options)))
+      return nil unless body["complete"]
+
+      body["actions"].select { |a| a["reachable"].zero? }.map { |a| a["name"].to_sym }
+    end
+
     # ランダムシミュレーション（仕様書 §9）。成功は :sampled で、網羅性の主張はない。
     # seed を省略すると無作為に選び、結果に記録する。`max_time_ms`、`max_eval_depth`、`max_eval_calls` は check と同じ。
     def simulate(traces: 100, max_steps: 100, seed: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil,
