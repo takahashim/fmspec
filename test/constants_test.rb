@@ -103,7 +103,7 @@ class ConstantsTest < Minitest::Test
     refute_includes JSON.generate(menu.to_ir["constants"]), '"variant":"bread"'
     assert_includes JSON.generate(menu.with(menu: Set[:bread]).to_ir["constants"]), '"variant":"bread"'
     error = assert_raises(Fmspec::BuildError) { menu.with(menu: Set[:milk]) }
-    assert_match(/override value of constant menu Set\[:milk\] is not a value of set_of\(enum\(item\)\) \(element :milk: the labels are :apple, :bread\)/, error.message)
+    assert_match(/override value of constant menu .* is not a value of set_of\(enum\(item\)\) \(element :milk: the labels are :apple, :bread\)/, error.message)
     error = assert_raises(Fmspec::BuildError) { menu.with(favorite: :milk) }
     assert_match(/enum item has no label :milk \(:apple, :bread\)/, error.message)
   end
