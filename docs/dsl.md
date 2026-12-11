@@ -42,6 +42,16 @@ Tickets.check(max_states: 10_000).verified? # => true
 `action` のブロックは、Rubyとして実行する。
 ブロックが受け取る状態 `s` と公開引数（例の `quantity`）は値を持たない名前で、式ブロックの中でだけ式として参照できる。
 式ブロックの外で式に使うと（`x = s.sold + 1` や `if quantity == 1`）、`Fmspec::BuildError` になる。
+式に名前を付けて使い回したいときは、`x = s.sold + 1` と書かずに、操作の中では `x = expr { s.sold + 1 }`（「名前付きの式」）、仕様全体では `define`（「式の定義」）を使う。
+エラーのメッセージも、この2つを案内する。
+
+```ruby
+action :purchase, quantity: 1..2 do |s, quantity|
+  total = expr { s.sold + quantity }       # 名前を付けた式。guard と update の両方で使える
+  guard { total <= const(:CAPACITY) }
+  update(:sold) { total }
+end
+```
 
 `require "fmspec/dsl"` だけなら、native extensionを読み込まずに、仕様の定義とIRの生成（`Model#to_ir`）までを行える。
 ただし、式ブロックを含む仕様は、組み立てのときに中核で構文木との対応を確かめるので、そのときに native extension を読み込む。
