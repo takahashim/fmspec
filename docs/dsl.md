@@ -352,6 +352,35 @@ guard が強すぎて、その操作に関する不変条件が一度も試さ�
 探索が上限で終わらなかったときは、`nil` を返す。
 `process` のクラッシュの操作は、`max_crashes:` などの仮定によっては、実行できないことが正しい場合がある。
 
+### まとめて調べる（audit）
+
+`Model#audit` は、`check`、`dead_actions`、`reachability`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
+モデルを書いた直後に、仕様が空洞になっていないかを確かめるのに使う。
+
+```ruby
+audit = Checkout.audit
+puts audit
+# audit: failures found
+# failures (1)
+#   - reachable paid cannot be reached
+# suspicious (1)
+#   - action refund is never enabled in any reachable state
+# info (2)
+#   - 4 reachable state(s) visited
+#   - 1 initial state(s)
+```
+
+| 重さ | 内容 |
+|---|---|
+| `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、`leads_to` の反例 |
+| `:suspicious` | 実行できない操作、上限で打ち切られた探索（`check` と `dead_actions`、`reachable`、`leads_to` の判定できなかったもの） |
+| `:info` | 到達できる状態の数、初期状態の数 |
+
+- `audit.ok?` は、`:failure` がないこと。`audit(strict: true)` なら、`:suspicious` もないこと。CI では `assert audit.ok?` と書ける。
+- `audit.failures`、`audit.suspiciouss`、`audit.infos` で、重さごとの所見（`severity`、`kind`、`subject`、`message`）を読める。`to_h` は機械向けの形である。
+- `max_states:`、`max_time_ms:`、`max_eval_depth:`、`max_eval_calls:` はすべての検査に渡す。`deadlock: true` のような `check` の条件は、そのまま書ける。
+- `ok?` は仕様の正しさの保証ではない。空洞の兆候が見つからなかった、という報告である。`dead_actions`、`leads_to` は、探索器の報告であり、判定ゲートが検査した値ではない。
+
 ## 式
 
 式ブロックは、次の宣言に渡すブロックである。

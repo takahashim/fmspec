@@ -143,6 +143,28 @@ Tickets.reachability.fetch(:sold_out).status # => :reached
 Tickets.dead_actions                         # => []
 ```
 
+この確認は、`audit` で一度にできる。
+`check`、`dead_actions`、`reachability`、`liveness` を実行して、所見を重さ別に並べる。
+
+```ruby
+puts Vacuous.audit
+# audit: failures found
+# failures (1)
+#   - reachable sold_out cannot be reached
+# suspicious (1)
+#   - action purchase is never enabled in any reachable state
+# info (2)
+#   - 1 reachable state(s) visited
+#   - 1 initial state(s)
+
+Vacuous.audit.ok?  # => false
+Tickets.audit.ok?  # => true
+```
+
+`ok?` は、失敗の所見がないことを表す。
+実行できない操作や、上限で打ち切られた探索は「疑わしい点」として並び、`audit(strict: true)` なら `ok?` を偽にする。
+`ok?` が真でも仕様が正しいとは限らない。空洞の兆候が見つからなかった、という報告である。
+
 ## 5. 並行するプロセスと障害
 
 ここから、決済ジョブの仕様に移る。

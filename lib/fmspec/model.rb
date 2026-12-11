@@ -137,6 +137,18 @@ module Fmspec
       body["actions"].select { |a| a["reachable"].zero? }.map { |a| a["name"].to_sym }
     end
 
+    # 仕様が意図どおりに働いているかを、一度に調べる（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、
+    # `liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
+    # （`strict: true` なら、実行できない操作や打ち切られた探索もないこと）。仕様の正しさの保証ではない。
+    #
+    # `max_states`、`max_time_ms`、`max_eval_depth`、`max_eval_calls` は、すべての検査に渡す。`check` だけに渡す条件
+    # （`deadlock: true`、`symmetry:` など）は、そのまま書ける。
+    def audit(strict: false, max_states: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil, **conditions)
+      shared = { max_states: max_states, max_time_ms: max_time_ms, max_eval_depth: max_eval_depth,
+                 max_eval_calls: max_eval_calls }.compact
+      Audit.new(self, strict: strict, shared: shared, conditions: conditions)
+    end
+
     # ランダムシミュレーション（仕様書 §9）。成功は :sampled で、網羅性の主張はない。
     # seed を省略すると無作為に選び、結果に記録する。`max_time_ms`、`max_eval_depth`、`max_eval_calls` は check と同じ。
     def simulate(traces: 100, max_steps: 100, seed: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil,

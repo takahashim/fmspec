@@ -594,3 +594,21 @@ common.detail: " (%{text})"
 coverage.uncovered_first: ", first %{shown}"
 testing.case_seed: " (case seed: %{seed})"
 binding_scaffold.action_notes: "  # %{name}: %{notes}"
+audit.heading_ok: 'audit: no failures'
+audit.heading_not_ok: 'audit: failures found'
+audit.section_failure: failures (%{count})
+audit.section_suspicious: suspicious (%{count})
+audit.section_info: info (%{count})
+audit.initial_states: "%{count} initial state(s)"
+audit.states_visited: "%{count} reachable state(s) visited"
+audit.check_found_a_violation: check found a violation of %{property}
+audit.check_hit_an_evaluation_error: check hit an evaluation error at %{property}
+audit.check_stopped_before_covering_all_states: check stopped before covering all states (%{reason}); nothing is proved
+audit.check_ended_with: check ended with %{status}
+audit.dead_actions_could_not_be_decided: dead actions could not be decided because the search was cut off
+audit.action_is_never_enabled: action %{name} is never enabled in any reachable state
+audit.reachable_cannot_be_reached: reachable %{name} cannot be reached
+audit.reachable_hit_an_evaluation_error: reachable %{name} hit an evaluation error on the way
+audit.reachable_is_undecided: reachable %{name} is undecided (%{reason})
+audit.leads_to_has_a_counterexample: leads_to %{name} has a counterexample
+audit.leads_to_is_undecided: leads_to %{name} is undecided because the search was cut off
