@@ -78,6 +78,9 @@ end
 Checkout.test(binding, cases: 300, steps: 12).assert_passed!
 ```
 
+仕様の初期状態が複数あるとき（`initial_in:`）は、`setup` の第2引数でケースの初期状態を受け取る（`setup { |c, initial| ... }`）。
+初期状態はケースごとに seed で選ばれ、`TestResult#initial` に記録される。
+
 `Fmspec::Rails.bind` のブロックで使えるメソッドは `Model#bind` と同じである。
 `setup`、`teardown`、`command`、`observe` のブロックは、テストケースの実行環境である `Fmspec::Rails::Context` を受け取る。
 `setup` は省略できる。

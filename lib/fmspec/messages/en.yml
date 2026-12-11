@@ -55,7 +55,7 @@ binding_scaffold.process_instance_s: "  # Process %{name} (%{info} instance(s)%{
 binding_scaffold.without_a_setup_steps_receive_a: "    # Without a setup, steps receive a Fmspec::Rails::Instance (`i[:name]`, `i.context`, `i.id`)"
 binding_scaffold.crash_i_raise_notimplementederror_todo_crash: '    crash { |i| raise NotImplementedError, "TODO: crash of %{name}" }'
 binding_scaffold.parameters: 'parameters: %{params}'
-binding_scaffold.choices_can_be_injected_with_inject: 'choices: %{choices} (can be injected with inject:)'
+binding_scaffold.choices_can_be_injected_with_inject: 'choices: %{choices} (listed in inject:; remove the ones the implementation decides)'
 binding_scaffold.observe_state_variables_a_state_variable: "  # Observe state variables. A state variable you do not observe may be omitted (partial observation)."
 binding_scaffold.ghost_observe_it_from_a_record: "  # ghost: observe it from a record kept by the implementation"
 builder.has_no_value_called_use_it: "%{what} has no value (called %{name}). Use it only inside an expression block such as guard { ... }. To name a value and reuse it, use `name = expr { ... }` inside an action, or `define` for the whole spec"

@@ -1277,7 +1277,7 @@ end
 
 | メソッド | 意味 |
 |---|---|
-| `setup { ... }` | 各テストケースで、新しい実装のコンテキストを返す |
+| `setup { ... }` | 各テストケースで、新しい実装のコンテキストを返す。仕様の初期状態が複数あるときは、ケースの初期状態（状態変数名の Symbol から値への Hash）を第1引数で受け取れる（`setup { \|initial\| ... }`） |
 | `teardown { \|context\| ... }` | 各テストケースの終わりに呼ばれる。失敗したケースでも呼ばれる |
 | `command(:操作) { \|context, 引数:\| ... }` | 操作のハンドラ。操作の公開引数をキーワードで受け取る |
 | `observe(:状態変数) { \|context\| ... }` | 実装の状態を、仕様上の値に射影する |
@@ -1314,6 +1314,7 @@ puts Counter.binding_scaffold(const: "Counter")
 # end
 ```
 
+- 内部選択（`choose`）を持つ操作は、`command(:pay, inject: [:ok]) { |c, n:, ok:| ... }` の形で、内部選択を `inject:` に並べ、キーワード引数に受ける。実装が決める選択は、`inject:` から外す。
 - 本体は `raise NotImplementedError` である。`NotImplementedError` は `StandardError` ではないので、検査は TODO の位置で止まり、成功として扱われない。
 - 操作の結合し忘れは、これまでどおり `bind` が `BuildError` で指摘する。雛形は、すべての操作とプロセスのステップを含む。
 - プロセスのプログラムカウンタとローカル変数、有界応答性のモニタは、観測の候補に含めない。`ghost` は注記する。
@@ -1363,6 +1364,8 @@ result.assert_passed!
 | `replay:` | 操作列（`TestResult#inputs`）か、モデル検査のトレース（`Result#trace`）。生成せずに、その操作列を1回だけ再実行する |
 | `paths:` | 操作列の配列。生成せずに、各操作列を1ケースとして再実行する。`true` なら `test_paths` で作る（`steps:` が1経路の最大ステップ数）。探索を打ち切って作った経路では、全経路が成功しても `:inconclusive`（理由は `:incomplete_paths`）になる |
 | `max_candidates:` | 候補状態の数の上限 |
+| `invariants:`、`contracts:` | 検査する不変条件と遷移契約の名前の配列。省略すると、すべて検査する。`[]` なら仕様の違反を検査しないので、不変条件に違反するモデルでも、違反のあとの実装との照合を続けられる |
+| `initial:` | `replay:` で使う初期状態（状態変数名の Symbol から値への Hash）。省略すると、トレースなら `trace` の初期状態、操作列なら最初の初期状態 |
 
 ### 非決定性と部分観測
 
@@ -1482,7 +1485,8 @@ Conformance failure: tickets / sold
 削ったために後続の入力が仕様で無効になる候補は、実装に適用せずに捨てる。
 1ステップずつの削除まで試し終えれば、同じ失敗を再現できる1ステップの削除は残らない。`shrink_runs:`（既定は200回）に達した場合は、その時点の操作列を返す。
 
-`TestResult#inputs` は失敗に至る操作列で、`Tickets.test(binding, replay: result.inputs)` でそのまま再実行できる。
+`TestResult#inputs` は失敗に至る操作列で、`Tickets.test(binding, replay: result.inputs, initial: result.initial)` でそのまま再実行できる。
+`TestResult#initial` は、そのケースの初期状態である。初期状態の候補が複数あるとき、ケースごとに seed で1つ選び、`setup` に渡す。
 `matched_steps` は、`command` を実行して戻り値と状態の照合まで完了した回数である。
 
 ### カバレッジ

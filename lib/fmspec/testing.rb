@@ -23,8 +23,12 @@ module Fmspec
 
     attr_reader :status, :seed, :cases, :matched_steps, :steps, :original_steps, :detail, :exception
 
+    # 失敗したケースの初期状態（状態変数の名前の Symbol から Ruby の値への Hash）。`Model#test(replay: inputs, initial: ...)`
+    # で、同じ初期状態から再実行できる。
+    attr_reader :initial
+
     def initialize(model:, binding:, status:, seed:, cases:, matched_steps:, steps: [], original_steps: nil, detail: nil,
-                   exception: nil, case_seed: nil, coverage: nil)
+                   exception: nil, case_seed: nil, coverage: nil, initial: nil)
       @model = model
       @binding = binding
       @status = status
@@ -37,6 +41,7 @@ module Fmspec
       @detail = detail
       @exception = exception
       @coverage = coverage
+      @initial = initial
     end
 
     STATUSES.each do |name|
@@ -173,7 +178,8 @@ module Fmspec
   # 次の入力はセッションが選ぶ。記録した操作列を再実行するときは、各入力が全候補で有効であることを
   # セッションに確かめてから実装に適用する。
   class TestCase
-    Outcome = Struct.new(:status, :steps, :matched, :detail, :exception)
+    # `initial` は、ケースの初期状態（状態変数の名前の Symbol から Ruby の値への Hash）。
+    Outcome = Struct.new(:status, :steps, :matched, :detail, :exception, :initial)
 
     def initialize(model, native, binding, options)
       @model = model
@@ -193,9 +199,9 @@ module Fmspec
       end
     end
 
-    # `seed` で入力を選びながら、最大 `max_steps` ステップ実行する。
+    # `seed` で入力を選びながら、最大 `max_steps` ステップ実行する。初期状態も `seed` で選ぶ。
     def generate(seed, max_steps, collector = nil)
-      run(seed, collector) do |session, steps|
+      run(seed, collector, pick_initial(seed)) do |session, steps|
         next nil if steps.length >= max_steps
 
         answer = ask(session.next_input)
@@ -208,8 +214,9 @@ module Fmspec
     end
 
     # 記録した操作列を再実行する。入力がどれかの候補で無効なら、実装に適用せずに :invalid で終える。
-    def replay(inputs, collector = nil)
-      run(0, collector) do |session, steps|
+    # `initial` は初期状態（省略すると、最初の初期状態）。
+    def replay(inputs, collector = nil, initial: nil)
+      run(0, collector, initial || initial_candidates.first) do |session, steps|
         input = inputs[steps.length]
         next nil unless input
 
@@ -236,6 +243,9 @@ module Fmspec
       end
     end
 
+    # モデル検査のトレースの初期状態を、Ruby の値にする。
+    def trace_initial(trace) = typed_initial(trace.initial)
+
     # エンジンが返した入力（`{"action", "args", "choices"}`）を、[操作名, キーワード引数] にする。
     def decode_input(input) = decode(input["action"], input["args"].merge(input["choices"]))
 
@@ -259,11 +269,32 @@ module Fmspec
 
     def arg_types(action) = @arg_types.fetch(action) { raise ArgumentError, Fmspec::Messages.t(:"testing.undefined_action", action: action) }
 
-    def run(seed, collector, &next_input)
+    # ケースの初期状態の候補。プロセスが作る状態変数（プログラムカウンタ、ローカル変数）と、有界応答性のモニタは含めない。
+    def initial_candidates
+      @initial_candidates ||= @model.initial_states.map { |state| typed_initial(state) }
+    end
+
+    # JSON の値を、状態変数の型に従って Ruby の値にする。利用者が観測する状態変数だけを残す。
+    def typed_initial(state)
+      state.each_with_object({}) do |(name, value), result|
+        next if name.include?("[") || name.end_with?(".elapsed")
+
+        result[name.to_sym] = @state_types.fetch(name.to_sym).from_wire(value)
+      end
+    end
+
+    def pick_initial(seed)
+      candidates = initial_candidates
+      candidates[Random.new(seed).rand(candidates.length)]
+    end
+
+    def run(seed, collector, initial, &next_input)
       context = begin
-        @binding.setup_block.call
+        setup = @binding.setup_block
+        # 引数を取らない lambda には、初期状態を渡さない（ブロックなら、使わない引数は無視される）。
+        setup.lambda? && setup.arity.zero? ? setup.call : setup.call(initial)
       rescue StandardError => e
-        return Outcome.new(:setup_error, [], 0, nil, e)
+        return Outcome.new(:setup_error, [], 0, nil, e, initial)
       end
       scheduler = Scheduler.new(@binding, context) unless @binding.processes.empty?
       result = begin
@@ -271,7 +302,7 @@ module Fmspec
       ensure
         failed = [stop(scheduler), teardown(context)].compact.first
       end
-      failed || result
+      (failed || result).tap { |outcome| outcome.initial = initial }
     end
 
     # プロセスのスレッドの setup を待つ。失敗は setup の失敗として報告する。
@@ -437,9 +468,12 @@ module Fmspec
     end
 
     # 記録した操作列を1回だけ再実行する。
-    def replay(inputs)
-      inputs = @case.trace_inputs(inputs) if inputs.is_a?(Trace)
-      outcome = invalid_as_inconclusive(@case.replay(inputs, @collector))
+    def replay(inputs, initial: nil)
+      if inputs.is_a?(Trace)
+        initial ||= @case.trace_initial(inputs)
+        inputs = @case.trace_inputs(inputs)
+      end
+      outcome = invalid_as_inconclusive(@case.replay(inputs, @collector, initial: initial))
       result(outcome, @seed, 1, outcome.matched)
     end
 
@@ -501,7 +535,7 @@ module Fmspec
     def result(outcome, case_seed, cases, matched, original_steps: nil)
       TestResult.new(model: @model, binding: @binding, status: outcome.status, seed: @seed, case_seed: case_seed,
                      cases: cases, matched_steps: matched, steps: outcome.steps, original_steps: original_steps,
-                     detail: outcome.detail, exception: outcome.exception, coverage: coverage)
+                     detail: outcome.detail, exception: outcome.exception, coverage: coverage, initial: outcome.initial)
     end
 
     def invalid_as_inconclusive(outcome)
@@ -549,7 +583,7 @@ module Fmspec
         while start < best.steps.length && runs.positive?
           runs -= 1
           inputs = best.steps.map { |s| [s.action, s.args] }
-          candidate = @case.replay(inputs[0...start] + (inputs[(start + chunk)..] || []))
+          candidate = @case.replay(inputs[0...start] + (inputs[(start + chunk)..] || []), initial: original.initial)
           if FAILURES.include?(candidate.status) && identity(candidate) == wanted
             best = candidate
             removed = true
