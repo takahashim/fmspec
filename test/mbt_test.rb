@@ -180,6 +180,19 @@ class MbtTest < Minitest::Test
     end
   end
 
+  def test_the_report_can_show_the_state_changes_of_each_step
+    result = tickets.test(binding_for(:double_refund), cases: 100, steps: 20, seed: 42)
+    assert_equal :conformance_failure, result.status
+    assert_equal result.to_s, result.to_s(states: false)
+
+    lines = result.to_s(states: true).lines.map(&:chomp)
+    steps = lines.grep(/^  \d+\. /)
+    assert_equal result.steps.length, steps.length
+    # 最初のステップの下に、初期状態からの変化が出る。最後の操作（払い戻し）で 2 から 0 へ。
+    assert_match(/^     state: sold: 0 -> \d+$/, lines[lines.index(steps.first) + 1])
+    assert_includes lines, "     state: sold: 2 -> 0"
+  end
+
   def test_rejections_and_return_values_are_checked
     assert_equal :verified, orders.check.status
     orders.test(orders_binding, cases: 100, steps: 12, seed: 3).assert_passed!

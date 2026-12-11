@@ -1507,6 +1507,16 @@ Conformance failure: tickets / sold
   binding: spec/models/tickets_binding.rb:8
 ```
 
+`result.to_s(states: true)` は、各操作の下に、そのステップで観測した状態の、前のステップからの変化を加える。
+どの操作で実装の状態がずれ始めたかを、操作列を追って確かめるときに使う。
+
+```text
+  1. purchase(quantity: 2)
+     state: sold: 0 -> 2
+  2. cancel()
+     state: sold: 2 -> 0
+```
+
 通常のテストと `paths:` では、既定で `:conformance_failure` と `:execution_error` の操作列を報告の前に縮小する。`replay:` は指定した操作列を1回だけ実行する。
 縮小は、操作列からステップを削った候補を、新しいコンテキストで再実行し、同じ操作で同じ項目の不一致（または同じクラスの例外）が起きる候補を採用する。
 削ったために後続の入力が仕様で無効になる候補は、実装に適用せずに捨てる。
