@@ -26,10 +26,10 @@ module Fmspec
       # 段階 `phase` へ進む操作の中身。ブロックは `action` のブロックと同じメソッドで書く。公開引数は持たない。
       def advance(phase, &block)
         phase = phase.to_sym
-        raise BuildError, "移行 #{@name}: advance にはブロックが必要です" unless block
-        raise BuildError, "移行 #{@name}: 段階 #{phase} はありません" unless @phases.include?(phase)
-        raise BuildError, "移行 #{@name}: 最初の段階 #{phase} へは進めません" if phase == @phases.first
-        raise BuildError, "移行 #{@name}: advance #{phase} は定義済みです" if @advances.key?(phase)
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_advance_requires_a_block", name: @name) unless block
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_no_phase", name: @name, phase: phase) unless @phases.include?(phase)
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_cannot_advance_to_the_first", name: @name, phase: phase) if phase == @phases.first
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_advance_is_already_defined", name: @name, phase: phase) if @advances.key?(phase)
 
         @advances[phase] = [block, caller_locations(1, 1)&.first]
         nil
@@ -37,12 +37,12 @@ module Fmspec
 
       # 段階 `during` で成り立つべき不変条件。ブロックの書き方と受け付ける構文は invariant と同じ。
       def holds(name, during:, &block)
-        raise BuildError, "移行 #{@name}: holds #{name} にはブロックが必要です" unless block
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_holds_requires_a_block", name: @name, name3: name) unless block
 
         during = Array(during).map(&:to_sym)
         unknown = during - @phases
-        raise BuildError, "移行 #{@name}: holds #{name} の段階 #{unknown.join(', ')} はありません" unless unknown.empty?
-        raise BuildError, "移行 #{@name}: holds #{name} の during: が空です" if during.empty?
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_holds_names_unknown_phases", name: @name, name3: name, unknown: unknown.join(', ')) unless unknown.empty?
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_during_of_holds_is_empty", name: @name, name3: name) if during.empty?
 
         @invariants << [name, during, block, caller_locations(1, 1)&.first]
         nil
@@ -105,7 +105,7 @@ module Fmspec
       private
 
       def check!(p)
-        raise BuildError, "移行 #{@name} に段階 #{p} はありません" unless @phases.include?(p)
+        raise BuildError, Fmspec::Messages.t(:"migration.migration_has_no_phase", name: @name, p: p) unless @phases.include?(p)
       end
     end
   end

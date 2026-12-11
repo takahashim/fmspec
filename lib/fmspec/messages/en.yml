@@ -1,0 +1,596 @@
+---
+rails.records_must_be_an_array_of: 'records must be an array of Active Record classes or :all: %{records}'
+rails.isolation_must_be_transaction_deletion_or: 'isolation must be :transaction, :deletion or false: %{isolation}'
+rails.is_bound_with_binding_job_so: "%{payload} is bound with Binding#job, so perform_next_job does not run it"
+rails.transaction_depth_does_not_match_levels: transaction depth does not match (%{extra} levels off from the start)
+rails.the_row_count_of_stayed_changed: the row count of %{name} stayed changed from %{baseline} to %{count}
+rails.failed_to_isolate_the_test_case: 'failed to isolate the test case: %{problems}'
+rails.to_send_requests_give_app_to: 'to send requests, give app: to Fmspec::Rails.bind'
+rails.the_active_job_adapter_was_replaced: the Active Job adapter was replaced in the middle of the test case
+rails.setup_requires_a_block: setup requires a block
+rails.only_one_setup_is_allowed: only one setup is allowed
+rails.the_spec_has_no_process: the spec has no process %{name}
+rails.the_job_class_of_job_must: 'the job class of job %{name} must be a subclass of ActiveJob::Base: %{job_class}'
+rails.crash_of_job_must_be_exception: 'crash: of job %{name} must be :exception or :kill: %{crash}'
+rails.error_of_job_must_be_an: 'error: of job %{name} must be an exception class: %{error}'
+rails.a_binding_that_uses_process_cannot: 'a binding that uses process cannot be isolated with isolation: :transaction. Use :deletion with dedicated data, or a dedicated database'
+job.raised_by_fmspec_rails_to_unwind: raised by fmspec-rails to unwind perform at the end of the test case
+job.raised_by_fmspec_rails_as_the: raised by fmspec-rails as the crash of %{name}[%{id}]
+job.retried_job_id: 'retried %{job_class} (job_id: %{job_id})'
+job.is_not_in_the_queue: "%{name}[%{id}]: %{what} is not in the queue"
+job.does_not_include_fmspec_rails_checkpoints: "%{job_class} does not include Fmspec::Rails::Checkpoints"
+job.checkpoint_of_is_not_a_step: checkpoint %{step} of %{job_class} is not a step of the process %{name} in the spec
+job.checkpoint_of_is_inside_a_transaction: checkpoint %{step} of %{job_class} is inside a transaction. A step of the spec is atomic, so write the checkpoint outside the transaction
+fmspec.fmspec_the_native_extension_version_does: 'fmspec: the native extension version (%{version}) does not match the gem (%{gem_version}). Rebuild it'
+binding.bind_requires_a_block: bind requires a block
+binding.setup_requires_a_block: setup requires a block
+binding.only_one_setup_is_allowed: only one setup is allowed
+binding.teardown_requires_a_block: teardown requires a block
+binding.only_one_teardown_is_allowed: only one teardown is allowed
+binding.process_requires_a_block: process %{name} requires a block
+binding.the_spec_has_no_process: the spec has no process %{name}
+binding.process_is_registered_more_than_once: process %{name} is registered more than once
+binding.timeout_of_process_must_be_a: 'timeout: of process %{name} must be a positive number: %{timeout}'
+binding.command_is_registered_more_than_once: command %{action} is registered more than once
+binding.setup_of_process_requires_a_block: setup of process %{name} requires a block
+binding.only_one_setup_is_allowed_in: only one setup is allowed in process %{name}
+binding.teardown_of_process_requires_a_block: teardown of process %{name} requires a block
+binding.only_one_teardown_is_allowed_in: only one teardown is allowed in process %{name}
+binding.process_has_no_step: process %{name} has no step %{name3}
+binding.step_of_process_is_registered_more: step %{name3} of process %{name} is registered more than once
+binding.process_in_the_spec_has_no: 'process %{name} in the spec has no crash:'
+binding.crash_of_process_is_registered_more: crash of process %{name} is registered more than once
+binding.takes_exactly_one_of_a_block: "%{what} takes exactly one of a block and method:"
+binding.is_registered_more_than_once: "%{what} %{name} is registered more than once"
+binding.takes_exactly_one_of_a_block_2: "%{what} %{name} takes exactly one of a block and method:"
+binding.bind_requires_a_setup: bind requires a setup
+binding.actions_without_a_command: 'actions without a command: %{missing}'
+binding.commands_for_actions_that_are_not: 'commands for actions that are not in the spec: %{extra}'
+binding.observe_for_state_variables_that_are: 'observe for state variables that are not in the spec: %{unknown}'
+binding.inject_of_command_names_choices_that: 'inject of command %{handler} names choices that the action does not have: %{unknown}'
+binding.the_keyword_arguments_of_the_block: the keyword arguments of the block of command %{handler} (%{keywords}) do not match the action parameters and the injected choices (%{params})
+binding_scaffold.binding_scaffold_for_replace_each_todo: "# Binding scaffold for %{model}. Replace each TODO with a call into the implementation."
+binding_scaffold.todo_build_the_initial_state_of: "    # TODO: build the initial state of the spec. Initial values: %{initial}"
+binding_scaffold.process_instance_s: "  # Process %{name} (%{info} instance(s)%{crash})"
+binding_scaffold.without_a_setup_steps_receive_a: "    # Without a setup, steps receive a Fmspec::Rails::Instance (`i[:name]`, `i.context`, `i.id`)"
+binding_scaffold.crash_i_raise_notimplementederror_todo_crash: '    crash { |i| raise NotImplementedError, "TODO: crash of %{name}" }'
+binding_scaffold.parameters: 'parameters: %{params}'
+binding_scaffold.choices_can_be_injected_with_inject: 'choices: %{choices} (can be injected with inject:)'
+binding_scaffold.observe_state_variables_a_state_variable: "  # Observe state variables. A state variable you do not observe may be omitted (partial observation)."
+binding_scaffold.ghost_observe_it_from_a_record: "  # ghost: observe it from a record kept by the implementation"
+builder.has_no_value_called_use_it: "%{what} has no value (called %{name}). Use it only inside an expression block such as guard { ... }. To name a value and reuse it, use `name = expr { ... }` inside an action, or `define` for the whole spec"
+builder.enum_is_already_declared_with_different: enum %{name} is already declared with different labels
+builder.state_variable: state variable
+builder.name_cannot_be_written_as_s: "%{what} name %{name} cannot be written as s.%{name3} in an expression block. Use letters, digits and _"
+builder.state_variable_2: state variable %{name}
+builder.state_variable_takes_exactly_one_of: state variable %{name} takes exactly one of initial and initial_in
+builder.initial_in_of_state_variable_is: initial_in of state variable %{name} is empty
+builder.domain_a_block_is_required: 'domain: %{where}: a block is required'
+builder.domain_domain_takes_no_arguments: 'domain: %{where}: domain takes no arguments'
+builder.initial_condition_a_block_is_required: 'initial condition: %{where}: a block is required'
+builder.initial_condition_initially_takes_no_arguments: 'initial condition: %{where}: initially takes no arguments'
+builder.only_one_initially_is_allowed: only one initially is allowed
+builder.constant: constant
+builder.write_constant_as_constant_name_value: write constant as constant(name, value) or constant(name, type, value)
+builder.override_value_of_constant: override value of constant %{name}
+builder.constant_2: constant %{name}
+builder.value_of_constant: value of constant %{name}
+builder.action_requires_a_block: action %{name} requires a block
+builder.action: action
+builder.process_requires_a_block: process %{name} requires a block
+builder.process: process
+builder.count_of_process_must_be_an: 'count: of process %{name} must be an integer of 1 or more: %{count}'
+builder.process_has_no_steps: process %{name} has no steps
+builder.the_step_names_and_order_of: the step names and order of process %{name} must be the same for every instance
+builder.symmetric_of_process_needs_at_least: 'symmetric: of process %{name} needs at least two instances'
+builder.symmetric_needs_at_least_two_blocks: symmetric needs at least two blocks
+builder.invariant_a_block_is_required: 'invariant %{name}: %{where}: a block is required'
+builder.invariant_invariant_takes_only_a_name: 'invariant %{name}: %{where}: invariant takes only a name. Declare outer values with constant and refer to them with const(:name)'
+builder.invariant: invariant
+builder.reachability_check_a_block_is_required: 'reachability check %{name}: %{where}: a block is required'
+builder.reachability_check_reachable_takes_a_single: 'reachability check %{name}: %{where}: reachable takes a single name symbol'
+builder.reachability_check: reachability check %{name}
+builder.definition_a_block_is_required: 'definition %{name}: %{where}: a block is required'
+builder.definition_define_takes_a_single_name: 'definition %{name}: %{where}: define takes a single name symbol'
+builder.definition_a_definition_with_parameter_and: 'definition %{name}: %{where}: a definition with parameter and return types is written with function (function(:%{name3}, param: type, ..., returns: type))'
+builder.function_a_block_is_required: 'function %{name}: %{where}: a block is required'
+builder.function_function_takes_the_name_symbol: 'function %{name}: %{where}: function takes the name symbol and the parameter and return types'
+builder.function_give_the_return_type_as: 'function %{name}: %{where}: give the return type as returns:'
+builder.parameter_of_function: parameter %{parameter} of function %{name}
+builder.return_value_of_function: return value of function %{name}
+builder.terminal_condition_a_block_is_required: 'terminal condition: %{where}: a block is required'
+builder.terminal_condition_terminal_takes_no_arguments: 'terminal condition: %{where}: terminal takes no arguments'
+builder.only_one_terminal_is_allowed: only one terminal is allowed
+builder.migration: migration
+builder.phases_of_migration_needs_at_least: 'phases: of migration %{name} needs at least two phases'
+builder.phase_names_of_migration_are_duplicated: phase names of migration %{name} are duplicated
+builder.invariant_2: invariant %{qualified}
+builder.bounded_response_requires_a_block: bounded response %{name} requires a block
+builder.within_of_bounded_response_must_be: 'within: of bounded response %{name} must be an integer of 0 or more: %{within}'
+builder.on_terminal_of_bounded_response_must: 'on_terminal: of bounded response %{name} must be :violation or :allowed: %{on_terminal}'
+builder.bounded_response_requires_a_trigger: bounded response %{name} requires a trigger
+builder.bounded_response_requires_a_response: bounded response %{name} requires a response
+builder.unbounded_response_a_block_is_required: 'unbounded response %{name}: a block is required'
+builder.the_name_of_an_unbounded_response: 'the name of an unbounded response must be a symbol: %{name}'
+builder.unbounded_response_requires: unbounded response %{name} requires %{what}
+builder.undefined_state_variable_or_constant: 'undefined state variable or constant: %{name}'
+builder.constant_is_referenced_as_const_s: constant %{name} is referenced as const(:%{name3}) (s.name and t.name refer to state variables only)
+builder.the_state_of_process_cannot_be: the state of process %{name} cannot be referenced from the next state
+builder.the_state_of_process_is_referenced: the state of process %{name} is referenced as %{name3}[index].name
+builder.the_phase_of_migration_is_referenced: the phase of migration %{name} is referenced as %{name3}.phase, %{name4}.during(:phase, ...) or %{name5}.reached(:phase)
+builder.undefined_state_variable: 'undefined state variable: %{name}'
+builder.undefined_constant: 'undefined constant: %{name}'
+builder.transition_contract: transition contract
+builder.constants_that_were_not_declared_cannot: 'constants that were not declared cannot be overridden: %{unknown}'
+builder.initial_value_of_state_variable_is: initial value %{value} of state variable %{name} is out of range for %{type}
+builder.initial_value_of_state_variable: initial value of state variable %{name}
+builder.initial_in_of_state_variable_accepts: initial_in of state variable %{name} accepts only bool, int and enum as a type
+builder.initial_in_of_state_variable_must: initial_in of state variable %{name} must be an array of values, a range, or a type
+builder.process_crash_at_max_crashes_and: 'process %{name}: crash_at:, max_crashes: and retries: go with crash:'
+builder.process_on_crash_goes_with_crash: 'process %{name}: on_crash goes with crash:'
+builder.crash_of_process_must_be_abort: 'crash: of process %{name} must be :abort or :restart: %{mode}'
+builder.process_max_crashes_and_retries_go: 'process %{name}: max_crashes: and retries: go with crash: :restart'
+builder.process_a_durable_local_variable_is: 'process %{name}: a durable: local variable is used with crash: :restart'
+builder.process_max_crashes_and_retries_cannot: 'process %{name}: max_crashes: and retries: cannot be given together'
+builder.retries_of_process_must_be_an: 'retries: of process %{name} must be an integer of 1 or more (use crash: :abort for no retry): %{retries}'
+builder.max_crashes_of_process_must_be: 'max_crashes: of process %{name} must be an integer of 1 or more: %{max_crashes}'
+builder.crash_at_of_process_names_unknown: 'crash_at: of process %{name} names unknown steps: %{unknown}'
+builder.process_there_is_no_position_where: 'process %{name}: there is no position where it can crash. Give crash_at:'
+builder.the_name_of_must_be_a: 'the name of %{what} must be a Symbol or a String: %{name}'
+builder.is_already_defined_as: "%{what} %{name} is already defined as %{names}"
+builder.parameter_of_action: parameter %{param} of action %{name}
+builder.the_block_of_action_takes: the block of action %{name} takes |%{names}|
+builder.the_state_of_action: the state of action %{name}
+builder.guard_of_action_a_block_is: 'guard of action %{name}: %{where}: a block is required'
+builder.guard_of_action_guard_takes_no: 'guard of action %{name}: %{where}: guard takes no arguments'
+builder.guard_of_action: guard of action %{name}
+builder.expr_of_action_a_block_is: 'expr of action %{name}: %{where}: a block is required'
+builder.expr_of_action_expr_takes_no: 'expr of action %{name}: %{where}: expr takes no arguments'
+builder.expr_of_action: expr of action %{name}
+builder.let_of_action_write_a_named: 'let of action %{name}: %{location}: write a named expression as name = expr { ... } (let was renamed to expr)'
+builder.update_of_in_action: 'update of %{target} in action %{name}: %{location}'
+builder.a_block_is_required: "%{head}: a block is required"
+builder.update_takes_the_name_of_the: "%{head}: update takes the name of the state variable to update"
+builder.action_is_assigned_more_than_once: 'action %{name}: %{target} is assigned more than once'
+builder.update_of_in_action_2: update of %{target} in action %{name}
+builder.output_of_action_a_block_is: 'output of action %{name}: a block is required'
+builder.action_returns_is_given_more_than: 'action %{name}: returns is given more than once'
+builder.output_of_action: output of action %{name}
+builder.accept_if_of_action_a_block: 'accept_if of action %{name}: a block is required'
+builder.accept_if_of_action_accept_if: 'accept_if of action %{name}: accept_if takes no arguments'
+builder.action_only_one_accept_if_is: 'action %{name}: only one accept_if is allowed'
+builder.accept_if_of_action: accept_if of action %{name}
+builder.choice_of_action: 'choice of action %{name}: %{location}'
+builder.write_choose_type_instead_of_choose: "%{head}: write %{domain} = choose(type) instead of choose(:%{domain3}, type). The name of the local variable being assigned becomes the name of the choice"
+builder.choose_takes_a_type_or_domain: "%{head}: choose takes a type or domain { ... }"
+builder.the_same_choose_ran_more_than: "%{head}: the same choose ran more than once. Write choose as a statement directly in the block of %{ast_owner}, run exactly once"
+builder.choice_of_action_2: choice %{name3} of action %{name}
+builder.choice_domain_of_action_a_block: 'choice domain of action %{name}: a block is required'
+builder.choice_domain_of_action_domain_takes: 'choice domain of action %{name}: domain takes no arguments'
+builder.choice_domain_of_action: choice domain of action %{name}
+builder.transition_contract_of_action_a_block: 'transition contract %{name3} of action %{name}: a block is required'
+builder.action_ensures_takes_a_single_transition: 'action %{name}: ensures takes a single transition contract name symbol'
+builder.action_build_time_value_differs_between: 'action %{name}: build-time value %{key} differs between expression blocks'
+builder.action_parameter_is_already_defined: 'action %{name}: parameter %{name3} is already defined'
+builder.choice: choice %{name}
+builder.action_the_output_type_must_be: 'action %{name}: the output type must be bool, int or enum (%{kind_name})'
+builder.action_write_outside_on_accept_and: 'action %{name}: write %{what} outside on_accept and on_reject'
+builder.action_requires_a_block_2: 'action %{name}: %{what} requires a block'
+builder.action_only_one_is_allowed: 'action %{name}: only one %{what} is allowed'
+builder.action_write_accept_if_before: 'action %{name}: write accept_if before %{what}'
+builder.domain_of_parameter_of_action: domain of parameter %{param} of action %{name}
+builder.parameter: parameter %{param}
+builder.of_action_the_domain_must_be: "%{what} of action %{name}: the domain must be a set_of or list_of expression (got %{kind_name})"
+builder.action_is_assigned_more_than_once_2: 'action %{name}: %{name3} is assigned more than once'
+builder.action_write_returns_in_both_on: 'action %{name}: write returns in both on_accept and on_reject'
+builder.action_the_output_types_of_on: 'action %{name}: the output types of on_accept and on_reject differ'
+builder.transition_contract_2: transition contract %{name}
+compose.fmspec_compose_needs_at_least_one: Fmspec.compose needs at least one model
+compose.given_to_fmspec_compose_is_not: "%{prefix} given to Fmspec.compose is not a Fmspec::Model: %{model}"
+compose.the_composition_prefix_cannot_contain: the composition prefix %{prefix} cannot contain .
+compose.sync_needs_at_least_one_action: sync %{name} needs at least one action to synchronize
+compose.action: action
+compose.action_is_already_defined: action %{name} is already defined
+compose.sync_has_no_action: 'sync %{name}: %{prefix} has no action %{action}'
+compose.sync_is_a_process_crash_and: 'sync %{name}: %{prefix}.%{action} is a process crash and cannot be synchronized'
+compose.sync_is_already_synchronized_by_sync: 'sync %{name}: %{key} is already synchronized by sync %{synced}'
+compose.invariant_a_block_is_required: 'invariant %{name}: %{where}: a block is required'
+compose.invariant_invariant_takes_only_a_name: 'invariant %{name}: %{where}: invariant takes only a name'
+compose.invariant: invariant
+compose.invariant_is_already_defined: invariant %{qualified} is already defined
+compose.terminal_condition_a_block_is_required: 'terminal condition: %{where}: a block is required'
+compose.terminal_condition_terminal_takes_no_arguments: 'terminal condition: %{where}: terminal takes no arguments'
+compose.only_one_terminal_is_allowed: only one terminal is allowed
+compose.initial_condition_a_block_is_required: 'initial condition: %{where}: a block is required'
+compose.initial_condition_initially_takes_no_arguments: 'initial condition: %{where}: initially takes no arguments'
+compose.only_one_initially_is_allowed: only one initially is allowed
+compose.the_state_of_a_composed_model: the state of a composed model is referenced as %{name}.name
+compose.the_state_of_a_composed_model_2: 'the state of a composed model is referenced as prefix.name: %{name}'
+compose.constant_cannot_be_referenced_from_an: constant %{name} cannot be referenced from an expression of a composed model
+compose.undefined_state_variable: 'undefined state variable: %{name}'
+compose.a_name_defined_in_a_composition: "%{what} %{name}: a name defined in a composition block cannot contain ."
+compose.no_such_model_in_the_composition: 'no such model in the composition: %{prefix}'
+compose.enum_has_different_values_in_and: enum %{e} has different values in %{prefix} and in another model. Rename one of them
+compose.sync_parameter_appears_in_the_arguments: 'sync %{sync}: parameter %{duplicate} appears in the arguments and choices of more than one model'
+compose.sync_the_type_of_parameter_differs: 'sync %{sync}: the type of parameter %{binding} differs between %{part} and another model'
+compose.sync_at_most_one_action_may: 'sync %{sync}: at most one action may have an output'
+coverage.steps_whose_transition_was_ambiguous_not: "  Steps whose transition was ambiguous: %{ambiguous_steps} (not counted in the coverage)"
+coverage.uncovered_transitions: "  Uncovered transitions (%{count}%{limited}):"
+coverage.the_search_was_cut_off_so: "  The search was cut off, so the denominators are only part of the reachable states and transitions"
+dsl.fmspec_requires_the_native_extension: 'fmspec: %{purpose} requires the native extension (%{e})'
+dsl.fmspec_define_requires_a_block: Fmspec.define requires a block
+dsl.fmspec_refinement_requires_a_block: Fmspec.refinement requires a block
+expr.integer_literal_does_not_fit_in: 'integer literal does not fit in a signed 64-bit integer: %{value}'
+expr.cannot_decide_the_type_of_write: cannot decide the type of %{value}. Write it where the type is known, or use type.value(value), some(value) or none(type)
+expr.not_a_value_that_can_be: 'not a value that can be an expression: %{value}'
+expr.found_in: " (found in %{found})"
+expr.cannot_decide_which_enum_the_label: cannot decide which enum the label %{label} belongs to%{hint}. Write type[%{label3}]
+expr.an_array_of_elements_is_required: 'an Array of %{kind} elements is required as a value of %{kind_name}: %{value}'
+expr.element_of_tuple: element of tuple
+expr.a_hash_with_fields_is_required: 'a Hash with fields %{names} is required as a value of %{kind_name}: %{value}'
+expr.field: field %{n}
+expr.content_of_option: content of option
+expr.a_set_or_an_array_is: 'a Set or an Array is required as a value of %{kind}: %{value}'
+expr.element_of: element of %{kind}
+expr.a_hash_is_required_as_a: 'a Hash is required as a value of %{kind}: %{value}'
+expr.key_of: key of %{kind}
+expr.value_of: value of %{kind}
+expr.an_array_of_at_most_elements: 'an Array of at most %{kind3} elements is required as a value of %{kind}: %{value}'
+expr.an_expression_of_is_required_but: "%{what}: an expression of %{kind_name} is required, but this is an expression of %{kind_name3}"
+expr.cannot_be_used_on_an_expression: "== cannot be used on an expression. Use eq"
+expr.cannot_be_used_on_an_expression_2: "!= cannot be used on an expression. Use ne"
+expr.cannot_be_used_on_an_expression_3: "! cannot be used on an expression. Use not_"
+expr.the_index_of_must_be_an: 'the index of %{kind_name} must be an integer from 0 to %{kind}: %{key}'
+expr.has_no_field: "%{kind_name} has no field %{key}"
+expr.index_of_list: index of list
+expr.key_of_map: key of map
+expr.is_used_on_tuple_record_list: "[] is used on tuple, record, list_of and map_of expressions (this is %{kind_name})"
+expr.element_of_set: element of set
+expr.element_of_list: element of list
+expr.include_is_used_on_set_of: include? is used on set_of and list_of expressions (this is %{kind_name})
+expr.delete_is_used_on_set_of: delete is used on set_of and map_of expressions (this is %{kind_name})
+expr.value_of_map: value of map
+expr.requires_a_block: "%{op} requires a block"
+expr.body_of: body of %{op}
+expr.compares_expressions_of_the_same_type: "%{op}: compares expressions of the same type (%{kind_name} and %{kind_name3})"
+expr.is_used_on_option_expressions_this: "%{what} is used on option expressions (this is %{kind_name})"
+expr.is_used_on_expressions_this_is: "%{what} is used on %{classes} expressions (this is %{kind_name})"
+expr.used_on_set_of_values_of: "%{op}: used on set_of values of the same type (%{kind_name} and %{kind_name3})"
+expr.all_and_any: all? and any?
+expr.condition_of_if: condition of if
+expr.if_both_branches_must_have_the: 'if: both branches must have the same type (%{kind_name} and %{kind_name3})'
+function_test.initial_requires_a_block: initial requires a block
+function_test.only_one_initial_is_allowed: only one initial is allowed
+function_test.bind_function_returns_the_initial_state: bind_function returns the initial state of the implementation with initial, not setup
+function_test.bind_function_takes_no_teardown_the: bind_function takes no teardown (the state of the implementation is a value, so there is nothing to clean up)
+function_test.bind_function_does_not_handle_concurrent: bind_function does not handle concurrent processes. Check a spec with processes with bind and test
+function_test.bind_function_does_not_handle_concurrent_2: bind_function does not handle concurrent processes
+function_test.bind_function_requires_initial: bind_function requires initial
+function_test.the_implementation_state_is_not_frozen: the implementation state %{state} is not frozen. The state of bind_function must be an immutable value (Data, a frozen Struct, etc.)
+function_test.the_session_that_was_given_the: 'the session that was given the checked responses again did not continue the check: %{generate}'
+invariant_ast.failed_to_parse: "%{path}:%{position}:%{position3}: failed to parse. %{error}"
+invariant_ast.checking_that_the_syntax_trees_of: checking that the syntax trees of expression blocks correspond to the IR
+invariant_ast.cannot_check_the_invariant_correspondence: 'cannot check the invariant correspondence: %{body}'
+invariant_ast.terminal_condition: terminal condition
+invariant_ast.initial_condition: initial condition
+invariant_ast.invariant: invariant %{record}
+invariant_ast.of_bounded_response: "%{record3} of bounded response %{record}"
+invariant_ast.guard_of_action: guard of action %{record}
+invariant_ast.update_of_in_action: update of %{record3} in action %{record}
+invariant_ast.output_of_action: output of action %{record}
+invariant_ast.goto_of_action: goto of action %{record}
+invariant_ast.domain_of_parameter_of_action: domain of parameter %{record3} of action %{record}
+invariant_ast.domain_of_choice_of_action: domain of choice %{record3} of action %{record}
+invariant_ast.transition_contract: transition contract %{record}
+invariant_ast.mapping: mapping %{record}
+invariant_ast.recursive_definition: recursive definition %{record}
+invariant_ast.the_ir_built_from_the_syntax: "%{what}: the IR built from the syntax tree does not correspond to the syntax tree (a bug in the invariant converter)"
+invariant_ast.the_core_treated_this_as_a: "%{what}: the core treated this as a construct without a defined correspondence (the converter and the core accept different grammars)"
+invariant_ast.invariant_2: invariant %{name}
+invariant_ast.the_block_of_the_action_takes: "%{head}: the block of the action takes the state and %{args} parameter(s)"
+invariant_ast.definition: definition %{name}
+invariant_ast.is_the_name_of_an_expression: "%{name} is the name of an expression function, so it cannot be a definition name"
+invariant_ast.is_a_type_name_so_it: "%{name} is a type name, so it cannot be a definition name"
+invariant_ast.is_already_defined: "%{name} is already defined"
+invariant_ast.the_block_of_a_definition_takes: the block of a definition takes only ordinary positional parameters (e.g. |c, m|)
+invariant_ast.the_body_of_a_definition_is: the body of a definition is a single expression (it has %{statements} statements)
+invariant_ast.function: function %{name}
+invariant_ast.the_block_parameters_must_have_the: the block parameters must have the same names in the same order as the typed parameters (%{types})
+invariant_ast.the_parameter_name_clashes_with_a: the parameter name %{fresh} clashes with a quantifier variable name. Use another name
+invariant_ast.write_an_expression_as_the_body: write an expression as the body of the function
+invariant_ast.numbered_block_parameters_cannot_be_used: numbered block parameters (%{name}) cannot be used. Name the block parameter (e.g. { |x| ... })
+invariant_ast.a_definition_body_can_reference_only: a definition body can reference only the definition parameters, block parameters inside the body, and build-time values (%{name})
+invariant_ast.the_block_parameter_clashes_with_a: the block parameter %{name} clashes with a definition parameter. Use another name
+invariant_ast.the_block_parameter_clashes_with_an: the block parameter %{name} clashes with an outer local variable. Use another name
+invariant_ast.invariant_cannot_project_the_syntax_tree: 'invariant: cannot project the syntax tree (%{node})'
+invariant_ast.attach_the_block_directly_to_the: Attach the block directly to the declaration method. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used
+invariant_ast.must_be_a_symbol_literal: "%{head}: %{fetch} must be a symbol literal: %{name}"
+invariant_ast.cannot_read_the_source_of_the: "%{head}: cannot read the source of the block, so it cannot be converted to a syntax tree (%{file}). Write the block of invariant in the same file as the Fmspec.define block"
+invariant_ast.cannot_get_the_range_of_the: "%{head}: cannot get the range of the block (%{file}:%{line}). %{direct}"
+invariant_ast.the_loaded_source_has_no_block: "%{head}: the loaded source has no block with the same range starting at %{file}:%{range}:%{range3}. %{direct}"
+invariant_ast.the_name_of_the_invariant: the name of the invariant
+invariant_ast.the_name_of_the_state_variable: the name of the state variable to update
+invariant_ast.the_name_of_the_transition_contract: the name of the transition contract
+invariant_ast.the_name_of_the_definition: the name of the definition
+invariant_ast.the_name_of_the_function: the name of the function
+invariant_ast.the_name_of_the_destination_step: the name of the destination step
+invariant_ast.the_name_of_the_state_variable_2: the name of the state variable of the abstract model
+invariant_ast.the_block_of_or_the_on: the block of %{owner}, or the on_accept and on_reject blocks inside it
+invariant_ast.the_block_of: the block of %{owner}
+invariant_ast.write_directly_in_it_cannot_be: "%{head}: write %{method} directly in %{where} (it cannot be inside another block)"
+invariant_ast.the_action_block_has_no_parameters: "%{head}: the action block has no parameters"
+invariant_ast.assigns_to_the_action_block_parameter: "%{head}: assigns to the action block parameter %{name}"
+invariant_ast.assigns_more_than_once_to_defined: "%{head}: assigns more than once to %{name} defined by expr"
+invariant_ast.the_step_block_is_not_inside: "%{head}: the step block is not inside the process block"
+invariant_ast.assigns_to_the_process_block_parameter: "%{head}: assigns to the process block parameter %{name}"
+invariant_ast.write_expr_in_the_action_block: "%{head}: write expr in the action block as a statement `name = expr { ... }`"
+invariant_ast.the_expression_of_expr_cannot_contain: "%{head}: the expression of expr cannot contain a block (quantifier or iteration)"
+invariant_ast.the_expression_of_expr_cannot_reference: "%{head}: the expression of expr cannot reference the name being defined, %{write}"
+invariant_ast.the_block_parameter_inside_the_action: "%{head}: the block parameter %{node} inside the action clashes with a name referenced by the expression of expr %{write}. Use another name"
+invariant_ast.choose_can_be_used_only_when: "%{head}: choose can be used only when Ruby runs with the Prism parser (with --parser=parse.y, the name cannot be decided from the call position)"
+invariant_ast.cannot_read_the_call_position_of: "%{head}: cannot read the call position of choose. Write choose in the same file as the Fmspec.define block"
+invariant_ast.node_numbers_of_the_syntax_tree: "%{head}: node numbers of the syntax tree differ between the running Ruby and the prism gem (%{prism_version}). Use the prism gem of the same version as the Prism built into Ruby"
+invariant_ast.cannot_identify_the_choose_call_in: "%{head}: cannot identify the choose call in the syntax tree of the loaded source"
+invariant_ast.write_choose_directly_in_the_block: "%{head}: write choose directly in the block of %{owner}, as a statement name = choose(type)"
+invariant_ast.it_is_attached_to: " (it is attached to %{name})"
+invariant_ast.the_block_is_not_attached_directly: "%{head}: the block is not attached directly to %{method}%{through}. %{direct}"
+invariant_ast.call_without_a_receiver: "%{head}: call %{method} without a receiver"
+invariant_ast.takes_no_arguments: "%{head}: %{method} takes no arguments"
+invariant_ast.takes_a_single_symbol_literal: "%{head}: %{method} takes a single symbol literal, %{fetch}"
+invariant_ast.the_name_written_in_the_source: "%{head}: the name written in the source (:%{unescaped}) does not match the name given (%{name})"
+invariant_ast.forall_range_x: forall(range) { |x| ... }
+invariant_ast.exists_range_x: exists(range) { |x| ... }
+invariant_ast.unless_cannot_be_used_use_if: unless cannot be used. Use if condition ... else ... end
+invariant_ast.case_cannot_be_used_use_if: case cannot be used. Use if condition ... elsif condition ... else ... end
+invariant_ast.case_in_cannot_be_used_use: case/in cannot be used. Use if condition ... elsif condition ... else ... end
+invariant_ast.assignment_cannot_be_used: assignment cannot be used
+invariant_ast.ruby_constants_cannot_be_referenced_declare: Ruby constants cannot be referenced. Declare it with constant and refer to it with const(:name)
+invariant_ast.ruby_constants_cannot_be_referenced_in: Ruby constants cannot be referenced in the form A::B. Declare it with constant, or refer to it by name only
+invariant_ast.lambda_cannot_be_used: lambda cannot be used
+invariant_ast.self_cannot_be_used: self cannot be used
+invariant_ast.available_integer_operations_comparisons_if_and: 'Available: integer operations (+ - * / %%), comparisons (< <= > >= == !=), &&, ||, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, [], some?, none?, include?, empty?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key?, put, union, intersection, difference, subset?'
+invariant_ast.body_of: body of %{what}
+invariant_ast.write_decreases_measure_as_the_body: write decreases(measure) { ... } as the body, without parentheses
+invariant_ast.body_of_definition: body of definition %{name}
+invariant_ast.no_assignment_may_precede_decreases_write: no assignment may precede decreases. Write assignments inside the decreases block
+invariant_ast.attach_the_block_of_the_body: attach the block of the body expression directly to decreases
+invariant_ast.the_decreases_block_takes_no_parameters: the decreases block takes no parameters
+invariant_ast.measure_of_definition: measure of definition %{name}
+invariant_ast.name_intermediate_values_of_expr_by: name intermediate values of expr by splitting them into separate exprs
+invariant_ast.the_block_takes_the_next_state: the block takes the next state and the output (e.g. |t| or |t, out|)
+invariant_ast.the_block_takes_the_next_state_2: the block takes the next state (e.g. |t|)
+invariant_ast.the_block_of_a_domain_takes: the block of a domain takes the state and the earlier parameters (e.g. |s| or |s, a|)
+invariant_ast.the_block_of_takes_no_parameters: the block of %{what} takes no parameters. Reference the parameters of the action block as they are
+invariant_ast.the_block_takes_one_ordinary_positional: the block takes one ordinary positional parameter (e.g. |s|)
+invariant_ast.the_bound_variable_clashes_with_an: the bound variable %{name} clashes with an outer name. Use another name
+invariant_ast.the_bound_variable_clashes_with_a: the bound variable %{name} clashes with a name referenced by the right-hand side of the intermediate value %{local}. Use another name
+invariant_ast.name_an_intermediate_value_with_an: name an intermediate value with an assignment name = expression before the last expression
+invariant_ast.the_body_of_the_block_is: the body of the block is a single expression (it has %{statements} statements)
+invariant_ast.end_the_body_with_an_expression: end the body with an expression, not an assignment
+invariant_ast.cannot_assign_to_the_outer_local: cannot assign to the outer local variable %{name}. Use another name
+invariant_ast.is_already_assigned_in_this_body: "%{name} is already assigned in this body. Assign each name once"
+invariant_ast.is_the_name_of_a_function: "%{name} is the name of a function or definition, so it cannot be assigned. Use another name"
+invariant_ast.clashes_with_a_block_parameter_or: "%{name} clashes with a block parameter or an outer name. Use another name"
+invariant_ast.the_right_hand_side_of_an: the right-hand side of an assignment cannot contain a block (quantifier or iteration)
+invariant_ast.the_right_hand_side_of_an_2: the right-hand side of an assignment cannot reference the name being assigned, %{name}
+invariant_ast.can_be_written_only_where_the: "%{describe} can be written only where the type is decided by the other side (operands of == and !=, a Map index, an argument of include?, a branch of an if whose other branch is an expression)"
+invariant_ast.the_enum_label_cannot_be_compared: the Enum label %{value} cannot be compared with an expression of %{kind_name}. write an Option with a value as some(%{value3})
+invariant_ast.the_enum_label_cannot_be_compared_2: the Enum label %{value} cannot be compared with an expression of %{kind_name}
+invariant_ast.a_value_written_as_an_array: a value written as an array cannot be compared with an expression of %{kind_name}
+invariant_ast.a_value_written_as_a_hash: a value written as a Hash cannot be compared with an expression of %{kind_name}
+invariant_ast.cannot_be_compared_with_an_expression: "%{describe} cannot be compared with an expression of %{kind_name}"
+invariant_ast.nil_cannot_be_compared_with_an: nil cannot be compared with an expression of %{kind_name}
+invariant_ast.a_set_value_written_as_set: a Set value written as Set[...] cannot be compared with an expression of %{kind_name}
+invariant_ast.a_build_time_hash_cannot_be: a build-time Hash cannot be used as a Map value. Write a Hash literal in the expression block
+invariant_ast.map_key: Map key
+invariant_ast.map_value: Map value
+invariant_ast.cannot_decide_the_type_of: cannot decide the type of %{describe}
+invariant_ast.some_nil_cannot_be_written: some(nil) cannot be written
+invariant_ast.enum_label: Enum label %{value}
+invariant_ast.an_if_whose_branches_are_both: an if whose branches are both literals of undecided type
+invariant_ast.a_record_value_written_as_a: a Record value written as a Hash
+invariant_ast.a_set_value_written_as_set_2: a Set value written as Set[...]
+invariant_ast.a_map_value_written_as_a: a Map value written as a Hash
+invariant_ast.some_of_a_literal_of_undecided: some(...) of a literal of undecided type
+invariant_ast.a_tuple_value_written_as_an: a Tuple value written as an array
+invariant_ast.constant_is_not_defined: constant %{node} is not defined
+invariant_ast.syntax_that_cannot_be_used_in: syntax that cannot be used in an invariant expression (%{node})
+invariant_ast.a_symbol_with_interpolation_cannot_be: a symbol with interpolation cannot be used
+invariant_ast.write_a_tuple_value_as_a: write a Tuple value as [a, b]
+invariant_ast.an_array_cannot_contain_a_splat: an array cannot contain a splat or a key-value pair
+invariant_ast.write_a_hash_value_as_name: 'write a Hash value as { name: value, ... } or { key => value, ... }'
+invariant_ast.the_field_is_written_twice_in: the field %{name} is written twice in the Record value
+invariant_ast.a_block_cannot_be_given_to: a block cannot be given to Set[...]
+invariant_ast.set_cannot_contain_a_splat_or: Set[...] cannot contain a splat or a key-value pair
+invariant_ast.is_the_next_state_use_name: "%{node} is the next state. Use %{node3}.name for a state variable and const(:name) for a constant"
+invariant_ast.is_an_instance_of_process_use: "%{node} is an instance of process %{process}. Use %{node3}.name to reference its state"
+invariant_ast.is_the_state_use_name_for: "%{node} is the state. Use %{node3}.name for a state variable and const(:name) for a constant"
+invariant_ast.the_local_variable_cannot_be_referenced: the local variable %{node} cannot be referenced. Declare it with constant and refer to it with const(:name)
+invariant_ast.constant: constant %{name}
+invariant_ast.local_variable: local variable %{name}
+invariant_ast.is_assigned_more_than_once_so: "%{what} is assigned more than once, so its value cannot be embedded. Assign it once"
+invariant_ast.has_no_assignment_that_decides_its: "%{what} has no assignment that decides its value, so it cannot be embedded. Assign it exactly once, as a statement of the scope that declares the variable (block, method or file)"
+invariant_ast.the_assignment_to_is_inside_a: The assignment to %{what} is inside a condition or a loop, or written with ||=, so it may not have run, so its value cannot be embedded. Assign it as a statement of the scope that declares the variable (block, method or file), in the form name = value
+invariant_ast.holds_the_state_parameters_or_choices: "%{what} holds the state, parameters or choices of the action block. From an expression block, reference them by the block parameters and by the local variables assigned with name = choose(type)"
+invariant_ast.holds_the_enum_write_a_quantifier: "%{what} holds the enum %{value}. Write a quantifier range as the symbol of the type name, as in forall(:%{value3}), and a label as a bare symbol such as :%{value4} (the type is decided by the other side)"
+invariant_ast.holds_a_type_write_a_value: "%{what} holds a type. Write a value as a literal, not as type.value(value) (the type is decided by the other side)"
+invariant_ast.the_value_of_cannot_be_embedded: the value of %{what} (%{value}) cannot be embedded. Only integers, symbols, true, false, nil, Sets of those (other than nil), and Hashes with symbol keys and such values can be embedded
+invariant_ast.write_a_single_expression_inside_parentheses: write a single expression inside parentheses
+invariant_ast.cannot_be_used_use: "%{written} cannot be used. Use %{operator}"
+invariant_ast.cannot_be_used: "&. cannot be used"
+invariant_ast.a_definition_that_calls_itself_writes: a definition that calls itself writes its body as decreases(measure) { ... } and gives a measure
+invariant_ast.the_body_of_an_expanded_definition: the body of an expanded definition can call only definitions made before it (%{name})
+invariant_ast.cannot_be_used_use_2: "%{name} cannot be used. Use %{fetch}"
+invariant_ast.the_state_reference_takes_neither_arguments: the state reference %{parameter}.%{name} takes neither arguments nor a block
+invariant_ast.a_definition_body_cannot_take_the: a definition body cannot take the state as a parameter and reference %{node}.%{name}. Pass the value of the state variable as an argument (e.g. definition_name(s.%{name3}))
+invariant_ast.a_lambda_cannot_be_called_to: a lambda cannot be called. To name an expression, define it with define(:name) { |param| ... } and call name(arg)
+invariant_ast.type_value_value_cannot_be_used: type.value(value) cannot be used. Write a value as a literal (symbol, array, Hash, Set[...], nil); the type is decided by the other side
+invariant_ast.the_method_call_cannot_be_used: the method call %{name} cannot be used. %{vocabulary}
+invariant_ast.a_definition_body_can_call_only: a definition body can call only definitions made before it (%{name})
+invariant_ast.a_block_cannot_be_given_to_2: a block cannot be given to a call of definition %{name}
+invariant_ast.a_definition_body_can_call_only_2: a definition body can call only definitions made before it, and a measure cannot call the definition itself (%{name})
+invariant_ast.parameter_of_definition: parameter %{parameter} of definition %{name}
+invariant_ast.expanding_definition_makes_the_block_parameter: expanding definition %{e} makes the block parameter %{e3} capture the name %{e4} in an argument expression. Rename the block parameter
+invariant_ast.the_state_of_a_composed_model: the state of a composed model, %{prefix}.%{node}, takes neither arguments nor a block
+invariant_ast.the_phase_of_migration_is_referenced: the phase of migration %{migration} is referenced as %{migration3}.phase, %{migration4}.during(:phase, ...) or %{migration5}.reached(:phase)
+invariant_ast.write_the_instance_index_of_process: write the instance index of process %{process} as an integer literal, a process block parameter, or an integer build-time value
+invariant_ast.attach_a_block_that_takes_the: attach a block that takes the instance directly to %{node} (e.g. %{parameter}.%{process}.%{node3} { |w| ... })
+invariant_ast.the_block_takes_the_instance_and: the block takes the instance and, optionally, its index (e.g. |w| or |w, i|)
+invariant_ast.body_of_2: body of %{node}
+invariant_ast.decreases_can_be_written_only_at: decreases can be written only at the outermost level of the body of a recursive definition
+invariant_ast.the_call_cannot_be_used_ruby: the call %{node} cannot be used. Ruby helpers cannot be called. %{vocabulary}
+invariant_ast.a_postfix_if_cannot_be_used: 'a postfix if cannot be used. Write if condition ... else ... end, or condition ? true_value : false_value'
+invariant_ast.write_else_in_if_an_if: write else in if. An if without else has no value when the condition is false
+invariant_ast.each_branch_of_if_is_a: each branch of if is a single expression
+invariant_ast.takes_no_block: "%{node} takes no block"
+invariant_ast.splats_and_keyword_arguments_cannot_be: splats and keyword arguments cannot be used
+invariant_ast.takes_three_or_more_arguments_got: "%{node} takes three or more arguments (got %{list}). For two, use %{pair}; for one, write the expression itself"
+invariant_ast.const_takes_a_symbol_literal_naming: const takes a symbol literal naming a constant (e.g. const(:limit))
+invariant_ast.attach_a_block_that_takes_the_2: attach a block that takes the bound variable directly to %{node}
+invariant_ast.the_bound_variable_would_end_up: the bound variable %{variable} would end up inside a quantifier that binds the same name, after expanding a definition or expr. Rename one of them
+invariant_ast.the_range_of_must_be_the: the range of %{node} must be the symbol of an Enum name, or a set_of, map_of or list_of expression (this is %{kind_name})
+invariant_ast.write_the_type_of_a_quantifier: write the type of a quantifier range as :EnumName, bool, int(low..high) or option(type)
+invariant_ast.write_an_int_range_as_low: write an int range as low..high or low...end
+invariant_ast.int_range: 'int range: %{e}'
+invariant_ast.option_cannot_contain_option: option cannot contain option
+invariant_ast.write_both_ends_of_an_int: write both ends of an int range as integer literals, process block parameters, or integer build-time values
+invariant_ast.enum_is_not_declared: enum %{name} is not declared
+invariant_ast.write_as_a_prefix_operator_e: write - as a prefix operator (e.g. -a)
+invariant_ast.not_cannot_be_used_use: not cannot be used. Use !
+invariant_ast.write_as_a_prefix_operator_e_2: write ! as a prefix operator (e.g. !a)
+invariant_ast.when_both_sides_are_literals_of: when both sides are literals of undecided type, the type to compare cannot be decided
+invariant_ast.key_of_map: key of map
+invariant_ast.index_of_list: index of list
+invariant_ast.write_a_record_field_as_a: write a record field as a symbol literal
+invariant_ast.write_the_index_of_a_tuple: write the index of a tuple element as an integer literal
+invariant_ast.is_used_on_tuple_record_list: "[] is used on tuple, record, list_of and map_of expressions (this is %{kind_name})"
+invariant_ast.takes_neither_arguments_nor_a_block: "%{node} takes neither arguments nor a block"
+invariant_ast.write_as_receiver_arg: write %{node} as receiver.%{node3}(arg)
+invariant_ast.write_include_as_receiver_include_value: write include? as receiver.include?(value)
+invariant_ast.include_is_used_on_set_of: include? is used on set_of and list_of expressions (this is %{kind_name})
+invariant_ast.argument_of_include: argument of include?
+invariant_ast.write_as_an_operator_e_g: write %{node} as an operator (e.g. a %{node3} b)
+invariant_ast.write_as_x_k: write [] as x[k]
+invariant_ast.takes_argument_s_got: "%{node} takes %{count} argument(s) (got %{list})"
+liveness.unbounded_response_only_one_is_allowed: 'unbounded response %{name}: only one %{what} is allowed'
+liveness.unbounded_response_takes_a_block_that: 'unbounded response %{name}: %{what} takes a block that receives the state'
+liveness.of_unbounded_response: "%{what} of unbounded response %{name}"
+migration.migration_advance_requires_a_block: 'migration %{name}: advance requires a block'
+migration.migration_no_phase: 'migration %{name}: no phase %{phase}'
+migration.migration_cannot_advance_to_the_first: 'migration %{name}: cannot advance to the first phase %{phase}'
+migration.migration_advance_is_already_defined: 'migration %{name}: advance %{phase} is already defined'
+migration.migration_holds_requires_a_block: 'migration %{name}: holds %{name3} requires a block'
+migration.migration_holds_names_unknown_phases: 'migration %{name}: holds %{name3} names unknown phases %{unknown}'
+migration.migration_during_of_holds_is_empty: 'migration %{name}: during: of holds %{name3} is empty'
+migration.migration_has_no_phase: migration %{name} has no phase %{p}
+model.reachable_that_was_not_declared: 'reachable that was not declared: %{unknown}'
+model.reachability_does_not_accept: reachability does not accept %{bad}
+model.leads_to_that_was_not_declared: 'leads_to that was not declared: %{unknown}'
+model.was_not_defined_with_fmspec_define: "%{name} was not defined with Fmspec.define, so its constants cannot be overridden"
+model.sweep_takes_at_least_one_constant: sweep takes at least one constant name with its candidate values
+model.replay_and_paths_cannot_be_given: replay and paths cannot be given together
+model.this_is_not_a_bind_function: this is not a bind_function binding of this spec
+model.max_states_must_be_an_integer: max_states must be an integer of 1 or more
+model.max_depth_must_be_an_integer: max_depth must be an integer of 1 or more
+model.max_steps_must_be_an_integer: max_steps must be an integer of 1 or more
+model.the_candidates_of_constant_must_be: 'the candidates of constant %{name} must be a range or an array: %{domain}'
+model.the_candidate_range_of_constant_has: the candidate range of constant %{name} has no end
+model.the_candidates_of_constant_are_empty: the candidates of constant %{name} are empty
+model.this_is_not_a_binding_of: this is not a binding of this spec
+model.check_a_bind_function_binding_with: check a bind_function binding with test_function
+model.cases_and_steps_must_be_integers: cases and steps must be integers of 0 or more
+model.unknown_options: 'unknown options: %{unknown}'
+process.process_local_variable: 'process %{name}: local variable'
+process.process_the_local_variable_name_is: 'process %{name}: the local variable name %{name3} is reserved'
+process.process_durable_of_local_variable_must: 'process %{name}: durable: of local variable %{name3} must be true or false'
+process.process_local_variable_is_already_defined: 'process %{name}: local variable %{name3} is already defined'
+process.process_local_variable_has_the_same: 'process %{name}: local variable %{name3} has the same name as a state variable or a constant'
+process.on_crash_of_process_requires_a: on_crash of process %{name} requires a block
+process.process_only_one_on_crash_is: 'process %{name}: only one on_crash is allowed'
+process.step_of_process_requires_a_block: step %{name3} of process %{name} requires a block
+process.process_the_step_name_is_reserved: 'process %{name}: the step name %{name3} is reserved'
+process.process_step_is_already_defined: 'process %{name}: step %{name3} is already defined'
+process.the_program_counter_cannot_be_changed: the program counter cannot be changed by update. Use goto
+process.the_program_counter_pc_cannot_be: the program counter pc cannot be referenced from an expression block of a step
+process.goto_of_action: 'goto of action %{name}: %{location}'
+process.goto_takes_the_name_of_the: "%{head}: goto takes the name of the destination step"
+process.action_no_goto_may_follow_an: 'action %{name}: no goto may follow an unconditional goto (it would never be reached)'
+process.condition_of_goto_of_action: condition of goto of action %{name}
+process.action_the_destination_of_goto_must: 'action %{name}: the destination of goto %{step} must be a step name or :done'
+process.action_cannot_be_used_in_on: 'action %{name}: %{word} cannot be used in on_crash'
+process.action_the_block_of_on_crash: 'action %{name}: the block of on_crash takes |s|'
+process.action_local_variable_cannot_be_updated: 'action %{name}: local variable %{name3} cannot be updated in on_crash'
+process.the_instance_index_of_process_must: 'the instance index of process %{name} must be in 0..%{count}: %{id}'
+process.crashed_is_available_in_processes_with: "%{prefix}.crashed is available in processes with crash: :abort or retries:"
+process.crashes_is_available_in_processes_with: "%{prefix}.crashes is available in processes with crash: :restart"
+refinement.given_to_fmspec_refinement_is_not: "%{key} given to Fmspec.refinement is not a Fmspec::Model: %{model}"
+refinement.mapping_a_block_is_required: 'mapping %{name}: %{where}: a block is required'
+refinement.mapping_map_takes_only_the_name: 'mapping %{name}: %{where}: map takes only the name of a state variable'
+refinement.abstract_model_has_no_state_variable: abstract model %{abstract} has no state variable %{state}
+refinement.the_mapping_of_state_variable_is: the mapping of state variable %{state} is already defined
+refinement.mapping: mapping %{state}
+refinement.no_mapping_for_state_variables_of: 'no mapping for state variables of the abstract model: %{missing}'
+refinement.concrete_model_has_no_state_variable: concrete model %{concrete} has no state variable %{name}
+refinement.constant_cannot_be_referenced_from_a: constant %{name} cannot be referenced from a mapping expression
+refinement.the_labels_of_enum_differ_between: the labels of enum %{e} differ between the concrete and abstract models. Rename one of them
+response.bounded_response_only_one_is_allowed: 'bounded response %{name}: only one %{what} is allowed'
+response.bounded_response_takes_action_names_or: 'bounded response %{name}: %{what} takes action names or a block'
+response.of_bounded_response: "%{what} of bounded response %{name}"
+response.bounded_response_undefined_action: 'bounded response %{spec}: undefined action: %{action}'
+scheduler.step_did_not_finish_within_seconds: step %{action} did not finish within %{timeout} seconds
+scheduler.setup_of: setup of %{spec}
+testing.this_result_did_not_record_coverage: this result did not record coverage
+testing.passed_cases_steps_checked_seed: 'Passed: %{model} (%{r} cases, %{r3} steps checked, seed %{r4})
+
+  '
+testing.steps_before_shrinking: "  (%{r} steps before shrinking)"
+testing.all_paths_passed_but_the_search: "  All %{r} paths passed, but the search for test paths was cut off, so the paths cover only part of the reachable (state, input) pairs. This is not treated as a pass"
+testing.steps_checked_a_run_that_includes: "  %{r} steps checked. A run that includes unfinished cases is not treated as a pass"
+testing.no_command_for_the_action_of: no command for the action %{step} of the trace
+testing.undefined_action: undefined action %{action}
+types.is_not_a_value_of: "%{what} %{value} is not a value of %{self}%{problem}"
+types.invalid_integer_range: 'invalid integer range: %{min}..%{max}'
+types.an_integer_range_must_fit_in: 'an integer range must fit in a signed 64-bit integer: %{min}..%{max}'
+types.an_integer_is_required_as_a: 'an integer is required as a value of %{self}: %{value}'
+types.not_an_integer: not an integer
+types.out_of_range: out of range
+types.true_or_false_is_required_as: 'true or false is required as a bool value: %{value}'
+types.not_true_or_false: not true or false
+types.enum_needs_at_least_one_label: enum %{name} needs at least one label
+types.labels_of_enum_must_be_symbols: labels of enum %{name} must be Symbols
+types.labels_of_enum_are_duplicated: labels of enum %{name} are duplicated
+types.enum_has_no_label: enum %{name} has no label %{value} (%{labels})
+types.the_labels_are: the labels are %{labels}
+types.tuple_needs_at_least_one_element: tuple needs at least one element type
+types.element_of_tuple: element %{i} of tuple
+types.not_an_array_of_elements: not an Array of %{items} elements
+types.element: 'element %{i}: %{inner}'
+types.record_needs_at_least_one_field: record needs at least one field
+types.field_of_record: field %{name} of record
+types.not_a_hash: not a Hash
+types.the_fields_are: the fields are %{fields}
+types.field: 'field %{n}: %{inner}'
+types.content_of_option: content of option
+types.element_of_set_of: element of set_of
+types.the_element_type_of_set_of: the element type %{elem} of set_of must have few values and must not contain set, map or list
+types.not_a_set: not a Set
+types.element_2: 'element %{v}: %{inner}'
+types.key_of_map_of: key of map_of
+types.value_of_map_of: value of map_of
+types.the_key_type_of_map_of: the key type %{key} of map_of must have few values and must not contain set, map or list
+types.key: 'key %{k}: %{inner}'
+types.value_of_key: 'value of key %{k}: %{inner}'
+types.element_of_list_of: element of list_of
+types.max_of_list_of_must_be: 'max: of list_of must be an integer of 0 or more: %{max}'
+types.not_an_array: not an Array
+types.elements_exceed_the_limit: "%{value} elements exceed the limit %{max}"
+types.both_ends_of_a_range_must: "%{what}: both ends of a range must be integers: %{spec}"
+types.a_type_is_required_int_0: "%{what}: a type is required (int(0..3), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range): %{spec}"
+types.an_integer_range_must_fit_in_2: 'an integer range must fit in a signed 64-bit integer: %{written}'
+types.invalid_integer_range_2: 'invalid integer range: %{written}'
+common.list_separator: ", "
+common.sentence_separator: ". "
+common.detail: " (%{text})"
+coverage.uncovered_first: ", first %{shown}"
+testing.case_seed: " (case seed: %{seed})"
+binding_scaffold.action_notes: "  # %{name}: %{notes}"

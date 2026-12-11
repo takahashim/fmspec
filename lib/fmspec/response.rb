@@ -48,8 +48,8 @@ module Fmspec
 
       # `location` は、ブロックを書いた呼び出し位置（ブロックは構文木から変換する）。
       def define(part, what, actions, block, location)
-        raise BuildError, "有界応答性 #{@name}: #{what} は1つだけ書けます" if part[:defined]
-        raise BuildError, "有界応答性 #{@name}: #{what} には、操作の名前かブロックを渡します" if actions.empty? && !block
+        raise BuildError, Fmspec::Messages.t(:"response.bounded_response_only_one_is_allowed", name: @name, what: what) if part[:defined]
+        raise BuildError, Fmspec::Messages.t(:"response.bounded_response_takes_action_names_or", name: @name, what: what) if actions.empty? && !block
 
         part[:defined] = true
         part[:actions] = actions.map(&:to_s)
@@ -57,7 +57,7 @@ module Fmspec
 
         part[:expr], projection, values = InvariantAST.convert(
           builder: @model, name: nil, block: block, location: location, snapshot: @model.ast_snapshot,
-          method: what.to_sym, what: "有界応答性 #{@name} の #{what}"
+          method: what.to_sym, what: Fmspec::Messages.t(:"response.of_bounded_response", name: @name, what: what)
         )
         @ast_records << [{ "kind" => what, "name" => @name.to_s }, projection, values]
       end
@@ -78,7 +78,7 @@ module Fmspec
     def add(ir, spec)
       names = ir["actions"].map { |a| a["name"] }
       [*spec.trigger[:actions], *spec.response[:actions], *Array(spec.counting)].uniq.each do |action|
-        raise BuildError, "有界応答性 #{spec.name}: 未定義の操作です: #{action}" unless names.include?(action)
+        raise BuildError, Fmspec::Messages.t(:"response.bounded_response_undefined_action", spec: spec.name, action: action) unless names.include?(action)
       end
 
       index = ir["states"].length

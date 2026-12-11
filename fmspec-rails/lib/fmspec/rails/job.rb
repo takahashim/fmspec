@@ -15,7 +15,7 @@ module Fmspec
     # StandardError の子ではないので、rescue、retry_on、discard_on では捕まらない。
     # crash: :kill のクラッシュには使わない（そちらは perform を再開せずに捨てるので、ensure も実行されない）。
     class Killed < Exception # rubocop:disable Lint/InheritException
-      def initialize(msg = "fmspec-rails がテストケースの終わりに perform を巻き戻すために上げた例外です") = super
+      def initialize(msg = Fmspec::Messages.t(:"job.raised_by_fmspec_rails_to_unwind")) = super
     end
 
     # ジョブの側で使うメソッド（docs/rails_jobs_design.md §3）。ジョブのクラスに include する。
@@ -141,7 +141,7 @@ module Fmspec
         # 接続は、Fiber の中から見る。isolation_level が :fiber の構成でも、perform の接続を得るためである。
         @connections = active_connections
         case Fiber.yield(event)
-        when :raise then raise @error, "fmspec-rails が #{@name}[#{@id}] のクラッシュとして上げた例外です"
+        when :raise then raise @error, Fmspec::Messages.t(:"job.raised_by_fmspec_rails_as_the", name: @name, id: @id)
         when :kill then raise Killed
         end
       end
@@ -150,8 +150,8 @@ module Fmspec
       def start
         @payload = @context.claim_job(@job_class, @job_id) { |payload| @claim.nil? || @claim.call(payload, @id) }
         unless @payload
-          what = @job_id ? "再試行される #{@job_class.name}（job_id: #{@job_id}）" : @job_class.name
-          raise JobNotEnqueued, "#{@name}[#{@id}]: キューに #{what} がありません"
+          what = @job_id ? Fmspec::Messages.t(:"job.retried_job_id", job_class: @job_class.name, job_id: @job_id) : @job_class.name
+          raise JobNotEnqueued, Fmspec::Messages.t(:"job.is_not_in_the_queue", name: @name, id: @id, what: what)
         end
 
         @job_id = @payload["job_id"]
@@ -171,7 +171,7 @@ module Fmspec
 
         # Checkpoints を include していないジョブは、止まらずに終わる。
         finish_fiber
-        raise CheckpointError, "#{@job_class.name} は Fmspec::Rails::Checkpoints を include していません" if result[0] == :finished
+        raise CheckpointError, Fmspec::Messages.t(:"job.does_not_include_fmspec_rails_checkpoints", job_class: @job_class.name) if result[0] == :finished
 
         raise result[1]
       end
@@ -184,11 +184,10 @@ module Fmspec
         when :at
           _, step, in_transaction = result
           unless @steps.include?(step)
-            raise CheckpointError, "#{@job_class.name} の checkpoint #{step.inspect} は、仕様のプロセス #{@name} のステップにありません"
+            raise CheckpointError, Fmspec::Messages.t(:"job.checkpoint_of_is_not_a_step", job_class: @job_class.name, step: step.inspect, name: @name)
           end
           if in_transaction
-            raise CheckpointError, "#{@job_class.name} の checkpoint #{step.inspect} がトランザクションの中にあります。" \
-                                   "仕様のステップはatomicなので、checkpoint はトランザクションの外に書きます"
+            raise CheckpointError, Fmspec::Messages.t(:"job.checkpoint_of_is_inside_a_transaction", job_class: @job_class.name, step: step.inspect)
           end
 
           @pc = step

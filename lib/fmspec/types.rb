@@ -32,7 +32,7 @@ module Fmspec
       # 初期値や定数の値として、Ruby の値を検査する。`what` は誤りの報告に使う。
       def check!(value, what)
         problem = problem(value)
-        raise BuildError, "#{what} #{value.inspect} は #{self} の値ではありません#{problem && "（#{problem}）"}" if problem
+        raise BuildError, Fmspec::Messages.t(:"types.is_not_a_value_of", what: what, value: value.inspect, self: self, problem: problem && Fmspec::Messages.t(:"common.detail", text: problem)) if problem
       end
 
       # Set の要素と Map のキーに使える（値の数が有限で少なく、Set、Map、List を含まない）。
@@ -50,10 +50,10 @@ module Fmspec
 
       def initialize(min, max)
         unless min.is_a?(Integer) && max.is_a?(Integer) && min <= max
-          raise BuildError, "整数型の範囲が不正です: #{min.inspect}..#{max.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"types.invalid_integer_range", min: min.inspect, max: max.inspect)
         end
         unless min >= I64_MIN && max <= I64_MAX
-          raise BuildError, "整数型の範囲は符号付き64ビット整数に収めます: #{min}..#{max}"
+          raise BuildError, Fmspec::Messages.t(:"types.an_integer_range_must_fit_in", min: min, max: max)
         end
 
         @min = min
@@ -67,15 +67,15 @@ module Fmspec
       def keyable? = max - min < 4096
 
       def literal(value)
-        raise BuildError, "#{self} の値として整数が必要です: #{value.inspect}" unless value.is_a?(Integer)
+        raise BuildError, Fmspec::Messages.t(:"types.an_integer_is_required_as_a", self: self, value: value.inspect) unless value.is_a?(Integer)
 
         value
       end
 
       def problem(value)
-        return "整数ではありません" unless value.is_a?(Integer)
+        return Fmspec::Messages.t(:"types.not_an_integer") unless value.is_a?(Integer)
 
-        "範囲外です" unless value.between?(min, max)
+        Fmspec::Messages.t(:"types.out_of_range") unless value.between?(min, max)
       end
 
       def to_wire(value) = value.is_a?(Integer) && value.between?(I64_MIN, I64_MAX) ? value : Types.unrepresentable(value)
@@ -91,12 +91,12 @@ module Fmspec
       def keyable? = true
 
       def literal(value)
-        raise BuildError, "bool の値として true か false が必要です: #{value.inspect}" unless [true, false].include?(value)
+        raise BuildError, Fmspec::Messages.t(:"types.true_or_false_is_required_as", value: value.inspect) unless [true, false].include?(value)
 
         value
       end
 
-      def problem(value) = [true, false].include?(value) ? nil : "true か false ではありません"
+      def problem(value) = [true, false].include?(value) ? nil : Fmspec::Messages.t(:"types.not_true_or_false")
       def to_wire(value) = [true, false].include?(value) ? value : Types.unrepresentable(value)
       def from_wire(json) = json
     end
@@ -107,9 +107,9 @@ module Fmspec
       attr_reader :name, :labels
 
       def initialize(name, labels)
-        raise BuildError, "列挙型 #{name} にはラベルが1つ以上必要です" if labels.empty?
-        raise BuildError, "列挙型 #{name} のラベルは Symbol で書きます" unless labels.all?(Symbol)
-        raise BuildError, "列挙型 #{name} のラベルが重複しています" unless labels.uniq.length == labels.length
+        raise BuildError, Fmspec::Messages.t(:"types.enum_needs_at_least_one_label", name: name) if labels.empty?
+        raise BuildError, Fmspec::Messages.t(:"types.labels_of_enum_must_be_symbols", name: name) unless labels.all?(Symbol)
+        raise BuildError, Fmspec::Messages.t(:"types.labels_of_enum_are_duplicated", name: name) unless labels.uniq.length == labels.length
 
         @name = name
         @labels = labels.dup.freeze
@@ -125,10 +125,10 @@ module Fmspec
       def literal(value)
         return value if labels.include?(value)
 
-        raise BuildError, "列挙型 #{name} に #{value.inspect} はありません（#{labels.map(&:inspect).join(', ')}）"
+        raise BuildError, Fmspec::Messages.t(:"types.enum_has_no_label", name: name, value: value.inspect, labels: labels.map(&:inspect).join(', '))
       end
 
-      def problem(value) = labels.include?(value) ? nil : "ラベルは #{labels.map(&:inspect).join(', ')} です"
+      def problem(value) = labels.include?(value) ? nil : Fmspec::Messages.t(:"types.the_labels_are", labels: labels.map(&:inspect).join(', '))
 
       # ラベルのリテラル式。`color[:red]`。
       def [](label)
@@ -149,9 +149,9 @@ module Fmspec
       attr_reader :items
 
       def initialize(items)
-        raise BuildError, "tuple には要素の型が1つ以上必要です" if items.empty?
+        raise BuildError, Fmspec::Messages.t(:"types.tuple_needs_at_least_one_element") if items.empty?
 
-        @items = items.each_with_index.map { |t, i| Types.coerce(t, "tuple の #{i} 番目の要素") }.freeze
+        @items = items.each_with_index.map { |t, i| Types.coerce(t, Fmspec::Messages.t(:"types.element_of_tuple", i: i)) }.freeze
         freeze
       end
 
@@ -161,11 +161,11 @@ module Fmspec
       def keyable? = items.all?(&:keyable?)
 
       def problem(value)
-        return "要素が #{items.length} 個の Array ではありません" unless value.is_a?(Array) && value.length == items.length
+        return Fmspec::Messages.t(:"types.not_an_array_of_elements", items: items.length) unless value.is_a?(Array) && value.length == items.length
 
         items.zip(value).each_with_index do |(t, v), i|
           inner = t.problem(v)
-          return "#{i} 番目の要素: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.element", i: i, inner: inner) if inner
         end
         nil
       end
@@ -185,9 +185,9 @@ module Fmspec
       attr_reader :fields
 
       def initialize(fields)
-        raise BuildError, "record にはフィールドが1つ以上必要です" if fields.empty?
+        raise BuildError, Fmspec::Messages.t(:"types.record_needs_at_least_one_field") if fields.empty?
 
-        @fields = fields.to_h { |name, t| [name.to_sym, Types.coerce(t, "record のフィールド #{name}")] }.freeze
+        @fields = fields.to_h { |name, t| [name.to_sym, Types.coerce(t, Fmspec::Messages.t(:"types.field_of_record", name: name))] }.freeze
         freeze
       end
 
@@ -197,12 +197,12 @@ module Fmspec
       def keyable? = fields.values.all?(&:keyable?)
 
       def problem(value)
-        return "Hash ではありません" unless value.is_a?(Hash)
-        return "フィールドは #{fields.keys.join(', ')} です" unless value.keys.map(&:to_sym).sort == fields.keys.sort
+        return Fmspec::Messages.t(:"types.not_a_hash") unless value.is_a?(Hash)
+        return Fmspec::Messages.t(:"types.the_fields_are", fields: fields.keys.join(', ')) unless value.keys.map(&:to_sym).sort == fields.keys.sort
 
         fields.each do |n, t|
           inner = t.problem(Record.field(value, n))
-          return "フィールド #{n}: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.field", n: n, inner: inner) if inner
         end
         nil
       end
@@ -225,7 +225,7 @@ module Fmspec
       attr_reader :inner
 
       def initialize(inner)
-        @inner = Types.coerce(inner, "option の中身")
+        @inner = Types.coerce(inner, Fmspec::Messages.t(:"types.content_of_option"))
         freeze
       end
 
@@ -244,8 +244,8 @@ module Fmspec
       attr_reader :elem
 
       def initialize(elem)
-        @elem = Types.coerce(elem, "set_of の要素")
-        raise BuildError, "set_of の要素の型 #{@elem} は、値が少なく、set、map、list を含まない型に限ります" unless @elem.keyable?
+        @elem = Types.coerce(elem, Fmspec::Messages.t(:"types.element_of_set_of"))
+        raise BuildError, Fmspec::Messages.t(:"types.the_element_type_of_set_of", elem: @elem) unless @elem.keyable?
 
         freeze
       end
@@ -255,11 +255,11 @@ module Fmspec
       def to_s = "set_of(#{elem})"
 
       def problem(value)
-        return "Set ではありません" unless value.is_a?(::Set) || value.is_a?(Array)
+        return Fmspec::Messages.t(:"types.not_a_set") unless value.is_a?(::Set) || value.is_a?(Array)
 
         value.each do |v|
           inner = elem.problem(v)
-          return "要素 #{v.inspect}: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.element_2", v: v.inspect, inner: inner) if inner
         end
         nil
       end
@@ -281,9 +281,9 @@ module Fmspec
       attr_reader :key, :value
 
       def initialize(key, value)
-        @key = Types.coerce(key, "map_of のキー")
-        @value = Types.coerce(value, "map_of の値")
-        raise BuildError, "map_of のキーの型 #{@key} は、値が少なく、set、map、list を含まない型に限ります" unless @key.keyable?
+        @key = Types.coerce(key, Fmspec::Messages.t(:"types.key_of_map_of"))
+        @value = Types.coerce(value, Fmspec::Messages.t(:"types.value_of_map_of"))
+        raise BuildError, Fmspec::Messages.t(:"types.the_key_type_of_map_of", key: @key) unless @key.keyable?
 
         freeze
       end
@@ -293,14 +293,14 @@ module Fmspec
       def to_s = "map_of(#{key}, #{value})"
 
       def problem(map)
-        return "Hash ではありません" unless map.is_a?(Hash)
+        return Fmspec::Messages.t(:"types.not_a_hash") unless map.is_a?(Hash)
 
         map.each do |k, v|
           inner = key.problem(k)
-          return "キー #{k.inspect}: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.key", k: k.inspect, inner: inner) if inner
 
           inner = value.problem(v)
-          return "キー #{k.inspect} の値: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.value_of_key", k: k.inspect, inner: inner) if inner
         end
         nil
       end
@@ -320,8 +320,8 @@ module Fmspec
       attr_reader :elem, :max
 
       def initialize(elem, max)
-        @elem = Types.coerce(elem, "list_of の要素")
-        raise BuildError, "list_of の max: は0以上の整数で書きます: #{max.inspect}" unless max.is_a?(Integer) && max >= 0
+        @elem = Types.coerce(elem, Fmspec::Messages.t(:"types.element_of_list_of"))
+        raise BuildError, Fmspec::Messages.t(:"types.max_of_list_of_must_be", max: max.inspect) unless max.is_a?(Integer) && max >= 0
 
         @max = max
         freeze
@@ -332,12 +332,12 @@ module Fmspec
       def to_s = "list_of(#{elem}, max: #{max})"
 
       def problem(value)
-        return "Array ではありません" unless value.is_a?(Array)
-        return "要素が #{value.length} 個あり、上限 #{max} を超えます" if value.length > max
+        return Fmspec::Messages.t(:"types.not_an_array") unless value.is_a?(Array)
+        return Fmspec::Messages.t(:"types.elements_exceed_the_limit", value: value.length, max: max) if value.length > max
 
         value.each_with_index do |v, i|
           inner = elem.problem(v)
-          return "#{i} 番目の要素: #{inner}" if inner
+          return Fmspec::Messages.t(:"types.element", i: i, inner: inner) if inner
         end
         nil
       end
@@ -377,13 +377,12 @@ module Fmspec
       when Int, Bool, Enum, Tuple, Record, Option, SetOf, MapOf, ListOf then spec
       when Range
         unless spec.begin.is_a?(Integer) && spec.end.is_a?(Integer)
-          raise BuildError, "#{what}: 範囲は両端が整数でなければなりません: #{spec.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"types.both_ends_of_a_range_must", what: what, spec: spec.inspect)
         end
 
         int_range(spec.begin, spec.end, spec.exclude_end?)
       else
-        raise BuildError, "#{what}: 型が必要です（int(0..3)、bool、enum、tuple、record、option、set_of、map_of、list_of、" \
-                          "または整数の範囲）: #{spec.inspect}"
+        raise BuildError, Fmspec::Messages.t(:"types.a_type_is_required_int_0", what: what, spec: spec.inspect)
       end
     end
 
@@ -393,11 +392,11 @@ module Fmspec
     def int_range(low, high, exclusive)
       written = "#{low}#{exclusive ? '...' : '..'}#{high}"
       unless [low, high].all? { |bound| bound.between?(I64_MIN, I64_MAX) }
-        raise BuildError, "整数型の範囲は符号付き64ビット整数に収めます: #{written}"
+        raise BuildError, Fmspec::Messages.t(:"types.an_integer_range_must_fit_in_2", written: written)
       end
 
       last = exclusive ? high - 1 : high
-      raise BuildError, "整数型の範囲が不正です: #{written}" if last < I64_MIN || low > last
+      raise BuildError, Fmspec::Messages.t(:"types.invalid_integer_range_2", written: written) if last < I64_MIN || low > last
 
       Int.new(low, last)
     end

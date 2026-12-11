@@ -80,10 +80,10 @@ module Fmspec
       known = @reach_ir["invariants"].map { |i| i["name"] }.grep(/\Areachable\./).map { |n| n.delete_prefix("reachable.") }
       wanted = names ? Array(names).map(&:to_s) : known
       unknown = wanted - known
-      raise ArgumentError, "宣言していない reachable です: #{unknown.join(', ')}" unless unknown.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.reachable_that_was_not_declared", unknown: unknown.join(', ')) unless unknown.empty?
 
       bad = options.keys & %i[deadlock actions invariants contracts certificate]
-      raise ArgumentError, "reachability は #{bad.join(', ')} を受け付けません" unless bad.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.reachability_does_not_accept", bad: bad.join(', ')) unless bad.empty?
 
       probe = probe_model
       wanted.to_h do |name|
@@ -101,7 +101,7 @@ module Fmspec
     def liveness(names = nil, max_states: nil, max_time_ms: nil, max_eval_depth: nil, max_eval_calls: nil)
       wanted = names ? Array(names).map(&:to_sym) : @leads.map { |l| l[:name] }
       unknown = wanted - @leads.map { |l| l[:name] }
-      raise ArgumentError, "宣言していない leads_to です: #{unknown.join(', ')}" unless unknown.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.leads_to_that_was_not_declared", unknown: unknown.join(', ')) unless unknown.empty?
 
       wanted.to_h do |name|
         spec = @leads.find { |l| l[:name] == name }
@@ -195,7 +195,7 @@ module Fmspec
     #
     # 結果は、その値のモデルについての判定である。定数のほかの値については何も主張しない。
     def with(**overrides)
-      raise BuildError, "#{name} は Fmspec.define で定義した仕様ではないので、定数を上書きできません" unless @definition
+      raise BuildError, Fmspec::Messages.t(:"model.was_not_defined_with_fmspec_define", name: name) unless @definition
 
       @definition.call(@overrides.merge(overrides.transform_keys(&:to_sym)))
     end
@@ -209,7 +209,7 @@ module Fmspec
     #
     # 各結果は、その組み合わせのモデルについての判定であり、定数一般についての主張ではない。
     def sweep(**domains)
-      raise ArgumentError, "sweep には、定数の名前と値の候補を1つ以上渡します" if domains.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.sweep_takes_at_least_one_constant") if domains.empty?
 
       names = domains.keys.map(&:to_sym)
       candidates = domains.map { |key, domain| sweep_candidates(key, domain) }
@@ -250,7 +250,7 @@ module Fmspec
     # 結果の `coverage` で、テストが確実に通ったモデルの状態と遷移の割合を確かめられる。
     def test(binding, cases: 100, steps: 20, seed: nil, replay: nil, paths: nil, shrink: true, shrink_runs: 200,
              actions: nil, max_candidates: nil)
-      raise ArgumentError, "replay と paths は同時に指定できません" if replay && paths
+      raise ArgumentError, Fmspec::Messages.t(:"model.replay_and_paths_cannot_be_given") if replay && paths
 
       run = test_run(binding, cases: cases, steps: steps, seed: seed, shrink: shrink, shrink_runs: shrink_runs,
                               actions: actions, max_candidates: max_candidates)
@@ -271,10 +271,10 @@ module Fmspec
     # 結果の `cases` はたどった状態の数、`matched_steps` は照合した遷移の数である。
     def test_function(binding, max_states: 10_000, max_depth: nil, actions: nil, max_candidates: nil)
       unless binding.is_a?(FunctionBinding) && binding.model.equal?(self)
-        raise ArgumentError, "この仕様の bind_function の binding ではありません"
+        raise ArgumentError, Fmspec::Messages.t(:"model.this_is_not_a_bind_function")
       end
-      raise ArgumentError, "max_states は1以上の整数です" unless max_states.is_a?(Integer) && max_states >= 1
-      raise ArgumentError, "max_depth は1以上の整数です" unless max_depth.nil? || (max_depth.is_a?(Integer) && max_depth >= 1)
+      raise ArgumentError, Fmspec::Messages.t(:"model.max_states_must_be_an_integer") unless max_states.is_a?(Integer) && max_states >= 1
+      raise ArgumentError, Fmspec::Messages.t(:"model.max_depth_must_be_an_integer") unless max_depth.nil? || (max_depth.is_a?(Integer) && max_depth >= 1)
 
       options = {}
       options["actions"] = Array(actions).map(&:to_s) if actions
@@ -294,7 +294,7 @@ module Fmspec
     # binding が注入する内部選択は入力に含める。注入しない内部選択がある操作では、モデルが最初に列挙した
     # 遷移をたどる前提で経路を作るので、実装が別の遷移を選ぶと、その経路は :inconclusive（invalid_input）になる。
     def test_paths(binding, max_steps: 20, max_states: nil, max_time_ms: nil, actions: nil)
-      raise ArgumentError, "max_steps は1以上の整数です" unless max_steps.is_a?(Integer) && max_steps >= 1
+      raise ArgumentError, Fmspec::Messages.t(:"model.max_steps_must_be_an_integer") unless max_steps.is_a?(Integer) && max_steps >= 1
 
       test_run(binding, actions: actions).paths(max_steps: max_steps, max_states: max_states, max_time_ms: max_time_ms)
     end
@@ -313,12 +313,12 @@ module Fmspec
 
     def sweep_candidates(name, domain)
       unless domain.is_a?(Range) || domain.is_a?(Array)
-        raise ArgumentError, "定数 #{name} の候補は、範囲か配列で書きます: #{domain.inspect}"
+        raise ArgumentError, Fmspec::Messages.t(:"model.the_candidates_of_constant_must_be", name: name, domain: domain.inspect)
       end
-      raise ArgumentError, "定数 #{name} の候補の範囲に終わりがありません" if domain.is_a?(Range) && domain.end.nil?
+      raise ArgumentError, Fmspec::Messages.t(:"model.the_candidate_range_of_constant_has", name: name) if domain.is_a?(Range) && domain.end.nil?
 
       values = domain.to_a
-      raise ArgumentError, "定数 #{name} の候補が空です" if values.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.the_candidates_of_constant_are_empty", name: name) if values.empty?
 
       values
     end
@@ -351,9 +351,9 @@ module Fmspec
     end
 
     def test_run(binding, cases: 0, steps: 0, seed: nil, shrink: true, shrink_runs: 200, actions: nil, max_candidates: nil)
-      raise ArgumentError, "この仕様の binding ではありません" unless binding.is_a?(Binding) && binding.model.equal?(self)
-      raise ArgumentError, "bind_function の binding は test_function で検査します" if binding.is_a?(FunctionBinding)
-      raise ArgumentError, "cases と steps は0以上の整数です" unless [cases, steps].all? { |n| n.is_a?(Integer) && n >= 0 }
+      raise ArgumentError, Fmspec::Messages.t(:"model.this_is_not_a_binding_of") unless binding.is_a?(Binding) && binding.model.equal?(self)
+      raise ArgumentError, Fmspec::Messages.t(:"model.check_a_bind_function_binding_with") if binding.is_a?(FunctionBinding)
+      raise ArgumentError, Fmspec::Messages.t(:"model.cases_and_steps_must_be_integers") unless [cases, steps].all? { |n| n.is_a?(Integer) && n >= 0 }
 
       options = {}
       options["actions"] = Array(actions).map(&:to_s) if actions
@@ -371,7 +371,7 @@ module Fmspec
 
     def condition_options(conditions)
       unknown = conditions.keys - %i[deadlock actions invariants contracts]
-      raise ArgumentError, "未知のオプション: #{unknown.join(', ')}" unless unknown.empty?
+      raise ArgumentError, Fmspec::Messages.t(:"model.unknown_options", unknown: unknown.join(', ')) unless unknown.empty?
 
       options = {}
       options["deadlock"] = conditions[:deadlock] ? true : false if conditions.key?(:deadlock)

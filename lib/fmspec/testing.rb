@@ -54,7 +54,7 @@ module Fmspec
     # `max_time_ms` は時間の上限（ミリ秒）で、達すると探索を打ち切る（`Coverage#complete?` が偽になる）。
     # 縮小や再実行の試行は数えない。
     def coverage(max_states: nil, max_time_ms: nil)
-      raise ArgumentError, "この結果はカバレッジを記録していません" unless @coverage
+      raise ArgumentError, Fmspec::Messages.t(:"testing.this_result_did_not_record_coverage") unless @coverage
 
       @coverage.call(max_states, max_time_ms)
     end
@@ -92,12 +92,12 @@ module Fmspec
 
     def to_s
       r = @result
-      return "Passed: #{@model.name}（#{r.cases} ケース、照合済み #{r.matched_steps} ステップ、seed #{r.seed}）\n" if r.passed?
+      return Fmspec::Messages.t(:"testing.passed_cases_steps_checked_seed", model: @model.name, r: r.cases, r3: r.matched_steps, r4: r.seed) if r.passed?
 
       lines = ["#{HEADINGS.fetch(r.status)}: #{@model.name}#{subject}"]
-      lines << "  seed: #{r.seed}#{r.case_seed && r.case_seed != r.seed ? "（ケースの seed: #{r.case_seed}）" : ''}"
+      lines << "  seed: #{r.seed}#{r.case_seed && r.case_seed != r.seed ? Fmspec::Messages.t(:"testing.case_seed", seed: r.case_seed) : ''}"
       r.steps.each_with_index { |s, i| lines << "  #{i + 1}. #{s.action}(#{pairs(s.args)})" }
-      lines << "  （縮小前は #{r.original_steps} ステップ）" if r.original_steps && r.original_steps > r.steps.length
+      lines << Fmspec::Messages.t(:"testing.steps_before_shrinking", r: r.original_steps) if r.original_steps && r.original_steps > r.steps.length
       lines.concat(details)
       lines.join("\n") + "\n"
     end
@@ -111,7 +111,7 @@ module Fmspec
     def subject
       case @result.status
       when :conformance_failure then " / #{mismatch.empty? ? 'observation' : mismatch.join(', ')}"
-      when :inconclusive then "（#{@result.reason}）"
+      when :inconclusive then Fmspec::Messages.t(:"common.detail", text: @result.reason)
       when :model_violation, :model_error then " / #{@result.detail.dig('property', 'name') || @result.detail.dig('property', 'action')}"
       else ""
       end
@@ -125,10 +125,9 @@ module Fmspec
         ["  #{r.exception.class}: #{r.exception.message}"] + locations
       when :inconclusive
         if r.reason == :incomplete_paths
-          ["  #{r.cases} 経路はすべて成功しましたが、テスト経路の探索を打ち切ったので、" \
-           "経路は到達可能な状態と入力の組の一部しか覆っていません。成功として扱いません"]
+          [Fmspec::Messages.t(:"testing.all_paths_passed_but_the_search", r: r.cases)]
         else
-          ["  照合済み #{r.matched_steps} ステップ。未完了のケースを含む実行は、成功として扱いません"]
+          [Fmspec::Messages.t(:"testing.steps_checked_a_run_that_includes", r: r.matched_steps)]
         end
       else ["  #{JSON.generate(r.detail)}"]
       end
@@ -232,7 +231,7 @@ module Fmspec
     # モデル検査のトレースを、再実行する操作列にする。内部選択は、binding が注入するものだけを入力に含める。
     def trace_inputs(trace)
       trace.steps.map do |step|
-        handler = @binding.commands.fetch(step.action) { raise ArgumentError, "トレースの操作 #{step.action} の command がありません" }
+        handler = @binding.commands.fetch(step.action) { raise ArgumentError, Fmspec::Messages.t(:"testing.no_command_for_the_action_of", step: step.action) }
         decode(step.action, step.args.merge(step.choices.slice(*handler.inject.map(&:to_s))))
       end
     end
@@ -258,7 +257,7 @@ module Fmspec
       end]
     end
 
-    def arg_types(action) = @arg_types.fetch(action) { raise ArgumentError, "未定義の操作 #{action}" }
+    def arg_types(action) = @arg_types.fetch(action) { raise ArgumentError, Fmspec::Messages.t(:"testing.undefined_action", action: action) }
 
     def run(seed, collector, &next_input)
       context = begin

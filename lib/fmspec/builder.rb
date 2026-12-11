@@ -11,8 +11,7 @@ module Fmspec
 
     def method_missing(name, *)
       ::Kernel.raise ::Fmspec::BuildError,
-                     "#{@what} は値を持ちません（#{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します。" \
-                     "値に名前を付けて使い回すなら、操作の中では `名前 = expr { 式 }`、仕様全体では `define` を使います"
+                     ::Fmspec::Messages.t(:"builder.has_no_value_called_use_it", what: @what, name: name)
     end
 
     def respond_to_missing?(*) = false
@@ -69,7 +68,7 @@ module Fmspec
     def enum(name, *labels)
       type = Types::Enum.new(name.to_sym, labels.flatten)
       known = @enums[type.name]
-      raise BuildError, "列挙型 #{name} は、別のラベルで宣言済みです" if known && known != type
+      raise BuildError, Fmspec::Messages.t(:"builder.enum_is_already_declared_with_different", name: name) if known && known != type
 
       @enums[type.name] = type
     end
@@ -81,7 +80,7 @@ module Fmspec
     # 初期値の候補を `initial_in:` に並べると（`initial_in: 0..2`、`initial_in: [Set[], Set[:apple]]`）、
     # 状態変数ごとの候補の組み合わせがすべて初期状態になる。bool、int、enum の型を書くと、その型の値すべてが候補になる。
     def state(name, type, initial: NONE, initial_in: NONE)
-      Builder.identifier!(name, "状態変数")
+      Builder.identifier!(name, Fmspec::Messages.t(:"builder.state_variable"))
       add_state(name, type, caller_locations(1, 1), initial: initial, initial_in: initial_in)
     end
 
@@ -96,23 +95,23 @@ module Fmspec
       return if call.is_a?(Prism::CallNode) && call.receiver.is_a?(Prism::CallNode) && call.receiver.name == :s &&
                 call.name.to_s == name.to_s && call.arguments.nil? && call.block.nil?
 
-      raise BuildError, "#{what}の名前 #{name.to_s.inspect} は、式ブロックで s.#{name} と書けません。英数字と _ の名前にします"
+      raise BuildError, Fmspec::Messages.t(:"builder.name_cannot_be_written_as_s", what: what, name: name.to_s.inspect, name3: name)
     end
 
     # 状態変数を加える。プロセスと移行の展開は、識別子でない名前でここを呼ぶ。
     def add_state(name, type, locations, initial: NONE, initial_in: NONE)
-      claim(name, "状態変数")
-      type = Types.coerce(type, "状態変数 #{name}")
+      claim(name, Fmspec::Messages.t(:"builder.state_variable"))
+      type = Types.coerce(type, Fmspec::Messages.t(:"builder.state_variable_2", name: name))
       entry = { name: name.to_sym, type: type, source: source_of(locations) }
       if initial_in.equal?(NONE) == initial.equal?(NONE)
-        raise BuildError, "状態変数 #{name} には initial と initial_in のどちらか一方を書きます"
+        raise BuildError, Fmspec::Messages.t(:"builder.state_variable_takes_exactly_one_of", name: name)
       end
 
       if initial_in.equal?(NONE)
         entry[:initial] = initial_node(name, type, initial)
       else
         candidates = initial_candidates(name, type, initial_in)
-        raise BuildError, "状態変数 #{name} の initial_in が空です" if candidates.empty?
+        raise BuildError, Fmspec::Messages.t(:"builder.initial_in_of_state_variable_is", name: name) if candidates.empty?
 
         entry[:initial_in] = candidates.map { |v| initial_node(name, type, v) }
       end
@@ -124,7 +123,7 @@ module Fmspec
     # Ghost State（仕様書 §12.3）。履歴を記録する有限の補助状態で、モデルの上では普通の状態変数である。
     # 実装との照合では、実際の外部イベント（fake が記録した呼び出しなど）から観測する。
     def ghost(name, type, initial:)
-      Builder.identifier!(name, "状態変数")
+      Builder.identifier!(name, Fmspec::Messages.t(:"builder.state_variable"))
       add_state(name, type, caller_locations(1, 1), initial: initial)
       @states.last[:ghost] = true
       nil
@@ -137,8 +136,8 @@ module Fmspec
     def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "ドメイン: #{where}: ブロックが必要です" unless block
-      raise BuildError, "ドメイン: #{where}: domain は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.domain_a_block_is_required", where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.domain_domain_takes_no_arguments", where: where) unless rest.empty? && options.empty?
 
       InvariantAST::Domain.new(block, location)
     end
@@ -149,9 +148,9 @@ module Fmspec
     def initially(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "初期条件: #{where}: initially は引数を取りません" unless rest.empty? && options.empty?
-      raise BuildError, "initially は1つだけ書けます" if @initially
+      raise BuildError, Fmspec::Messages.t(:"builder.initial_condition_a_block_is_required", where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.initial_condition_initially_takes_no_arguments", where: where) unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.only_one_initially_is_allowed") if @initially
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :initially)
@@ -166,9 +165,9 @@ module Fmspec
     # 定数の値（`Model#with` で上書きしたなら、上書きした値）を Ruby の値で返す。
     # 状態の型やプロセスの数を定数で決めるのに使える（`cap = constant :capacity, 3`、`int(0..cap + 1)`）。
     def constant(name, *args)
-      Builder.identifier!(name, "定数")
-      claim(name, "定数")
-      raise BuildError, "constant は constant(名前, 値) か constant(名前, 型, 値) と書きます" unless [1, 2].include?(args.length)
+      Builder.identifier!(name, Fmspec::Messages.t(:"builder.constant"))
+      claim(name, Fmspec::Messages.t(:"builder.constant"))
+      raise BuildError, Fmspec::Messages.t(:"builder.write_constant_as_constant_name_value") unless [1, 2].include?(args.length)
 
       key = name.to_sym
       overridden = @overrides.key?(key)
@@ -177,11 +176,11 @@ module Fmspec
       if args.length == 1
         declared = Expr.lift(args[0], enums: declared_enums)
         @constant_types[key] = Types.kind_type(declared.kind)
-        @constants[key] = overridden ? Expr.lift(value, declared.kind, enums: declared_enums).expect(declared.kind, "定数 #{name} の上書きの値") : declared
+        @constants[key] = overridden ? Expr.lift(value, declared.kind, enums: declared_enums).expect(declared.kind, Fmspec::Messages.t(:"builder.override_value_of_constant", name: name)) : declared
       else
-        type = Types.coerce(args[0], "定数 #{name}")
+        type = Types.coerce(args[0], Fmspec::Messages.t(:"builder.constant_2", name: name))
         @constant_types[key] = type
-        type.check!(value, overridden ? "定数 #{name} の上書きの値" : "定数 #{name} の値")
+        type.check!(value, overridden ? Fmspec::Messages.t(:"builder.override_value_of_constant", name: name) : Fmspec::Messages.t(:"builder.value_of_constant", name: name))
         @constants[key] = Expr.lift(value, type.kind, enums: declared_enums)
       end
       value
@@ -190,9 +189,9 @@ module Fmspec
     # 操作。キーワードは公開引数で、値はそのドメイン（型、または整数の範囲）。
     # ブロックは、状態と各引数を受け取る。それらは値を持たず、ブロックの中の式ブロック（guard など）で名前として参照する。
     def action(name, **params, &block)
-      raise BuildError, "操作 #{name} にはブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.action_requires_a_block", name: name) unless block
 
-      claim(name, "操作", :action)
+      claim(name, Fmspec::Messages.t(:"builder.action"), :action)
       builder = ActionBuilder.new(self, name.to_sym, params, source_of(caller_locations(1, 1)))
       action, contracts = builder.build(&block)
       @actions << action
@@ -222,19 +221,19 @@ module Fmspec
     #                max_crashes: とは一緒に書けない
     #   symmetric    真なら、インスタンスを入れ替えても区別がないと宣言する（`symmetric` を参照）
     def process(name, count: 1, crash: nil, crash_at: nil, max_crashes: nil, retries: nil, symmetric: false, &body)
-      raise BuildError, "プロセス #{name} にはブロックが必要です" unless body
+      raise BuildError, Fmspec::Messages.t(:"builder.process_requires_a_block", name: name) unless body
 
       declared = caller_locations(1, 1)
 
-      claim(name, "プロセス")
-      raise BuildError, "プロセス #{name} の count: は1以上の整数です: #{count.inspect}" unless count.is_a?(Integer) && count >= 1
+      claim(name, Fmspec::Messages.t(:"builder.process"))
+      raise BuildError, Fmspec::Messages.t(:"builder.count_of_process_must_be_an", name: name, count: count.inspect) unless count.is_a?(Integer) && count >= 1
 
       name = name.to_sym
       bodies = Array.new(count) { |id| Process::Body.new(self, name).tap { |b| b.instance_exec(id, &body) } }
       labels = bodies.first.steps.map(&:first)
-      raise BuildError, "プロセス #{name} にステップがありません" if labels.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.process_has_no_steps", name: name) if labels.empty?
       unless bodies.all? { |b| b.steps.map(&:first) == labels }
-        raise BuildError, "プロセス #{name} のステップの名前と順序は、インスタンスごとに同じにします"
+        raise BuildError, Fmspec::Messages.t(:"builder.the_step_names_and_order_of", name: name)
       end
 
       crash = crash_options(name, labels, bodies, crash, crash_at, max_crashes, retries)
@@ -253,7 +252,7 @@ module Fmspec
         process_crash(name, id, b, pc, labels, crash, location) if crash
       end
       if symmetric
-        raise BuildError, "プロセス #{name} の symmetric: には、2つ以上のインスタンスが必要です" if count < 2
+        raise BuildError, Fmspec::Messages.t(:"builder.symmetric_of_process_needs_at_least", name: name) if count < 2
 
         @symmetry << bodies.each_with_index.map do |b, id|
           crashes = crash && crash[:mode] == :restart ? ["#{name}[#{id}].crashes"] : []
@@ -269,7 +268,7 @@ module Fmspec
     # 検査は、隣り合うブロックを入れ替えてもモデルが変わらないことを確かめてから、代表元だけを探索する。
     def symmetric(*blocks)
       blocks = blocks.map { |b| Array(b).map(&:to_s) }
-      raise BuildError, "symmetric には2つ以上のブロックが必要です" if blocks.length < 2
+      raise BuildError, Fmspec::Messages.t(:"builder.symmetric_needs_at_least_two_blocks") if blocks.length < 2
 
       @symmetry << blocks
       nil
@@ -284,13 +283,12 @@ module Fmspec
     def invariant(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.invariant_a_block_is_required", name: name, where: where) unless block
       unless rest.empty? && options.empty?
-        raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです。" \
-                          "外側の値は constant で宣言して、const(:名前) で参照します"
+        raise BuildError, Fmspec::Messages.t(:"builder.invariant_invariant_takes_only_a_name", name: name, where: where)
       end
 
-      claim(name, "不変条件", :invariant)
+      claim(name, Fmspec::Messages.t(:"builder.invariant"), :invariant)
       expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
                                                       snapshot: @ast_snapshot)
       # 宣言の記録は、モデルへの登録と同じステップで作り、登録した宣言を指す（docs/plans/ast_unification.md の
@@ -309,16 +307,16 @@ module Fmspec
     def reachable(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "到達できることの検査 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.reachability_check_a_block_is_required", name: name, where: where) unless block
       unless name.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "到達できることの検査 #{name}: #{where}: reachable の引数は、名前のシンボル1つです"
+        raise BuildError, Fmspec::Messages.t(:"builder.reachability_check_reachable_takes_a_single", name: name, where: where)
       end
 
       qualified = :"reachable.#{name}"
-      claim(qualified, "不変条件", :invariant)
+      claim(qualified, Fmspec::Messages.t(:"builder.invariant"), :invariant)
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :reachable,
-                                                      what: "到達できることの検査 #{name}")
+                                                      what: Fmspec::Messages.t(:"builder.reachability_check", name: name))
       entry = { "name" => qualified.to_s, "expr" => { "not" => [expr] }, "source" => source_of([location]) }
       @reachables << entry
       @ast_records << [{ "kind" => "reachable", "name" => qualified.to_s }, projection, values]
@@ -335,13 +333,12 @@ module Fmspec
     def define(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "定義 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.definition_a_block_is_required", name: name, where: where) unless block
       unless name.is_a?(Symbol) && rest.empty?
-        raise BuildError, "定義 #{name}: #{where}: define の引数は、定義の名前のシンボル1つです"
+        raise BuildError, Fmspec::Messages.t(:"builder.definition_define_takes_a_single_name", name: name, where: where)
       end
       unless options.empty?
-        raise BuildError, "定義 #{name}: #{where}: 引数と戻り値の型を書いた定義は、function で書きます" \
-                          "（function(:#{name}, 引数: 型, ..., returns: 型)）"
+        raise BuildError, Fmspec::Messages.t(:"builder.definition_a_definition_with_parameter_and", name: name, where: where, name3: name)
       end
 
       @ast_definitions << InvariantAST.define(builder: self, name: name, block: block, location: location,
@@ -361,19 +358,19 @@ module Fmspec
     def function(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "関数 #{name}: #{where}: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.function_a_block_is_required", name: name, where: where) unless block
       unless name.is_a?(Symbol) && rest.empty?
-        raise BuildError, "関数 #{name}: #{where}: function の引数は、関数の名前のシンボルと、引数と戻り値の型です"
+        raise BuildError, Fmspec::Messages.t(:"builder.function_function_takes_the_name_symbol", name: name, where: where)
       end
 
       returns = options.fetch(:returns) do
-        raise BuildError, "関数 #{name}: #{where}: 戻り値の型を returns: に書きます"
+        raise BuildError, Fmspec::Messages.t(:"builder.function_give_the_return_type_as", name: name, where: where)
       end
       types = options.except(:returns).to_h do |parameter, type|
-        [parameter, Types.coerce(type, "関数 #{name} の引数 #{parameter}")]
+        [parameter, Types.coerce(type, Fmspec::Messages.t(:"builder.parameter_of_function", name: name, parameter: parameter))]
       end
       function = InvariantAST.function(builder: self, name: name, types: types,
-                                       returns: Types.coerce(returns, "関数 #{name} の戻り値"),
+                                       returns: Types.coerce(returns, Fmspec::Messages.t(:"builder.return_value_of_function", name: name)),
                                        block: block, location: location, snapshot: @ast_snapshot,
                                        index: @ast_definitions.length)
       @ast_definitions << function
@@ -393,9 +390,9 @@ module Fmspec
     def terminal(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "終端条件: #{where}: terminal は引数を取りません" unless rest.empty? && options.empty?
-      raise BuildError, "terminal は1つだけ書けます" if @terminal
+      raise BuildError, Fmspec::Messages.t(:"builder.terminal_condition_a_block_is_required", where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.terminal_condition_terminal_takes_no_arguments", where: where) unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.only_one_terminal_is_allowed") if @terminal
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :terminal)
@@ -414,12 +411,12 @@ module Fmspec
     #
     # 式ブロックからは、`s.rename.phase`、`s.rename.reached(:backfilled)`、`s.rename.during(:a, :b)` で段階を参照する。
     def migration(name, phases:, &block)
-      claim(name, "移行")
+      claim(name, Fmspec::Messages.t(:"builder.migration"))
       declared = caller_locations(1, 1)
       name = name.to_sym
       phases = Array(phases).map(&:to_sym)
-      raise BuildError, "移行 #{name} の phases: には2つ以上の段階を書きます" if phases.length < 2
-      raise BuildError, "移行 #{name} の段階の名前が重複しています" unless phases.uniq.length == phases.length
+      raise BuildError, Fmspec::Messages.t(:"builder.phases_of_migration_needs_at_least", name: name) if phases.length < 2
+      raise BuildError, Fmspec::Messages.t(:"builder.phase_names_of_migration_are_duplicated", name: name) unless phases.uniq.length == phases.length
 
       body = Migration::Body.new(name, phases)
       # ブロックは普通の Ruby で、中の advance と holds のブロックが式ブロックである。
@@ -429,7 +426,7 @@ module Fmspec
       phase = reference(:"#{name}.phase", "var")
       phases.each_cons(2) do |from, to|
         action = :"#{name}.#{to}"
-        claim(action, "操作", :action)
+        claim(action, Fmspec::Messages.t(:"builder.action"), :action)
         steps, location = body.advances[to] || [proc { |_s| nil }, caller_locations(1, 1)&.first]
         builder = Migration::StepBuilder.new(self, action, source_of([location]), phase, from, to)
         built, contracts = builder.build(&steps)
@@ -439,10 +436,10 @@ module Fmspec
       end
       body.invariants.each do |invariant, during, condition, location|
         qualified = :"#{name}.#{invariant}"
-        claim(qualified, "不変条件", :invariant)
+        claim(qualified, Fmspec::Messages.t(:"builder.invariant"), :invariant)
         node, projection, values = InvariantAST.convert(
           builder: self, name: nil, block: condition, location: location, snapshot: @ast_snapshot,
-          method: :holds, what: "不変条件 #{qualified}"
+          method: :holds, what: Fmspec::Messages.t(:"builder.invariant_2", qualified: qualified)
         )
         @ast_records << [{ "kind" => "holds", "name" => qualified.to_s }, projection, values]
         expr = Expr.new(node, :bool)
@@ -465,19 +462,19 @@ module Fmspec
     #
     # 経過を状態変数 `名前.elapsed` に持ち、不変条件 `名前` として検査する。
     def responds(name, within:, counting: nil, on_terminal: :violation, &block)
-      raise BuildError, "有界応答性 #{name} にはブロックが必要です" unless block
-      raise BuildError, "有界応答性 #{name} の within: は0以上の整数です: #{within.inspect}" unless within.is_a?(Integer) && within >= 0
+      raise BuildError, Fmspec::Messages.t(:"builder.bounded_response_requires_a_block", name: name) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.within_of_bounded_response_must_be", name: name, within: within.inspect) unless within.is_a?(Integer) && within >= 0
       unless %i[violation allowed].include?(on_terminal)
-        raise BuildError, "有界応答性 #{name} の on_terminal: は :violation か :allowed です: #{on_terminal.inspect}"
+        raise BuildError, Fmspec::Messages.t(:"builder.on_terminal_of_bounded_response_must", name: name, on_terminal: on_terminal.inspect)
       end
 
-      claim(name, "不変条件", :invariant)
-      claim(:"#{name}.elapsed", "状態変数")
+      claim(name, Fmspec::Messages.t(:"builder.invariant"), :invariant)
+      claim(:"#{name}.elapsed", Fmspec::Messages.t(:"builder.state_variable"))
       # ブロックは普通の Ruby で、中の trigger と response のブロックが式ブロックである。
       body = Response::Body.new(self, name)
       body.instance_eval(&block)
-      raise BuildError, "有界応答性 #{name} には trigger が必要です" unless body.triggers[:defined]
-      raise BuildError, "有界応答性 #{name} には response が必要です" unless body.responses[:defined]
+      raise BuildError, Fmspec::Messages.t(:"builder.bounded_response_requires_a_trigger", name: name) unless body.triggers[:defined]
+      raise BuildError, Fmspec::Messages.t(:"builder.bounded_response_requires_a_response", name: name) unless body.responses[:defined]
 
       @responses << Response::Spec.new(name: name.to_s, trigger: body.triggers, response: body.responses, within: within,
                                        counting: counting && Array(counting).map(&:to_s), on_terminal: on_terminal)
@@ -494,18 +491,18 @@ module Fmspec
     #     response { |s| s.done }
     #   end
     def leads_to(name, fair: [], &block)
-      raise BuildError, "上限のない応答 #{name}: ブロックが必要です" unless block
-      raise BuildError, "上限のない応答の名前はシンボルです: #{name.inspect}" unless name.is_a?(Symbol)
+      raise BuildError, Fmspec::Messages.t(:"builder.unbounded_response_a_block_is_required", name: name) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.the_name_of_an_unbounded_response", name: name.inspect) unless name.is_a?(Symbol)
 
       body = Liveness::Body.new(self, name)
       body.instance_eval(&block)
       %i[trigger response].each do |what|
-        raise BuildError, "上限のない応答 #{name} には #{what} が必要です" unless body.parts.key?(what)
+        raise BuildError, Fmspec::Messages.t(:"builder.unbounded_response_requires", name: name, what: what) unless body.parts.key?(what)
       end
 
       %i[trigger response].each do |what|
         qualified = :"leads_to.#{name}.#{what}"
-        claim(qualified, "不変条件", :invariant)
+        claim(qualified, Fmspec::Messages.t(:"builder.invariant"), :invariant)
         expr, projection, values, location = body.parts.fetch(what)
         entry = { "name" => qualified.to_s, "expr" => expr, "source" => source_of([location]) }
         @reachables << entry
@@ -523,7 +520,7 @@ module Fmspec
       return Expr.new({ ref => index }, @states[index][:type].kind) if index
       return @constants[name] if @constants.key?(name)
 
-      raise BuildError, "未定義の状態変数または定数です: #{name}"
+      raise BuildError, Fmspec::Messages.t(:"builder.undefined_state_variable_or_constant", name: name)
     end
 
     # 構文木から作る式の、状態の参照 `s.名前`。状態変数は宣言順の添字にする。定数は `const(:名前)` で参照する。
@@ -533,16 +530,16 @@ module Fmspec
       return Expr.new({ ref => index }, @states[index][:type].kind) if index
 
       if @constants.key?(name)
-        raise BuildError, "定数 #{name} は const(:#{name}) で参照します（s.名前 と t.名前 は状態変数だけを指します）"
+        raise BuildError, Fmspec::Messages.t(:"builder.constant_is_referenced_as_const_s", name: name, name3: name)
       end
 
-      raise BuildError, "遷移後の状態からは、プロセス #{name} の状態を参照できません" if @processes.key?(name) && ref == "next"
-      raise BuildError, "プロセス #{name} の状態は、#{name}[番号].名前 の形で参照します" if @processes.key?(name)
+      raise BuildError, Fmspec::Messages.t(:"builder.the_state_of_process_cannot_be", name: name) if @processes.key?(name) && ref == "next"
+      raise BuildError, Fmspec::Messages.t(:"builder.the_state_of_process_is_referenced", name: name, name3: name) if @processes.key?(name)
       if @migrations.key?(name)
-        raise BuildError, "移行 #{name} の段階は、#{name}.phase、#{name}.during(:段階, ...)、#{name}.reached(:段階) で参照します"
+        raise BuildError, Fmspec::Messages.t(:"builder.the_phase_of_migration_is_referenced", name: name, name3: name, name4: name, name5: name)
       end
 
-      raise BuildError, "未定義の状態変数です: #{name}"
+      raise BuildError, Fmspec::Messages.t(:"builder.undefined_state_variable", name: name)
     end
 
     def ast_process?(name) = @processes.key?(name)
@@ -561,7 +558,7 @@ module Fmspec
 
     # 構文木から作る式の、定数の参照 `const(:名前)`。IR の名前付き参照にし、使った定数を記録する。
     def ast_constant(name)
-      raise BuildError, "未定義の定数です: #{name}" unless @constants.key?(name)
+      raise BuildError, Fmspec::Messages.t(:"builder.undefined_constant", name: name) unless @constants.key?(name)
 
       @ast_constants[name] = @constants[name]
       Expr.new({ "const" => name.to_s }, @constant_types.fetch(name).kind)
@@ -571,17 +568,17 @@ module Fmspec
     def defined?(name) = @states.any? { |s| s[:name] == name.to_sym } || @constants.key?(name.to_sym)
 
     def state_index(name)
-      @states.index { |s| s[:name] == name.to_sym } or raise BuildError, "未定義の状態変数です: #{name}"
+      @states.index { |s| s[:name] == name.to_sym } or raise BuildError, Fmspec::Messages.t(:"builder.undefined_state_variable", name: name)
     end
 
     def claim_contract(name)
-      claim(name, "遷移契約", :contract)
+      claim(name, Fmspec::Messages.t(:"builder.transition_contract"), :contract)
     end
 
     # `definition` は、上書きを受け取ってモデルを作り直す手続き（`Model#with` が使う）。
     def build(definition: nil)
       unknown = @overrides.keys - @overridden
-      raise BuildError, "宣言していない定数は上書きできません: #{unknown.join(', ')}" unless unknown.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.constants_that_were_not_declared_cannot", unknown: unknown.join(', ')) unless unknown.empty?
 
       ir = to_ir
       # 構文木とIRの対応は、到達できることの検査の不変条件を加えたIRと照らす。加えるのは不変条件の末尾だけなので、
@@ -645,12 +642,12 @@ module Fmspec
       if Types.scalar?(type.kind)
         value = type.literal(initial)
         if type.is_a?(Types::Int) && !value.between?(type.min, type.max)
-          raise BuildError, "状態変数 #{name} の初期値 #{value} が #{type} の範囲外です"
+          raise BuildError, Fmspec::Messages.t(:"builder.initial_value_of_state_variable_is", name: name, value: value, type: type)
         end
 
         Expr.lift(value, type.kind).node
       else
-        type.check!(initial, "状態変数 #{name} の初期値")
+        type.check!(initial, Fmspec::Messages.t(:"builder.initial_value_of_state_variable", name: name))
         Expr.lift(initial, type.kind, enums: declared_enums).node
       end
     end
@@ -661,9 +658,9 @@ module Fmspec
       when Types::Bool, :bool then [false, true]
       when Types::Enum then initial_in.labels
       when Types::Common
-        raise BuildError, "状態変数 #{name} の initial_in に型を書けるのは bool、int、enum だけです"
+        raise BuildError, Fmspec::Messages.t(:"builder.initial_in_of_state_variable_accepts", name: name)
       when Enumerable then initial_in.to_a
-      else raise BuildError, "状態変数 #{name} の initial_in は、値の配列、範囲、または型です"
+      else raise BuildError, Fmspec::Messages.t(:"builder.initial_in_of_state_variable_must", name: name)
       end
     end
 
@@ -701,7 +698,7 @@ module Fmspec
       labels = pc.labels
       body.steps.each_with_index do |(label, block, location), k|
         action = :"#{prefix}.#{label}"
-        claim(action, "操作", :action)
+        claim(action, Fmspec::Messages.t(:"builder.action"), :action)
         builder = Process::StepBuilder.new(scope, action, source_of([location]),
                                            { index: index, type: pc, label: label }, pc[labels[k + 1]])
         built, contracts = builder.build(&block)
@@ -719,33 +716,33 @@ module Fmspec
     def crash_options(name, labels, bodies, mode, at, max_crashes, retries)
       if mode.nil?
         unless at.nil? && max_crashes.nil? && retries.nil?
-          raise BuildError, "プロセス #{name}: crash_at:、max_crashes:、retries: は crash: と一緒に書きます"
+          raise BuildError, Fmspec::Messages.t(:"builder.process_crash_at_max_crashes_and", name: name)
         end
-        raise BuildError, "プロセス #{name}: on_crash は crash: と一緒に書きます" if bodies.any?(&:crash)
+        raise BuildError, Fmspec::Messages.t(:"builder.process_on_crash_goes_with_crash", name: name) if bodies.any?(&:crash)
 
         return nil
       end
-      raise BuildError, "プロセス #{name} の crash: は :abort か :restart です: #{mode.inspect}" unless %i[abort restart].include?(mode)
+      raise BuildError, Fmspec::Messages.t(:"builder.crash_of_process_must_be_abort", name: name, mode: mode.inspect) unless %i[abort restart].include?(mode)
       if mode == :abort
-        raise BuildError, "プロセス #{name}: max_crashes: と retries: は crash: :restart で書きます" unless max_crashes.nil? && retries.nil?
+        raise BuildError, Fmspec::Messages.t(:"builder.process_max_crashes_and_retries_go", name: name) unless max_crashes.nil? && retries.nil?
         if bodies.any? { |b| !b.durable.empty? }
-          raise BuildError, "プロセス #{name}: durable: のローカル変数は crash: :restart で使います"
+          raise BuildError, Fmspec::Messages.t(:"builder.process_a_durable_local_variable_is", name: name)
         end
       end
-      raise BuildError, "プロセス #{name}: max_crashes: と retries: は一緒に書けません" unless max_crashes.nil? || retries.nil?
+      raise BuildError, Fmspec::Messages.t(:"builder.process_max_crashes_and_retries_cannot", name: name) unless max_crashes.nil? || retries.nil?
       if retries && !(retries.is_a?(Integer) && retries >= 1)
-        raise BuildError, "プロセス #{name} の retries: は1以上の整数です（再試行しないなら crash: :abort）: #{retries.inspect}"
+        raise BuildError, Fmspec::Messages.t(:"builder.retries_of_process_must_be_an", name: name, retries: retries.inspect)
       end
 
       max_crashes = retries || max_crashes || 1 if mode == :restart
       if mode == :restart && !(max_crashes.is_a?(Integer) && max_crashes >= 1)
-        raise BuildError, "プロセス #{name} の max_crashes: は1以上の整数です: #{max_crashes.inspect}"
+        raise BuildError, Fmspec::Messages.t(:"builder.max_crashes_of_process_must_be", name: name, max_crashes: max_crashes.inspect)
       end
 
       at = at.nil? ? labels.drop(1) : Array(at)
       unknown = at.reject { |label| label.is_a?(Symbol) && labels.include?(label) }
-      raise BuildError, "プロセス #{name} の crash_at: にないステップがあります: #{unknown.map(&:inspect).join(', ')}" unless unknown.empty?
-      raise BuildError, "プロセス #{name}: クラッシュしうる位置がありません。crash_at: で指定します" if at.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.crash_at_of_process_names_unknown", name: name, unknown: unknown.map(&:inspect).join(', ')) unless unknown.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.process_there_is_no_position_where", name: name) if at.empty?
 
       { mode: mode, at: labels & at, max_crashes: max_crashes, discard: !retries.nil?, crashed: mode == :abort || !retries.nil? }
     end
@@ -755,7 +752,7 @@ module Fmspec
     def process_crash(name, id, body, pc, labels, crash, declared)
       prefix = "#{name}[#{id}]"
       action = :"#{prefix}.crash"
-      claim(action, "操作", :action)
+      claim(action, Fmspec::Messages.t(:"builder.action"), :action)
       block, location = body.crash || [nil, declared]
       locals = body.locals.map do |local, *|
         [local, state_index(:"#{prefix}.#{local}"), body.durable.include?(local)]
@@ -791,10 +788,10 @@ module Fmspec
 
     # 名前の重複を拒否する。状態変数と定数は同じ名前空間で、操作、不変条件、遷移契約はそれぞれ別。
     def claim(name, what, space = :value)
-      raise BuildError, "#{what}の名前は Symbol か String で書きます: #{name.inspect}" unless name.is_a?(Symbol) || name.is_a?(String)
+      raise BuildError, Fmspec::Messages.t(:"builder.the_name_of_must_be_a", what: what, name: name.inspect) unless name.is_a?(Symbol) || name.is_a?(String)
 
       key = [space, name.to_sym]
-      raise BuildError, "#{what} #{name} は、#{@names[key]}として定義済みです" if @names.key?(key)
+      raise BuildError, Fmspec::Messages.t(:"builder.is_already_defined_as", what: what, name: name, names: @names[key]) if @names.key?(key)
 
       @names[key] = what
     end
@@ -821,7 +818,7 @@ module Fmspec
       @source = source
       # 型、または動的ドメイン（domain）。
       @params = params.map do |param, domain|
-        [param.to_sym, domain.is_a?(InvariantAST::Domain) ? domain : Types.coerce(domain, "操作 #{name} の引数 #{param}")]
+        [param.to_sym, domain.is_a?(InvariantAST::Domain) ? domain : Types.coerce(domain, Fmspec::Messages.t(:"builder.parameter_of_action", name: name, param: param))]
       end
       @choices = []
       # 引数と内部選択の、動的ドメインの式。
@@ -898,7 +895,7 @@ module Fmspec
     def build(&block)
       unless block.arity.negative? || block.arity == @params.length + 1
         names = ["s", *@params.map(&:first)].join(", ")
-        raise BuildError, "操作 #{@name} のブロックは |#{names}| を受け取ります"
+        raise BuildError, Fmspec::Messages.t(:"builder.the_block_of_action_takes", name: @name, names: names)
       end
 
       args = []
@@ -908,8 +905,8 @@ module Fmspec
         [param, type]
       end
       @args = args
-      instance_exec(Placeholder.new("操作 #{@name} の状態"),
-                    *@params.map { |param, _| Placeholder.new("操作 #{@name} の引数 #{param}") }, &block)
+      instance_exec(Placeholder.new(Fmspec::Messages.t(:"builder.the_state_of_action", name: @name)),
+                    *@params.map { |param, _| Placeholder.new(Fmspec::Messages.t(:"builder.parameter_of_action", name: @name, param: param)) }, &block)
 
       updates, output = merge
       action = {
@@ -937,11 +934,11 @@ module Fmspec
     def guard(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "操作 #{@name} の guard: #{where}: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の guard: #{where}: guard は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.guard_of_action_a_block_is", name: @name, where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.guard_of_action_guard_takes_no", name: @name, where: where) unless rest.empty? && options.empty?
 
       top_level!("guard")
-      expr, projection = convert_ast(block, location, :guard, "操作 #{@name} の guard")
+      expr, projection = convert_ast(block, location, :guard, Fmspec::Messages.t(:"builder.guard_of_action", name: @name))
       @guards << expr
       @ast_guards << projection
       nil
@@ -962,11 +959,11 @@ module Fmspec
     def expr(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "操作 #{@name} の expr: #{where}: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の expr: #{where}: expr は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.expr_of_action_a_block_is", name: @name, where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.expr_of_action_expr_takes_no", name: @name, where: where) unless rest.empty? && options.empty?
 
       top_level!("expr")
-      body, projection, name = convert_ast(block, location, :expr, "操作 #{@name} の expr", kind: nil)
+      body, projection, name = convert_ast(block, location, :expr, Fmspec::Messages.t(:"builder.expr_of_action", name: @name), kind: nil)
       @let_bodies[name] = body
       @ast_lets << { "name" => name.to_s, "block" => projection }
       nil
@@ -975,25 +972,24 @@ module Fmspec
     # 以前の名前付きの式の書き方。`expr` で書くことを案内する。
     def let(*)
       location = caller_locations(1, 1)&.first
-      raise BuildError, "操作 #{@name} の let: #{location && "#{location.path}:#{location.lineno}"}: " \
-                        "名前付きの式は、名前 = expr { 式 } と書きます（let は expr に改めました）"
+      raise BuildError, Fmspec::Messages.t(:"builder.let_of_action_write_a_named", name: @name, location: location && "#{location.path}:#{location.lineno}")
     end
 
     # 状態更新。`update(:sold) { s.sold + quantity }`。同時代入で、書かれていない変数は維持する。
     # 式は遷移前の状態で評価する。ブロックの書き方は guard と同じ。
     def update(target = nil, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
-      head = "操作 #{@name} の #{target} の更新: #{location && "#{location.path}:#{location.lineno}"}"
-      raise BuildError, "#{head}: ブロックが必要です" unless block
+      head = Fmspec::Messages.t(:"builder.update_of_in_action", name: @name, target: target, location: location && "#{location.path}:#{location.lineno}")
+      raise BuildError, Fmspec::Messages.t(:"builder.a_block_is_required", head: head) unless block
       unless target.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "#{head}: update の引数は、更新する状態変数の名前1つです"
+        raise BuildError, Fmspec::Messages.t(:"builder.update_takes_the_name_of_the", head: head)
       end
 
       index = @model.state_index(target)
       type = @model.states[index][:type]
-      raise BuildError, "操作 #{@name}: #{target} への代入が重複しています" if @branch.updates.key?(index)
+      raise BuildError, Fmspec::Messages.t(:"builder.action_is_assigned_more_than_once", name: @name, target: target) if @branch.updates.key?(index)
 
-      expr, projection = convert_ast(block, location, :update, "操作 #{@name} の #{target} の更新",
+      expr, projection = convert_ast(block, location, :update, Fmspec::Messages.t(:"builder.update_of_in_action_2", name: @name, target: target),
                                      name: target, kind: type.kind)
       @branch.updates[index] = expr
       @branch.ast_updates[index] = projection
@@ -1003,12 +999,12 @@ module Fmspec
     # 出力。`returns(int(0..9)) { s.sold }`。型を省略すると、式から決める（整数は範囲なし）。
     def returns(type = nil, &block)
       location = caller_locations(1, 1)&.first
-      raise BuildError, "操作 #{@name} の出力: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.output_of_action_a_block_is", name: @name) unless block
 
-      raise BuildError, "操作 #{@name}: returns が重複しています" if @branch.output
+      raise BuildError, Fmspec::Messages.t(:"builder.action_returns_is_given_more_than", name: @name) if @branch.output
 
-      type &&= Types.coerce(type, "操作 #{@name} の出力")
-      expr, projection = convert_ast(block, location, :returns, "操作 #{@name} の出力", kind: type&.kind)
+      type &&= Types.coerce(type, Fmspec::Messages.t(:"builder.output_of_action", name: @name))
+      expr, projection = convert_ast(block, location, :returns, Fmspec::Messages.t(:"builder.output_of_action", name: @name), kind: type&.kind)
       output!(expr, type)
       @branch.ast_output = projection
       nil
@@ -1018,13 +1014,13 @@ module Fmspec
     # 拒否も有効な遷移であり、guard のように遷移を無効にはしない（仕様書 §5.2、§12.1）。
     def accept_if(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
-      raise BuildError, "操作 #{@name} の accept_if: ブロックが必要です" unless block
-      raise BuildError, "操作 #{@name} の accept_if: accept_if は引数を取りません" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.accept_if_of_action_a_block", name: @name) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.accept_if_of_action_accept_if", name: @name) unless rest.empty? && options.empty?
 
       top_level!("accept_if")
-      raise BuildError, "操作 #{@name}: accept_if は1つだけ書けます" if @condition
+      raise BuildError, Fmspec::Messages.t(:"builder.action_only_one_accept_if_is", name: @name) if @condition
 
-      @condition, @ast_condition = convert_ast(block, location, :accept_if, "操作 #{@name} の accept_if")
+      @condition, @ast_condition = convert_ast(block, location, :accept_if, Fmspec::Messages.t(:"builder.accept_if_of_action", name: @name))
       nil
     end
 
@@ -1040,22 +1036,20 @@ module Fmspec
     # 名前は、呼ばれた順ではなく、呼び出しの位置の構文木の節点で決める（docs/plans/notation_revision.md の5）。
     def choose(domain = nil, *rest, **options)
       location = caller_locations(1, 1)&.first
-      head = "操作 #{@name} の内部選択: #{location && "#{location.path}:#{location.lineno}"}"
+      head = Fmspec::Messages.t(:"builder.choice_of_action", name: @name, location: location && "#{location.path}:#{location.lineno}")
       if domain.is_a?(Symbol)
-        raise BuildError, "#{head}: choose(:#{domain}, 型) は、#{domain} = choose(型) と書きます。" \
-                          "代入先の局所変数の名前が、内部選択の名前になります"
+        raise BuildError, Fmspec::Messages.t(:"builder.write_choose_type_instead_of_choose", head: head, domain: domain, domain3: domain)
       end
-      raise BuildError, "#{head}: choose の引数は、型か domain { ... } の1つです" unless domain && rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.choose_takes_a_type_or_domain", head: head) unless domain && rest.empty? && options.empty?
 
       top_level!("choose")
       name, call = InvariantAST::Locator.choice_name(@model.ast_snapshot, location, ast_owner, head)
       if (@choice_calls ||= []).any? { |seen| seen.equal?(call) }
-        raise BuildError, "#{head}: 同じ choose が2回以上実行されました。choose は、#{ast_owner} のブロックの直下に、" \
-                          "1回だけ実行される文として書きます"
+        raise BuildError, Fmspec::Messages.t(:"builder.the_same_choose_ran_more_than", head: head, ast_owner: ast_owner)
       end
       @choice_calls << call
       choose!(name, domain)
-      Placeholder.new("操作 #{@name} の内部選択 #{name}")
+      Placeholder.new(Fmspec::Messages.t(:"builder.choice_of_action_2", name: @name, name3: name))
     end
 
     # 内部選択の動的ドメイン。choose の2つ目の引数に渡す。ブロックは guard と同じく
@@ -1064,13 +1058,13 @@ module Fmspec
     #   i = choose(domain { s.unchecked })
     def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
-      raise BuildError, "操作 #{@name} の内部選択のドメイン: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.choice_domain_of_action_a_block", name: @name) unless block
       unless rest.empty? && options.empty?
-        raise BuildError, "操作 #{@name} の内部選択のドメイン: domain は引数を取りません"
+        raise BuildError, Fmspec::Messages.t(:"builder.choice_domain_of_action_domain_takes", name: @name)
       end
 
       top_level!("domain")
-      expr, projection = convert_ast(block, location, :domain, "操作 #{@name} の内部選択のドメイン", kind: nil)
+      expr, projection = convert_ast(block, location, :domain, Fmspec::Messages.t(:"builder.choice_domain_of_action", name: @name), kind: nil)
       InvariantAST::ChoiceDomain.new(expr, projection)
     end
 
@@ -1091,9 +1085,9 @@ module Fmspec
     #   ensures(:sold_grows) { |t| t.sold >= s.sold }
     def ensures(name = nil, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
-      raise BuildError, "操作 #{@name} の遷移契約 #{name}: ブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.transition_contract_of_action_a_block", name: @name, name3: name) unless block
       unless name.is_a?(Symbol) && rest.empty? && options.empty?
-        raise BuildError, "操作 #{@name}: ensures の引数は、遷移契約の名前のシンボル1つです"
+        raise BuildError, Fmspec::Messages.t(:"builder.action_ensures_takes_a_single_transition", name: @name)
       end
 
       top_level!("ensures")
@@ -1141,7 +1135,7 @@ module Fmspec
       )
       # 同じ操作の式ブロックは同じ Ruby の局所変数を読み、2回以上代入される名前は読まないので、値は食い違わない。
       @ast_values.merge!(values) do |key, old, new|
-        raise InternalError, "操作 #{@name}: 構築時の値 #{key} が式ブロックによって違います" unless old == new
+        raise InternalError, Fmspec::Messages.t(:"builder.action_build_time_value_differs_between", name: @name, key: key) unless old == new
 
         old
       end
@@ -1151,13 +1145,13 @@ module Fmspec
     # 内部選択を宣言し、その値の式を返す。domain は、型か domain。
     def choose!(name, domain)
       taken = (@params + @choices).any? { |n, _| n == name.to_sym }
-      raise BuildError, "操作 #{@name}: 引数 #{name} は定義済みです" if taken
+      raise BuildError, Fmspec::Messages.t(:"builder.action_parameter_is_already_defined", name: @name, name3: name) if taken
 
       type = if domain.is_a?(InvariantAST::ChoiceDomain)
                @ast_choices << { "index" => @choices.length, "block" => domain.projection }
-               domain_type(domain.expr, "内部選択 #{name}").tap { @domains[[:choice, @choices.length]] = domain.expr.node }
+               domain_type(domain.expr, Fmspec::Messages.t(:"builder.choice", name: name)).tap { @domains[[:choice, @choices.length]] = domain.expr.node }
              else
-               Types.coerce(domain, "操作 #{@name} の内部選択 #{name}")
+               Types.coerce(domain, Fmspec::Messages.t(:"builder.choice_of_action_2", name: @name, name3: name))
              end
       @choices << [name.to_sym, type]
       Expr.new({ "choice" => @choices.length - 1 }, type.kind)
@@ -1165,11 +1159,11 @@ module Fmspec
 
     def output!(expr, type)
       unless Types.scalar?(type ? type.kind : expr.kind)
-        raise BuildError, "操作 #{@name}: 出力の型は bool、int、enum に限ります（#{Types.kind_name(type ? type.kind : expr.kind)}）"
+        raise BuildError, Fmspec::Messages.t(:"builder.action_the_output_type_must_be", name: @name, kind_name: Types.kind_name(type ? type.kind : expr.kind))
       end
 
       type ||= output_type(expr)
-      @branch.output = [expr.expect(type.kind, "操作 #{@name} の出力"), type]
+      @branch.output = [expr.expect(type.kind, Fmspec::Messages.t(:"builder.output_of_action", name: @name)), type]
     end
 
     # 受理と拒否の枝の値の記録。書かれていない枝は、IRでは更新先の状態変数をそのまま残す。
@@ -1183,14 +1177,14 @@ module Fmspec
     def top_level!(what)
       return if @branch.equal?(@always)
 
-      raise BuildError, "操作 #{@name}: #{what} は on_accept と on_reject の外に書きます"
+      raise BuildError, Fmspec::Messages.t(:"builder.action_write_outside_on_accept_and", name: @name, what: what)
     end
 
     def branch(what, existing, &block)
       top_level!(what)
-      raise BuildError, "操作 #{@name}: #{what} にはブロックが必要です" unless block
-      raise BuildError, "操作 #{@name}: #{what} は1つだけ書けます" if existing
-      raise BuildError, "操作 #{@name}: #{what} の前に accept_if を書きます" unless @condition
+      raise BuildError, Fmspec::Messages.t(:"builder.action_requires_a_block_2", name: @name, what: what) unless block
+      raise BuildError, Fmspec::Messages.t(:"builder.action_only_one_is_allowed", name: @name, what: what) if existing
+      raise BuildError, Fmspec::Messages.t(:"builder.action_write_accept_if_before", name: @name, what: what) unless @condition
 
       @branch = Branch.empty
       block.call
@@ -1219,19 +1213,19 @@ module Fmspec
     def ast_domain(index, param, spec, args)
       domain, projection, values = InvariantAST.convert_domain(
         builder: @model, block: spec.block, location: spec.location, snapshot: @model.ast_snapshot, args: args,
-        what: "操作 #{@name} の引数 #{param} のドメイン"
+        what: Fmspec::Messages.t(:"builder.domain_of_parameter_of_action", name: @name, param: param)
       )
       record = { "kind" => "domain", "name" => @name.to_s, "index" => index, "block" => projection }
       record["values"] = InvariantAST.value_records(values) unless values.empty?
       @ast_domains << record
-      domain_type(domain, "引数 #{param}").tap { @domains[[:param, index]] = domain.node }
+      domain_type(domain, Fmspec::Messages.t(:"builder.parameter", param: param)).tap { @domains[[:param, index]] = domain.node }
     end
 
     def domain_type(domain, what)
       case domain.kind
       when Types::SetOf, Types::ListOf then domain.kind.elem
       else
-        raise BuildError, "操作 #{@name} の#{what}: ドメインは set_of か list_of の式です（#{Types.kind_name(domain.kind)} の式です）"
+        raise BuildError, Fmspec::Messages.t(:"builder.of_action_the_domain_must_be", name: @name, what: what, kind_name: Types.kind_name(domain.kind))
       end
     end
 
@@ -1253,16 +1247,16 @@ module Fmspec
       reject = @reject || Branch.empty
       (accept.updates.keys | reject.updates.keys).each do |target|
         name = @model.states[target][:name]
-        raise BuildError, "操作 #{@name}: #{name} への代入が重複しています" if updates.key?(target)
+        raise BuildError, Fmspec::Messages.t(:"builder.action_is_assigned_more_than_once_2", name: @name, name3: name) if updates.key?(target)
 
         current = Expr.new({ "var" => target }, @model.states[target][:type].kind)
         updates[target] = Functions.ite(@condition, accept.updates[target] || current, reject.updates[target] || current)
       end
       if accept.output || reject.output
-        raise BuildError, "操作 #{@name}: returns は on_accept と on_reject の両方に書きます" unless accept.output && reject.output
-        raise BuildError, "操作 #{@name}: returns が重複しています" if output
+        raise BuildError, Fmspec::Messages.t(:"builder.action_write_returns_in_both_on", name: @name) unless accept.output && reject.output
+        raise BuildError, Fmspec::Messages.t(:"builder.action_returns_is_given_more_than", name: @name) if output
         unless accept.output[1].kind == reject.output[1].kind
-          raise BuildError, "操作 #{@name}: on_accept と on_reject の出力の型が合いません"
+          raise BuildError, Fmspec::Messages.t(:"builder.action_the_output_types_of_on", name: @name)
         end
 
         type = [accept.output[1], reject.output[1]].find { |t| t != Types::ANY_INT } || Types::ANY_INT
@@ -1276,7 +1270,7 @@ module Fmspec
       @ensures.map do |name, source, fixed, ast|
         expr = if ast
                  # 出力の型は、操作のブロックを最後まで実行してから決まるので、ここで変換する。
-                 converted, projection = convert_ast(*ast, :ensures, "遷移契約 #{name}", name: name,
+                 converted, projection = convert_ast(*ast, :ensures, Fmspec::Messages.t(:"builder.transition_contract_2", name: name), name: name,
                                                                                            contract: { output: result&.kind })
                  @ast_contracts << [name, projection]
                  converted

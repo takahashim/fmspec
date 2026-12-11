@@ -27,12 +27,12 @@ module Fmspec
       private
 
       def define(what, rest, block, location)
-        raise BuildError, "上限のない応答 #{@name}: #{what} は1つだけ書けます" if @parts.key?(what)
-        raise BuildError, "上限のない応答 #{@name}: #{what} には、状態を受け取るブロックを渡します" if block.nil? || !rest.empty?
+        raise BuildError, Fmspec::Messages.t(:"liveness.unbounded_response_only_one_is_allowed", name: @name, what: what) if @parts.key?(what)
+        raise BuildError, Fmspec::Messages.t(:"liveness.unbounded_response_takes_a_block_that", name: @name, what: what) if block.nil? || !rest.empty?
 
         @parts[what] = InvariantAST.convert(builder: @model, name: nil, block: block, location: location,
                                             snapshot: @model.ast_snapshot, method: what,
-                                            what: "上限のない応答 #{@name} の #{what}") + [location]
+                                            what: Fmspec::Messages.t(:"liveness.of_unbounded_response", name: @name, what: what)) + [location]
       end
     end
 

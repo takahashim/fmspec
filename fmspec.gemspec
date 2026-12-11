@@ -14,7 +14,7 @@ Gem::Specification.new do |spec|
   # ソースインストールでは、エンジンのcrate、拡張、Nupur の写しをすべて同梱して cargo でビルドする。
   # ネットワークから取るのは crates.io の依存だけで、Nupur のリポジトリは要らない（仕様書 §3.2）。
   spec.files = Dir[
-    "lib/**/*.rb",
+    "lib/**/*.rb", "lib/fmspec/messages/*.yml",
     "ext/fmspec/{Cargo.toml,extconf.rb}", "ext/fmspec/src/**/*.rs",
     "crates/*/Cargo.toml", "crates/*/src/**/*.rs",
     "vendor/nupur/**/*", "vendor/nupur.sha256",
