@@ -1516,6 +1516,20 @@ Conformance failure: tickets / sold
 `TestResult#initial` は、そのケースの初期状態である。初期状態の候補が複数あるとき、ケースごとに seed で1つ選び、`setup` に渡す。
 `matched_steps` は、`command` を実行して戻り値と状態の照合まで完了した回数である。
 
+### 回帰テストの生成
+
+`TestResult#to_regression_test` と `Trace#to_regression_test` は、失敗した操作列（と初期状態）を再実行する回帰テストのソースを返す。
+不具合を直したあとも、同じ操作列が `:passed` になることを守る。
+
+```ruby
+puts result.to_regression_test(model: "Tickets", framework: :minitest) unless result.passed?
+```
+
+- 操作列は、seed ではなく、ソースに書き込む。`Trace` は JSON をそのまま埋め込む。
+- `model:` は、テストの中で仕様を指す式、`binding:` は binding を作る式（既定は `"build_binding"`）。
+- `framework:` は `:rspec`（既定）か `:minitest`。`expect:` を `:passed` 以外にすると、その状態を確かめる。
+- ファイルは作らない。置く場所は利用者が決める。
+
 ### カバレッジ
 
 `TestResult#coverage` は、テストが確実に通った仕様の状態と遷移を、到達可能な状態と遷移と比べる。
