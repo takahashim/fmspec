@@ -65,8 +65,10 @@ module CampfireExamples
         process :open_room do
           if %i[campfire in_txn_read].include?(variant)
             step(:load) { |s| guard { s.kind == :closed && s.members.include?(0) } }
-            step(:set_kind) { |_s| update(:kind) { :open } }
+            # ルームがジョブで消えたあとは、行がないので、更新は何も変えない（UPDATE は0行）。
+            step(:set_kind) { |s| update(:kind) { s.exists ? :open : s.kind } }
             # after_save_commit の grant_access_to_all_users。種類の書き換えとは別のトランザクションである。
+            # memberships には rooms への外部キーがないので、消えたルームにも、孤児のメンバーシップが挿入される。
             step(:grant_all) { |s| update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] } }
           elsif variant == :fixed
             # 種類の書き換えと全員の追加を1つのトランザクションで行い、依頼者がまだメンバーであることを確かめる。
@@ -89,7 +91,8 @@ module CampfireExamples
         process :join do
           step(:create) { |_s| update(:joined) { true } }
           # 開いたルームすべてに、1つの SQL 文でメンバーシップを足す。
-          step(:grant) { |s| update(:members) { s.kind == :open ? s.members.add(2) : s.members } }
+          # 消えたルームは、SQL 文の対象にならない（rooms から選ぶ）。
+          step(:grant) { |s| update(:members) { s.kind == :open && s.exists ? s.members.add(2) : s.members } }
         end
 
         # 破棄のジョブ（Room::DestroyJob）。再試行する。
