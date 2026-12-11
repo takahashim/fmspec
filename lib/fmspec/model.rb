@@ -223,6 +223,13 @@ module Fmspec
     # 実装との結合を宣言する（仕様書 §11.1）。ブロックの中で使うメソッドは Fmspec::Binding にある。
     def bind(&block) = Binding.new(self, &block)
 
+    # binding の雛形のソースを返す。仕様の状態変数、操作、プロセスのステップを、実装に結合する場所として並べる。
+    # 本体は `raise NotImplementedError` で、書き忘れた箇所は実行すると失敗する。`rails: true` なら
+    # `Fmspec::Rails.bind`（fmspec-rails）の形にする。`const` は、仕様を入れた定数の名前。
+    #
+    #   puts Counter.binding_scaffold(const: "Counter", rails: true)
+    def binding_scaffold(const: nil, rails: false) = BindingScaffold.render(self, const: const, rails: rails)
+
     # 純粋な遷移関数の実装との結合（Fmspec::FunctionBinding）。`test_function` で検査する。
     def bind_function(&block) = FunctionBinding.new(self, &block)
 

@@ -154,3 +154,22 @@ class BindingHelpersTest < Minitest::Test
     Order.delete_all
   end
 end
+
+class ScaffoldRailsTest < Minitest::Test
+  Spec = Fmspec.define(:scaffold_rails) do
+    state :count, int(0..3), initial: 0
+    process :worker, count: 2 do
+      step(:load) { |_s| unchanged }
+      step(:store) { |s| update(:count) { s.count + 1 } }
+    end
+    action :reset do |_s|
+      update(:count) { 0 }
+    end
+  end
+
+  def test_the_rails_scaffold_is_a_complete_rails_binding
+    text = Spec.binding_scaffold(const: "Spec", rails: true).sub("spec_binding = ", "")
+    binding = self.class.class_eval(text + "\n", __FILE__, __LINE__)
+    assert_instance_of Fmspec::Rails::Binding, binding
+  end
+end
