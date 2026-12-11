@@ -1,0 +1,32 @@
+[
+  {
+    "states": [
+      {"id":0,"name":"involvement","type":{"enum":"involvement"},"initial_in":[{"enum":{"type":"involvement","variant":"invisible"}},{"enum":{"type":"involvement","variant":"nothing"}},{"enum":{"type":"involvement","variant":"mentions"}},{"enum":{"type":"involvement","variant":"everything"}}]},
+      {"id":1,"name":"mentioned","type":{"bool":{}},"initial_in":[{"bool":false},{"bool":true}]},
+      {"id":2,"name":"connected","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":3,"name":"subscribed","type":{"bool":{}},"initial":{"bool":true}},
+      {"id":4,"name":"active","type":{"bool":{}},"initial":{"bool":true}},
+      {"id":5,"name":"unread","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":6,"name":"pushes","type":{"int":{"min":0,"max":2}},"initial":{"int":0}},
+      {"id":7,"name":"posted","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":8,"name":"connected_at_post","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":9,"name":"job_queued","type":{"bool":{}},"initial":{"bool":false}},
+      {"id":10,"name":"post[0].pc","type":{"enum":"post.pc"},"initial":{"enum":{"type":"post.pc","variant":"create"}}},
+      {"id":11,"name":"job[0].pc","type":{"enum":"job.pc"},"initial":{"enum":{"type":"job.pc","variant":"run"}}}
+    ],
+    "actions": [
+      {"name":"connect","params":[],"choices":[],"guard":{"not":[{"var":2}]},"updates":[{"target":2,"expr":{"bool":true}},{"target":5,"expr":{"bool":false}}]},
+      {"name":"disconnect","params":[],"choices":[],"guard":{"var":2},"updates":[{"target":2,"expr":{"bool":false}}]},
+      {"name":"toggle_ban","params":[],"choices":[],"guard":{"bool":true},"updates":[{"target":4,"expr":{"not":[{"var":4}]}}]},
+      {"name":"post[0].create","params":[],"choices":[],"guard":{"eq":[{"var":10},{"enum":{"type":"post.pc","variant":"create"}}]},"updates":[{"target":7,"expr":{"bool":true}},{"target":8,"expr":{"var":2}},{"target":5,"expr":{"ite":[{"all":[{"ne":[{"var":0},{"enum":{"type":"involvement","variant":"invisible"}}]},{"not":[{"var":2}]}]},{"bool":true},{"var":5}]}},{"target":10,"expr":{"enum":{"type":"post.pc","variant":"enqueue"}}}]},
+      {"name":"post[0].enqueue","params":[],"choices":[],"guard":{"eq":[{"var":10},{"enum":{"type":"post.pc","variant":"enqueue"}}]},"updates":[{"target":9,"expr":{"bool":true}},{"target":10,"expr":{"enum":{"type":"post.pc","variant":"done"}}}]},
+      {"name":"post[0].crash","params":[],"choices":[],"guard":{"eq":[{"var":10},{"enum":{"type":"post.pc","variant":"enqueue"}}]},"updates":[{"target":10,"expr":{"enum":{"type":"post.pc","variant":"crashed"}}}]},
+      {"name":"job[0].run","params":[],"choices":[],"guard":{"all":[{"eq":[{"var":11},{"enum":{"type":"job.pc","variant":"run"}}]},{"var":9}]},"updates":[{"target":6,"expr":{"ite":[{"all":[{"all":[{"all":[{"var":4},{"var":3}]},{"not":[{"var":2}]}]},{"any":[{"eq":[{"var":0},{"enum":{"type":"involvement","variant":"everything"}}]},{"all":[{"eq":[{"var":0},{"enum":{"type":"involvement","variant":"mentions"}}]},{"var":1}]}]}]},{"ite":[{"le":[{"add":[{"var":6},{"int":1}]},{"int":2}]},{"add":[{"var":6},{"int":1}]},{"int":2}]},{"var":6}]}},{"target":11,"expr":{"enum":{"type":"job.pc","variant":"done"}}}]}
+    ],
+    "contracts": [],
+    "invariants": [
+      {"name":"no_push_to_who_saw_it","expr":{"implies":[{"gt":[{"var":6},{"int":0}]},{"not":[{"var":8}]}]}}
+    ],
+    "terminal": {"all":[{"any":[{"eq":[{"var":10},{"enum":{"type":"post.pc","variant":"done"}}]},{"eq":[{"var":10},{"enum":{"type":"post.pc","variant":"crashed"}}]}]},{"eq":[{"var":11},{"enum":{"type":"job.pc","variant":"done"}}]}]}
+  }
+]

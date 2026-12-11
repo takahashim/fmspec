@@ -118,11 +118,21 @@ Checkout.test(binding, cases: 300, steps: 12).assert_passed!
 
 | 補助 | 内容 |
 |---|---|
-| `Fmspec::Rails.defer_callback(record, :名前)` | `after_save_commit` などのコールバックの本体を、次のステップまで遅らせる。`save!` でコールバックは呼ばれるが本体は実行せず、返した `Deferred` の `release` で、元の本体（private でもよい）を実行する。1回の呼び出しの中で起きる処理を、仕様の2つのステップに分けたいときに使う |
+| `Fmspec::Rails.defer_callback(record, :名前)` | コールバックの本体や、メソッドの呼び出しを、次のステップまで遅らせる。`save!` でコールバックは呼ばれるが本体は実行せず、遅らせている間の呼び出しを、引数（位置、キーワード、ブロック）ごと記録する。返した `Deferred` の `release` が、記録した呼び出しを、同じ順序で、同じ引数で、元の本体（private でもよい）に対して実行する。一度も呼ばれなければ、`release` は何も実行しない。`release` のあとの呼び出しは、そのまま元の本体を呼ぶ。1回の呼び出しの中で起きる処理を、仕様の2つのステップに分けたいときに使う |
 | `observe` のクエリキャッシュ | 観測は、クエリキャッシュを使わずに行う（`ActiveRecord::Base.uncached`）。Rails のテストはクエリキャッシュを有効にするので、別のスレッドや接続の変更が、観測に反映されないことがある |
 | `records: :all` | アプリケーションのすべてのテーブルを、隔離の検査と `:deletion` の対象にする。`:deletion` は、外部キーを無視して消す。クラスを依存の順に並べる必要がない |
 | process の既定の文脈 | process に `setup` を書かなければ、ステップに `Fmspec::Rails::Instance` が渡る。`i[:名前]` でインスタンスだけの値を持ち、`i.context` と `i.id` で、ケースの文脈とインスタンスの番号を読む。ほかのメソッドは、ケースの文脈に渡す |
 | `c.name(名前, レコード)`、`c.labels(クラス, ID の列)`、`c.label_of(レコード)` | レコードに、仕様での名前（ユーザー 0 など、仕様が使う値）を付ける。`labels` は、観測で、レコードの ID の列を名前の集合に写す。名前のないレコードは `:unnamed` になるので、仕様にないレコードが現れると、観測の食い違いとして見える。インスタンスのスレッドからも呼べる |
+
+引数のあるメソッドも遅らせられる（`Room#push_later(message)` など）。
+
+```ruby
+step(:create) do |i|
+  i[:push] = Fmspec::Rails.defer_callback(room, :push_later)
+  room.messages.create!(...)   # room.push_later(message) は、記録だけする
+end
+step(:enqueue) { |i| i[:push].release }   # 記録した呼び出しを、元の本体で実行する
+```
 
 ```ruby
 # setup でユーザーに名前を付け、観測で、メンバーのユーザー ID を仕様のユーザーの番号に写す。

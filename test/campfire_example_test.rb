@@ -46,4 +46,16 @@ class CampfireExampleTest < Minitest::Test
   def test_unknown_variant
     assert_raises(ArgumentError) { define(:nope) }
   end
+
+  # 通知：作成時に接続していた受け手に、ジョブの時点で通知が届く。
+  def test_notify
+    require_relative "../examples/campfire/notify"
+    model = CampfireExamples::Notify.define
+    result = model.check
+    assert_equal "no_push_to_who_saw_it", result.property["name"]
+    assert_equal %i[connect post[0].create disconnect post[0].enqueue job[0].run], actions(result)
+    reached = model.reachability.transform_values(&:status)
+    assert_equal({ pushed: :reached, unread_without_push: :reached }, reached)
+    assert_empty model.dead_actions
+  end
 end
