@@ -39,6 +39,8 @@ module CampfireExamples
         state :job_queued, bool, initial: false
         state :messages, int(0..1), initial: 1
         state :exists, bool, initial: true
+        # ルームを開く要求の、コールバックの本体が、まだ実行されていない（コミットのあと、本体の前）。
+        state :grant_pending, bool, initial: false
 
         # ルームを破棄する要求（RoomsController#destroy）。リクエストは再試行しない。
         process :destroy, crash: :abort do
@@ -65,11 +67,18 @@ module CampfireExamples
         process :open_room do
           if %i[campfire in_txn_read].include?(variant)
             step(:load) { |s| guard { s.kind == :closed && s.members.include?(0) } }
-            # ルームがジョブで消えたあとは、行がないので、更新は何も変えない（UPDATE は0行）。
-            step(:set_kind) { |s| update(:kind) { s.exists ? :open : s.kind } }
-            # after_save_commit の grant_access_to_all_users。種類の書き換えとは別のトランザクションである。
-            # memberships には rooms への外部キーがないので、消えたルームにも、孤児のメンバーシップが挿入される。
-            step(:grant_all) { |s| update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] } }
+            # ルームがジョブで消えたあとは、行がないので、更新は何も変えず、コールバックも呼ばれない（UPDATE は0行）。
+            step(:set_kind) do |s|
+              update(:kind) { s.exists ? :open : s.kind }
+              update(:grant_pending) { s.exists }
+            end
+            # after_save_commit の grant_access_to_all_users の本体。コールバックは、更新のコミットの直後に呼ばれるが、
+            # その間にジョブがルームを消すこともありうる。そのときは、memberships に rooms への外部キーがないので、
+            # 消えたルームに、孤児のメンバーシップが挿入される。
+            step(:grant_all) do |s|
+              update(:members) { s.grant_pending ? (s.joined ? Set[0, 1, 2] : Set[0, 1]) : s.members }
+              update(:grant_pending) { false }
+            end
           elsif variant == :fixed
             # 種類の書き換えと全員の追加を1つのトランザクションで行い、依頼者がまだメンバーであることを確かめる。
             step(:convert) do |s|
