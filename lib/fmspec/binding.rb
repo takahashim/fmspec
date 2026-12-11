@@ -72,6 +72,25 @@ module Fmspec
       register(@observers, name, "observe", method, block) { |m| ->(context) { context.public_send(m) } }
     end
 
+    # 観測していない状態変数の名前（Symbol の配列）。観測のない状態変数は照合されないので、実装がそこで仕様から外れても、
+    # テストは気付けない。プロセスのプログラムカウンタとローカル変数は、利用者が観測するものではないので除く。
+    # `ghosts: true` なら、仕様だけが持つ変数（`ghost`）も含める（既定は除く）。
+    def unobserved_states(ghosts: false)
+      ir = @model.to_ir
+      names = BindingScaffold.observable_states(ir, @model).map { |s| s["name"].to_sym }
+      names -= @model.ghosts.map(&:to_sym) unless ghosts
+      names - @observers.keys
+    end
+
+    # 観測していない状態変数があれば、`BuildError` にする。観測しなくてよいものは `except:` に挙げる。
+    # 仕様の状態変数を足したのに観測を足し忘れたことを、テストで気付けるようにする。
+    def assert_observed!(except: [])
+      missing = unobserved_states - Array(except).map(&:to_sym)
+      return self if missing.empty?
+
+      raise BuildError, Fmspec::Messages.t(:"binding.state_variables_are_not_observed", missing: missing.join(", "))
+    end
+
     # 並行するプロセスの実装（仕様書 §12.4）。ブロックの中で使うメソッド（setup、teardown、step）は Binding::Process にある。
     # インスタンスごとに専用のスレッドを立て、ステップをテストが選んだ順に1つずつ実行する（Fmspec::Scheduler）。
     # ステップが `timeout:` 秒以内に終わらなければ、そのケースは :inconclusive（理由は :step_timeout）になる。

@@ -618,3 +618,4 @@ regression.replays_the_recorded_trace: 記録したトレースを再実行す�
 regression.replays_the_failing_case: 失敗したケースを再実行する（%{steps} ステップ）
 regression.generated_from_a_trace: fmspec がトレースから生成した。実装で再実行し、仕様に適合していれば通る。
 regression.generated_from_a_failing_case: fmspec が失敗したケース（%{status}）から生成した。実装で再実行し、仕様に適合していれば通る。
+binding.state_variables_are_not_observed: '観測していない状態変数があります。そこで実装が仕様から外れても、テストは気付けません: %{missing}'

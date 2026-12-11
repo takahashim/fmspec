@@ -1313,6 +1313,16 @@ end
 名前を挙げた内部選択の値をテストが決め、ブロックにキーワードで渡す。
 Railsアプリケーションとの結合と合わせて、[rails.md](rails.md) で説明する。
 
+観測していない状態変数は照合されないので、実装がそこで仕様から外れても、テストは気付けない。
+`Binding#unobserved_states` は観測していない状態変数の名前を返し、`assert_observed!(except: [...])` は、あれば `BuildError` にする。
+仕様に状態変数を足したのに `observe` を足し忘れたことを、テストで気付ける。
+プロセスのプログラムカウンタとローカル変数は対象外で、`ghost` は `unobserved_states(ghosts: true)` のときだけ含める。
+
+```ruby
+binding.unobserved_states    # => [:fulfillments]
+binding.assert_observed!     # 観測していない状態変数があれば、BuildError
+```
+
 `command :cancel, method: :refund` と `observe :sold, method: :sold` は、コンテキストのメソッドを呼ぶ短縮形である。
 メソッド名を暗黙に推測することはない。
 
