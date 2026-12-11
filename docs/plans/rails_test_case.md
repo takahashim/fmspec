@@ -1,7 +1,7 @@
-# fmspec-rails のテスト基底クラス（Fmspec::Rails::TestCase）
+# fmspec-rails のテストへの組み込み（RSpec の補助、fixtures、FactoryBot）
 
 Rails アプリのテストに fmspec を組み込むとき、毎回同じ前置きを書いている。
-その前置きを基底クラスにまとめ、fixtures と FactoryBot の扱いも決める。
+その前置きを RSpec の補助にまとめ、fixtures と FactoryBot の扱いも決める。
 
 ## 今の書き方と困りごと
 
@@ -18,7 +18,7 @@ self.fixture_table_names = [] if respond_to?(:fixture_table_names=)
 
 ## 提案
 
-RSpec を先に作る。Minitest 用の `Fmspec::Rails::TestCase` は、あとで同じ考え方で足す。
+RSpec の補助だけを作る。Minitest 用の基底クラスは作らない。
 
 ### RSpec
 
@@ -40,24 +40,8 @@ end
 
 ### Minitest
 
-### 基底クラス
-
-```ruby
-class CheckoutConformanceTest < Fmspec::Rails::TestCase
-  spec Checkout                       # 仕様。省略可
-  conforms "random schedules agree with the spec", cases: 200, steps: 12 do
-    bind(records: [Order]) do ... end
-  end
-end
-```
-
-最初の段階では、糖衣を足さず、前置きだけをまとめる。
-
-- `ActiveSupport::TestCase` を継承し、`use_transactional_tests = false` と `fixture_table_names = []` を設定する。
-- `assert_conforms(model, binding, **options)` を足す。`model.test(binding, **options)` を呼び、`:passed` でなければ `result.to_s`（縮小した操作列、初期状態、不一致）を失敗メッセージにする。
-- 失敗したときの再現の手がかり（seed と `replay:` の呼び出し）をメッセージの末尾に添える。
-
-`spec` や `conforms` のようなクラスマクロは、使い方が固まってから決める。
+基底クラスは作らない。足すのは `use_transactional_tests = false` と `fixture_table_names = []` の2行と、`assert_conforms` 相当だけで、利用者が数行で書ける。Rails のバージョンで fixtures の設定名が変わりうるので、使う人の少ない側を保守する負担のほうが大きい。
+`TestResult#assert_passed!` があるので、`Checkout.test(binding, ...).assert_passed!` で足りる。前置きは `docs/rails.md` に書く。
 
 ### fixtures
 
@@ -84,12 +68,10 @@ fixtures は、基底クラスでは読み込まない。
 ## 段階
 
 1. RSpec の補助（`conform_to`）。実装済み。
-1. `Fmspec::Rails::TestCase` と `assert_conforms`、失敗メッセージ、文書。
 2. FactoryBot との併用の文書とテスト（実装済み。補助の実装はない）。
-3. campfire のテストを基底クラスに移し、前置きが減ることを確かめる。
+3. Minitest の前置きを `docs/rails.md` に書く。
 
 ## まだ決めていないこと
 
-- クラスマクロ（`spec`、`conforms`）を入れるか。
 - ビルド済み gem の配布。
 - fixtures を読み込んだとき、`isolation: :deletion` で削除されない行を、検査が警告できるか。
