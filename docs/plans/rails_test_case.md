@@ -68,14 +68,13 @@ fixtures は、基底クラスでは読み込まない。
 
 ### FactoryBot
 
-`c.create(:user, ...)` のように、`Context` から FactoryBot を呼ぶ薄い補助を足す。
+補助は作らない。利用者は FactoryBot を普通に書き、名前（`c.name`）と初期状態（`setup` の第2引数）だけを fmspec 側で扱う。
+`c.create(:user, as: 0)` のような薄い入口は、`as:` がファクトリの属性と衝突し、`create_list`、trait、ブロックなどの使い慣れた書き方を引き継げないので採らない。
 
-- 作ったレコードは `c.name` で番号を付けて記録する（`c.create(:user, as: 0)`）。
-- FactoryBot は fmspec-rails の依存にしない。`defined?(FactoryBot)` のときだけ使える。
-- ファクトリが関連を暗黙に作る場合、その行も `records:` に含まれていなければ削除されない。`records: :all` を勧める。
-
-fixtures と同じ理由で、ファクトリの既定値が仕様の初期状態と食い違うことがある。
-仕様の初期状態の値は、`setup { |c, initial| ... }` で受け取り、ファクトリの属性に明示して渡す。
+- `bind` のブロックの `self` は Binding なので、`create(:user)` ではなく `FactoryBot.create(:user)` と書く。
+- ファクトリが関連を暗黙に作る場合、その行も `records:` に含まれていなければ削除されない。`records: :all` を勧める（`fmspec-rails/test/factory_bot_test.rb` で確かめた）。
+- ファクトリの既定値が仕様の初期状態と食い違うときは、`setup { |c, initial| ... }` で受け取った値を属性に明示して渡す。
+- `FactoryBot.rewind_sequences` を各ケースの始めに呼ぶオプションと、`records:` の漏れの警告は、必要になってから決める。
 
 ## 配布
 
@@ -86,7 +85,7 @@ fixtures と同じ理由で、ファクトリの既定値が仕様の初期状�
 
 1. RSpec の補助（`conform_to`）。実装済み。
 1. `Fmspec::Rails::TestCase` と `assert_conforms`、失敗メッセージ、文書。
-2. `Context#create`（FactoryBot）。
+2. FactoryBot との併用の文書とテスト（実装済み。補助の実装はない）。
 3. campfire のテストを基底クラスに移し、前置きが減ることを確かめる。
 
 ## まだ決めていないこと
