@@ -9,11 +9,11 @@ class CampfireExampleTest < Minitest::Test
   def define(variant) = CampfireExamples::RoomDestroy.define(variant)
   def actions(result) = result.trace.steps.map(&:action)
 
-  # 読んだあとで別のリクエストがルームを開くと、閉じずにメンバーシップだけを消す。
+  # 読んだあとで別のリクエストがルームを開くと、閉じずにメンバーシップだけを消し、あとから加わった人が入る。
   def test_stale_open_check
     result = define(:stale_open_check).check
     assert_equal "no_one_let_in", result.property["name"]
-    assert_equal %i[destroy[0].read open_room[0].load destroy[0].txn open_room[0].set_kind open_room[0].grant_all],
+    assert_equal %i[destroy[0].read open_room[0].convert destroy[0].txn join[0].create join[0].grant],
                  actions(result)
   end
 

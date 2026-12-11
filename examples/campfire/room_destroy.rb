@@ -8,11 +8,13 @@
 # 性質：破棄を要求したルームに、ジョブが終わるまで、メンバーは現れない（no_one_let_in）。
 #
 #   :stale_open_check  `open?` の判定を、トランザクションの外で読んだ種類で行う（RecordCache から取ったルーム）。
-#                      破棄の要求が読んだあとで、別のリクエストがルームを開いたルームにすると、閉じずにメンバーシップだけを消す
-#   :in_txn_read       種類をトランザクションの中で読む。それでも、ルームを開く要求が、メンバーシップを消されたあとで
-#                      種類を書き換え、あとで全員を加える（after_save_commit）ので、メンバーが現れる
-#   :fixed             ルームを開く要求が、種類の書き換えと全員の追加を1つのトランザクションで行い、
-#                      その中で、依頼者がまだメンバーであることを確かめる（仕様の側の修正案で、実装には存在しない）
+#                      破棄の要求が読んだあとで、別のリクエストがルームを開いたルームにすると、閉じずにメンバーシップだけを消す。
+#                      ルームを開く要求は、種類の書き換えと全員の追加を1つのまとまりで行うものとして、古い読みだけを試す
+#   :in_txn_read       種類をトランザクションの中で読む。それでも、ルームを開く要求が、種類を書き換えたあとで、
+#                      別のトランザクションで全員を加える（after_save_commit）ので、その間の破棄のあとにメンバーが現れる
+#   :fixed             種類をトランザクションの中で読み、ルームを開く要求が、種類の書き換えと全員の追加を1つの
+#                      トランザクションで行い、その中で、依頼者がまだメンバーであることを確かめる
+#                      （仕様の側の修正案で、実装には存在しない）
 #
 # どの変種も、SQLite の書き込みの直列化と、ユーザーの追加が1つの SQL 文であることを仮定する。
 # 実装での再現は、まだ確かめていない（docs/plans/campfire_example.md の段階3）。
@@ -59,17 +61,25 @@ module CampfireExamples
         # 閉じたルームを開いたルームにする要求（Rooms::OpensController#update）。
         # 要求を受けたとき、依頼者（ユーザー 0）はメンバーである。
         process :open_room do
-          if variant == :fixed
+          if variant == :in_txn_read
+            step(:load) { |s| guard { s.kind == :closed && s.members.include?(0) } }
+            step(:set_kind) { |_s| update(:kind) { :open } }
+            # after_save_commit の grant_access_to_all_users。種類の書き換えとは別のトランザクションである。
+            step(:grant_all) { |s| update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] } }
+          elsif variant == :fixed
+            # 種類の書き換えと全員の追加を1つのトランザクションで行い、依頼者がまだメンバーであることを確かめる。
             step(:convert) do |s|
               guard { s.kind == :closed && s.members.include?(0) }
               update(:kind) { :open }
               update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] }
             end
           else
-            step(:load) { |s| guard { s.kind == :closed && s.members.include?(0) } }
-            step(:set_kind) { |_s| update(:kind) { :open } }
-            # after_save_commit の grant_access_to_all_users。
-            step(:grant_all) { |s| update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] } }
+            # 種類の書き換えと全員の追加は、1つのまとまりとして起きる。依頼者のメンバーシップは確かめない。
+            step(:convert) do |s|
+              guard { s.kind == :closed && s.members.include?(0) }
+              update(:kind) { :open }
+              update(:members) { s.joined ? Set[0, 1, 2] : Set[0, 1] }
+            end
           end
         end
 
