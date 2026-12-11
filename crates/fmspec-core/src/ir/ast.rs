@@ -2,7 +2,7 @@
 //!
 //! Ruby側の変換器（`lib/fmspec/invariant_ast.rb`）は、Prismの構文木から不変条件のIRを作る。
 //! ここでは、Prismの構文木を機械的に写したJSON（射影）と、変換器が出したIRの式のJSONの対応 [`ast_rel`] を、
-//! 構文ごとに、IRのどの式になるかを直接書いて定める（`git の履歴の docs/plans/invariant_ast.md` の「受理する構文と型」）。
+//! 構文ごとに、IRのどの式になるかを直接書いて定める。
 //! 対応を確かめる検査は [`crate::ir::ast_check`] にある。
 //!
 //! IRのJSONと名前を解決したモデルの対応は [`crate::ir::ir::ir_rel`] が定める。2つを重ねると、

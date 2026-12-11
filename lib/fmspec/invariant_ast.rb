@@ -13,7 +13,7 @@ end
 require "prism"
 
 module Fmspec
-  # 式ブロック（`invariant`、`guard` などのブロック）を、Prism の構文木から IR の式へ変換する（git の履歴の docs/plans/invariant_ast.md）。
+  # 式ブロック（`invariant`、`guard` などのブロック）を、Prism の構文木から IR の式へ変換する。
   #
   # ブロックは実行しない。式の意味は対応する IR 演算で決まり、表にない構文はモデルを作る時点で
   # BuildError になる。Ruby のヘルパーを呼び出す副作用も起きない。
@@ -217,7 +217,7 @@ module Fmspec
       [value, Projection.node(node), compiler.values]
     end
 
-    # 構築時の値（git の履歴の docs/plans/action_ast_rewrite.md）。式ブロックを作った時点の Ruby の局所変数を読む。
+    # 構築時の値。式ブロックを作った時点の Ruby の局所変数を読む。
     #
     # 値はリテラルとして式に埋め込み、宣言の記録に添える。中核は、IRがそのリテラルであることを確かめる。
     # 値そのものが正しいことは、定数の値と同じく、Ruby の側の信頼に残る。読んだ値が、名前を定義した1回の代入の
@@ -592,7 +592,7 @@ module Fmspec
       end
     end
 
-    # ブロックの特定（git の履歴の docs/plans/invariant_ast.md の「ブロックの特定」）。
+    # ブロックの特定。
     #
     # 行番号だけで探すと、同じ行にある別のブロックを読みうる。そこで、ブロックの範囲（開始と終了の行と列）を
     # 命令列から得て、写しの構文木の BlockNode と完全に一致するものを探す。さらに、その BlockNode を直接持つ

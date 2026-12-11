@@ -5,7 +5,7 @@ require "fmspec"
 require "prism"
 require "tmpdir"
 
-# invariant の変換の網羅の試験（git の履歴の docs/plans/ast_unification.md の段階1）。
+# invariant の変換の網羅の試験。
 #
 # 構文表の行（演算子×オペランドの型と形）を生成し、どの行も変換でき、中核の対応の検査（verified）を通ることを確かめる。
 # 演算子は変換器の表（Compiler::ARITHMETIC など）から取るので、表に行を足すと試験の行も増える。

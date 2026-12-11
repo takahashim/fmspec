@@ -6,7 +6,7 @@ require "json"
 require "tmpdir"
 
 # invariant の構文木とIRの対応を、中核の検証済みの検査（crates/fmspec-core/src/ir/ast_check.rs）で
-# 確かめる経路（git の履歴の docs/plans/ast_unification.md の段階2）。
+# 確かめる経路。
 class InvariantAstCheckTest < Minitest::Test
   Compiler = Fmspec::InvariantAST::Compiler
   FIXTURES = File.expand_path("fixtures/ast_check", __dir__)
