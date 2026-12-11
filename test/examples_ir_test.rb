@@ -21,7 +21,8 @@ class ExamplesIrTest < Minitest::Test
     "crash/discarded_job.rb" => [:DiscardedJob, [[:bounded_faults], [:retries], [:after_discard]]],
     "crash/double_charge.rb" => [:DoubleCharge, [[:naive], [:idempotent]]],
     "crash/outbox.rb" => [:Outbox, [[:outbox], [:dedup]]],
-    "crash/queue_worker.rb" => [:QueueWorker, [[]]]
+    "crash/queue_worker.rb" => [:QueueWorker, [[]]],
+    "campfire/room_destroy.rb" => [:RoomDestroy, [[:stale_open_check], [:in_txn_read], [:fixed]]]
   }.freeze
 
   @namespaces = 0
@@ -84,7 +85,7 @@ class ExamplesIrTest < Minitest::Test
   # 例のソースを読み込み、比べるモデルの列を返す。例のモジュールは、読み込むたびに別の名前にする。
   def load_models(file, source)
     namespace = "CrashExamplesIr#{self.class.namespaces += 1}"
-    source = source.gsub("CrashExamples", namespace)
+    source = source.gsub("CrashExamples", namespace).gsub("CampfireExamples", namespace)
     Dir.mktmpdir("fmspec-examples-ir") do |directory|
       path = File.join(directory, File.basename(file))
       File.write(path, source)
