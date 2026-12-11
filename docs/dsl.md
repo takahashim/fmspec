@@ -1284,6 +1284,32 @@ Railsアプリケーションとの結合と合わせて、[rails.md](rails.md) 
 `bind` は、登録を実行の前に仕様と照合する。
 `command` のない操作、仕様にない操作や状態変数の登録、操作の引数と合わないキーワード引数は `Fmspec::BuildError` になる。
 
+### binding の雛形
+
+`Model#binding_scaffold` は、仕様から binding の雛形のソースを返す。
+仕様の初期状態、プロセスのステップ、操作（引数と内部選択）、状態変数を、実装に結合する場所として並べる。
+
+```ruby
+puts Counter.binding_scaffold(const: "Counter")
+# counter_binding = Counter.bind do
+#   setup do
+#     # TODO: 仕様の初期状態を作る。初期値: count = 0
+#     raise NotImplementedError, "TODO: setup"
+#   end
+#   process :incr do
+#     step(:load) { |i| raise NotImplementedError, "TODO: incr.load" }
+#     ...
+#   end
+#   observe(:count) { |c| raise NotImplementedError, "TODO: count" }
+# end
+```
+
+- 本体は `raise NotImplementedError` である。`NotImplementedError` は `StandardError` ではないので、検査は TODO の位置で止まり、成功として扱われない。
+- 操作の結合し忘れは、これまでどおり `bind` が `BuildError` で指摘する。雛形は、すべての操作とプロセスのステップを含む。
+- プロセスのプログラムカウンタとローカル変数、有界応答性のモニタは、観測の候補に含めない。`ghost` は注記する。
+- `rails: true` なら、`Fmspec::Rails.bind`（[rails.md](rails.md)）の形にする。`const:` は、仕様を入れた定数の名前。
+- 仕様のどの状態変数をどう観測するか、ステップが実装のどの呼び出しにあたるかは、人が決める。雛形が省くのは、場所を探す手間である。
+
 値の対応は次のとおりである。
 仕様の値にならない値（別の型の値、`option` でない型の `nil`、範囲外の整数、未定義のラベル）は、仕様のどの値とも一致しない。
 `set_of` の値として返した Array は集合として扱い、重複した要素はまとめる（`[:apple, :apple]` は `Set[:apple]` と同じ値である）。

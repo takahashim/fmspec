@@ -340,7 +340,9 @@ module Fmspec
     end
 
     def observe(context, steps)
-      @binding.observers.transform_values { |handler| handler.callable.call(context) }
+      @binding.around_observe(context) do
+        @binding.observers.transform_values { |handler| handler.callable.call(context) }
+      end
     rescue StandardError => e
       throw :finished, Outcome.new(:execution_error, steps, [steps.length - 1, 0].max, nil, e)
     end

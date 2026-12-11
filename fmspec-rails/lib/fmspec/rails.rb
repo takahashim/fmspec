@@ -37,16 +37,80 @@ module Fmspec
     # setup、teardown、command、observe のブロックは Context を受け取る。
     #
     #   app        Rack アプリケーション。Context#get や #post の送り先
-    #   records    隔離を検査する Active Record のクラス。ケースの前後で行数が変わっていれば失敗にする
+    #   records    隔離を検査する Active Record のクラス。ケースの前後で行数が変わっていれば失敗にする。
+    #              :all なら、アプリケーションのすべてのテーブルが対象で、:deletion では外部キーを無視して消す
     #   isolation  :transaction（既定。ケースをトランザクションで包み、終わりにロールバックする）、
     #              :deletion（ケースの前後に records の行をすべて削除する）、false（何もしない）
     #   time       ケースの開始時刻。false なら時刻を固定しない
     def self.bind(model, app: nil, records: [], isolation: :transaction, time: EPOCH, &block)
+      unless records == :all || records.is_a?(Array)
+        raise ArgumentError, "records は Active Record のクラスの配列か :all です: #{records.inspect}"
+      end
       unless Context::ISOLATIONS.include?(isolation)
         raise ArgumentError, "isolation は :transaction、:deletion、false のいずれかです: #{isolation.inspect}"
       end
 
       Binding.new(model, app: app, records: records, isolation: isolation, time: time, &block)
+    end
+
+    # コールバックの本体を、次のステップまで遅らせる。`after_save_commit` のコールバックのように、1つの呼び出しの
+    # 中で起きる処理を、仕様のステップに分けて実行したいときに使う。
+    #
+    #   room = room.becomes!(Rooms::Open)
+    #   deferred = Fmspec::Rails.defer_callback(room, :grant_access_to_all_users)
+    #   room.save!          # コールバックは呼ばれるが、本体は実行しない
+    #   deferred.release    # 次のステップで、元の本体を実行する
+    #
+    # `record` の特異メソッドで本体を空にする。元の本体（private でもよい）は、`release` が `record` に対して呼ぶ。
+    def self.defer_callback(record, name)
+      original = record.method(name).unbind
+      record.define_singleton_method(name) { |*, **| nil }
+      Deferred.new(record, original)
+    end
+
+    # `defer_callback` が返す。`release` で、遅らせた本体を実行する。
+    class Deferred
+      def initialize(record, original)
+        @record = record
+        @original = original
+        @released = false
+      end
+
+      def released? = @released
+
+      # 遅らせた本体を1回だけ実行する。2回目は何もしない。
+      def release
+        return false if @released
+
+        @released = true
+        @original.bind_call(@record)
+        true
+      end
+    end
+
+    # process に setup を書かなかったときの、インスタンスの文脈。ステップに渡る。
+    # `[]` と `[]=` で、インスタンスだけの値を持つ。`context` はテストケースの文脈（`c`）、`id` はインスタンスの番号。
+    # そのほかのメソッドは、テストケースの文脈に渡す（`i.post(...)` など）。
+    class Instance
+      attr_reader :context, :id
+
+      def initialize(context, id)
+        @context = context
+        @id = id
+        @values = {}
+      end
+
+      def [](key) = @values.fetch(key)
+
+      def []=(key, value)
+        @values[key] = value
+      end
+
+      def method_missing(name, ...)
+        @context.respond_to?(name) ? @context.public_send(name, ...) : super
+      end
+
+      def respond_to_missing?(name, include_private = false) = @context.respond_to?(name) || super
     end
 
     # Binding#job の crash: の値。
@@ -70,6 +134,7 @@ module Fmspec
         @started = false
         @runners = {}
         @claimed = {}
+        @names = {}
         @lock = Mutex.new
       end
 
@@ -78,6 +143,27 @@ module Fmspec
 
       def []=(key, value)
         @values[key] = value
+      end
+
+      # ---- 実体の名前 ----
+
+      # レコードに、仕様での名前（ユーザー 0、:alice など、仕様が使う値）を付ける。`labels` が、観測でレコードの ID を
+      # 仕様の名前に写す。レコードを返す。インスタンスのスレッドからも呼べる。
+      def name(label, record)
+        @lock.synchronize { @names[[record.class.base_class.name, record.id]] = label }
+        record
+      end
+
+      # `name` で付けた名前。付けていなければ nil。
+      def label_of(record)
+        @lock.synchronize { @names[[record.class.base_class.name, record.id]] }
+      end
+
+      # `klass` のレコードの ID の列を、`name` で付けた名前の集合にする。名前のないレコードは `:unnamed` にする
+      # （仕様にないレコードが現れたことは、観測の食い違いとして見える）。
+      def labels(klass, ids)
+        base = klass.base_class.name
+        @lock.synchronize { ids.map { |id| @names.fetch([base, id], :unnamed) }.to_set }
       end
 
       # ---- リクエスト ----
@@ -203,9 +289,27 @@ module Fmspec
         raise IsolationError, "Active Job のアダプターが、テストケースの途中で差し替えられました"
       end
 
-      def counts = @records.to_h { |record| [record.name, record.unscoped.count] }
+      def counts
+        return @records.to_h { |record| [record.name, record.unscoped.count] } unless @records == :all
 
-      def delete_records = @records.reverse_each { |record| record.unscoped.delete_all }
+        connection = ActiveRecord::Base.connection
+        tables.to_h { |table| [table, connection.select_value("select count(*) from #{connection.quote_table_name(table)}")] }
+      end
+
+      def delete_records
+        return @records.reverse_each { |record| record.unscoped.delete_all } unless @records == :all
+
+        connection = ActiveRecord::Base.connection
+        connection.disable_referential_integrity do
+          tables.each { |table| connection.execute("delete from #{connection.quote_table_name(table)}") }
+        end
+      end
+
+      # records: :all の対象。Active Record 自身が使うテーブルは除く。
+      def tables
+        ActiveRecord::Base.connection.tables - [ActiveRecord::Base.schema_migrations_table_name,
+                                                ActiveRecord::Base.internal_metadata_table_name]
+      end
     end
 
     # Rails アプリケーションとの結合。setup と teardown を、Context の開始と終了で包む。
@@ -263,6 +367,13 @@ module Fmspec
         end
         nil
       end
+
+      # 観測は、クエリキャッシュを使わずに行う。Rails のテストはクエリキャッシュを有効にするので、
+      # 別のスレッドや接続の変更が、観測に反映されないことがある。
+      def around_observe(_context, &) = ActiveRecord::Base.uncached(&)
+
+      # process に setup がなければ、インスタンスだけの値を持てる文脈（Fmspec::Rails::Instance）を渡す。
+      def default_process_setup = ->(context, id) { Instance.new(context, id) }
 
       def setup_block
         options = @context_options
