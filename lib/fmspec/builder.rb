@@ -3,6 +3,7 @@
 module Fmspec
   # 操作やステップのブロックが受け取る、状態、公開引数、内部選択。値は持たず、式ブロック（guard など）の中で
   # 名前として参照する。式ブロックの外で式に使うと（`s.sold + 1`、`quantity == 1` など）、BuildError にする。
+  # 式に名前を付けて使い回すときは、`名前 = expr { 式 }`（操作の中）か `define`（仕様全体）を使う。
   class Placeholder < BasicObject
     def initialize(what)
       @what = what
@@ -10,7 +11,8 @@ module Fmspec
 
     def method_missing(name, *)
       ::Kernel.raise ::Fmspec::BuildError,
-                     "#{@what} は値を持ちません（#{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します"
+                     "#{@what} は値を持ちません（#{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します。" \
+                     "値に名前を付けて使い回すなら、操作の中では `名前 = expr { 式 }`、仕様全体では `define` を使います"
     end
 
     def respond_to_missing?(*) = false

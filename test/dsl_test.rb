@@ -179,6 +179,8 @@ class DslTest < Minitest::Test
         base { action(:a, x: int(0..1), &block) }
       end
       assert_match(/値を持ちません/, error.message, name)
+      # 値に名前を付けて使い回す方法（expr と define）を案内する。
+      assert_match(/`名前 = expr \{ 式 \}`.*`define`/, error.message, name)
     end
     rejected(/値を持ちません/) do
       action :a do |_s|
