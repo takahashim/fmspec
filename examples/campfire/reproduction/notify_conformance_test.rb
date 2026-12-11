@@ -57,15 +57,13 @@ class NotifyConformanceTest < ActiveSupport::TestCase
         step(:create) do |i|
           c = i.context
           room = Room.find(c[:room_id])
-          i[:pushes_later] = []
-          later = i[:pushes_later]
-          room.define_singleton_method(:push_later) { |message| later << message }
+          i[:push] = Fmspec::Rails.defer_callback(room, :push_later)
           c[:connected_at_post] = membership.(c).connected?
           body = c[:mentioned] ? "Hey #{mention_for.(User.find(c[:receiver_id]))}" : "Hello"
           i[:room] = room
           room.messages.create!(creator: User.find(c[:sender_id]), body: body, client_message_id: "m0")
         end
-        step(:enqueue) { |i| i[:pushes_later].each { |m| Room.instance_method(:push_later).bind_call(i[:room], m) } }
+        step(:enqueue) { |i| i[:push].release }
         crash { |_i| }
       end
 

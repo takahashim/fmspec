@@ -30,10 +30,49 @@ class BindingHelpersTest < Minitest::Test
     assert_predicate deferred, :released?
   end
 
+  # 引数（位置、キーワード、ブロック）のあるメソッド。
+  class Mailer
+    attr_reader :log
+
+    def initialize = @log = []
+
+    def deliver(to, subject:, &block) = @log << [to, subject, block&.call]
+  end
+
+  def test_defer_callback_keeps_the_arguments_of_each_call
+    mailer = Mailer.new
+    deferred = Fmspec::Rails.defer_callback(mailer, :deliver)
+
+    mailer.deliver("a", subject: "s1") { :first }
+    mailer.deliver("b", subject: "s2")
+    assert_empty mailer.log
+    assert_equal 2, deferred.pending
+
+    assert deferred.release
+    assert_equal [["a", "s1", :first], ["b", "s2", nil]], mailer.log
+    assert_equal 0, deferred.pending
+  end
+
+  def test_release_without_a_call_runs_nothing
+    mailer = Mailer.new
+    deferred = Fmspec::Rails.defer_callback(mailer, :deliver)
+    refute deferred.release
+    assert_empty mailer.log
+  end
+
+  def test_calls_after_release_run_the_original_body
+    mailer = Mailer.new
+    deferred = Fmspec::Rails.defer_callback(mailer, :deliver)
+    deferred.release
+    mailer.deliver("c", subject: "late")
+    assert_equal [["c", "late", nil]], mailer.log
+  end
+
   def test_release_runs_the_body_only_once
     record = Tracked.new
     deferred = Fmspec::Rails.defer_callback(record, :notify)
-    deferred.release
+    record.send(:notify)
+    assert deferred.release
     refute deferred.release
     assert_equal [:notified], record.log
   end

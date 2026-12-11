@@ -61,30 +61,58 @@ module Fmspec
     #   room.save!          # コールバックは呼ばれるが、本体は実行しない
     #   deferred.release    # 次のステップで、元の本体を実行する
     #
-    # `record` の特異メソッドで本体を空にする。元の本体（private でもよい）は、`release` が `record` に対して呼ぶ。
+    # 引数（位置、キーワード、ブロック）のあるメソッドも遅らせられる。遅らせている間の呼び出しを、引数ごと記録し、
+    # `release` が、同じ順序で、同じ引数で、元の本体を呼ぶ。
+    #
+    #   deferred = Fmspec::Rails.defer_callback(room, :push_later)
+    #   room.messages.create!(...)   # room.push_later(message) は、記録だけする
+    #   deferred.release             # room.push_later(message) を、元の本体で実行する
+    #
+    # `record` の特異メソッドで、遅らせている間の呼び出しを記録する。元の本体（private でもよい）は、`release` が
+    # `record` に対して呼ぶ。`release` のあとの呼び出しは、そのまま元の本体を呼ぶ。遅らせている間に一度も呼ばれなければ、
+    # `release` は何も実行しない。
     def self.defer_callback(record, name)
       original = record.method(name).unbind
-      record.define_singleton_method(name) { |*, **| nil }
-      Deferred.new(record, original)
+      deferred = Deferred.new(record, original)
+      record.define_singleton_method(name) do |*args, **kwargs, &block|
+        deferred.call(args, kwargs, block)
+      end
+      deferred
     end
 
-    # `defer_callback` が返す。`release` で、遅らせた本体を実行する。
+    # `defer_callback` が返す。`release` で、遅らせた呼び出しを実行する。
     class Deferred
       def initialize(record, original)
         @record = record
         @original = original
+        @calls = []
         @released = false
       end
 
       def released? = @released
 
-      # 遅らせた本体を1回だけ実行する。2回目は何もしない。
+      # 遅らせている間に記録した呼び出しの数。
+      def pending = @calls.length
+
+      # 記録した呼び出しを、順に実行する。1回だけ実行する（2回目は何もしない）。1つ以上実行したら true。
       def release
         return false if @released
 
         @released = true
-        @original.bind_call(@record)
-        true
+        calls = @calls.dup
+        @calls.clear
+        calls.each { |args, kwargs, block| @original.bind_call(@record, *args, **kwargs, &block) }
+        !calls.empty?
+      end
+
+      # 特異メソッドが呼ぶ。遅らせている間は記録し、`release` のあとは、元の本体を呼ぶ。
+      def call(args, kwargs, block)
+        if @released
+          @original.bind_call(@record, *args, **kwargs, &block)
+        else
+          @calls << [args, kwargs, block]
+          nil
+        end
       end
     end
 
