@@ -1,5 +1,15 @@
 # frozen_string_literal: true
 
+# 実行中の Ruby に組み込みの Prism と同じ版の prism gem を使う。VM の節点の番号（choose の名前の解決に使う）と、
+# 写しの構文木の番号は、同じ版でそろえる。版が違うと番号がずれうるので、新しい版の gem が入っていても、
+# 組み込みと同じ版（デフォルト gem）を優先する。見つからないか、別の版を読み込み済みなら、そのまま require する
+# （番号が合わなければ、choose が BuildError にする）。
+begin
+  builtin = Gem::Specification.find_all_by_name("prism").find(&:default_gem?)
+  gem "prism", "= #{builtin.version}" if builtin
+rescue Gem::LoadError
+  nil
+end
 require "prism"
 
 module Fmspec

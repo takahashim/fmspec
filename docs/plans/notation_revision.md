@@ -241,6 +241,10 @@ parse.y でも動かすには、`RubyVM::AbstractSyntaxTree.of` で実行時と�
 同じ行に複数の `choose` があっても、列の範囲で区別できる。
 Ruby の下限を上げてよいので、この案では parse.y には対応しない。
 
+**prism gem の版。** Ruby に組み込みの Prism と、prism gem（写しの構文木を作る）の版が違うと、番号がずれることがある。
+Campfire の `bundle install` で prism gem 2.2.0 が入ったとき、Ruby 4.0.10 の組み込みの Prism（1.8.2）と番号が一致せず、`choose` の確認が `BuildError` で止まった（1.2.0 から 2.1.0 では差を測定していなかった）。
+そこで、`lib/fmspec/invariant_ast.rb` の冒頭で、組み込みと同じ版のデフォルト gem を `gem "prism", "= 版"` で優先して読み込む。見つからないか、別の版を読み込み済みなら、そのまま `require` し、番号が合わなければ上の確認が止める。
+
 中核は、外側の名前の記録の `"choices"` を照らしているだけで、`choose` の引数は見ていないので、変わらない見込みである（実装のときに確かめる）。
 
 ## 6. `int` の範囲を `...` で書く
