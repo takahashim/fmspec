@@ -46,6 +46,8 @@ Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
 ## `fmspec-rails` による適合性検査
 
 `reproduction/room_destroy_conformance_test.rb` は、変種 `:campfire` の仕様を、`Fmspec::Rails.bind` で Campfire の実装に結合する。
+
+同じ検査の RSpec 版が `reproduction/room_destroy_conformance_spec.rb` である。`fmspec/rails/rspec` の `conform_to` を使い、Campfire の Gemfile に `rspec-core` と `rspec-expectations`（3.13 以降）を足して `rspec` で実行する。Campfire は Minitest なので、足すのはこの検査のためだけである。
 仕様の4つのプロセス（破棄の要求、ルームを開く要求、ユーザーの参加、破棄のジョブ）のステップを、Campfire のコードの呼び出しに対応づける。
 モデル検査の反例のトレースを `replay:` に渡すと、5ステップとも実装の観測が仕様と一致し、結果は `:model_violation` になる。
 つまり、実装も仕様と同じ違反に至る。ランダムな順序（20回 × 20ケース × 12ステップ、6回繰り返し）でも、仕様と実装が食い違う観測は出なかった。
