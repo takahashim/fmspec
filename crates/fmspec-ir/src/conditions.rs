@@ -37,16 +37,16 @@ pub fn conditions_to_json(names: &Names, c: &Conditions) -> Value {
 fn mask(v: Option<&Value>, what: &str, len: usize, find: impl Fn(&str) -> Option<usize>) -> Result<Vec<bool>, String> {
     let items = v
         .and_then(Value::as_array)
-        .ok_or_else(|| format!("conditions.{what} は名前の配列です"))?;
+        .ok_or_else(|| format!("conditions.{what} must be an array of names"))?;
     let mut mask = vec![false; len];
     for item in items {
         let name = item
             .as_str()
-            .ok_or_else(|| format!("conditions.{what} は名前の配列です"))?;
-        let i = find(name).ok_or_else(|| format!("conditions.{what}: 未定義の名前 {name:?}"))?;
+            .ok_or_else(|| format!("conditions.{what} must be an array of names"))?;
+        let i = find(name).ok_or_else(|| format!("conditions.{what}: undefined name {name:?}"))?;
         // Setの要素の重複と同じく、名前の重複は誤りとする（書き出す検査条件は名前を1度ずつ並べる）。
         if mask[i] {
-            return Err(format!("conditions.{what}: 名前 {name:?} が重複しています"));
+            return Err(format!("conditions.{what}: duplicate name {name:?}"));
         }
         mask[i] = true;
     }
@@ -54,10 +54,10 @@ fn mask(v: Option<&Value>, what: &str, len: usize, find: impl Fn(&str) -> Option
 }
 
 pub fn conditions_from_json(names: &Names, v: &Value) -> Result<Conditions, String> {
-    let map = v.as_object().ok_or("conditions はオブジェクトです")?;
+    let map = v.as_object().ok_or("conditions must be an object")?;
     for key in map.keys() {
         if !["actions", "invariants", "contracts", "deadlock"].contains(&key.as_str()) {
-            return Err(format!("conditions: 未知のキー {key:?}"));
+            return Err(format!("conditions: unknown key {key:?}"));
         }
     }
     let mut invariants = mask(map.get("invariants"), "invariants", names.invariants.len(), |n| {
@@ -75,6 +75,6 @@ pub fn conditions_from_json(names: &Names, v: &Value) -> Result<Conditions, Stri
         deadlock: map
             .get("deadlock")
             .and_then(Value::as_bool)
-            .ok_or("conditions.deadlock は真偽値です")?,
+            .ok_or("conditions.deadlock must be a boolean")?,
     })
 }

@@ -41,7 +41,7 @@ fn claim_json(r: &Refinement, claim: &RefClaim, steps: &[TraceStep]) -> Value {
     match claim {
         RefClaim::Init => json!({
             "violation": "initial",
-            "message": "初期状態が、抽象モデルの初期状態に写りません",
+            "message": "the initial state does not map to an initial state of the abstract model",
         }),
         RefClaim::Step => {
             let action = steps
@@ -51,7 +51,7 @@ fn claim_json(r: &Refinement, claim: &RefClaim, steps: &[TraceStep]) -> Value {
             json!({
                 "violation": "step",
                 "action": action,
-                "message": "最後の遷移が、抽象モデルの遷移にも、状態の変わらないステップにも写りません",
+                "message": "the last transition maps to neither a transition of the abstract model nor a stuttering step",
             })
         }
         RefClaim::Map(slot, kind) => {
@@ -61,7 +61,7 @@ fn claim_json(r: &Refinement, claim: &RefClaim, steps: &[TraceStep]) -> Value {
                 "violation": "mapping",
                 "state": var.and_then(|v| a.names.states.get(v)),
                 "error": error_to_json(a, kind, ty),
-                "message": "末尾の状態で、写像の評価が失敗します",
+                "message": "evaluating the mapping fails in the final state",
             })
         }
         RefClaim::Model(c) => claim_to_json(b, c),
@@ -143,7 +143,7 @@ pub(crate) fn refine_report(r: &Refinement, cond: &Conditions, outcome: &RefOutc
         }
         // 読み込みは写像の式の数を揃えるので、起きない。
         RefStatus::InternalError(Internal::InvalidMapping) => {
-            body["message"] = json!("写像の式の数が、抽象モデルの状態のスロットの数と違います。fmspec の不具合です");
+            body["message"] = json!("the number of mapping expressions differs from the number of state slots of the abstract model. This is a bug in fmspec");
         }
         _ => {}
     }

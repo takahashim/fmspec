@@ -82,7 +82,7 @@ class RefinementTest < Minitest::Test
     result = r.check
     assert_predicate result, :refines?, result.to_s
     assert_equal 3, result.visited_states
-    assert_match(/\ARefines: identity（atomic → atomic）/, result.to_s)
+    assert_match(/\ARefines: identity \(atomic → atomic\)/, result.to_s)
   end
 
   def test_the_locked_counter_refines_the_atomic_increment
@@ -101,8 +101,8 @@ class RefinementTest < Minitest::Test
     assert_equal [{ "count" => 0, "finished" => 0 }, { "count" => 0, "finished" => 0 },
                   { "count" => 0, "finished" => 0 }, { "count" => 1, "finished" => 1 },
                   { "count" => 1, "finished" => 2 }], result.abstract_states
-    assert_match(/NotRefines: r（counter → atomic）/, result.to_s)
-    assert_match(/抽象 /, result.to_s)
+    assert_match(/NotRefines: r \(counter → atomic\)/, result.to_s)
+    assert_match(/\(abstract /, result.to_s)
   end
 
   def test_steps_that_do_not_change_the_mapped_state_are_stutter_steps

@@ -565,13 +565,16 @@ fn accepted_random_models_pass_the_core_type_check() {
         match load(&ir.to_string()) {
             Ok(_) => accepted += 1,
             Err(LoadError::Schema { path, message }) => {
-                assert!(!message.contains("内部エラー"), "seed {seed}: {path}: {message}\n{ir}");
+                assert!(
+                    !message.contains("internal error"),
+                    "seed {seed}: {path}: {message}\n{ir}"
+                );
                 if std::env::var("RANDOM_IR_DEBUG").is_ok() {
                     eprintln!("{path}: {message}");
                 }
             }
             Err(LoadError::Invalid { reason, message, .. }) => {
-                panic!("seed {seed}: 型の合うモデルが中核のIR検証で拒否された: {reason:?} {message}\n{ir}");
+                panic!("seed {seed}: a well-typed model was rejected by the core IR validation: {reason:?} {message}\n{ir}");
             }
             Err(other) => panic!("seed {seed}: {other:?}\n{ir}"),
         }
@@ -580,5 +583,5 @@ fn accepted_random_models_pass_the_core_type_check() {
         eprintln!("accepted {accepted}/{n}");
     }
     // 生成したモデルの多くが受理されなければ、このテストは何も確かめていない。
-    assert!(accepted * 2 > n, "受理されたモデルが少なすぎます: {accepted}/{n}");
+    assert!(accepted * 2 > n, "too few models were accepted: {accepted}/{n}");
 }

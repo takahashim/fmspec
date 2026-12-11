@@ -100,7 +100,7 @@ pub(crate) mod tests {
     fn a_defined_action_in_a_well_typed_state_is_enumerated() {
         let m = counter();
         let Ok(Enumerated::Ok(ts)) = successors(m.checked(), 0, &vec![0], &EvalBudget::default()) else {
-            panic!("列挙できるはずです");
+            panic!("the transitions should be enumerable");
         };
         assert_eq!(ts.len(), 1);
         assert_eq!(ts[0].state, vec![1]);

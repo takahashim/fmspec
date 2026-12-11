@@ -131,60 +131,63 @@ fn malformed_requests_are_errors_with_a_message() {
     let opts = |o: Value| Session::new(orders(), &o).err().unwrap();
     assert_eq!(
         opts(json!({"observe": "charges"})),
-        "observe は状態変数の名前の配列です（\"charges\"）"
+        "observe must be an array of state variable names (\"charges\")"
     );
-    assert_eq!(opts(json!({"observe": ["sold"]})), "未定義の状態変数 \"sold\"");
+    assert_eq!(opts(json!({"observe": ["sold"]})), "undefined state variable \"sold\"");
     assert_eq!(
         opts(json!({"inject": ["pay"]})),
-        "inject は、操作名から内部選択の名前の配列へのオブジェクトです（[\"pay\"]）"
+        "inject must be an object from action names to arrays of choice names ([\"pay\"])"
     );
-    assert_eq!(opts(json!({"inject": {"refund": []}})), "未定義の操作 \"refund\"");
+    assert_eq!(opts(json!({"inject": {"refund": []}})), "undefined action \"refund\"");
     assert_eq!(
         opts(json!({"inject": {"pay": ["nope"]}})),
-        "操作 \"pay\" に内部選択 \"nope\" はありません"
+        "action \"pay\" has no choice \"nope\""
     );
     assert_eq!(
         opts(json!({"max_candidates": 0})),
-        "max_candidates は1以上の整数です（0）"
+        "max_candidates must be an integer of at least 1 (0)"
     );
 
     let mut fresh = Session::new(orders(), &json!({})).unwrap();
     assert_eq!(
         fresh.next_input().unwrap_err(),
-        "初期観測を渡す前に、次の入力は選べません"
+        "the next input cannot be chosen before the initial observation is given"
     );
     assert_eq!(
         fresh.observe(&json!({})).unwrap_err(),
-        "初期観測を渡す前に、応答は渡せません"
+        "a response cannot be given before the initial observation is given"
     );
     assert_eq!(
         fresh.start(&json!({"charges": 0})).unwrap_err(),
-        "observation に状態変数 \"open\" がありません"
+        "observation is missing the state variable \"open\""
     );
 
     let mut session = started(json!({}));
     let observe = |s: &mut Session, report: Value| s.observe(&report).unwrap_err();
-    assert_eq!(observe(&mut session, json!([])), "入力はオブジェクトです");
-    assert_eq!(observe(&mut session, json!({"args": {}})), "action は操作の名前です");
+    assert_eq!(observe(&mut session, json!([])), "an input must be an object");
+    assert_eq!(
+        observe(&mut session, json!({"args": {}})),
+        "action must be the name of an action"
+    );
     assert_eq!(
         observe(&mut session, json!({"action": "refund"})),
-        "未定義の操作 \"refund\""
+        "undefined action \"refund\""
     );
     assert_eq!(
         observe(&mut session, json!({"action": "pay"})),
-        "操作 \"pay\" の引数または注入する選択の個数が合いません"
+        "the number of arguments or injected choices does not match action \"pay\""
     );
     assert_eq!(
         observe(&mut session, json!({"action": "pay", "args": {"x": 0}})),
-        "引数 \"id\" がありません"
+        "missing argument \"id\""
     );
     assert!(
-        observe(&mut session, json!({"action": "pay", "args": {"id": "one"}})).starts_with("引数 \"id\": "),
-        "引数の値の誤りは、引数の名前を示す"
+        observe(&mut session, json!({"action": "pay", "args": {"id": "one"}})).starts_with("argument \"id\": "),
+        "an invalid argument value names the argument"
     );
     assert_eq!(
         observe(&mut session, json!({"action": "pay", "args": {"id": 0}})),
-        "observation が必要です"
+        "observation is required"
     );
     // 誤った要求は照合を進めない。
     let answer = session
@@ -230,7 +233,7 @@ fn duplicate_set_elements_are_unrepresentable_observations_and_malformed_argumen
         session
             .observe(&json!({"action": "replace", "args": {"x": [1, 1]}, "observation": {"s": [1]}}))
             .unwrap_err(),
-        "引数 \"x\": 要素 1 が重複しています"
+        "argument \"x\": duplicate element 1"
     );
     let answer = session
         .observe(&json!({"action": "replace", "args": {"x": [1]}, "observation": {"s": [1, 1]}}))
@@ -239,7 +242,7 @@ fn duplicate_set_elements_are_unrepresentable_observations_and_malformed_argumen
     assert_eq!(answer["mismatch"], json!(["s"]), "{answer}");
 }
 
-const FINISHED: &str = "セッションは終わっています";
+const FINISHED: &str = "the session has finished";
 
 /// 照合を続けない応答（`continue` 以外）のあとは、セッションへの問い合わせを誤りにする。
 fn assert_finished(session: &mut Session) {
@@ -250,7 +253,7 @@ fn assert_finished(session: &mut Session) {
     assert_eq!(session.observe(&pay).unwrap_err(), FINISHED);
     assert_eq!(
         session.start(&json!({"charges": 0, "open": true})).unwrap_err(),
-        "初期観測はすでに渡しました"
+        "the initial observation was already given"
     );
 }
 
@@ -317,7 +320,7 @@ fn inputs_are_checked_only_after_the_initial_observation() {
         session
             .check_input(&json!({"action": "pay", "args": {"id": 0}}))
             .unwrap_err(),
-        "初期観測を渡す前に、入力は確かめられません"
+        "inputs cannot be checked before the initial observation is given"
     );
     // 開始したあとは、有効かどうかを答え、照合は続く。
     let mut session = started(json!({"actions": ["pay"]}));
@@ -337,7 +340,7 @@ fn inputs_lists_every_input_valid_in_all_candidates() {
     let mut session = Session::new(orders(), &json!({})).unwrap();
     assert_eq!(
         session.inputs().unwrap_err(),
-        "初期観測を渡す前に、入力は列挙できません"
+        "inputs cannot be listed before the initial observation is given"
     );
 
     // 注入しない内部選択は入力に含めない。

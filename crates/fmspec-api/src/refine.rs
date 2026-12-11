@@ -21,7 +21,7 @@ fn ref_conditions(model: &Model, opts: &Map<String, Value>) -> Result<Conditions
         contracts: vec![false; model.names.contracts.len()],
         deadlock: false,
     };
-    select(&mut c.actions, opts.get("actions"), "操作", |n| {
+    select(&mut c.actions, opts.get("actions"), "action", |n| {
         model.names.action_index(n)
     })?;
     Ok(c)

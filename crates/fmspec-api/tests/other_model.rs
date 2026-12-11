@@ -75,7 +75,7 @@ fn evidence_for_another_model_is_refused_unless_allowed() {
     assert_eq!(
         human(&body).lines().nth(1).unwrap(),
         format!(
-            "  別のモデルに対する証拠を、指定によりこのモデルで扱いました（証拠のdigestは {}）",
+            "  evidence for another model was used with this model by request (evidence digest: {})",
             old.digest
         )
     );
@@ -148,7 +148,7 @@ fn evidence_that_does_not_fit_the_current_model_is_unreadable() {
         assert_eq!(body["evidence_model_digest"], json!(old.digest));
         let message = body["rejected"]["message"].as_str().unwrap();
         let prefix = format!(
-            "別のモデル（証拠のdigestは {}）に対する証拠を、このモデルでは読めません: ",
+            "evidence for another model (evidence digest {}) cannot be read with this model: ",
             old.digest
         );
         assert!(message.starts_with(&prefix), "{message}");
@@ -156,7 +156,10 @@ fn evidence_that_does_not_fit_the_current_model_is_unreadable() {
         // 読めない証拠には、読めていない検査条件を付けない。
         assert!(body.get("conditions").is_none(), "{body}");
         // 表示では、このモデルで扱ったとは書かず、digest は拒否の理由に1度だけ示す。
-        assert_eq!(human(&body), format!("Rejected: counter\n  拒否の理由: {message}\n"));
+        assert_eq!(
+            human(&body),
+            format!("Rejected: counter\n  reason for rejection: {message}\n")
+        );
     }
     // JSONとして読めない証拠と、版の誤りは、digest を読む前の誤りなので、そのまま報告する。
     let body = replay_with(&old, "{", &allow()).unwrap();
@@ -238,14 +241,14 @@ fn a_certificate_check_for_another_model_stopped_by_a_limit_keeps_the_digest() {
 fn allow_other_model_is_a_boolean() {
     let m = counter(3, 1, |_| {});
     let trace = violation(&m);
-    let expected = "allow_other_model は真偽値です（\"yes\"）";
+    let expected = "allow_other_model must be a boolean (\"yes\")";
     let bad = json!({"allow_other_model": "yes"});
     assert_eq!(replay_with(&m, &trace, &bad).unwrap_err(), expected);
     assert_eq!(shrink(&m, &trace, &bad, None).unwrap_err(), expected);
     assert_eq!(verify_certificate(&m, "{}", &bad, None).unwrap_err(), expected);
     assert_eq!(
         replay_with(&m, &trace, &json!({"attempts": 1})).unwrap_err(),
-        "未知のオプション \"attempts\""
+        "unknown option \"attempts\""
     );
     // check と simulate は証拠を読まないので、受け付けない。
     assert!(check(&m, &json!({"allow_other_model": true}), None).is_err());

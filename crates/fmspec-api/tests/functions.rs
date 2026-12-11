@@ -6,7 +6,7 @@ use fmspec_api::{check, load, replay, verify_certificate, Model};
 use serde_json::{json, Value};
 
 fn model(ir: &Value) -> Model {
-    load(&ir.to_string()).unwrap_or_else(|e| panic!("モデルを読み込めません: {e}"))
+    load(&ir.to_string()).unwrap_or_else(|e| panic!("cannot load the model: {e}"))
 }
 
 fn run(ir: &Value) -> Value {
@@ -26,7 +26,7 @@ fn recheck(ir: &Value, result: &Value) {
             let again = replay(&m, &result["trace"].to_string());
             assert_eq!(again["status"], result["status"], "{again}");
         }
-        s => panic!("想定しない結果 {s}"),
+        s => panic!("unexpected result {s}"),
     }
 }
 

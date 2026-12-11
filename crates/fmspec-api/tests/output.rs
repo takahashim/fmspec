@@ -115,48 +115,48 @@ fn results_read_as_text() {
     let m = orders();
     assert_eq!(
         human(&describe(&m)),
-        "Valid: orders\n  状態変数 2、操作 2、不変条件 1、遷移契約 0\n"
+        "Valid: orders\n  state variables 2, actions 2, invariants 1, contracts 0\n"
     );
     assert_eq!(
         human(&check(&m, &json!({"max_states": 1}), None).unwrap()),
-        "Inconclusive: orders\n  打ち切りの理由: 状態数の上限（max_states）に達しました\n  \
-         探索: 未完走、訪問状態数 1、遷移数 2（探索器の報告）\n"
+        "Inconclusive: orders\n  reason for stopping: reached the state limit (max_states)\n  \
+         search: incomplete, visited states 1, transitions 2 (reported by the searcher)\n"
     );
     // 打ち切りの理由は、理由ごとの文で示す。キーの名前は括弧に添える。
     for (reason, text) in [
-        ("max_depth", "深さの上限（max_depth）で探索を打ち切りました"),
-        ("max_time_ms", "時間の上限（max_time_ms）に達しました"),
+        ("max_depth", "stopped the search at the depth limit (max_depth)"),
+        ("max_time_ms", "reached the time limit (max_time_ms)"),
         (
             "max_check_cost",
-            "証拠の検査の見積もりが、評価回数の上限（max_check_cost）を超えました",
+            "the estimated cost of checking the evidence exceeds the evaluation limit (max_check_cost)",
         ),
-        ("interrupted", "中断の要求で打ち切りました（interrupted）"),
+        ("interrupted", "stopped by an interrupt request (interrupted)"),
         (
             "abstract_failed",
-            "写した状態で、抽象モデルの遷移の列挙が評価エラーになりました（abstract_failed）",
+            "enumerating the transitions of the abstract model failed to evaluate on the mapped state (abstract_failed)",
         ),
     ] {
         let body = json!({"status": "inconclusive", "model": "m", "reason": reason});
-        assert_eq!(human(&body), format!("Inconclusive: m\n  打ち切りの理由: {text}\n"));
+        assert_eq!(human(&body), format!("Inconclusive: m\n  reason for stopping: {text}\n"));
     }
     // モデルのない結果（オプションの誤りなど）は、status と message を1行で示す。
     let usage = serde_json::from_str::<Value>(&to_text(check(&m, &json!({"bogus": 1}), None))).unwrap();
-    assert_eq!(human(&usage), "usage_error: 未知のオプション \"bogus\"\n");
+    assert_eq!(human(&usage), "usage_error: unknown option \"bogus\"\n");
     assert_eq!(
-        human(&json!({"status": "invalid_model", "message": "m.json: 壊れています"})),
-        "invalid_model: m.json: 壊れています\n"
+        human(&json!({"status": "invalid_model", "message": "m.json: is broken"})),
+        "invalid_model: m.json: is broken\n"
     );
 
     // 内部選択と出力のあるトレース。縮小しても短くならない。
     let violated = check(&m, &json!({"actions": ["pay"]}), None).unwrap();
-    let trace = "  初期状態 charges: 0, open: true\n\
-                 \x20 1. pay(id: 0) 内部選択 ok: true 出力 success → charges: 1, open: true\n\
-                 \x20 2. pay(id: 0) 内部選択 ok: true 出力 success → charges: 2, open: true\n\
-                 \x20 （2 ステップ）\n";
+    let trace = "  initial state charges: 0, open: true\n\
+                 \x20 1. pay(id: 0) choices ok: true output success → charges: 1, open: true\n\
+                 \x20 2. pay(id: 0) choices ok: true output success → charges: 2, open: true\n\
+                 \x20 (2 steps)\n";
     let shrunk = shrink(&m, &violated["trace"].to_string(), &json!({}), None).unwrap();
     assert_eq!(
         human(&shrunk),
-        format!("Violated: orders / 不変条件 single の違反\n{trace}  縮小前は 2 ステップ\n")
+        format!("Violated: orders / violation of invariant single\n{trace}  2 steps before shrinking\n")
     );
 
     // 主張を差し替えたトレースは拒否する。拒否してもトレースは示す。
@@ -164,7 +164,7 @@ fn results_read_as_text() {
     forged["claim"] = json!({"violation": "deadlock"});
     assert_eq!(
         human(&replay(&m, &forged.to_string())),
-        format!("Rejected: orders\n{trace}  拒否の理由: トレースの末尾で、主張どおりの事象が起きません\n")
+        format!("Rejected: orders\n{trace}  reason for rejection: the claimed event does not happen at the end of the trace\n")
     );
 
     // 拒否した証明書は、拒否の理由の状態と操作を示し、受理したとは書かない。
@@ -176,14 +176,14 @@ fn results_read_as_text() {
     assert_eq!(
         human(&rejected),
         "Rejected: orders\n\
-         \x20 拒否の理由: 証明書の状態からの遷移先が、証明書に含まれません\n\
+         \x20 reason for rejection: a successor of a state in the certificate is not in the certificate\n\
          \x20   state: charges: 1, open: true\n\
          \x20   action: pay\n\
-         \x20 証明書の状態数 2\n"
+         \x20 certificate states: 2\n"
     );
     assert_eq!(
         human(&replay(&m, "{}")),
-        "Rejected: orders\n  拒否の理由: 未対応の trace_version です（対応しているのは 1）\n"
+        "Rejected: orders\n  reason for rejection: unsupported trace_version (supported: 1)\n"
     );
 }
 
@@ -198,45 +198,45 @@ fn every_kind_of_property_reads_as_text() {
         (
             "violated",
             json!({"violation": "contract", "name": "kept"}),
-            "Violated: m / 遷移契約 kept の違反",
+            "Violated: m / violation of contract kept",
         ),
         (
             "violated",
             json!({"violation": "deadlock"}),
-            "Violated: m / 非終端のデッドロック",
+            "Violated: m / non-terminal deadlock",
         ),
         (
             "error",
             json!({"site": "invariant", "name": "small", "error": {"kind": "division_by_zero"}}),
-            "Error: m / 不変条件 small の評価エラー: 0による除算",
+            "Error: m / evaluation error in invariant small: division by zero",
         ),
         (
             "error",
             json!({"site": "contract", "name": "kept", "error": {"kind": "overflow"}}),
-            "Error: m / 遷移契約 kept の評価エラー: 符号付き64ビット整数のオーバーフロー",
+            "Error: m / evaluation error in contract kept: signed 64-bit integer overflow",
         ),
         (
             "error",
             json!({"site": "terminal", "error": {"kind": "none"}}),
-            "Error: m / 終端条件の評価エラー: 空の option の取り出し",
+            "Error: m / evaluation error in the terminal condition: unwrapping an empty option",
         ),
         (
             "error",
             json!({"site": "guard", "action": "pay", "args": {}, "choices": {"ok": true},
                    "error": {"kind": "missing_key"}}),
-            "Error: m / 操作 pay(内部選択 ok: true) のguardで評価エラー: map にないキーの参照",
+            "Error: m / evaluation error in guard of action pay(choices ok: true): reading a key that is not in the map",
         ),
         (
             "error",
             json!({"site": "output", "action": "pay", "args": {"id": 0}, "choices": {"ok": false},
                    "error": {"kind": "index_out_of_range"}}),
-            "Error: m / 操作 pay(id: 0; 内部選択 ok: false) の出力式で評価エラー: list の範囲外の添字",
+            "Error: m / evaluation error in output expression of action pay(id: 0; choices ok: false): list index out of range",
         ),
         (
             "error",
             json!({"site": "update", "action": "double", "args": {}, "choices": {}, "target": "charges",
                    "error": {"kind": "out_of_range", "value": 3, "type": int}}),
-            "Error: m / 操作 double() の更新式（charges）で評価エラー: 範囲外更新（値 3、型 0..2 の範囲外）",
+            "Error: m / evaluation error in update expression (charges) of action double(): out-of-range update (value 3, outside the type 0..2)",
         ),
     ];
     for (status, property, expected) in cases {
@@ -279,12 +279,12 @@ fn shrinking_lowers_arguments_that_the_violation_does_not_need() {
     assert_eq!(shrunk["trace"]["steps"], violated["trace"]["steps"]);
     assert_eq!(
         human(&shrunk),
-        "Violated: orders / 不変条件 single の違反\n\
-         \x20 初期状態 charges: 0, open: true\n\
-         \x20 1. pay(id: 0) 内部選択 ok: true 出力 success → charges: 1, open: true\n\
-         \x20 2. pay(id: 0) 内部選択 ok: true 出力 success → charges: 2, open: true\n\
-         \x20 （2 ステップ）\n\
-         \x20 縮小前は 2 ステップ\n"
+        "Violated: orders / violation of invariant single\n\
+         \x20 initial state charges: 0, open: true\n\
+         \x20 1. pay(id: 0) choices ok: true output success → charges: 1, open: true\n\
+         \x20 2. pay(id: 0) choices ok: true output success → charges: 2, open: true\n\
+         \x20 (2 steps)\n\
+         \x20 2 steps before shrinking\n"
     );
     // 試す候補の数の上限が1なら、最初の候補（1つ目のステップの削除）だけを試して、元のトレースを返す。
     let limited = shrink(&m, &trace.to_string(), &json!({"attempts": 1}), None).unwrap();
@@ -297,7 +297,7 @@ fn shrinking_lowers_arguments_that_the_violation_does_not_need() {
     );
     assert!(
         human(&limited)
-            .ends_with("  縮小前は 2 ステップ\n  縮小は打ち切った（attempts、試した候補 1）。局所最小とは限らない\n"),
+            .ends_with("  2 steps before shrinking\n  shrinking stopped (attempts, 1 candidates tried); the result is not necessarily a local minimum\n"),
         "{}",
         human(&limited)
     );
@@ -343,7 +343,7 @@ fn replay_and_shrink_take_a_check_cost_and_shrink_takes_a_time_limit() {
     );
     // トレースの検査は区切らないので、replay は時間の上限を受け付けない。
     let err = replay_with(&m, &trace, &json!({"max_time_ms": 0})).unwrap_err();
-    assert_eq!(err, "未知のオプション \"max_time_ms\"");
+    assert_eq!(err, "unknown option \"max_time_ms\"");
     let err = shrink(&m, &trace, &json!({"max_time_ms": -1}), None).unwrap_err();
-    assert_eq!(err, "max_time_ms は0以上の整数です（-1）");
+    assert_eq!(err, "max_time_ms must be an integer of at least 0 (-1)");
 }

@@ -137,7 +137,7 @@ fn check_all_graphs(encoding: Encoding) {
                 let to = values
                     .iter()
                     .position(|value| *value == step["state"]["vertex"])
-                    .expect("既知の頂点");
+                    .expect("a known vertex");
                 assert!(has_edge(graph, from, to), "graph={graph}: {from} → {to}");
                 assert_eq!(step["action"], format!("edge_{from}_{to}"), "graph={graph}");
                 from = to;

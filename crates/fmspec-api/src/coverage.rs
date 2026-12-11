@@ -21,7 +21,7 @@ const DEFAULT_MAX_STEPS: u64 = 20;
 fn codes(v: &Value, what: &str) -> Result<Vec<i64>, String> {
     v.as_array()
         .and_then(|xs| xs.iter().map(Value::as_i64).collect::<Option<Vec<i64>>>())
-        .ok_or_else(|| format!("{what}は整数の配列です"))
+        .ok_or_else(|| format!("{what} must be an array of integers"))
 }
 
 /// 遷移の符号（遷移元の状態、操作、引数）。
@@ -40,27 +40,27 @@ fn parse_seen(v: Option<&Value>) -> Result<(HashSet<Vec<i64>>, Vec<TransitionCod
             Some(v) => v
                 .as_array()
                 .map(Vec::as_slice)
-                .ok_or_else(|| format!("seen の {key} は配列です")),
+                .ok_or_else(|| format!("seen.{key} must be an array")),
         }
     };
     let mut states = HashSet::new();
     for s in list("states")? {
-        states.insert(codes(s, "seen の状態")?);
+        states.insert(codes(s, "seen state")?);
     }
     let mut transitions = Vec::new();
     for t in list("transitions")? {
         let parts = t
             .as_array()
             .filter(|p| p.len() == 3)
-            .ok_or("seen の遷移は [状態, 操作, 引数] です")?;
+            .ok_or("a transition in seen must be [state, action, arguments]")?;
         let action = parts[1]
             .as_u64()
             .and_then(|a| usize::try_from(a).ok())
-            .ok_or("seen の遷移の操作は添字です")?;
+            .ok_or("the action of a transition in seen must be an index")?;
         transitions.push((
-            codes(&parts[0], "seen の状態")?,
+            codes(&parts[0], "seen state")?,
             action,
-            codes(&parts[2], "seen の引数")?,
+            codes(&parts[2], "seen arguments")?,
         ));
     }
     Ok((states, transitions))

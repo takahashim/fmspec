@@ -17,19 +17,19 @@ pub(crate) fn lower_error(
 ) -> LoadError {
     let internal = |path: &str| LoadError::Schema {
         path: path.to_string(),
-        message: "内部エラー: 中核の lowering が式を受理しません".to_string(),
+        message: "internal error: the core lowering does not accept the expression".to_string(),
     };
     let too_deep = |path: &str| LoadError::Schema {
         path: path.to_string(),
-        message: "式が大きすぎます（局所変数の束縛が深すぎます）".to_string(),
+        message: "the expression is too large (local variable bindings are nested too deeply)".to_string(),
     };
     let eval = |path: &str, k: ErrKind| LoadError::Schema {
         path: path.to_string(),
-        message: format!("値を評価できません（{k:?}）"),
+        message: format!("cannot evaluate the value ({k:?})"),
     };
     let budget = |path: &str| LoadError::Schema {
         path: path.to_string(),
-        message: "関数の呼び出しの評価の予算（入れ子の深さか呼び出しの回数）が尽きました".to_string(),
+        message: "the evaluation budget for function calls (nesting depth or number of calls) is exhausted".to_string(),
     };
     let reason = |r: InvalidModel| invalid(r, describe(&r, names));
     match e {
@@ -41,7 +41,7 @@ pub(crate) fn lower_error(
                 Fault::Depth => too_deep(&path),
                 Fault::Budget => budget(&path),
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
-                    message: format!("定数 {:?} の値 {x} が型の範囲の外です", constants[i].name),
+                    message: format!("the value {x} of constant {:?} is outside its type", constants[i].name),
                     path,
                 },
                 Fault::Eval(k) => eval(&path, k),
@@ -57,7 +57,7 @@ pub(crate) fn lower_error(
                 // （j は状態変数の中の候補の添字である）ので、定数と同じく、値の位置を示す形式の誤りとする。
                 Fault::Eval(ErrKind::OutOfRange(x)) => LoadError::Schema {
                     message: format!(
-                        "状態変数 {:?} の初期値 {x} が型の範囲外です",
+                        "the initial value {x} of state variable {:?} is outside its type",
                         names.states.get(i).map(String::as_str).unwrap_or("?")
                     ),
                     path: path.clone(),
@@ -67,18 +67,18 @@ pub(crate) fn lower_error(
         }
         LowerError::InitCount => LoadError::Schema {
             path: "$.states".to_string(),
-            message: format!("初期値の候補の組み合わせが {MAX_INITIAL_CANDIDATES} 個を超えます"),
+            message: format!("the combinations of initial value candidates exceed {MAX_INITIAL_CANDIDATES}"),
         },
         LowerError::Constraint(Fault::Lower) => internal("$.initial_constraint"),
         LowerError::Constraint(Fault::Depth) => too_deep("$.initial_constraint"),
         LowerError::Constraint(Fault::Budget) => budget("$.initial_constraint"),
         LowerError::Constraint(Fault::Eval(k)) => LoadError::Schema {
             path: "$.initial_constraint".to_string(),
-            message: format!("初期条件を評価できません（{k:?}）"),
+            message: format!("cannot evaluate the initial condition ({k:?})"),
         },
         LowerError::NoInit => LoadError::Schema {
             path: "$.initial_constraint".to_string(),
-            message: "初期条件を満たす初期状態がありません".to_string(),
+            message: "no initial state satisfies the initial condition".to_string(),
         },
         LowerError::Args(a, d) => reason(InvalidModel::Domain(a, d)),
         LowerError::Guard(a) => reason(InvalidModel::Guard(a)),
@@ -89,7 +89,7 @@ pub(crate) fn lower_error(
         LowerError::Terminal => reason(InvalidModel::Terminal),
         LowerError::Type => LoadError::Schema {
             path: "$".to_string(),
-            message: "内部エラー: fmspec-ir と中核の型検査が食い違います".to_string(),
+            message: "internal error: fmspec-ir and the core type check disagree".to_string(),
         },
         LowerError::Depth => too_deep("$"),
         LowerError::Mapping(_) => internal("$"),
@@ -126,59 +126,59 @@ pub(crate) fn user_reason(reason: InvalidModel, names: &Names) -> InvalidModel {
 pub(crate) fn describe(reason: &InvalidModel, names: &Names) -> String {
     let action = |a: &usize| names.actions[*a].name.as_str();
     match reason {
-        InvalidModel::EmptyEnum(i) => format!("列挙型 {:?} にラベルがありません", names.enums[*i].name),
+        InvalidModel::EmptyEnum(i) => format!("enum {:?} has no labels", names.enums[*i].name),
         InvalidModel::StateType(i) => {
             format!(
-                "状態変数 {:?} の型が不正です（空の整数範囲、または未定義の列挙型）",
+                "the type of state variable {:?} is invalid (an empty integer range or an undefined enum)",
                 names.states.get(*i).map(String::as_str).unwrap_or("?")
             )
         }
-        InvalidModel::NoInitial => "初期状態がありません".to_string(),
+        InvalidModel::NoInitial => "there is no initial state".to_string(),
         InvalidModel::Func(g) => format!(
-            "関数 {:?} の型、減少量、本体のいずれかが不正です",
+            "the type, measure or body of function {:?} is invalid",
             names.functions.get(*g).map(String::as_str).unwrap_or("?")
         ),
-        InvalidModel::Initial(_) => "初期値が状態変数の型の範囲外です".to_string(),
-        InvalidModel::Params(a) => format!("操作 {:?} の引数の個数が不正です", action(a)),
+        InvalidModel::Initial(_) => "an initial value is outside the type of its state variable".to_string(),
+        InvalidModel::Params(a) => format!("the number of arguments of action {:?} is invalid", action(a)),
         InvalidModel::Domain(a, d) => {
             let act = &names.actions[*a];
             let name = act.arg_names().nth(*d).map(String::as_str).unwrap_or("?");
             format!(
-                "操作 {:?} の引数 {name:?} のドメインが不正です（空の整数範囲、または未定義の列挙型）",
+                "the domain of argument {name:?} of action {:?} is invalid (an empty integer range or an undefined enum)",
                 act.name
             )
         }
         InvalidModel::Guard(a) => {
             format!(
-                "操作 {:?} の guard が Bool 式でないか、未定義の参照を含みます",
+                "the guard of action {:?} is not a Bool expression or contains an undefined reference",
                 action(a)
             )
         }
         InvalidModel::Update(a, u) => format!(
-            "操作 {:?} の {} 番目の更新が不正です（対象が未定義、または式の型が対象と合わない）",
+            "update #{} of action {:?} is invalid (the target is undefined, or the type of the expression does not match the target)",
             action(a),
             u + 1
         ),
         InvalidModel::DuplicateUpdate(a, u) => {
             format!(
-                "操作 {:?} の {} 番目の更新は、同じ状態変数への重複代入です",
+                "update #{} of action {:?} assigns to the same state variable twice",
                 action(a),
                 u + 1
             )
         }
-        InvalidModel::Output(a) => format!("操作 {:?} の出力の型または式が不正です", action(a)),
+        InvalidModel::Output(a) => format!("the output type or expression of action {:?} is invalid", action(a)),
         InvalidModel::Invariant(i) => {
             format!(
-                "不変条件 {:?} が Bool 式でないか、未定義の参照を含みます",
+                "invariant {:?} is not a Bool expression or contains an undefined reference",
                 names.invariants[*i]
             )
         }
         InvalidModel::Contract(c) => {
             format!(
-                "遷移契約 {:?} が Bool 式でないか、未定義の参照を含みます",
+                "contract {:?} is not a Bool expression or contains an undefined reference",
                 names.contracts[*c]
             )
         }
-        InvalidModel::Terminal => "終端条件が Bool 式でないか、未定義の参照を含みます".to_string(),
+        InvalidModel::Terminal => "the terminal condition is not a Bool expression or contains an undefined reference".to_string(),
     }
 }

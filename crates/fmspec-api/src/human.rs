@@ -23,24 +23,24 @@ fn pairs(v: &Value) -> String {
 
 fn error_text(e: &Value) -> String {
     match e["kind"].as_str() {
-        Some("overflow") => "符号付き64ビット整数のオーバーフロー".to_string(),
+        Some("overflow") => "signed 64-bit integer overflow".to_string(),
         Some("out_of_range") => {
             let range = match e["type"]["int"].as_object() {
-                Some(r) => format!("、型 {}..{} の範囲外", r["min"], r["max"]),
+                Some(r) => format!(", outside the type {}..{}", r["min"], r["max"]),
                 None => String::new(),
             };
-            format!("範囲外更新（値 {}{range}）", e["value"])
+            format!("out-of-range update (value {}{range})", e["value"])
         }
-        Some("type_mismatch") => "型の不一致".to_string(),
-        Some("unbound") => "未束縛の参照".to_string(),
-        Some("division_by_zero") => "0による除算".to_string(),
-        Some("none") => "空の option の取り出し".to_string(),
-        Some("missing_key") => "map にないキーの参照".to_string(),
-        Some("index_out_of_range") => "list の範囲外の添字".to_string(),
-        Some("full") => "上限に達した list への追加".to_string(),
-        Some("empty") => "空の list からの取り出し".to_string(),
-        Some("not_in_domain") => "ドメインにない値".to_string(),
-        Some("not_decreasing") => "再帰的な関数の減少量が減っていない".to_string(),
+        Some("type_mismatch") => "type mismatch".to_string(),
+        Some("unbound") => "unbound reference".to_string(),
+        Some("division_by_zero") => "division by zero".to_string(),
+        Some("none") => "unwrapping an empty option".to_string(),
+        Some("missing_key") => "reading a key that is not in the map".to_string(),
+        Some("index_out_of_range") => "list index out of range".to_string(),
+        Some("full") => "appending to a full list".to_string(),
+        Some("empty") => "taking from an empty list".to_string(),
+        Some("not_in_domain") => "value outside the domain".to_string(),
+        Some("not_decreasing") => "the measure of a recursive function does not decrease".to_string(),
         _ => e.to_string(),
     }
 }
@@ -48,32 +48,35 @@ fn error_text(e: &Value) -> String {
 fn property_text(p: &Value) -> String {
     if let Some(kind) = p["violation"].as_str() {
         return match kind {
-            "invariant" => format!("不変条件 {} の違反", plain(&p["name"])),
-            "contract" => format!("遷移契約 {} の違反", plain(&p["name"])),
-            _ => "非終端のデッドロック".to_string(),
+            "invariant" => format!("violation of invariant {}", plain(&p["name"])),
+            "contract" => format!("violation of contract {}", plain(&p["name"])),
+            _ => "non-terminal deadlock".to_string(),
         };
     }
     let error = error_text(&p["error"]);
     match p["site"].as_str() {
-        Some("invariant") => format!("不変条件 {} の評価エラー: {error}", plain(&p["name"])),
-        Some("contract") => format!("遷移契約 {} の評価エラー: {error}", plain(&p["name"])),
-        Some("terminal") => format!("終端条件の評価エラー: {error}"),
+        Some("invariant") => format!("evaluation error in invariant {}: {error}", plain(&p["name"])),
+        Some("contract") => format!("evaluation error in contract {}: {error}", plain(&p["name"])),
+        Some("terminal") => format!("evaluation error in the terminal condition: {error}"),
         Some(site) => {
             let mut args = pairs(&p["args"]);
             let choices = pairs(&p["choices"]);
             if !choices.is_empty() {
                 args = if args.is_empty() {
-                    format!("内部選択 {choices}")
+                    format!("choices {choices}")
                 } else {
-                    format!("{args}; 内部選択 {choices}")
+                    format!("{args}; choices {choices}")
                 };
             }
             let place = match site {
                 "guard" => "guard".to_string(),
-                "output" => "出力式".to_string(),
-                _ => format!("更新式（{}）", plain(&p["target"])),
+                "output" => "output expression".to_string(),
+                _ => format!("update expression ({})", plain(&p["target"])),
             };
-            format!("操作 {}({args}) の{place}で評価エラー: {error}", plain(&p["action"]))
+            format!(
+                "evaluation error in {place} of action {}({args}): {error}",
+                plain(&p["action"])
+            )
         }
         None => p.to_string(),
     }
@@ -83,14 +86,14 @@ fn property_text(p: &Value) -> String {
 fn abstract_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
-        v => format!("（抽象 {}）", pairs(v)),
+        v => format!(" (abstract {})", pairs(v)),
     }
 }
 
 fn trace_text(out: &mut String, trace: &Value) {
     let _ = writeln!(
         out,
-        "  初期状態 {}{}",
+        "  initial state {}{}",
         pairs(&trace["initial"]),
         trace.get("initial_abstract").map(abstract_text).unwrap_or_default()
     );
@@ -101,10 +104,10 @@ fn trace_text(out: &mut String, trace: &Value) {
         let mut line = format!("  {}. {}({})", i + 1, plain(&st["action"]), pairs(&st["args"]));
         let choices = pairs(&st["choices"]);
         if !choices.is_empty() {
-            let _ = write!(line, " 内部選択 {choices}");
+            let _ = write!(line, " choices {choices}");
         }
         if let Some(v) = st["output"].get("value") {
-            let _ = write!(line, " 出力 {}", plain(v));
+            let _ = write!(line, " output {}", plain(v));
         }
         let _ = writeln!(
             out,
@@ -113,7 +116,7 @@ fn trace_text(out: &mut String, trace: &Value) {
             st.get("abstract").map(abstract_text).unwrap_or_default()
         );
     }
-    let _ = writeln!(out, "  （{} ステップ）", steps.len());
+    let _ = writeln!(out, "  ({} steps)", steps.len());
 }
 
 /// 詳細化の検査の主張。具体モデルの評価エラーは、安全性の検査と同じ形で示す。
@@ -127,14 +130,19 @@ fn refinement_property(p: &Value) -> String {
 /// `inconclusive` の理由（`reason`）の文。キーの名前は括弧に添える。知らない理由はキーの名前のまま示す。
 fn reason_text(reason: &Value) -> String {
     match reason.as_str() {
-        Some("max_states") => "状態数の上限（max_states）に達しました".to_string(),
-        Some("max_depth") => "深さの上限（max_depth）で探索を打ち切りました".to_string(),
-        Some("max_time_ms") => "時間の上限（max_time_ms）に達しました".to_string(),
-        Some("max_check_cost") => "証拠の検査の見積もりが、評価回数の上限（max_check_cost）を超えました".to_string(),
-        Some("interrupted") => "中断の要求で打ち切りました（interrupted）".to_string(),
-        Some("eval_budget") => "関数の呼び出しの深さか回数が、式の評価の予算を超えました（eval_budget）".to_string(),
+        Some("max_states") => "reached the state limit (max_states)".to_string(),
+        Some("max_depth") => "stopped the search at the depth limit (max_depth)".to_string(),
+        Some("max_time_ms") => "reached the time limit (max_time_ms)".to_string(),
+        Some("max_check_cost") => {
+            "the estimated cost of checking the evidence exceeds the evaluation limit (max_check_cost)".to_string()
+        }
+        Some("interrupted") => "stopped by an interrupt request (interrupted)".to_string(),
+        Some("eval_budget") => {
+            "the depth or number of function calls exceeded the evaluation budget (eval_budget)".to_string()
+        }
         Some("abstract_failed") => {
-            "写した状態で、抽象モデルの遷移の列挙が評価エラーになりました（abstract_failed）".to_string()
+            "enumerating the transitions of the abstract model failed to evaluate on the mapped state (abstract_failed)"
+                .to_string()
         }
         _ => plain(reason),
     }
@@ -154,7 +162,7 @@ fn headline(body: &Value) -> Option<String> {
     let refinement = is_refinement(body);
     let model = if refinement {
         format!(
-            "{}（{} → {}）",
+            "{} ({} → {})",
             plain(&body["refinement"]),
             plain(&body["concrete"]),
             plain(&body["abstract"])
@@ -174,7 +182,7 @@ fn headline(body: &Value) -> Option<String> {
         "not_refines" => format!("NotRefines: {model} / {}", property()),
         "valid" => format!("Valid: {model}"),
         "verified" => format!("Verified: {model}"),
-        "sampled" => format!("Sampled: {model}（網羅性の主張なし）"),
+        "sampled" => format!("Sampled: {model} (no claim of exhaustiveness)"),
         "violated" => format!("Violated: {model} / {}", property()),
         "error" => format!("Error: {model} / {}", property()),
         "inconclusive" => format!("Inconclusive: {model}"),
@@ -188,7 +196,7 @@ fn headline(body: &Value) -> Option<String> {
 
 fn reason_section(body: &Value, out: &mut String) {
     if let Some(reason) = body.get("reason").filter(|_| status(body) == "inconclusive") {
-        let _ = writeln!(out, "  打ち切りの理由: {}", reason_text(reason));
+        let _ = writeln!(out, "  reason for stopping: {}", reason_text(reason));
     }
 }
 
@@ -198,7 +206,7 @@ fn other_model_section(body: &Value, out: &mut String) {
     if let Some(digest) = body.get("evidence_model_digest").filter(|_| !unreadable) {
         let _ = writeln!(
             out,
-            "  別のモデルに対する証拠を、指定によりこのモデルで扱いました（証拠のdigestは {}）",
+            "  evidence for another model was used with this model by request (evidence digest: {})",
             plain(digest)
         );
     }
@@ -208,7 +216,7 @@ fn summary_section(body: &Value, out: &mut String) {
     if status(body) == "valid" && !is_refinement(body) {
         let _ = writeln!(
             out,
-            "  状態変数 {}、操作 {}、不変条件 {}、遷移契約 {}",
+            "  state variables {}, actions {}, invariants {}, contracts {}",
             body["states"], body["actions"], body["invariants"], body["contracts"]
         );
     }
@@ -216,7 +224,7 @@ fn summary_section(body: &Value, out: &mut String) {
 
 fn source_section(body: &Value, out: &mut String) {
     if let Some(source) = body["property"]["source"].as_object() {
-        let _ = writeln!(out, "  定義: {}:{}", plain(&source["file"]), source["line"]);
+        let _ = writeln!(out, "  defined at: {}:{}", plain(&source["file"]), source["line"]);
     }
 }
 
@@ -244,7 +252,7 @@ fn rejected_section(body: &Value, out: &mut String) {
         body,
         out,
         "rejected",
-        "拒否の理由",
+        "reason for rejection",
         &["state", "action", "invariant", "contract", "step"],
     );
 }
@@ -254,7 +262,7 @@ fn inconsistency_section(body: &Value, out: &mut String) {
         body,
         out,
         "inconsistency",
-        "不整合",
+        "inconsistency",
         &["action", "state", "encoded_state"],
     );
 }
@@ -267,12 +275,12 @@ fn message_section(body: &Value, out: &mut String) {
 
 fn shrink_section(body: &Value, out: &mut String) {
     if let Some(n) = body.get("original_steps") {
-        let _ = writeln!(out, "  縮小前は {n} ステップ");
+        let _ = writeln!(out, "  {n} steps before shrinking");
     }
     if let Some(shrink) = body.get("shrink").filter(|s| s["complete"] != json!(true)) {
         let _ = writeln!(
             out,
-            "  縮小は打ち切った（{}、試した候補 {}）。局所最小とは限らない",
+            "  shrinking stopped ({}, {} candidates tried); the result is not necessarily a local minimum",
             plain(&shrink["limit"]),
             shrink["attempts"]
         );
@@ -282,11 +290,11 @@ fn shrink_section(body: &Value, out: &mut String) {
 fn certificate_section(body: &Value, out: &mut String) {
     if let Some(n) = body.get("certificate_states") {
         let checked = if matches!(status(body), "verified" | "refines") {
-            "（判定ゲートが受理）"
+            " (accepted by the gate)"
         } else {
             ""
         };
-        let _ = writeln!(out, "  証明書の状態数 {n}{checked}");
+        let _ = writeln!(out, "  certificate states: {n}{checked}");
     }
 }
 
@@ -294,7 +302,7 @@ fn simulation_section(body: &Value, out: &mut String) {
     if let Some(sim) = body.get("simulation") {
         let _ = writeln!(
             out,
-            "  シミュレーション: seed {}、トレース {}/{}、ステップ数 {}（{}）",
+            "  simulation: seed {}, traces {}/{}, steps {} ({})",
             sim["seed"],
             sim["completed_traces"],
             sim["traces"],
@@ -307,13 +315,13 @@ fn simulation_section(body: &Value, out: &mut String) {
 fn search_section(body: &Value, out: &mut String) {
     if let Some(search) = body.get("search") {
         let complete = if search["complete"] == json!(true) {
-            "完走"
+            "complete"
         } else {
-            "未完走"
+            "incomplete"
         };
         let _ = writeln!(
             out,
-            "  探索: {complete}、訪問状態数 {}、遷移数 {}（探索器の報告）",
+            "  search: {complete}, visited states {}, transitions {} (reported by the searcher)",
             search["visited_states"], search["transitions"]
         );
     }

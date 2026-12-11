@@ -97,11 +97,11 @@ fn duplicate_set_elements_and_duplicate_map_keys_are_rejected() {
     let m = color_set();
     assert_eq!(
         from(&m, json!(["green", "green"])).unwrap_err(),
-        "要素 \"green\" が重複しています"
+        "duplicate element \"green\""
     );
     assert_eq!(
         from(&m, json!(["green", "red", "green"])).unwrap_err(),
-        "要素 \"green\" が重複しています"
+        "duplicate element \"green\""
     );
     // 番号に変換して同じになる要素も重複とする。
     let m = model_of(
@@ -110,25 +110,25 @@ fn duplicate_set_elements_and_duplicate_map_keys_are_rejected() {
     );
     assert_eq!(
         from(&m, json!([null, {"some": "red"}, null])).unwrap_err(),
-        "要素 null が重複しています"
+        "duplicate element null"
     );
 
     let m = color_map();
     assert_eq!(
         from(&m, json!([["red", 0], ["red", 1]])).unwrap_err(),
-        "キー \"red\" が重複しています"
+        "duplicate key \"red\""
     );
     assert_eq!(
         from(&m, json!([["red", 0], ["red", 0]])).unwrap_err(),
-        "キー \"red\" が重複しています"
+        "duplicate key \"red\""
     );
 }
 
 #[test]
 fn values_that_do_not_fit_the_type_are_rejected() {
     let m = model_of(json!({"int": {"min": 0, "max": 3}}), json!({"int": 0}));
-    assert!(from(&m, json!(1.5)).unwrap_err().contains("整数"));
-    assert!(from(&m, json!(9223372036854775808u64)).unwrap_err().contains("整数"));
+    assert!(from(&m, json!(1.5)).unwrap_err().contains("integer"));
+    assert!(from(&m, json!(9223372036854775808u64)).unwrap_err().contains("integer"));
     // 状態変数の整数の範囲は、ここでは検査しない（判定ゲートが検査する）。
     assert_eq!(from(&m, json!(7)).unwrap(), vec![7]);
 
@@ -136,18 +136,18 @@ fn values_that_do_not_fit_the_type_are_rejected() {
         json!({"enum": "color"}),
         json!({"enum": {"type": "color", "variant": "red"}}),
     );
-    assert!(from(&m, json!("purple")).unwrap_err().contains("未定義のラベル"));
-    assert!(from(&m, json!(0)).unwrap_err().contains("ラベルの文字列"));
+    assert!(from(&m, json!("purple")).unwrap_err().contains("undefined label"));
+    assert!(from(&m, json!(0)).unwrap_err().contains("label string"));
 
     let bit = json!({"int": {"min": 0, "max": 1}});
     let m = model_of(
         json!({"record": [{"name": "a", "type": bit}, {"name": "b", "type": bit}]}),
         json!({"record": [{"name": "a", "expr": {"int": 0}}, {"name": "b", "expr": {"int": 0}}]}),
     );
-    assert!(from(&m, json!({"a": 0})).unwrap_err().contains("2 個"));
+    assert!(from(&m, json!({"a": 0})).unwrap_err().contains("2 fields"));
     assert!(from(&m, json!({"a": 0, "c": 0}))
         .unwrap_err()
-        .contains("\"b\" がありません"));
+        .contains("missing field \"b\""));
 
     let m = model_of(json!({"option": bit}), json!({"none": bit}));
     assert!(from(&m, json!(0)).unwrap_err().contains("some"));
@@ -157,13 +157,13 @@ fn values_that_do_not_fit_the_type_are_rejected() {
         json!({"list": {"of": bit, "max": 1}}),
         json!({"list": {"of": bit, "max": 1, "items": []}}),
     );
-    assert!(from(&m, json!([0, 1])).unwrap_err().contains("上限 1"));
+    assert!(from(&m, json!([0, 1])).unwrap_err().contains("limit 1"));
 
     // Setの要素とMapのキーは番号にするので、範囲外の整数は型に属さないとして拒否する。
     let m = model_of(json!({"set": bit}), json!({"set": {"of": bit, "items": []}}));
-    assert!(from(&m, json!([2])).unwrap_err().contains("属しません"));
+    assert!(from(&m, json!([2])).unwrap_err().contains("does not belong"));
     let m = color_map();
-    assert!(from(&m, json!([["red"]])).unwrap_err().contains("[キー, 値]"));
+    assert!(from(&m, json!([["red"]])).unwrap_err().contains("[key, value]"));
 }
 
 /// 公開の `value_from_json` には、読み込みで拒否する型（キー型でない要素の型のSetやMap）も渡せる。
@@ -172,11 +172,13 @@ fn values_that_do_not_fit_the_type_are_rejected() {
 fn sets_and_maps_of_non_key_types_are_errors_not_panics() {
     let wide = SType::Int(0, 1 << 20);
     let set = SType::Set(Box::new(wide.clone()));
-    assert!(value_from_json(&[], &set, &json!([5])).unwrap_err().contains("キー型"));
+    assert!(value_from_json(&[], &set, &json!([5]))
+        .unwrap_err()
+        .contains("key type"));
     let map = SType::Map(Box::new(wide), Box::new(SType::Bool));
     assert!(value_from_json(&[], &map, &json!([[5, true]]))
         .unwrap_err()
-        .contains("キー型"));
+        .contains("key type"));
     let nested = SType::Set(Box::new(SType::Set(Box::new(SType::Bool))));
     assert!(value_from_json(&[], &nested, &json!([[true]])).is_err());
 }

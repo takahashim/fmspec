@@ -43,36 +43,36 @@ impl Run {
 }
 
 const USAGE: &str = "\
-使い方:
+Usage:
   fmspec validate MODEL.json
-  fmspec check MODEL.json [--strategy bfs] [--max-states N] [--max-depth N] [--max-time-ms N] [--max-check-cost N] [検査条件] [--certificate-out FILE] [--trace-out FILE]
-  fmspec simulate MODEL.json [--traces N] [--max-steps N] [--seed N] [--max-time-ms N] [検査条件] [--trace-out FILE]
-  fmspec verify-certificate MODEL.json CERTIFICATE.json [--max-check-cost N] [--max-time-ms N] [検査条件] [--allow-other-model]
+  fmspec check MODEL.json [--strategy bfs] [--max-states N] [--max-depth N] [--max-time-ms N] [--max-check-cost N] [conditions] [--certificate-out FILE] [--trace-out FILE]
+  fmspec simulate MODEL.json [--traces N] [--max-steps N] [--seed N] [--max-time-ms N] [conditions] [--trace-out FILE]
+  fmspec verify-certificate MODEL.json CERTIFICATE.json [--max-check-cost N] [--max-time-ms N] [conditions] [--allow-other-model]
   fmspec replay MODEL.json TRACE.json [--max-check-cost N] [--allow-other-model]
   fmspec shrink MODEL.json TRACE.json [--attempts N] [--max-time-ms N] [--max-check-cost N] [--trace-out FILE] [--allow-other-model]
   fmspec refine REFINEMENT.json [--max-states N] [--max-depth N] [--max-time-ms N] [--actions A,B,...]
 
-検査条件（省略時は、すべての操作・不変条件・遷移契約が対象で、デッドロック検査は無効）:
-  --actions A,B,...      対象の操作
-  --invariants A,B,...   対象の不変条件
-  --contracts A,B,...    対象の遷移契約
-  --deadlock             非終端のデッドロックを検査する
+Conditions (by default all actions, invariants and contracts are checked, and the deadlock check is off):
+  --actions A,B,...      actions to check
+  --invariants A,B,...   invariants to check
+  --contracts A,B,...    contracts to check
+  --deadlock             check for non-terminal deadlocks
 
-証拠（verify-certificate、replay、shrink）:
-  --allow-other-model    model_digest が違う証拠も、このモデルの名前と型で読んで検査する
+Evidence (verify-certificate, replay, shrink):
+  --allow-other-model    also read and check evidence whose model_digest differs, using the names and types of this model
 
-縮小（shrink）:
-  --attempts N           試す候補（ステップの削除と引数の変更）の数の上限（既定 10000）
-  --max-time-ms N        縮小の時間の上限。上限に達したら、それまでに判定ゲートが受理したトレースを返す
+Shrinking (shrink):
+  --attempts N           limit on the number of candidates tried (step removals and argument changes; default 10000)
+  --max-time-ms N        time limit for shrinking; at the limit, return the trace the gate accepted so far
 
-評価の予算（validate 以外。上限に達した評価は、結果を出せなかったもの（inconclusive、理由 eval_budget）になる）:
-  --max-eval-depth N     関数の呼び出しの入れ子の深さの上限（既定 256、4096 以下）
-  --max-eval-calls N     1つの式の評価で、関数の本体を評価する回数の上限（既定 10000000）
+Evaluation budget (except validate; an evaluation that reaches a limit gives no result: inconclusive, reason eval_budget):
+  --max-eval-depth N     limit on the nesting depth of function calls (default 256, at most 4096)
+  --max-eval-calls N     limit on the number of function bodies evaluated in one expression (default 10000000)
 
-共通:
-  --json                 結果を機械可読のJSONで出力する
-  -h, --help             この使い方を表示する
-  --                     以降の引数を、すべてファイルとして読む
+Common:
+  --json                 print the result as machine-readable JSON
+  -h, --help             show this usage
+  --                     read all following arguments as files
 ";
 
 /// fmspec-api に渡す、値を取るオプション。[フラグ, オプションのキー, 種類]。
@@ -105,12 +105,12 @@ enum Kind {
 /// 数字だけからなる、`min` 以上の整数。`u64::from_str` は `+5` も受け付けるので、先に数字だけかを確かめる。
 fn count(flag: &str, text: &str, min: u64) -> Result<u64, String> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("{flag} は{min}以上の整数です（{text:?}）"));
+        return Err(format!("{flag} must be an integer of at least {min} ({text:?})"));
     }
     match text.parse::<u64>() {
         Ok(n) if n >= min => Ok(n),
-        Ok(_) => Err(format!("{flag} は{min}以上の整数です（{text:?}）")),
-        Err(_) => Err(format!("{flag} が大きすぎます（{text:?}）")),
+        Ok(_) => Err(format!("{flag} must be an integer of at least {min} ({text:?})")),
+        Err(_) => Err(format!("{flag} is too large ({text:?})")),
     }
 }
 
@@ -169,19 +169,19 @@ fn parse_args(command: &str, allowed: &[&str], conditions: bool, args: &[String]
             continue;
         }
         if !OTHER_FLAGS.contains(&arg) && !VALUED.iter().any(|(name, _, _)| *name == arg) {
-            return Err(format!("未知のオプション {arg}"));
+            return Err(format!("unknown option {arg}"));
         }
         // コマンドが使わないオプションを拒否する。黙って無視すると、指定が効いたと誤解させる。
         if !allowed.contains(&arg)
             && !(conditions && CONDITION_FLAGS.contains(&arg))
             && !(command != "validate" && EVAL_FLAGS.contains(&arg))
         {
-            return Err(format!("{command} は {arg} を受け付けません"));
+            return Err(format!("{command} does not accept {arg}"));
         }
         // 重ねた指定の後のほうだけを使うと、順序で結果が変わり、前の指定が効いたと誤解させる。
         // `--json` は重ねても意味が変わらないので、上で受け付けている。
         if seen.contains(&arg) {
-            return Err(format!("{arg} は1回だけ指定できます"));
+            return Err(format!("{arg} can be given only once"));
         }
         seen.push(arg);
         // `--` で始まる語は値として読まない。`--trace-out --json` の `--json` を値として消費すると、
@@ -192,7 +192,7 @@ fn parse_args(command: &str, allowed: &[&str], conditions: bool, args: &[String]
                     i += 1;
                     Ok(next.clone())
                 }
-                _ => Err(format!("{arg} には値が必要です")),
+                _ => Err(format!("{arg} needs a value")),
             }
         };
         match arg {
@@ -355,7 +355,7 @@ fn save_trace(io: &Io, a: &Args, body: &Value) -> Result<(), Run> {
 
 fn cmd_validate(io: &Io, a: &Args) -> Result<Run, Run> {
     let [path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "validate にはモデルのファイルを1つ指定します"));
+        return Err(usage(a.json, "validate takes one model file"));
     };
     let model = load_model(io, path, a.json)?;
     Ok(finish(a.json, fmspec_api::describe(&model)))
@@ -363,10 +363,13 @@ fn cmd_validate(io: &Io, a: &Args) -> Result<Run, Run> {
 
 fn cmd_check(io: &Io, a: &Args) -> Result<Run, Run> {
     let [path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "check にはモデルのファイルを1つ指定します"));
+        return Err(usage(a.json, "check takes one model file"));
     };
     if let Some(s) = a.strategy.as_deref().filter(|s| *s != "bfs") {
-        return Err(usage(a.json, format!("未対応の探索方式 {s:?}（対応しているのは bfs）")));
+        return Err(usage(
+            a.json,
+            format!("unsupported search strategy {s:?} (only bfs is supported)"),
+        ));
     }
     let model = load_model(io, path, a.json)?;
     let mut options = a.options.clone();
@@ -383,7 +386,7 @@ fn cmd_check(io: &Io, a: &Args) -> Result<Run, Run> {
 
 fn cmd_simulate(io: &Io, a: &Args) -> Result<Run, Run> {
     let [path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "simulate にはモデルのファイルを1つ指定します"));
+        return Err(usage(a.json, "simulate takes one model file"));
     };
     let model = load_model(io, path, a.json)?;
     let body = fmspec_api::simulate(&model, &Value::Object(a.options.clone()), None).map_err(|e| usage(a.json, e))?;
@@ -395,7 +398,7 @@ fn cmd_verify_certificate(io: &Io, a: &Args) -> Result<Run, Run> {
     let [model_path, cert_path] = a.positional.as_slice() else {
         return Err(usage(
             a.json,
-            "verify-certificate にはモデルと証明書のファイルを指定します",
+            "verify-certificate takes a model file and a certificate file",
         ));
     };
     let model = load_model(io, model_path, a.json)?;
@@ -407,7 +410,7 @@ fn cmd_verify_certificate(io: &Io, a: &Args) -> Result<Run, Run> {
 
 fn cmd_replay(io: &Io, a: &Args) -> Result<Run, Run> {
     let [model_path, trace_path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "replay にはモデルとトレースのファイルを指定します"));
+        return Err(usage(a.json, "replay takes a model file and a trace file"));
     };
     let model = load_model(io, model_path, a.json)?;
     let trace = read(io, trace_path, a.json)?;
@@ -418,7 +421,7 @@ fn cmd_replay(io: &Io, a: &Args) -> Result<Run, Run> {
 
 fn cmd_shrink(io: &Io, a: &Args) -> Result<Run, Run> {
     let [model_path, trace_path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "shrink にはモデルとトレースのファイルを指定します"));
+        return Err(usage(a.json, "shrink takes a model file and a trace file"));
     };
     let model = load_model(io, model_path, a.json)?;
     let trace = read(io, trace_path, a.json)?;
@@ -430,7 +433,7 @@ fn cmd_shrink(io: &Io, a: &Args) -> Result<Run, Run> {
 
 fn cmd_refine(io: &Io, a: &Args) -> Result<Run, Run> {
     let [path] = a.positional.as_slice() else {
-        return Err(usage(a.json, "refine には詳細化の文書のファイルを1つ指定します"));
+        return Err(usage(a.json, "refine takes one refinement document file"));
     };
     let text = read(io, path, a.json)?;
     let r = fmspec_api::load_refinement(&text).map_err(|e| load_failure(a.json, path, &e))?;
@@ -459,7 +462,7 @@ pub fn run(
     let options = before_separator(rest);
     let json = options.iter().any(|a| a == "--json");
     let Some(&(name, allowed, conditions, cmd)) = COMMANDS.iter().find(|(name, ..)| name == command) else {
-        let message = format!("未知のコマンド {command:?}");
+        let message = format!("unknown command {command:?}");
         return if json {
             usage(json, message)
         } else {

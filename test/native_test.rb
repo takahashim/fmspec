@@ -259,7 +259,7 @@ class NativeTest < Minitest::Test
 
     model = Fmspec::Model.new(:broken, ir)
     error = assert_raises(Fmspec::InvalidModelError) { model.check }
-    assert_match(/不変条件 "capacity_respected" が Bool 式でない/, error.message)
+    assert_match(/invariant "capacity_respected" is not a Bool expression/, error.message)
   end
 
   def test_the_extension_reports_the_gem_version

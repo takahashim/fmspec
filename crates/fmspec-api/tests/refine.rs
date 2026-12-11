@@ -70,7 +70,7 @@ fn size_map() -> Value {
 }
 
 fn run(text: &str) -> Value {
-    let r = load_refinement(text).unwrap_or_else(|e| panic!("読み込めません: {e}"));
+    let r = load_refinement(text).unwrap_or_else(|e| panic!("cannot load: {e}"));
     refine(&r, &json!({}), None).unwrap()
 }
 
@@ -131,34 +131,35 @@ fn composite_values_and_shared_enumerations_are_mapped() {
 #[test]
 fn the_document_is_checked_when_loaded() {
     let err = |text: String| match load_refinement(&text) {
-        Ok(_) => panic!("読み込めてしまった"),
+        Ok(_) => panic!("loaded unexpectedly"),
         Err(e) => e.to_string(),
     };
-    assert!(err(doc(basket(), counter(true), json!([]))).contains("\"n\" の写像がありません"));
+    assert!(err(doc(basket(), counter(true), json!([])))
+        .contains("the mapping of state variable \"n\" of the abstract model is missing"));
     assert!(err(doc(
         basket(),
         counter(true),
         json!([{"state": "n", "expr": {"int": 0}}, {"state": "n", "expr": {"int": 0}}])
     ))
-    .contains("重複"));
+    .contains("duplicated"));
     assert!(err(doc(
         basket(),
         counter(true),
         json!([{"state": "m", "expr": {"int": 0}}])
     ))
-    .contains("\"m\" はありません"));
+    .contains("has no state variable \"m\""));
     let bad = err(doc(
         basket(),
         counter(true),
         json!([{"state": "n", "expr": {"contains": [{"var": 0}, item("milk")]}}]),
     ));
     assert!(
-        bad.contains("$.mapping[0].expr") && bad.contains("写像の式の型"),
+        bad.contains("$.mapping[0].expr") && bad.contains("type of a mapping expression"),
         "{bad}"
     );
     let mut clash = counter(true);
     clash["enums"] = json!([{"name": "item", "variants": ["apple"]}]);
-    assert!(err(doc(basket(), clash, size_map())).contains("ラベルが"));
+    assert!(err(doc(basket(), clash, size_map())).contains("labels of enum"));
     let mut broken = basket();
     broken["states"][0]["name"] = json!(3);
     assert!(err(doc(broken, counter(true), size_map())).contains("$.concrete.states[0].name"));
@@ -170,7 +171,7 @@ fn invariants_and_contracts_cannot_be_selected() {
     // 検査しない検査条件は、ほかのAPIの受け付けないオプションと同じく、未知のオプションとして拒否する。
     for key in ["invariants", "contracts", "deadlock"] {
         let err = refine(&r, &json!({key: null}), None).unwrap_err();
-        assert_eq!(err, format!("未知のオプション {key:?}"));
+        assert_eq!(err, format!("unknown option {key:?}"));
     }
     assert!(refine(&r, &json!({"actions": ["nope"]}), None).is_err());
     let only_add = refine(&r, &json!({"actions": ["add"]}), None).unwrap();

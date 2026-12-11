@@ -745,7 +745,7 @@ class InvariantAstTest < Minitest::Test
     assert_equal :violated, violated.status
     assert_equal "capacity_respected", violated.property["name"]
     assert_equal File.expand_path("models.rb", __dir__), violated.property["source"]["file"]
-    assert_match(/不変条件 capacity_respected の違反\n  定義: .*models\.rb:\d+/, violated.to_s)
+    assert_match(/violation of invariant capacity_respected\n  defined at: .*models\.rb:\d+/, violated.to_s)
   end
 
   def test_short_circuit_and_ite_keep_the_ir_evaluation_boundaries

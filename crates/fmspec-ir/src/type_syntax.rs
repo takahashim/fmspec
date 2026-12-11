@@ -17,7 +17,7 @@ fn enum_id(enums: &[EnumNames], v: &Value, path: &str) -> Res<usize> {
     let name = string(v, path)?;
     match enums.iter().position(|e| e.name == name) {
         Some(id) => Ok(id),
-        None => schema(path, format!("未定義の列挙型 {name:?}")),
+        None => schema(path, format!("undefined enum {name:?}")),
     }
 }
 
@@ -25,7 +25,10 @@ fn enum_id(enums: &[EnumNames], v: &Value, path: &str) -> Res<usize> {
 pub(crate) fn parse_type(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
     let ty = parse_type_inner(v, path, enums)?;
     if ty.width(enums) > MAX_WIDTH {
-        return schema(path, format!("型のスロット数が上限 {MAX_WIDTH} を超えます"));
+        return schema(
+            path,
+            format!("the number of slots of the type exceeds the limit {MAX_WIDTH}"),
+        );
     }
     Ok(ty)
 }
@@ -39,14 +42,14 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
     let (key, body) = single(
         map,
         path,
-        "型は bool、int、enum、tuple、record、option、set、map、list のいずれか1つのキーを持つオブジェクトです",
+        "a type must be an object with exactly one of the keys bool, int, enum, tuple, record, option, set, map and list",
     )?;
     let path = format!("{path}.{key}");
     let keyable = |t: &SType, what: &str| -> Res<()> {
         if t.keys(enums).is_none() {
             return schema(
                 &path,
-                format!("{what}の型は、値の数が {MAX_KEYS} 以下で、set、map、list を含まない型に限ります"),
+                format!("the type of {what} must have at most {MAX_KEYS} values and contain no set, map or list"),
             );
         }
         Ok(())
@@ -64,7 +67,7 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
         "tuple" => {
             let items = array(body, &path)?;
             if items.is_empty() {
-                return schema(&path, "tuple は1つ以上の要素を持ちます");
+                return schema(&path, "a tuple needs at least one element");
             }
             let ts = items
                 .iter()
@@ -76,7 +79,7 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
         "record" => {
             let items = array(body, &path)?;
             if items.is_empty() {
-                return schema(&path, "record は1つ以上のフィールドを持ちます");
+                return schema(&path, "a record needs at least one field");
             }
             let mut seen = HashSet::new();
             let mut fields = Vec::new();
@@ -84,7 +87,7 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
                 let path = format!("{path}[{i}]");
                 let f = object(item, &path, &["name", "type"])?;
                 let name = string(required(f, &path, "name")?, &format!("{path}.name"))?;
-                unique(&mut seen, &name, &path, "フィールド")?;
+                unique(&mut seen, &name, &path, "field")?;
                 fields.push((
                     name,
                     parse_type_inner(required(f, &path, "type")?, &format!("{path}.type"), enums)?,
@@ -95,13 +98,13 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
         "option" => Ok(SType::Option(Box::new(parse_type_inner(body, &path, enums)?))),
         "set" => {
             let t = parse_type_inner(body, &path, enums)?;
-            keyable(&t, "set の要素")?;
+            keyable(&t, "element of a set")?;
             Ok(SType::Set(Box::new(t)))
         }
         "map" => {
             let m = object(body, &path, &["key", "value"])?;
             let k = parse_type_inner(required(m, &path, "key")?, &format!("{path}.key"), enums)?;
-            keyable(&k, "map のキー")?;
+            keyable(&k, "key of a map")?;
             let v = parse_type_inner(required(m, &path, "value")?, &format!("{path}.value"), enums)?;
             Ok(SType::Map(Box::new(k), Box::new(v)))
         }
@@ -111,7 +114,12 @@ fn parse_type_inner(v: &Value, path: &str, enums: &[EnumNames]) -> Res<SType> {
             // 32ビット環境で切り詰めないように、usize にする前に上限と比べる。
             let max = match required(m, &path, "max")?.as_u64() {
                 Some(n) if n <= MAX_LIST as u64 => n as usize,
-                _ => return schema(&format!("{path}.max"), format!("0以上 {MAX_LIST} 以下の整数が必要です")),
+                _ => {
+                    return schema(
+                        &format!("{path}.max"),
+                        format!("an integer from 0 to {MAX_LIST} is required"),
+                    )
+                }
             };
             Ok(SType::List(Box::new(t), max))
         }

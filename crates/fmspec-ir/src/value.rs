@@ -106,29 +106,29 @@ fn val_to_json(names: &Names, ty: &SType, v: &Val) -> Value {
 pub fn value_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Vec<i64>, String> {
     let val = val_from_json(enums, ty, v)?;
     ty.encode(enums, &val)
-        .ok_or_else(|| format!("{v} を型の符号の列にできません"))
+        .ok_or_else(|| format!("cannot turn {v} into a sequence of type codes"))
 }
 
 /// 型に応じて、JSONの値を値の木にする。形の誤りと、Setの要素とMapのキーの誤り（型に属さない、重複）は `Err`。
 fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, String> {
     Ok(match ty {
-        SType::Bool => Val::Bool(v.as_bool().ok_or_else(|| format!("真偽値が必要です（{v}）"))?),
+        SType::Bool => Val::Bool(v.as_bool().ok_or_else(|| format!("a boolean is required ({v})"))?),
         SType::Int(_, _) => match v.as_i64() {
             Some(x) if v.is_i64() || v.is_u64() => Val::Int(x),
-            _ => return Err(format!("符号付き64ビット整数が必要です（{v}）")),
+            _ => return Err(format!("a signed 64-bit integer is required ({v})")),
         },
         SType::Enum(id) => {
-            let label = v.as_str().ok_or_else(|| format!("ラベルの文字列が必要です（{v}）"))?;
-            let e = enums.get(*id).ok_or_else(|| "未定義の列挙型".to_string())?;
+            let label = v.as_str().ok_or_else(|| format!("a label string is required ({v})"))?;
+            let e = enums.get(*id).ok_or_else(|| "undefined enum".to_string())?;
             match e.variants.iter().position(|x| x == label) {
                 Some(k) => Val::Enum(k as i64),
-                None => return Err(format!("列挙型 {:?} に未定義のラベル {label:?}", e.name)),
+                None => return Err(format!("undefined label {label:?} for enum {:?}", e.name)),
             }
         }
         SType::Tuple(ts) => {
-            let items = v.as_array().ok_or_else(|| format!("配列が必要です（{v}）"))?;
+            let items = v.as_array().ok_or_else(|| format!("an array is required ({v})"))?;
             if items.len() != ts.len() {
-                return Err(format!("要素が {} 個必要です（{v}）", ts.len()));
+                return Err(format!("{} elements are required ({v})", ts.len()));
             }
             Val::Tuple(
                 ts.iter()
@@ -138,15 +138,13 @@ fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, Stri
             )
         }
         SType::Record(fs) => {
-            let map = v.as_object().ok_or_else(|| format!("オブジェクトが必要です（{v}）"))?;
+            let map = v.as_object().ok_or_else(|| format!("an object is required ({v})"))?;
             if map.len() != fs.len() {
-                return Err(format!("フィールドが {} 個必要です（{v}）", fs.len()));
+                return Err(format!("{} fields are required ({v})", fs.len()));
             }
             let mut vs = Vec::new();
             for (name, t) in fs {
-                let x = map
-                    .get(name)
-                    .ok_or_else(|| format!("フィールド {name:?} がありません"))?;
+                let x = map.get(name).ok_or_else(|| format!("missing field {name:?}"))?;
                 vs.push(val_from_json(enums, t, x)?);
             }
             Val::Tuple(vs)
@@ -159,19 +157,19 @@ fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, Stri
                     .as_object()
                     .filter(|m| m.len() == 1)
                     .and_then(|m| m.get("some"))
-                    .ok_or_else(|| format!("null か {{\"some\": 値}} が必要です（{v}）"))?;
+                    .ok_or_else(|| format!("null or {{\"some\": value}} is required ({v})"))?;
                 Val::Some(Box::new(val_from_json(enums, t, inner)?))
             }
         }
         SType::Set(t) => {
-            let items = v.as_array().ok_or_else(|| format!("配列が必要です（{v}）"))?;
+            let items = v.as_array().ok_or_else(|| format!("an array is required ({v})"))?;
             let mut seen = vec![false; key_count(enums, t)?];
             let mut es = Vec::new();
             for x in items {
                 let e = val_from_json(enums, t, x)?;
                 let r = key_rank(enums, t, &e, x, seen.len())?;
                 if std::mem::replace(&mut seen[r], true) {
-                    return Err(format!("要素 {x} が重複しています"));
+                    return Err(format!("duplicate element {x}"));
                 }
                 es.push(e);
             }
@@ -180,18 +178,18 @@ fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, Stri
         SType::Map(k, val) => {
             let items = v
                 .as_array()
-                .ok_or_else(|| format!("[キー, 値] の配列が必要です（{v}）"))?;
+                .ok_or_else(|| format!("an array of [key, value] is required ({v})"))?;
             let mut seen = vec![false; key_count(enums, k)?];
             let (mut ks, mut vs) = (Vec::new(), Vec::new());
             for item in items {
                 let pair = item
                     .as_array()
                     .filter(|p| p.len() == 2)
-                    .ok_or_else(|| format!("[キー, 値] が必要です（{item}）"))?;
+                    .ok_or_else(|| format!("[key, value] is required ({item})"))?;
                 let kv = val_from_json(enums, k, &pair[0])?;
                 let r = key_rank(enums, k, &kv, &pair[0], seen.len())?;
                 if std::mem::replace(&mut seen[r], true) {
-                    return Err(format!("キー {} が重複しています", pair[0]));
+                    return Err(format!("duplicate key {}", pair[0]));
                 }
                 ks.push(kv);
                 vs.push(val_from_json(enums, val, &pair[1])?);
@@ -199,9 +197,9 @@ fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, Stri
             Val::Map(ks, vs)
         }
         SType::List(t, max) => {
-            let items = v.as_array().ok_or_else(|| format!("配列が必要です（{v}）"))?;
+            let items = v.as_array().ok_or_else(|| format!("an array is required ({v})"))?;
             if items.len() > *max {
-                return Err(format!("要素が {} 個あり、上限 {max} を超えます", items.len()));
+                return Err(format!("{} elements exceed the limit {max}", items.len()));
             }
             Val::List(
                 items
@@ -218,7 +216,7 @@ fn val_from_json(enums: &[EnumNames], ty: &SType, v: &Value) -> Result<Val, Stri
 fn key_count(enums: &[EnumNames], t: &SType) -> Result<usize, String> {
     t.keys(enums)
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| "Setの要素とMapのキーの型がキー型ではありません".to_string())
+        .ok_or_else(|| "the element type of a Set or the key type of a Map is not a key type".to_string())
 }
 
 /// Setの要素とMapのキーの番号（誤りの報告のため。符号の列は `SType::encode` が作る）。
@@ -229,7 +227,7 @@ fn key_rank(enums: &[EnumNames], t: &SType, e: &Val, x: &Value, n: usize) -> Res
         .and_then(|r| usize::try_from(r).ok());
     match rank {
         Some(r) if r < n => Ok(r),
-        _ => Err(format!("{x} は要素の型に属しません")),
+        _ => Err(format!("{x} does not belong to the element type")),
     }
 }
 
@@ -245,14 +243,16 @@ pub fn state_to_json(model: &Model, state: &[i64]) -> Value {
 
 pub(crate) fn state_from_json(model: &Model, v: &Value) -> Result<Vec<i64>, String> {
     let names = &model.names;
-    let map = v.as_object().ok_or("状態はオブジェクトです")?;
+    let map = v.as_object().ok_or("a state must be an object")?;
     if map.len() != names.states.len() {
-        return Err("状態変数の個数がモデルと合いません".to_string());
+        return Err("the number of state variables does not match the model".to_string());
     }
     let mut state = Vec::new();
     for (name, ty) in names.states.iter().zip(&names.state_types) {
-        let x = map.get(name).ok_or_else(|| format!("状態変数 {name:?} がありません"))?;
-        state.extend(value_from_json(&names.enums, ty, x).map_err(|e| format!("状態変数 {name:?}: {e}"))?);
+        let x = map
+            .get(name)
+            .ok_or_else(|| format!("missing state variable {name:?}"))?;
+        state.extend(value_from_json(&names.enums, ty, x).map_err(|e| format!("state variable {name:?}: {e}"))?);
     }
     Ok(state)
 }
@@ -280,16 +280,19 @@ pub fn args_to_json(model: &Model, action: usize, args: &[i64]) -> (Value, Value
 /// 公開引数と内部選択のJSONを、操作の引数の列にする。
 pub fn args_from_json(model: &Model, action: usize, params: &Value, choices: &Value) -> Result<Vec<i64>, String> {
     let names = &model.names.actions[action];
-    let params = params.as_object().ok_or("args はオブジェクトです")?;
-    let choices = choices.as_object().ok_or("choices はオブジェクトです")?;
+    let params = params.as_object().ok_or("args must be an object")?;
+    let choices = choices.as_object().ok_or("choices must be an object")?;
     if params.len() != names.params.len() || choices.len() != names.choices.len() {
-        return Err(format!("操作 {:?} の引数の個数が合いません", names.name));
+        return Err(format!(
+            "the number of arguments does not match action {:?}",
+            names.name
+        ));
     }
     let mut args = Vec::new();
     for (i, (name, ty)) in names.arg_names().zip(&names.arg_types).enumerate() {
         let map = if i < names.params.len() { params } else { choices };
-        let x = map.get(name).ok_or_else(|| format!("引数 {name:?} がありません"))?;
-        args.extend(value_from_json(&model.names.enums, ty, x).map_err(|e| format!("引数 {name:?}: {e}"))?);
+        let x = map.get(name).ok_or_else(|| format!("missing argument {name:?}"))?;
+        args.extend(value_from_json(&model.names.enums, ty, x).map_err(|e| format!("argument {name:?}: {e}"))?);
     }
     Ok(args)
 }
@@ -310,25 +313,25 @@ pub fn output_value_from_json(model: &Model, action: usize, v: &Value) -> Result
     let ty = names
         .output
         .as_ref()
-        .ok_or_else(|| format!("操作 {:?} は出力を宣言していません", names.name))?;
+        .ok_or_else(|| format!("action {:?} does not declare an output", names.name))?;
     // 出力の型はBool、有界Int、Enumに限るので、符号の列の長さは1である。
     match value_from_json(&model.names.enums, ty, v)?.as_slice() {
         [x] => Ok(*x),
-        _ => Err("出力の値が不正です".to_string()),
+        _ => Err("the output value is invalid".to_string()),
     }
 }
 
 pub(crate) fn output_from_json(model: &Model, action: usize, v: &Value) -> Result<Option<i64>, String> {
-    let map = v.as_object().ok_or("output はオブジェクトです")?;
+    let map = v.as_object().ok_or("output must be an object")?;
     if map.len() != 1 {
-        return Err("output は unit か value のどちらか1つを持ちます".to_string());
+        return Err("output must have exactly one of unit and value".to_string());
     }
     if map.get("unit") == Some(&Value::Bool(true)) {
         return Ok(None);
     }
     let x = map
         .get("value")
-        .ok_or("output は unit か value のどちらか1つを持ちます")?;
+        .ok_or("output must have exactly one of unit and value")?;
     output_value_from_json(model, action, x)
         .map(Some)
         .map_err(|e| format!("output: {e}"))

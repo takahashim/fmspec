@@ -48,4 +48,5 @@ Fmspec::Messages.t(:"builder.undefined_state_variable", name: "stock")
 ## 範囲
 
 Ruby の DSL とバインディング（`lib/`、`fmspec-rails/lib/`）のメッセージが対象である。エンジン（Rust）が返すメッセージ
-（IR の読み込みの誤り、結果の `message` など）は、まだカタログに入っていない。
+（IR の読み込みの誤り、結果の `message`、人間向けの整形、CLI の使い方など）は、カタログに入れず、英語の文字列をそのまま持つ。
+言語の切り替えは効かない。

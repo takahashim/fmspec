@@ -20,7 +20,7 @@ use std::sync::Arc;
 const DEFAULT_MAX_CANDIDATES: u64 = 10_000;
 
 /// 終わったセッションへの問い合わせの誤り。
-const FINISHED: &str = "セッションは終わっています";
+const FINISHED: &str = "the session has finished";
 
 /// 応答のあとで照合を続けるか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,8 +82,8 @@ impl Wire {
             // 観測の順は、指定の順に保つ（不一致の項目 `mismatch` の順になる）。
             Some(v) => indices(
                 v,
-                "状態変数",
-                || format!("observe は状態変数の名前の配列です（{v}）"),
+                "state variable",
+                || format!("observe must be an array of state variable names ({v})"),
                 |n| names.state_index(n),
             )?,
         };
@@ -110,12 +110,12 @@ impl Wire {
 
     /// 観測のJSON（状態変数名から値へのオブジェクト）を読む。観測する変数が欠けていれば `Err`。
     fn observation<'a>(&self, v: &'a Value) -> Result<Observation<'a>, String> {
-        let map = v.as_object().ok_or("observation はオブジェクトです")?;
+        let map = v.as_object().ok_or("observation must be an object")?;
         let mut seen_values = Vec::new();
         for var in &self.observed {
             let name = &self.model.names.states[*var];
             if !map.contains_key(name) {
-                return Err(format!("observation に状態変数 {name:?} がありません"));
+                return Err(format!("observation is missing the state variable {name:?}"));
             }
             seen_values.extend(seen(&self.model, *var, map.get(name)));
         }
@@ -129,7 +129,7 @@ impl Wire {
 
     /// 実装の応答（`{"action", "args", "output", "observation"}`）の、出力と観測を読む。
     fn response<'a>(&self, action: usize, report: &'a Value) -> Result<Observation<'a>, String> {
-        let state = report.get("observation").ok_or("observation が必要です")?;
+        let state = report.get("observation").ok_or("observation is required")?;
         let mut observed = self.observation(state)?;
         observed.raw_output = report.get("output");
         if self.model.names.actions[action].output.is_some() {
@@ -362,7 +362,7 @@ impl Session {
     pub fn start(&mut self, observation: &Value) -> Result<Value, String> {
         crate::stack::evaluate(|| {
             if self.started {
-                return Err("初期観測はすでに渡しました".to_string());
+                return Err("the initial observation was already given".to_string());
             }
             let observed = self.wire.observation(observation)?;
             self.started = true;
@@ -373,7 +373,7 @@ impl Session {
                     self.wire.conformance_failure(0, None, &possible, &observed),
                     Flow::Finish,
                 ),
-                _ => return Err("初期観測の照合で想定しない結果になりました".to_string()),
+                _ => return Err("matching the initial observation gave an unexpected result".to_string()),
             };
             Ok(self.answer(reply))
         })
@@ -382,7 +382,7 @@ impl Session {
     /// 次の入力を問い合わせる。
     pub fn next_input(&mut self) -> Result<Value, String> {
         crate::stack::evaluate(|| {
-            self.going_on("初期観測を渡す前に、次の入力は選べません")?;
+            self.going_on("the next input cannot be chosen before the initial observation is given")?;
             let reply = match self.inner.next_input() {
                 NextInput::Input { action, params } => {
                     let mut body = self.wire.input_json(action, &params);
@@ -411,7 +411,7 @@ impl Session {
     /// `no_common_input`（照合は続く）、モデルの評価エラーなら `model_error`（照合を終える）である。
     pub fn inputs(&mut self) -> Result<Value, String> {
         crate::stack::evaluate(|| {
-            self.going_on("初期観測を渡す前に、入力は列挙できません")?;
+            self.going_on("inputs cannot be listed before the initial observation is given")?;
             let reply = match self.inner.inputs() {
                 Inputs::Listed(common) => {
                     let inputs: Vec<Value> = common.iter().map(|(a, p)| self.wire.input_json(*a, p)).collect();
@@ -431,7 +431,7 @@ impl Session {
     /// 入力（`{"action", "args"}`）が全候補で有効かを確かめる。候補集合は変えないので、`invalid` でもセッションは続く。
     pub fn check_input(&mut self, input: &Value) -> Result<Value, String> {
         crate::stack::evaluate(|| {
-            self.going_on("初期観測を渡す前に、入力は確かめられません")?;
+            self.going_on("inputs cannot be checked before the initial observation is given")?;
             let (action, params) = self.wire.input(input)?;
             let reply = match self.inner.check_input(action, &params) {
                 InputCheck::Valid => (json!({"status": "valid"}), Flow::Continue),
@@ -446,7 +446,7 @@ impl Session {
     /// 実装の応答（`{"action", "args", "output", "observation"}`）を渡す。
     pub fn observe(&mut self, report: &Value) -> Result<Value, String> {
         crate::stack::evaluate(|| {
-            self.going_on("初期観測を渡す前に、応答は渡せません")?;
+            self.going_on("a response cannot be given before the initial observation is given")?;
             let (action, params) = self.wire.input(report)?;
             let observed = self.wire.response(action, report)?;
             let step = self.inner.matched() + 1;
