@@ -79,7 +79,7 @@ class CheckoutTest < Minitest::Test
     assert_equal ["status"], mismatch
     assert_equal [[:cancel, { user: 1 }]], result.inputs
     assert_equal [:cancel], actions
-    assert_match(/expected status: "pending"\n  observed status: :cancelled/, result.to_s)
+    assert_match(/expected status: :pending\n  observed status: :cancelled/, result.to_s)
   end
 
   # 二重決済。応答を失った決済のあとの再試行で起きる。

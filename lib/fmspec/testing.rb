@@ -172,7 +172,7 @@ module Fmspec
       fields = mismatch.empty? ? detail["observed"]["state"].keys + (detail["observed"].key?("output") ? ["output"] : []) : mismatch
       last = @result.steps.last
       fields.flat_map do |field|
-        expected = detail["expected"].map { |e| field == "output" ? e["output"]&.fetch("value", nil) : e["state"][field] }.uniq
+        expected = detail["expected"].map { |e| field == "output" ? e["output"]&.fetch("value", nil) : expected_state(field, e["state"][field]) }.uniq
         observed = if field == "output"
                      last ? last.output : nil
                    else
@@ -182,6 +182,22 @@ module Fmspec
         many = expected.length > 1 ? "one of " : ""
         shown = Types.unrepresentable?(observed) ? observed["unrepresentable"] : observed.inspect
         ["  expected #{label}: #{many}#{expected.map(&:inspect).join(', ')}", "  observed #{label}: #{shown}"]
+      end
+    end
+
+    # 期待した状態の値を、観測した値と同じ Ruby の値にする（enum は Symbol）。変換できなければ、エンジンの値のまま。
+    def expected_state(field, json)
+      type = state_types[field.to_sym]
+      type ? type.from_wire(json) : json
+    rescue StandardError
+      json
+    end
+
+    def state_types
+      @state_types ||= begin
+        ir = @model.to_ir
+        enums = (ir["enums"] || []).to_h { |e| [e["name"], Types::Enum.new(e["name"].to_sym, e["variants"].map(&:to_sym))] }
+        ir["states"].to_h { |st| [st["name"].to_sym, Types.from_ir(st["type"], enums)] }
       end
     end
 

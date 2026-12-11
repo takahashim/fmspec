@@ -531,7 +531,7 @@ puts result.to_s(states: true)
 #      state: job[0].pc: :charge -> :save
 #   4. job[0].crash()
 #      state: job[0].pc: :save -> :crashed
-#   expected job[0].pc: "charge"
+#   expected job[0].pc: :charge
 #   observed job[0].pc: :crashed
 ```
 
