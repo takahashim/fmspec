@@ -56,3 +56,20 @@ Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
 - ステップの境界は、コールバックの本体を差し替えて作る。`after_save_commit` の `grant_access_to_all_users` と、`after_create_commit` の `grant_membership_to_open_rooms` を、元のステップでは空にし、次のステップで `instance_method(...).bind_call` で元の本体を呼ぶ。
 - テストのスレッドは、Rails のテストのクエリキャッシュで、別の接続の変更を見られない。観測は `ActiveRecord::Base.uncached` の中で行う。
 - プロセスは別のスレッドと接続で動くので、`isolation: :deletion` を使い、トランザクションを使うテスト（`use_transactional_tests`）とフィクスチャは使わない。
+
+## 修正案の確認
+
+`fix/room_destroy.patch` は、2つの反例を防ぐ修正案で、Campfire（`8a58768`）に `git apply` で当たる。
+
+- `Room#destroy_later`：種類を、トランザクションの中で読み直す（古いルームのオブジェクトを使っても、閉じる）。
+- `Rooms::Open`：`after_save_commit` を `after_save` にし、種類の書き換えと全員の追加を1つのトランザクションにする。
+- `Room#open_by(user, attributes)`：同じトランザクションの中で、依頼者がまだメンバーであることを確かめてから変更する。`Rooms::OpensController#update` が使う。
+
+`reproduction/room_destroy_fixed_test.rb` は、仕様の変種 `:fixed` と、修正を当てた実装との適合性検査である。
+修正を当てると、ランダムな順序（20回 × 20ケース × 12ステップ）で、すべて `:passed` になる。
+修正前の実装では、同じテストが、`open_room[0].convert` のあと `destroy[0].txn` の観測（`kind`）で、すべて `:conformance_failure` になる。仕様は、破棄がルームを閉じると言い、実装は開いたままにする。
+
+注意点が2つある。
+
+- 修正案は、Campfire のテストスイートを全部通して確かめてはいない。仕様に対して実装が合うことだけを確かめた。
+- `after_save` にすると、全員の追加の失敗がルームの変更を戻す（以前は、コミットのあとなので、失敗してもルームの変更は残った）。この変更が意図に合うかは、Campfire の保守者が判断することである。
