@@ -154,6 +154,7 @@ Checkout = Fmspec.define(:checkout) do
 
   invariant(:no_double_charge) { |s| s.charges <= 1 }
   invariant(:paid_means_charged) { |s| implies(s.status == :paid, s.charges == 1) }
+  reachable(:paid) { |s| s.status == :paid }
 end
 
 Checkout.check.status # => :verified
@@ -164,6 +165,20 @@ Checkout.check.status # => :verified
 - `charges` を `max(s.charges, 1)` で更新するのが、「再試行は新しい決済にならない」という仕様の主張である。実装がこれを守らないと、照合が失敗する。
 
 `:verified` は、仕様そのものに、二重決済が起きないことを表す。
+ただし、不変条件は、何も起きないモデルでも `:verified` になる。
+`reachable(:paid)` は、注文が支払い済みになる状態に到達できることを確かめるための宣言で、`audit` が、これと、実行できない操作の有無をまとめて調べる。
+
+```ruby
+puts Checkout.audit
+# audit: no failures
+# info (2)
+#   - 4 reachable state(s) visited
+#   - 1 initial state(s)
+
+Checkout.audit.ok? # => true
+```
+
+実装との照合に進む前に、仕様が空洞でないことを、この形で確かめておく（詳しくは [tutorial.md](tutorial.md) の第4章）。
 実装が、この仕様に従うかは、次の節で照合する。
 
 ## 3. 仕様と実装を結ぶ
@@ -287,6 +302,19 @@ ShopApp.idempotent = true
 | process に `setup` を書かない | ステップに `Fmspec::Rails::Instance` が渡り、`i[:名前]` で、インスタンスだけの値を持てる |
 | `observe` のキャッシュ | 観測は、クエリキャッシュを使わずに行う。別の接続の変更が、観測に反映される |
 
+`c.name` の名前は、整数でなく、仕様の `enum` の値でもよい。
+報告や反例に `alice` と出るので、読みやすくなる。
+
+```ruby
+# 仕様
+people = enum(:person, :alice, :bob)
+state :members, set_of(people), initial: Set[:alice]
+
+# 結合
+setup { |c| c.name(:alice, alice); c.name(:bob, bob) }
+observe(:members) { |c| c.labels(User, Membership.pluck(:user_id)) }
+```
+
 binding の雛形は、仕様から作れる。
 
 ```ruby
@@ -305,8 +333,212 @@ puts Checkout.binding_scaffold(const: "Checkout", rails: true)
 - テストは、ステップを、仕様のとおりの順に、1つずつ実行する。スレッドを自由に走らせるストレステストではなく、反例のスケジュールを、実装で再現する。
 - `isolation: :transaction` は使えない。`:deletion` と専用のデータ、または専用のデータベースを使う。メモリ上の SQLite は、接続ごとに別のデータベースになるので、複数の接続を使うテストはできない。
 
-ジョブの途中のクラッシュと再試行は、`Fmspec::Rails::Checkpoints` で、ジョブの `perform` の中にステップの境界を書き、`Binding#job` で、仕様のプロセスに結ぶ。
-ここでは扱わない。設計は [rails_jobs_design.md](rails_jobs_design.md)、使い方は [rails.md](rails.md) にある。
+### ジョブのクラッシュと再試行
+
+ジョブが途中で落ちて再試行されると、落ちる前の副作用が重なることがある。
+この節では、決済してから注文を保存するジョブで、これを検査する。
+ジョブは専用のスレッドの接続で動くので、メモリ上の SQLite ではなく、ファイルの SQLite を使う。
+この節は、ここまでとは別のファイルで試す。
+
+```ruby
+require "tmpdir"
+require "logger"
+require "rails"
+require "active_record/railtie"
+require "active_job/railtie"
+require "fmspec/rails"
+
+ENV["DATABASE_URL"] = "sqlite3:#{Dir.tmpdir}/fmspec_tutorial_job.sqlite3"
+
+class JobShop < Rails::Application
+  config.load_defaults Rails::VERSION::STRING.to_f
+  config.eager_load = false
+  config.secret_key_base = "tutorial"
+  config.logger = Logger.new(nil)
+  config.active_job.queue_adapter = :test
+
+  class << self
+    attr_accessor :idempotent # 決済に冪等キーを付けるか
+  end
+end
+
+JobShop.initialize!
+ActiveJob::Base.logger = Logger.new(nil)
+ActiveRecord::Schema.verbose = false
+ActiveRecord::Schema.define do
+  create_table(:orders, force: true) { |t| t.string :status, null: false, default: "pending" }
+end
+JobShop.idempotent = false
+
+module PaymentGateway
+  class Timeout < StandardError; end
+
+  class << self
+    attr_accessor :client
+  end
+end
+
+class FakeGateway
+  attr_reader :charges
+
+  def initialize
+    @charges = []
+    @keys = {}
+  end
+
+  def charge(order_id:, idempotency_key: nil)
+    return if idempotency_key && @keys[idempotency_key]
+
+    @charges << order_id
+    @keys[idempotency_key] = true if idempotency_key
+  end
+end
+
+class Order < ActiveRecord::Base; end
+```
+
+ジョブの `perform` の中に、`checkpoint` で、ステップの境界を書く。
+`Fmspec::Rails::Checkpoints` を include すると使える。
+
+```ruby
+class ChargeJob < ActiveJob::Base
+  include Fmspec::Rails::Checkpoints
+  retry_on PaymentGateway::Timeout, attempts: 3
+
+  def perform(order_id)
+    order = Order.find(order_id)
+    key = JobShop.idempotent ? "order-#{order.id}" : nil
+    PaymentGateway.client.charge(order_id: order.id, idempotency_key: key)
+    checkpoint :save
+    order.update!(status: "paid")
+  end
+end
+```
+
+`perform` の始めから最初の `checkpoint` までが、仕様の最初のステップ（`charge`）である。
+`checkpoint :save` から `perform` の終わりまでが、2つ目のステップ（`save`）である。
+本番や普通のテストでは、`checkpoint` は何もしないので、ジョブの動作は変わらない。
+
+仕様は、`process` で、ステップとクラッシュを書く。
+`retries: 2` は、クラッシュから2回まで再試行する、という意味で、初回を含めて3回試す `retry_on attempts: 3` に対応する。
+
+```ruby
+Charging = Fmspec.define(:charging) do
+  state :charges, int(0..2), initial: 0
+  state :paid, bool, initial: false
+
+  process :job, crash: :restart, retries: 2 do
+    step(:charge) { |s| update(:charges) { min(s.charges + 1, 2) } }
+    step(:save) { |_s| update(:paid) { true } }
+  end
+
+  invariant(:charged_at_most_once) { |s| s.charges <= 1 }
+end
+
+Charging.check.status # => :violated
+Charging.check.trace.steps.map(&:action)
+# => [:"job[0].charge", :"job[0].crash", :"job[0].charge"]
+```
+
+決済したあと、保存する前に落ちると、再試行が、もう一度決済する。
+仕様は、この反例を見つける。
+
+結合には、`process` の代わりに `job` を使う。
+`job(プロセス, ジョブのクラス, ...)` が、プロセスの各ステップ、クラッシュ、プログラムカウンタ `job[0].pc` の観測を組み立てる。
+
+```ruby
+charging_binding = Fmspec::Rails.bind(Charging, records: [Order], isolation: :deletion, time: false) do
+  setup do |c|
+    c[:order] = Order.create!
+    c[:gateway] = PaymentGateway.client = FakeGateway.new
+  end
+
+  job :job, ChargeJob, crash: :exception, error: PaymentGateway::Timeout,
+                       enqueue: ->(c, _id) { ChargeJob.perform_later(c[:order].id) }
+
+  observe(:charges) { |c| [c[:gateway].charges.length, 2].min }
+  observe(:paid) { |c| c[:order].reload.status == "paid" }
+end
+```
+
+- `crash: :exception` は、クラッシュのステップで、`error:` の例外を `perform` の中に上げ、実装の `retry_on` に処理させる。ワーカーのプロセスの停止を模す `crash: :kill` もある。
+- `enqueue:` は、プロセスのインスタンスが最初に取り出すジョブを積む。仕様にジョブを積む操作がないときに使う。
+- ジョブのプログラムカウンタ `job[0].pc` は、自動で観測される。
+
+仕様の反例を、実装で再生する。
+
+```ruby
+result = Charging.test(charging_binding, replay: Charging.check.trace)
+result.status # => :model_violation
+```
+
+実装も、同じ手順で二重に決済する。
+`crash` のステップで例外が上がり、`retry_on` が積み直したジョブが、保存する前の決済をやり直した。
+
+直し方は、決済に冪等キーを付けることである。
+仕様にも、そのことを書く。
+
+```ruby
+JobShop.idempotent = true
+
+Charging2 = Fmspec.define(:charging_fixed) do
+  state :charges, int(0..2), initial: 0
+  state :key_used, bool, initial: false
+  state :paid, bool, initial: false
+
+  process :job, crash: :restart, retries: 2 do
+    step(:charge) do |s|
+      update(:charges) { s.key_used ? s.charges : min(s.charges + 1, 2) }
+      update(:key_used) { true }
+    end
+    step(:save) { |_s| update(:paid) { true } }
+  end
+
+  invariant(:charged_at_most_once) { |s| s.charges <= 1 }
+end
+
+Charging2.check.status # => :verified
+
+fixed_binding = Fmspec::Rails.bind(Charging2, records: [Order], isolation: :deletion, time: false) do
+  setup do |c|
+    c[:order] = Order.create!
+    c[:gateway] = PaymentGateway.client = FakeGateway.new
+  end
+  job :job, ChargeJob, crash: :exception, error: PaymentGateway::Timeout,
+                       enqueue: ->(c, _id) { ChargeJob.perform_later(c[:order].id) }
+  observe(:charges) { |c| [c[:gateway].charges.length, 2].min }
+  observe(:paid) { |c| c[:order].reload.status == "paid" }
+end
+
+Charging2.test(fixed_binding, paths: true, steps: 6).status # => :passed
+```
+
+`paths: true` は、ランダムな操作列ではなく、仕様の状態と遷移をたどる経路を作って、各経路を1ケースとして照合する（`steps:` は1経路の最大ステップ数）。
+
+`job[0].pc` を観測するので、`retry_on` の設定と仕様の食い違いも見つかる。
+`attempts:` を2に減らすと、2回目のクラッシュで、仕様はやり直し、実装はジョブを捨てる。
+`to_s(states: true)` で、各ステップの状態の変化を見ると、食い違いが始まる箇所が分かる。
+
+```ruby
+ChargeJob.retry_on PaymentGateway::Timeout, attempts: 2
+
+result = Charging2.test(fixed_binding, paths: true, steps: 6)
+result.status # => :conformance_failure
+puts result.to_s(states: true)
+# Conformance failure: charging_fixed / job[0].pc
+#   ...
+#   3. job[0].charge()
+#      state: job[0].pc: :charge -> :save
+#   4. job[0].crash()
+#      state: job[0].pc: :save -> :crashed
+#   expected job[0].pc: "charge"
+#   observed job[0].pc: :crashed
+```
+
+`checkpoint` をトランザクションの中に書いたとき（`Fmspec::Rails::CheckpointError`）や、ステップの境界を書き落としたとき（`job[0].pc` の不一致）も、同じように検出できる。
+`checkpoint` は、トランザクションの外に書く。
+
+`job` のオプションと、`crash: :kill` の意味は [rails.md](rails.md) の「ジョブのステップとクラッシュ」に、設計の背景は [rails_jobs_design.md](rails_jobs_design.md) にある。
 
 実際のアプリケーション（Campfire）で、並行するリクエストの競合を、仕様と実装の両方で調べた例は、[examples/campfire/README.md](../examples/campfire/README.md) にある。
 
@@ -316,6 +548,6 @@ puts Checkout.binding_scaffold(const: "Checkout", rails: true)
 |---|---|
 | `fmspec-rails` の API の全体 | [rails.md](rails.md) |
 | 仕様の書き方 | [dsl.md](dsl.md)、[tutorial.md](tutorial.md) |
-| ジョブのステップとクラッシュ | [rails_jobs_design.md](rails_jobs_design.md) |
+| ジョブのステップとクラッシュ | [rails.md](rails.md)、[rails_jobs_design.md](rails_jobs_design.md) |
 | 実アプリケーション（Campfire）での適用 | [examples/campfire/README.md](../examples/campfire/README.md) |
 | 検査の保証の範囲 | [verification.md](verification.md) |
