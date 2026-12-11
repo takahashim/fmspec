@@ -103,6 +103,20 @@ fmspec の CI（数分で終わること）に載せるのは重い。
 `reachable` で、`:fixed` が空虚でないことを確かめた（ルームが破棄される、あとから加わったユーザーがメンバーになる、閉じたルームが開く）。
 どちらの反例も、仕様に対する結果で、Campfire で再現した不具合ではない。段階3で、実装に対して再現できるかを確かめる。
 
+## 段階3の途中の結果
+
+Campfire（`8a58768`）のテスト（`test/models/room_test.rb`、11件）は、スクラッチパッドのコピーで動いた。
+動かすには、Gemfile の Rails を、固定したコミット（`439aad5`）の浅い取得に `path:` で向け、`ruby-vips` を加え、`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` を渡す必要があった。公開されている Rails 8.1 では、Campfire は動かない（`ActiveSupport::TimeFormats` など、main にしかない API を使う）。
+
+`examples/campfire/reproduction/room_destroy_race_test.rb` で、2つの反例の順序を、Campfire のコードで実行した。
+**2件とも、反例の順序を実装が許した。**
+
+- 古い読み（`:stale_open_check`）：読んだルームで `destroy_later` を呼ぶと、閉じずにメンバーシップだけが消え、そのあとに作ったユーザーがメンバーになった。
+- 分割された公開（`:in_txn_read`）：`after_save_commit` の `grant_access_to_all_users` の直前に破棄が入ると、破棄したルームに全員が戻った。
+
+どちらも、順序を1つのスレッドで再現しただけで、並行実行そのものではない。1件目の古いルームは `Room.find` で読んだオブジェクトで表していて、コントローラが `RecordCache` から取るルームが実際に古くなりうるかは、まだ確かめていない。
+`fmspec-rails` による結合（仕様の操作を、実装の呼び出しに対応づけて照合する）は、まだ行っていない。
+
 ## 決めたこと
 
 - 題材は Campfire にする。第三者が書いた、公開されている Rails アプリケーションだからである。

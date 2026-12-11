@@ -23,3 +23,15 @@ CampfireExamples::RoomDestroy.define(:stale_open_check).check.trace.steps.map(&:
 - 仕様は、SQLite の書き込みがトランザクションごとに直列化されることと、ユーザーの追加が1つの SQL 文であることを仮定する。
 - `:fixed` は、仕様の側の修正案である。Campfire の実装には存在しない。
 - `reachable` で、検証が空虚になっていないこと（ルームが破棄されること、あとから加わったユーザーがメンバーになること、閉じたルームが開くこと）を確かめている。
+
+## Campfire での再現
+
+`reproduction/room_destroy_race_test.rb` は、`:stale_open_check` と `:in_txn_read` の反例の順序を、Campfire のコードで1つずつ実行する Minitest である。
+Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
+2件とも、`8a58768` では失敗する（反例の順序を、実装が許している）。
+
+- 順序を1つのスレッドで再現するだけで、本当の並行実行ではない。
+- 1件目の「古いルーム」は、`Room.find` で読んだオブジェクトで表す。`RoomsController` が `RecordCache` から取るルームが、実際にそうなるかは確かめていない。
+- 2件目は、`after_save_commit` のコールバックの直前に `destroy_later` を差し込んで、間に破棄が入ることを表す。
+
+動かすには、Rails のコミット（`Gemfile.lock` の `439aad5`）と、Ruby 4.0.10、libvips が要る。
