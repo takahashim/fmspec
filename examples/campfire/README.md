@@ -31,7 +31,13 @@ Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
 2件とも、`8a58768` では失敗する（反例の順序を、実装が許している）。
 
 - 順序を1つのスレッドで再現するだけで、本当の並行実行ではない。
-- 1件目の「古いルーム」は、`Room.find` で読んだオブジェクトで表す。`RoomsController` が `RecordCache` から取るルームが、実際にそうなるかは確かめていない。
+- 1件目の「古いルーム」は、`Room.find` で読んだオブジェクトで表す。実際のリクエストでも起きることは、`room_destroy_request_test.rb` で確かめた（下）。
 - 2件目は、`after_save_commit` のコールバックの直前に `destroy_later` を差し込んで、間に破棄が入ることを表す。
 
 動かすには、Rails のコミット（`Gemfile.lock` の `439aad5`）と、Ruby 4.0.10、libvips が要る。
+
+`reproduction/room_destroy_request_test.rb` は、`:stale_open_check` を `DELETE /rooms/:id` の実際のリクエストの中で再現する。
+別のリクエストのコミット（ルームを開いたルームにする）を、`set_room` のあと、`destroy` の前（`ensure_can_administer` の直前）に差し込む。
+リクエストのあと、DB のルームは開いたルームのまま、メンバーシップは消えていて、そのあとに作ったユーザーがメンバーになる。
+`RecordCache` は関係しない。古さは、リクエストの始めに読んだルームのオブジェクトを、`destroy` まで使うことから生じる。
+窓は、1つのリクエストの中の短い間だけで、実際に起きるには、別のリクエストのコミットがその間に入る必要がある。
