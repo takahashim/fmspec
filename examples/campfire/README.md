@@ -71,5 +71,5 @@ Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
 
 注意点が2つある。
 
-- 修正案は、Campfire のテストスイートを全部通して確かめてはいない。仕様に対して実装が合うことだけを確かめた。
+- 修正案を当てたコピーで、Campfire の `test/models` と `test/controllers`（678件）は、すべて通った。`test/integration`、`test/channels`、システムテストは動かしていない。
 - `after_save` にすると、全員の追加の失敗がルームの変更を戻す（以前は、コミットのあとなので、失敗してもルームの変更は残った）。この変更が意図に合うかは、Campfire の保守者が判断することである。

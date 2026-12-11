@@ -139,7 +139,7 @@ Campfire（`8a58768`）のテスト（`test/models/room_test.rb`、11件）は�
 
 - 修正を当てた実装は、ランダムな順序（20回 × 20ケース × 12ステップ）で、仕様と食い違わず、すべて `:passed` になった。
 - 修正前の実装は、同じテストで、すべて `:conformance_failure` になる（`open_room[0].convert` のあと `destroy[0].txn` で、仕様は `kind` が閉じたルームになると言い、実装は開いたまま）。
-- 修正案で Campfire のテストスイートを全部通すことは、まだ確かめていない。
+- 修正を当てたコピーで、Campfire の `test/models` と `test/controllers`（678件）は、すべて通った。`test/integration`、`test/channels`、システムテストは動かしていない。
 
 これで、Campfire の例は、仕様、反例、実装での再現、修正案、修正の確認まで一巡した。
 
