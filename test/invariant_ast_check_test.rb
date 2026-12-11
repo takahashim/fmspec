@@ -141,7 +141,7 @@ class InvariantAstCheckTest < Minitest::Test
           model { invariant(:i) { |s| s.n + 1 <= const(:limit) && !s.on && implies(s.on, (s.on ? s.n : 2) == 1 && s.c == :red) } }
         end
       end
-      assert_match(/不変条件 i: 構文木から作ったIRが、構文木と対応しません/, error.message)
+      assert_match(/invariant i: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
     end
   end
 
@@ -203,7 +203,7 @@ class InvariantAstCheckTest < Minitest::Test
     end
     # インスタンスが1つのときは worker[1] を参照できない。
     error = assert_raises(Fmspec::BuildError) { processes(1) }
-    assert_match(/プロセス worker のインスタンスの番号は 0..0 です: 1/, error.message)
+    assert_match(/the instance index of process worker must be in 0\.\.0: 1/, error.message)
   end
 
   def test_a_wrong_instance_is_detected
@@ -263,7 +263,7 @@ class InvariantAstCheckTest < Minitest::Test
         model { terminal { |s| s.n == 3 || s.on } }
       end
     end
-    assert_match(/終端条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/terminal condition: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
   end
 
   # 初期条件。有界応答性は、初期条件をモニタの初期条件との all で包む。
@@ -297,7 +297,7 @@ class InvariantAstCheckTest < Minitest::Test
     error = assert_raises(Fmspec::InternalError) do
       with_converter(->(node) { node.key?("lt") ? { "le" => node["lt"] } : node }) { initials }
     end
-    assert_match(/初期条件: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/initial condition: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
 
     original = Fmspec::Native.method(:check_invariant_ast)
     { "少ない" => 0, "多い" => 2 }.each do |what, wrapped|
@@ -320,7 +320,7 @@ class InvariantAstCheckTest < Minitest::Test
         initially { |s| s.on }
       end
     end
-    assert_match(/initially は1つだけ書けます/, error.message)
+    assert_match(/only one initially is allowed/, error.message)
   end
 
   # 公開引数の動的ドメイン。ブロックの2つ目以降の引数は、前の公開引数を指す。
@@ -352,7 +352,7 @@ class InvariantAstCheckTest < Minitest::Test
       original.(document, ir.sub('{"param":0}', '{"var":0}'))
     end
     error = assert_raises(Fmspec::InternalError) { domains }
-    assert_match(/操作 swap の 1 番目の引数のドメイン: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/domain of parameter 1 of action swap: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
 
     tampers = {
       "番号" => [->(d) { d.merge("index" => 1 - d["index"]) }, :mismatch],
@@ -366,9 +366,9 @@ class InvariantAstCheckTest < Minitest::Test
         original.(JSON.generate(records), ir)
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/構文木と対応しません/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/does not correspond to the syntax tree/, e.message) }
       else
-        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { domains }.then { |e| assert_match(/construct without a defined correspondence/, e.message) }
       end
     end
   ensure
@@ -377,25 +377,25 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_domain_ast_errors_are_reported
     cases = {
-      /ドメインのブロックは、状態と前の公開引数を受け取ります/ => lambda do
+      /the block of a domain takes the state and the earlier parameters \(e\.g\. \|s\| or \|s, a\|\)/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
           action(:drop, x: domain { |s, y| s.items }) { |s, x| update(:items) { s.items.delete(x) } }
         end
       end,
-      /ドメインは set_of か list_of の式です/ => lambda do
+      /parameter x of action drop: the domain must be a set_of or list_of expression \(got int\)/ => lambda do
         Fmspec.define(:domains) do
           state :n, int(0..2), initial: 0
           action(:drop, x: domain { |s| s.n }) { |_s, x| update(:n) { x } }
         end
       end,
-      /domain は引数を取りません/ => lambda do
+      /domain takes no arguments/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
           action(:drop, x: domain(:x) { |s| s.items }) { |s, x| update(:items) { s.items.delete(x) } }
         end
       end,
-      /ブロックは宣言のメソッドに直接付けます/ => lambda do
+      /the block is not attached directly to domain \(it is attached to proc\)\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/ => lambda do
         Fmspec.define(:domains) do
           state :items, set_of(int(0..2)), initial: Set[0]
           body = proc { |s| s.items }
@@ -527,7 +527,7 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end
     end
-    assert_match(/有界応答性 first: trigger には、操作の名前かブロックを渡します/, error.message)
+    assert_match(/bounded response first: trigger takes action names or a block/, error.message)
   end
 
   # 移行。advance の guard は段階の条件との連言で、holds は段階の条件を前提にした含意になる。
@@ -564,7 +564,7 @@ class InvariantAstCheckTest < Minitest::Test
     error = assert_raises(Fmspec::InternalError) do
       with_converter(->(node) { node.key?("eq") && node["eq"][0] == { "var" => 1 } ? { "ne" => node["eq"] } : node }) { migrations }
     end
-    assert_match(/不変条件 rename.copied: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/invariant rename\.copied: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
 
     original = Fmspec::Native.method(:check_invariant_ast)
     Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
@@ -573,7 +573,7 @@ class InvariantAstCheckTest < Minitest::Test
       original.(JSON.generate(records), ir)
     end
     error = assert_raises(Fmspec::InternalError) { migrations }
-    assert_match(/操作 rename.backfilled の guard/, error.message)
+    assert_match(/guard of action rename\.backfilled: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
   ensure
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
@@ -628,14 +628,14 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_phase_errors_are_reported
-    usage = /移行 flag の段階は、flag.phase、flag.during\(:段階, ...\)、flag.reached\(:段階\) で参照します/
+    usage = /the phase of migration flag is referenced as flag\.phase, flag\.during\(:phase, \.\.\.\) or flag\.reached\(:phase\)/
     cases = {
       "移行そのもの" => [usage, "s.flag == :on"],
       "知らない書き方" => [usage, "s.flag.phases == :on"],
       "reached の引数が2つ" => [usage, "s.flag.reached(:half, :on)"],
       "during の引数がない" => [usage, "s.flag.during"],
       "シンボルでない引数" => [usage, "s.flag.during(s.x)"],
-      "ない段階" => [/移行 flag に段階 nope はありません/, "s.flag.reached(:nope)"]
+      "ない段階" => [/migration flag has no phase nope/, "s.flag.reached(:nope)"]
     }
     cases.each do |what, (message, body)|
       source = <<~RUBY
@@ -691,7 +691,7 @@ class InvariantAstCheckTest < Minitest::Test
     # 部品の状態変数を取り違えると、検出する。
     tamper = ->(node) { node == { "var" => 0 } ? { "var" => 1 } : node }
     error = assert_raises(Fmspec::InternalError) { with_converter(tamper) { shop } }
-    assert_match(/構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/initial condition: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
     # 記録の wrapped を変えると、合成の初期条件の形と合わないので検出する。
     original = Fmspec::Native.method(:check_invariant_ast)
     Fmspec::Native.define_singleton_method(:check_invariant_ast) do |document, ir|
@@ -700,17 +700,17 @@ class InvariantAstCheckTest < Minitest::Test
       original.(JSON.generate(records), ir)
     end
     error = assert_raises(Fmspec::InternalError) { shop }
-    assert_match(/初期条件/, error.message)
+    assert_match(/initial condition: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
   ensure
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
 
   def test_compose_errors_are_reported
     cases = {
-      "接頭辞だけ" => [/合成したモデルの状態は、stock.名前 の形で参照します/, "s.stock == 0"],
-      "ない状態変数" => [/未定義の状態変数です: stock.nope/, "s.stock.nope == 0"],
-      "引数付き" => [/合成したモデルの状態 stock.reserved には、引数もブロックも付けられません/, "s.stock.reserved(1) == 0"],
-      "ないモデル" => [/合成したモデルの状態は、接頭辞.名前 の形で参照します: nope/, "s.nope == 0"]
+      "接頭辞だけ" => [/the state of a composed model is referenced as stock\.name/, "s.stock == 0"],
+      "ない状態変数" => [/undefined state variable: stock\.nope/, "s.stock.nope == 0"],
+      "引数付き" => [/the state of a composed model, stock\.reserved, takes neither arguments nor a block/, "s.stock.reserved(1) == 0"],
+      "ないモデル" => [/the state of a composed model is referenced as prefix\.name: nope/, "s.nope == 0"]
     }
     cases.each do |what, (message, body)|
       source = <<~RUBY
@@ -767,15 +767,15 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_typed_quantifier_errors_are_reported
     cases = {
-      "端のない範囲" => [/int の範囲は、下限..上限 か 下限...終わり で書きます/, "forall(int(0..)) { |i| i >= 0 }"],
-      "空の範囲" => [/int の範囲: 整数型の範囲が不正です: 0...0/, "forall(int(0...0)) { |i| i >= 0 }"],
-      "64ビットの外の終わり" => [/int の範囲: 整数型の範囲は符号付き64ビット整数に収めます: 0...9223372036854775808/,
+      "端のない範囲" => [/write an int range as low\.\.high or low\.\.\.end/, "forall(int(0..)) { |i| i >= 0 }"],
+      "空の範囲" => [/int range: invalid integer range: 0\.\.\.0/, "forall(int(0...0)) { |i| i >= 0 }"],
+      "64ビットの外の終わり" => [/int range: an integer range must fit in a signed 64\-bit integer: 0\.\.\.9223372036854775808/,
                                 "forall(int(0...9_223_372_036_854_775_808)) { |i| i >= 0 }"],
-      "式の端" => [/int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/,
+      "式の端" => [/write both ends of an int range as integer literals, process block parameters, or integer build\-time values/,
                    "forall(int(0..s.x)) { |i| i >= 0 }"],
-      "逆の範囲" => [/int の範囲: 整数型の範囲が不正です: 2..0/, "forall(int(2..0)) { |i| i >= 0 }"],
-      "option の入れ子" => [/option の中に option は書けません/, "forall(option(option(bool))) { |o| o.none? }"],
-      "bool の引数" => [/bool の引数は0個です/, "forall(bool(1)) { |b| b }"]
+      "逆の範囲" => [/int range: invalid integer range: 2\.\.0/, "forall(int(2..0)) { |i| i >= 0 }"],
+      "option の入れ子" => [/option cannot contain option/, "forall(option(option(bool))) { |o| o.none? }"],
+      "bool の引数" => [/bool takes 0 argument\(s\) \(got 1\)/, "forall(bool(1)) { |b| b }"]
     }
     cases.each do |what, (message, body)|
       source = <<~SOURCE
@@ -795,7 +795,7 @@ class InvariantAstCheckTest < Minitest::Test
     Dir.mktmpdir do |directory|
       path = File.join(directory, "typed_errors.rb")
       File.write(path, source)
-      assert_match(/int は型の名前なので、定義の名前にできません/, assert_raises(Fmspec::BuildError) { load path }.message)
+      assert_match(/int is a type name, so it cannot be a definition name/, assert_raises(Fmspec::BuildError) { load path }.message)
     end
   end
 
@@ -835,14 +835,14 @@ class InvariantAstCheckTest < Minitest::Test
       original.(JSON.generate(records), ir)
     end
     error = assert_raises(Fmspec::InternalError) { choices }
-    assert_match(/内部選択のドメイン: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/domain of choice 0 of action swap: the IR built from the syntax tree does not correspond to the syntax tree \(a bug in the invariant converter\)/, error.message)
   ensure
     Fmspec::Native.define_singleton_method(:check_invariant_ast, original) if original
   end
 
   def test_choice_domain_ast_errors_are_reported
     cases = {
-      /domain は引数を取りません/ => lambda do
+      /domain takes no arguments/ => lambda do
         Fmspec.define(:choices) do
           state :items, set_of(int(0..2)), initial: Set[0]
           action :drop do |s|
@@ -851,7 +851,7 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /ドメインは set_of か list_of の式です/ => lambda do
+      /choice x of action drop: the domain must be a set_of or list_of expression \(got int\)/ => lambda do
         Fmspec.define(:choices) do
           state :n, int(0..2), initial: 0
           action :drop do |s|
@@ -875,7 +875,7 @@ class InvariantAstCheckTest < Minitest::Test
         terminal { |s| s.on }
       end
     end
-    assert_match(/terminal は1つだけ/, error.message)
+    assert_match(/only one terminal is allowed/, error.message)
     body = proc { |s| s.on }
     assert_raises(Fmspec::BuildError) { model { terminal(&body) } }
   end
@@ -944,7 +944,7 @@ class InvariantAstCheckTest < Minitest::Test
       end
     end
     # 操作のブロックの引数は、式ブロックの外では値を持たない。
-    assert_match(/操作 purchase の状態 は値を持ちません（sold を呼びました）/, error.message)
+    assert_match(/the state of action purchase has no value \(called sold\)\. Use it only inside an expression block such as guard \{ \.\.\. \}\. To name a value and reuse it, use `name = expr \{ \.\.\. \}` inside an action, or `define` for the whole spec/, error.message)
   end
 
   # 更新式、出力、受理条件。受理と拒否の枝の update と returns は、accept_if の条件式と合わせて ite に対応する。
@@ -1015,7 +1015,7 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_update_ast_errors_are_reported
     cases = {
-      /シンボルリテラル/ => lambda do
+      /update takes a single symbol literal, the name of the state variable to update/ => lambda do
         store do
           action :x do |s|
             target = :sold
@@ -1023,7 +1023,7 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /update は、action のブロックか、その中の on_accept と on_reject のブロックに直接書きます/ => lambda do
+      /write update directly in the block of action, or the on_accept and on_reject blocks inside it \(it cannot be inside another block\)/ => lambda do
         store do
           action :x do |s|
             [1].each { update(:sold) { s.sold + 1 } }
@@ -1074,25 +1074,25 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_contract_blocks_take_the_next_state_and_the_output
     cases = {
-      /束縛変数 s は、外側の名前と重なっています/ => lambda do
+      /the bound variable s clashes with an outer name\. Use another name/ => lambda do
         Fmspec.define(:shadow) do
           state :sold, int(0..4), initial: 0
           action(:purchase) { |s| ensures(:x) { |s| s.sold >= 0 } } # rubocop:disable Lint/ShadowingOuterLocalVariable
         end
       end,
-      /遷移後の状態を受け取ります/ => lambda do
+      /the block takes the next state \(e\.g\. \|t\|\)/ => lambda do
         Fmspec.define(:no_output) do
           state :sold, int(0..4), initial: 0
           action(:purchase) { |_s| ensures(:x) { |t, _out| t.sold >= 0 } }
         end
       end,
-      /t は遷移後の状態です/ => lambda do
+      /t is the next state\. Use t\.name for a state variable and const\(:name\) for a constant/ => lambda do
         Fmspec.define(:bare) do
           state :sold, int(0..4), initial: 0
           action(:purchase) { |_s| ensures(:x) { |t| t == t } }
         end
       end,
-      /遷移契約の名前のシンボル/ => lambda do
+      /action purchase: ensures takes a single transition contract name symbol/ => lambda do
         Fmspec.define(:named) do
           state :sold, int(0..4), initial: 0
           action(:purchase) { |_s| ensures("x") { |t| t.sold >= 0 } }
@@ -1243,7 +1243,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 中核は、定義の記録で展開した木をIRと照らす。定義の本体を書き換えれば対応せず、展開できない定義
-  # （本体が閉じていない）なら、対応を定めていない構文として扱う。
+  # （本体が閉じていない）なら、construct without a defined correspondenceとして扱う。
   def test_a_wrong_definition_is_detected
     original = Fmspec::InvariantAST::Definition.instance_method(:projection)
     tampers = {
@@ -1254,9 +1254,9 @@ class InvariantAstCheckTest < Minitest::Test
     tampers.each do |what, (tamper, outcome)|
       Fmspec::InvariantAST::Definition.define_method(:projection) { tamper.(original.bind(self).call) }
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/構文木と対応しません/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/does not correspond to the syntax tree/, e.message) }
       else
-        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { definitions }.then { |e| assert_match(/construct without a defined correspondence/, e.message) }
       end
     end
   ensure
@@ -1386,7 +1386,7 @@ class InvariantAstCheckTest < Minitest::Test
     # 代入は、宣言したスコープの文として書く。条件の中の代入は、実行されたとは限らない（実行されなければ nil になる）。
     skipped = :alice if false
     cases = {
-      /ローカル変数 twice は2回以上代入されているので、値を埋め込めません/ => lambda do
+      /local variable twice is assigned more than once, so its value cannot be embedded\. Assign it once/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           twice = 1
@@ -1394,53 +1394,53 @@ class InvariantAstCheckTest < Minitest::Test
           invariant(:bounded) { |s| s.n <= twice }
         end
       end,
-      /ローカル変数 outside は2回以上代入されているので、値を埋め込めません/ => lambda do
+      /local variable outside is assigned more than once, so its value cannot be embedded\. Assign it once/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           invariant(:bounded) { |s| s.n <= outside }
         end
       end,
-      /ローカル変数 skipped への代入は、条件や繰り返しの中にあるか、\|\|= などで書いていて、実行されたとは限らないので/ => lambda do
+      /The assignment to local variable skipped is inside a condition or a loop, or written with \|\|=, so it may not have run, so its value cannot be embedded\. Assign it as a statement of the scope that declares the variable \(block, method or file\), in the form name = value/ => lambda do
         Fmspec.define(:built) do
           state :holder, option(enum(:who, :alice, :bob)), initial: nil
           invariant(:held) { |s| s.holder == skipped }
         end
       end,
-      /ローカル変数 cached への代入は、条件や繰り返しの中にあるか、\|\|= などで書いていて、実行されたとは限らないので/ => lambda do
+      /The assignment to local variable cached is inside a condition or a loop, or written with \|\|=, so it may not have run, so its value cannot be embedded\. Assign it as a statement of the scope that declares the variable \(block, method or file\), in the form name = value/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           cached ||= 2
           invariant(:bounded) { |s| s.n <= cached }
         end
       end,
-      /ローカル変数 declared に値を決める代入がないので、値を埋め込めません/ => lambda do
+      /local variable declared has no assignment that decides its value, so it cannot be embedded\. Assign it exactly once, as a statement of the scope that declares the variable \(block, method or file\)/ => lambda do
         Fmspec.define(:built) do |; declared|
           state :n, int(0..5), initial: 0
           invariant(:bounded) { |s| s.n == declared }
         end
       end,
-      /ローカル変数 word の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/ => lambda do
+      /the value of local variable word \(String\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           word = "3"
           invariant(:bounded) { |s| s.n <= word }
         end
       end,
-      /ローカル変数 nested の値（Hash）は埋め込めません/ => lambda do
+      /the value of local variable nested \(Hash\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/ => lambda do
         Fmspec.define(:built) do
           state :r, record(a: record(b: int(0..2))), initial: { a: { b: 0 } }
           nested = { a: { b: 1 } }
           invariant(:bounded) { |s| s.r != nested }
         end
       end,
-      /ローカル変数 keyed の値（Hash）は埋め込めません/ => lambda do
+      /the value of local variable keyed \(Hash\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/ => lambda do
         Fmspec.define(:built) do
           state :r, record(a: int(0..2)), initial: { a: 0 }
           keyed = { "a" => 1 }
           invariant(:bounded) { |s| s.r != keyed }
         end
       end,
-      /操作 inc の状態 は値を持ちません（n を呼びました）。式ブロック（guard \{ ... \} など）の中で参照します/ => lambda do
+      /the state of action inc has no value \(called n\)\. Use it only inside an expression block such as guard \{ \.\.\. \}\. To name a value and reuse it, use `name = expr \{ \.\.\. \}` inside an action, or `define` for the whole spec/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           action :inc do |s|
@@ -1450,34 +1450,34 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /ローカル変数 rm には列挙型 rm が入っています。量化の範囲は forall\(:rm\) のように型の名前のシンボルで、ラベルは :r1 のようにシンボルだけで書きます/ => lambda do
+      /local variable rm holds the enum rm\. Write a quantifier range as the symbol of the type name, as in forall\(:rm\), and a label as a bare symbol such as :r1 \(the type is decided by the other side\)/ => lambda do
         Fmspec.define(:built) do
           rm = enum(:rm, :r1, :r2)
           state :m, map_of(rm, bool), initial: { r1: false, r2: false }
           invariant(:some) { |s| exists(rm) { |r| s.m[r] } }
         end
       end,
-      /ローカル変数 nested の値（Set）は埋め込めません/ => lambda do
+      /the value of local variable nested \(Set\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           nested = Set[Set[1]]
           invariant(:nested) { |s| s.n <= nested }
         end
       end,
-      /ローカル変数 counter には型が入っています。値は、型.value\(値\) ではなく、値のリテラルで書きます/ => lambda do
+      /local variable counter holds a type\. Write a value as a literal, not as type\.value\(value\) \(the type is decided by the other side\)/ => lambda do
         Fmspec.define(:built) do
           counter = int(0..5)
           state :n, counter, initial: 0
           invariant(:typed) { |s| s.n <= counter }
         end
       end,
-      /定数 BUILT_LIMIT_MISSING は定義されていません/ => lambda do
+      /constant BUILT_LIMIT_MISSING is not defined/ => lambda do
         Fmspec.define(:built) do
           state :n, int(0..5), initial: 0
           invariant(:missing) { |s| s.n <= BUILT_LIMIT_MISSING }
         end
       end,
-      /ローカル変数 rm には列挙型 rm が入っています/ => lambda do
+      /local variable rm holds the enum rm\. Write a quantifier range as the symbol of the type name, as in forall\(:rm\), and a label as a bare symbol such as :r1 \(the type is decided by the other side\)/ => lambda do
         Fmspec.define(:built) do
           rm = enum(:rm, :r1, :r2)
           state :r, rm, initial: :r1
@@ -1615,7 +1615,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_instance_numbers_must_be_fixed_integers
-    message = /インスタンスの番号は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/
+    message = /write the instance index of process worker as an integer literal, a process block parameter, or an integer build\-time value/
     models = {
       "公開引数" => lambda do
         Fmspec.define(:numbers) do
@@ -1717,15 +1717,15 @@ class InvariantAstCheckTest < Minitest::Test
       end
     end
     cases = {
-      /条件のない goto のあとに goto は書けません/ => lambda do
+      /no goto may follow an unconditional goto/ => lambda do
         build.() do |s|
           goto :b
           goto(:a) { s.seen }
         end
       end,
-      /goto の行き先 :x は、ステップの名前か :done です/ => -> { build.() { |s| goto(:x) { s.seen } } },
-      /goto の引数は、行き先のステップの名前1つです/ => -> { build.() { |s| goto("b") { s.seen } } },
-      /goto の条件 の本体: bool の式が必要ですが、int の式です/ => lambda do
+      /action worker\[0\]\.a: the destination of goto :x must be a step name or :done/ => -> { build.() { |s| goto(:x) { s.seen } } },
+      /goto takes the name of the destination step/ => -> { build.() { |s| goto("b") { s.seen } } },
+      /body of condition of goto of action worker\[0\]\.a: an expression of bool is required, but this is an expression of int/ => lambda do
         Fmspec.define(:gotos) do
           process :worker, count: 1 do |_id|
             step(:a) { |_s| goto(:a) { 1 } }
@@ -1790,7 +1790,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 中核は、射影の代入を名前の参照に代入してからIRと照らす。外側の変数への代入（depth が 0 でない）や、
-  # 右辺の違う代入は、IRと対応しないか、対応を定めていない構文として扱う。
+  # 右辺の違う代入は、IRと対応しないか、construct without a defined correspondenceとして扱う。
   def test_a_wrong_body_local_is_detected
     original = Fmspec::InvariantAST::Projection.method(:node)
     tampers = {
@@ -1838,7 +1838,7 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   # 中核は、expr の記録の式を代入した記録をIRと照らす。式を書き換えれば対応せず、名前が外側の名前や
-  # ほかの expr と重なれば、対応を定めていない構文として扱う。
+  # ほかの expr と重なれば、construct without a defined correspondenceとして扱う。
   def test_a_wrong_let_is_detected
     original = Fmspec::ActionBuilder.instance_method(:ast_records)
     rename = ->(names) { ->(ls) { ls.each_with_index.map { |l, i| l.merge("name" => names.fetch(i, l["name"])) } } }
@@ -1853,9 +1853,9 @@ class InvariantAstCheckTest < Minitest::Test
         original.bind(self).call.map { |r| r.key?("lets") ? r.merge("lets" => tamper.(r["lets"])) : r }
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/構文木と対応しません/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/does not correspond to the syntax tree/, e.message) }
       else
-        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { lets }.then { |e| assert_match(/construct without a defined correspondence/, e.message) }
       end
     end
   ensure
@@ -1865,13 +1865,13 @@ class InvariantAstCheckTest < Minitest::Test
   # rubocop:disable Lint/UselessAssignment, Lint/ShadowingOuterLocalVariable
   def test_let_ast_errors_are_reported
     cases = {
-      /名前付きの式は、名前 = expr \{ 式 \} と書きます（let は expr に改めました）/ => lambda do
+      /write a named expression as name = expr \{ \.\.\. \} \(let was renamed to expr\)/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action(:add) { |s| total = let { s.n } }
         end
       end,
-      /expr は、操作のブロックに `名前 = expr \{ 式 \}` の文として書きます/ => lambda do
+      /write expr in the action block as a statement `name = expr \{ \.\.\. \}`/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
@@ -1880,20 +1880,20 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /expr の式には、ブロック（量化や繰り返し）を書けません/ => lambda do
+      /the expression of expr cannot contain a block \(quantifier or iteration\)/ => lambda do
         Fmspec.define(:lets) do
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
           action(:add) { |s| all = expr { forall(:node) { |j| j == :a } && s.n > 0 } }
         end
       end,
-      /expr の式は、定義する名前 total を参照できません/ => lambda do
+      /the expression of expr cannot reference the name being defined, total/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action(:add) { |_s| total = expr { total } }
         end
       end,
-      /expr で定義した total に、2回以上代入しています/ => lambda do
+      /assigns more than once to total defined by expr/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
@@ -1904,7 +1904,7 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end,
       # 式ブロックの本体の途中の値の名前は、expr の名前と重ねられない。
-      /操作 add の expr: .*expr で定義した total に、2回以上代入しています/ => lambda do
+      /assigns more than once to total defined by expr/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
@@ -1916,13 +1916,13 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /expr は引数を取りません/ => lambda do
+      /expr takes no arguments/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action(:add) { |s| total = expr(:x) { s.n } }
         end
       end,
-      /expr は on_accept と on_reject の外に書きます/ => lambda do
+      /action add: write expr outside on_accept and on_reject/ => lambda do
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
           action :add do |s|
@@ -1931,7 +1931,7 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /束縛変数 total は、外側の名前と重なっています/ => lambda do
+      /the bound variable total clashes with an outer name\. Use another name/ => lambda do
         Fmspec.define(:lets) do
           enum :node, :a, :b
           state :n, int(0..5), initial: 0
@@ -1943,7 +1943,7 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end,
       # 量化のブロックの引数は、expr の式が参照する名前とも重ねられない。
-      /ブロックの引数 k は、expr total の式が参照する名前と重なっています。別の名前にします/ => lambda do
+      /the block parameter k inside the action clashes with a name referenced by the expression of expr total\. Use another name/ => lambda do
         k = 2
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
@@ -1955,7 +1955,7 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end,
       # expr より前のブロックの引数も、中核は操作の記録全体で確かめるので、expr を定義するときに拒否する。
-      /操作の中のブロックの引数 k は、expr total の式が参照する名前と重なっています/ => lambda do
+      /the block parameter k inside the action clashes with a name referenced by the expression of expr total\. Use another name/ => lambda do
         k = 2
         Fmspec.define(:lets) do
           state :n, int(0..5), initial: 0
@@ -1992,7 +1992,7 @@ class InvariantAstCheckTest < Minitest::Test
     assert_equal fixture(:junctions), actions_of(ast)
   end
 
-  # 中核は、all と any の名前と、引数の並びをIRと照らし、引数が2個以下の呼び出しは対応を定めていない構文として扱う。
+  # 中核は、all と any の名前と、引数の並びをIRと照らし、引数が2個以下の呼び出しはconstruct without a defined correspondenceとして扱う。
   def test_a_wrong_junction_is_detected
     original = Fmspec::ActionBuilder.instance_method(:ast_records)
     tampers = {
@@ -2011,9 +2011,9 @@ class InvariantAstCheckTest < Minitest::Test
         end
       end
       if outcome == :mismatch
-        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/構文木と対応しません/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/does not correspond to the syntax tree/, e.message) }
       else
-        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/対応を定めていない構文/, e.message) }
+        assert_raises(Fmspec::InternalError, what) { junctions }.then { |e| assert_match(/construct without a defined correspondence/, e.message) }
       end
     end
   ensure
@@ -2022,19 +2022,19 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_junction_errors_are_reported
     cases = {
-      /all の引数は3個以上です（2個あります）。2個なら && で、1個なら式そのものを書きます/ => lambda do
+      /all takes three or more arguments \(got 2\)\. For two, use &&; for one, write the expression itself/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action(:step) { |s| guard { all(s.n > 0, s.n < 5) } }
         end
       end,
-      /any の引数は3個以上です（1個あります）。2個なら \|\| で、1個なら式そのものを書きます/ => lambda do
+      /any takes three or more arguments \(got 1\)\. For two, use \|\|; for one, write the expression itself/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action(:step) { |s| guard { any(s.n > 0) } }
         end
       end,
-      /any にはブロックを付けられません/ => lambda do
+      /any takes no block/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action :step do |s|
@@ -2042,7 +2042,7 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /引数展開とキーワード引数は使えません/ => lambda do
+      /splats and keyword arguments cannot be used/ => lambda do
         Fmspec.define(:junctions) do
           state :n, int(0..5), initial: 0
           action :step do |s|
@@ -2059,7 +2059,7 @@ class InvariantAstCheckTest < Minitest::Test
 
   def test_step_blocks_refer_to_the_instance_but_not_the_program_counter
     cases = {
-      /ステップの式ブロックからプログラムカウンタ pc は参照できません/ => lambda do
+      /the program counter pc cannot be referenced from an expression block of a step/ => lambda do
         Fmspec.define(:steps) do
           state :n, int(0..3), initial: 0
           process :worker, count: 2 do |_id|
@@ -2067,7 +2067,7 @@ class InvariantAstCheckTest < Minitest::Test
           end
         end
       end,
-      /プロセスのブロックの引数 slot に代入しています/ => lambda do
+      /assigns to the process block parameter slot/ => lambda do
         Fmspec.define(:steps) do
           state :n, int(0..3), initial: 0
           process :worker, count: 2 do |slot|

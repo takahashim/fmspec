@@ -6,13 +6,14 @@ module Fmspec
   # 利用者に報告するメッセージのカタログ。鍵（`builder.state_variable_takes_exactly`）から、言語ごとのメッセージの
   # テンプレートを引き、`%{名前}` に引数を入れる。テンプレートは lib/fmspec/messages/<言語>.yml にある。
   #
-  #   Fmspec::Messages.t(:"builder.undefined_state_variable", name: :stock) # => "未定義の状態変数です: stock"
+  #   Fmspec::Messages.t(:"builder.undefined_state_variable", name: :stock) # => "undefined state variable: stock"
   #
-  # 言語は `Fmspec::Messages.locale = :en` で切り替える（既定は :ja）。選んだ言語に鍵がなければ、:ja を使い、
+  # 言語は `Fmspec::Messages.locale = :ja` で切り替える（既定は :en）。選んだ言語に鍵がなければ、:en を使い、
   # それもなければ鍵そのものを返す。返す値は String の一種（`Text`）で、鍵と引数を持つ。
   module Messages
     DIRECTORY = File.join(__dir__, "messages").freeze
-    FALLBACK = :ja
+    DEFAULT = :en
+    FALLBACK = :en
 
     # メッセージの本文。鍵と引数を覚えている。
     class Text < String
@@ -44,7 +45,7 @@ module Fmspec
     class << self
       attr_writer :locale
 
-      def locale = @locale || FALLBACK
+      def locale = @locale || DEFAULT
 
       # 鍵のメッセージを、引数を入れて返す。
       def t(key, **params)

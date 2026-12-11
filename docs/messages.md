@@ -7,20 +7,24 @@
 raise BuildError, Fmspec::Messages.t(:"builder.undefined_state_variable", name: name)
 ```
 
+メッセージの既定の言語は英語である。
+
 | ファイル | 内容 |
 |---|---|
-| `lib/fmspec/messages/ja.yml` | 日本語のメッセージ。既定の言語 |
-| `lib/fmspec/messages/en.yml` | 英語のメッセージ |
+| `lib/fmspec/messages/en.yml` | 英語のメッセージ。既定の言語 |
+| `lib/fmspec/messages/ja.yml` | 日本語のメッセージ |
 
 ## 使い方
 
 ```ruby
-Fmspec::Messages.locale = :en         # 言語を切り替える（既定は :ja）
 Fmspec::Messages.t(:"builder.undefined_state_variable", name: "stock")
 # => "undefined state variable: stock"
+Fmspec::Messages.locale = :ja         # 言語を切り替える（既定は :en）
+Fmspec::Messages.t(:"builder.undefined_state_variable", name: "stock")
+# => "未定義の状態変数です: stock"
 ```
 
-- 選んだ言語に鍵がなければ `:ja` を使い、それもなければ鍵そのものを返す。
+- 選んだ言語に鍵がなければ `:en` を使い、それもなければ鍵そのものを返す。
 - テンプレートの `%{名前}` に、引数が入る。`%` そのものは `%%` と書く。
 - 定数の値のように、読み込みの時点で評価できないメッセージは、`Fmspec::Messages.lazy` を使う。使う時点の言語で評価する。
 - 返す値は `String` の一種（`Fmspec::Messages::Text`）で、鍵（`key`）と引数（`params`）を持つ。このメッセージで作った `Fmspec::Error` には、鍵が `code` に入る。テストは、文言でなく、`error.code` で照合できる。

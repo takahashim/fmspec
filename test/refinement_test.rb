@@ -219,28 +219,28 @@ class RefinementTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.refinement(:clash, concrete: concrete, abstract: other) { map(:y) { |s| s.x } }
     end
-    assert_match(/列挙型 color のラベル/, error.message)
+    assert_match(/labels of enum color/, error.message)
   end
 
   def test_the_mapping_must_cover_every_abstract_state_variable
-    assert_match(/finished の写像がありません/, assert_raises(Fmspec::BuildError) do
+    assert_match(/no mapping for state variables of the abstract model: finished/, assert_raises(Fmspec::BuildError) do
       refinement(counter(locked: true)) { map(:count) { |s| s.count } }
     end.message)
-    assert_match(/状態変数 nope はありません/, assert_raises(Fmspec::BuildError) do
+    assert_match(/has no state variable nope/, assert_raises(Fmspec::BuildError) do
       refinement(counter(locked: true)) { map(:nope) { |s| s.count } }
     end.message)
-    assert_match(/状態変数 missing はありません/, assert_raises(Fmspec::BuildError) do
+    assert_match(/concrete model counter has no state variable missing/, assert_raises(Fmspec::BuildError) do
       refinement(counter(locked: true)) do
         map(:count) { |s| s.missing }
       end
     end.message)
-    assert_match(/定義済み/, assert_raises(Fmspec::BuildError) do
+    assert_match(/the mapping of state variable count is already defined/, assert_raises(Fmspec::BuildError) do
       refinement(counter(locked: true)) do
         map(:count) { |s| s.count }
         map(:count) { |s| s.count }
       end
     end.message)
-    assert_match(/int の式が必要/, assert_raises(Fmspec::BuildError) do
+    assert_match(/body of mapping count: an expression of int is required, but this is an expression of bool/, assert_raises(Fmspec::BuildError) do
       refinement(counter(locked: true)) do
         map(:count) { |s| s.lock }
         map(:finished) { |s| s.count }
@@ -271,7 +271,7 @@ class RefinementTest < Minitest::Test
       value.node == { "var" => 0 } ? Fmspec::Expr.new({ "var" => 1 }, value.kind) : value
     end
     error = assert_raises(Fmspec::InternalError) { refinement(concrete) }
-    assert_match(/写像 count: 構文木から作ったIRが、構文木と対応しません/, error.message)
+    assert_match(/mapping count: the IR built from the syntax tree does not correspond to the syntax tree/, error.message)
   ensure
     compiler.define_method(:convert_value, original) if original
   end
@@ -281,20 +281,20 @@ class RefinementTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:count) { |s| s.missing } }
     end
-    assert_match(/具体モデル counter に状態変数 missing はありません/, error.message)
+    assert_match(/concrete model counter has no state variable missing/, error.message)
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:count) { |s| s.lock } }
     end
-    assert_match(/写像 count/, error.message)
+    assert_match(/mapping count/, error.message)
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(:nope) { |s| s.count } }
     end
-    assert_match(/抽象モデル atomic に状態変数 nope はありません/, error.message)
+    assert_match(/abstract model atomic has no state variable nope/, error.message)
     name = :count
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.refinement(:r, concrete: concrete, abstract: ATOMIC) { map(name) { |s| s.count } }
     end
-    assert_match(/map の引数は、抽象モデルの状態変数の名前のシンボルリテラル1つです/, error.message)
+    assert_match(/map takes a single symbol literal, the name of the state variable of the abstract model/, error.message)
   end
 
   def test_the_document_has_both_models_and_the_mapping

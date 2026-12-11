@@ -168,7 +168,7 @@ class ComposeTest < Minitest::Test
       state :c, enum(:color, :red, :blue), initial: :red
     end
     error = assert_raises(Fmspec::BuildError) { Fmspec.compose(:bad, a: a, other: other) }
-    assert_match(/列挙型 color/, error.message)
+    assert_match(/enum color/, error.message)
   end
 
   def test_invalid_compositions_are_rejected
@@ -176,14 +176,14 @@ class ComposeTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { Fmspec.compose(:bad, stock: 1) }
     assert_raises(Fmspec::BuildError) { Fmspec.compose(:bad, "a.b": stock) }
     errors = {
-      /stock に操作 missing がありません/ => proc { sync :x, stock: :missing },
-      /合成にないモデルです: nothing/ => proc { sync :x, nothing: :reserve },
-      /stock.reserve は sync x で同期済みです/ => proc {
+      /stock has no action missing/ => proc { sync :x, stock: :missing },
+      /no such model in the composition: nothing/ => proc { sync :x, nothing: :reserve },
+      /sync y: stock\.reserve is already synchronized by sync x/ => proc {
         sync :x, stock: :reserve
         sync :y, stock: :reserve
       },
-      /未定義の状態変数です: stock.missing/ => proc { invariant(:x) { |s| s.stock.missing == 0 } },
-      /\. は使えません/ => proc { sync :"stock.release", stock: :reserve }
+      /undefined state variable: stock\.missing/ => proc { invariant(:x) { |s| s.stock.missing == 0 } },
+      /action stock\.release: a name defined in a composition block cannot contain \./ => proc { sync :"stock.release", stock: :reserve }
     }
     errors.each do |message, block|
       error = assert_raises(Fmspec::BuildError) { Fmspec.compose(:bad, stock: stock, payment: payment, &block) }
@@ -199,7 +199,7 @@ class ComposeTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.compose(:bad, payment: payment, two: two_outputs) { sync :x, payment: :charge, two: :charge }
     end
-    assert_match(/出力を持つ操作は1つまでです/, error.message)
+    assert_match(/sync x: at most one action may have an output/, error.message)
 
     other_type = Fmspec.define(:other) do
       state :n, int(0..3), initial: 0
@@ -208,6 +208,6 @@ class ComposeTest < Minitest::Test
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.compose(:bad, stock: stock, other: other_type) { sync :x, stock: :reserve, other: :take }
     end
-    assert_match(/公開引数 quantity の型/, error.message)
+    assert_match(/sync x: the type of parameter quantity differs between other and another model/, error.message)
   end
 end

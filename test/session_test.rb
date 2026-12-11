@@ -91,7 +91,7 @@ class SessionTest < Minitest::Test
     # 未完了のケースを含む実行は、成功として扱わない。
     refute_predicate result, :passed?
     assert_raises(Fmspec::TestFailed) { result.assert_passed! }
-    assert_match(/\AInconclusive: workflow（no_common_input）/, result.to_s)
+    assert_match(/\AInconclusive: workflow \(no_common_input\)/, result.to_s)
   end
 
   def test_an_observation_matching_no_candidate_is_a_conformance_failure

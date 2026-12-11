@@ -91,10 +91,10 @@ class ProcessTest < Minitest::Test
         process(:p) { step(:a) { |_s| goto :nowhere } }
       end
     end
-    assert_match(/goto の行き先/, error.message)
+    assert_match(/the destination of goto/, error.message)
   end
 
-  # goto を複数書くと、書いた順に条件を調べ、最初に真になった goto の行き先に進む。
+  # goto を複数書くと、書いた順に条件を調べ、最初に真になった the destination of gotoに進む。
   def test_gotos_are_tried_in_order
     router = Fmspec.define(:router) do
       state :n, int(0..3), initial: 0
@@ -147,20 +147,20 @@ class ProcessTest < Minitest::Test
         end
       end
     end
-    assert_match(/条件のない goto のあとに goto は書けません/, error.message)
+    assert_match(/no goto may follow an unconditional goto/, error.message)
   end
 
   def test_invalid_processes_are_rejected
     errors = {
-      /ステップがありません/ => proc { process(:p) { nil } },
-      /予約されています/ => proc { process(:p) { local :pc, int(0..1), initial: 0 } },
-      /状態変数または定数と同じ名前/ => proc {
+      /has no steps/ => proc { process(:p) { nil } },
+      /is reserved/ => proc { process(:p) { local :pc, int(0..1), initial: 0 } },
+      /process p: local variable x has the same name as a state variable or a constant/ => proc {
         state :x, int(0..1), initial: 0
         process(:p) { local :x, int(0..1), initial: 0 }
       },
-      /インスタンスごとに同じ/ => proc { process(:p, count: 2) { |id| step(:"s#{id}") { |_s| unchanged } } },
-      /update では変えられません/ => proc { process(:p) { step(:a) { |_s| update(:pc) { :done } } } },
-      /インスタンスの番号は 0..0/ => proc {
+      /the step names and order of process p must be the same for every instance/ => proc { process(:p, count: 2) { |id| step(:"s#{id}") { |_s| unchanged } } },
+      /the program counter cannot be changed by update\. Use goto/ => proc { process(:p) { step(:a) { |_s| update(:pc) { :done } } } },
+      /the instance index of process p must be in 0\.\.0: 1/ => proc {
         process(:p) { step(:a) { |_s| unchanged } }
         invariant(:x) { |s| s.p[1].done }
       }
@@ -283,7 +283,7 @@ class ProcessTest < Minitest::Test
         process(:incr) { step(:load) { |_c| nil } }
       end
     end
-    assert_match(/command が登録されていない操作があります: incr\[0\].store, incr\[1\].store/, error.message)
+    assert_match(/actions without a command: incr\[0\].store, incr\[1\].store/, error.message)
     assert_raises(Fmspec::BuildError) { model.bind { setup { nil }; process(:incr) { step(:missing) { |_c| nil } } } }
   end
 

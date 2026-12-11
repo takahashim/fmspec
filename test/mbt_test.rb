@@ -47,7 +47,7 @@ class MbtTest < Minitest::Test
     assert_same result, result.assert_passed!
     assert_equal [100, 2000, 42], [result.cases, result.matched_steps, result.seed]
     assert_equal 100, torn_down.length
-    assert_equal "Passed: tickets（100 ケース、照合済み 2000 ステップ、seed 42）\n", result.to_s
+    assert_equal "Passed: tickets (100 cases, 2000 steps checked, seed 42)\n", result.to_s
   end
 
   def test_a_wrong_state_is_detected_and_shrunk
@@ -301,7 +301,7 @@ class MbtTest < Minitest::Test
         command(:pay, inject: [:outcome]) { |_c, outcome:| outcome }
       end
     end
-    assert_match(/command pay の inject に、操作にない内部選択があります: outcome/, error.message)
+    assert_match(/inject of command pay names choices that the action does not have: outcome/, error.message)
   end
 
   def test_values_outside_the_specification_do_not_match
@@ -323,34 +323,34 @@ class MbtTest < Minitest::Test
       error = assert_raises(Fmspec::BuildError) { model.bind(&block) }
       assert_match pattern, error.message
     end
-    rejected.call(/setup が必要/) { command(:purchase) { |_c, quantity:| quantity } }
-    rejected.call(/command が登録されていない操作があります: cancel/) do
+    rejected.call(/bind requires a setup/) { command(:purchase) { |_c, quantity:| quantity } }
+    rejected.call(/actions without a command: cancel/) do
       setup { Object.new }
       command(:purchase) { |_c, quantity:| quantity }
     end
-    rejected.call(/仕様にない操作の command があります: refund/) do
+    rejected.call(/commands for actions that are not in the spec: refund/) do
       setup { Object.new }
       command(:purchase) { |_c, quantity:| quantity }
       command(:cancel) { |_c| nil }
       command(:refund) { |_c| nil }
     end
-    rejected.call(/仕様にない状態変数の observe があります: total/) do
+    rejected.call(/observe for state variables that are not in the spec: total/) do
       setup { Object.new }
       command(:purchase) { |_c, quantity:| quantity }
       command(:cancel) { |_c| nil }
       observe(:total) { |_c| 0 }
     end
-    rejected.call(/command purchase のブロックのキーワード引数（count）が、操作の引数と注入する選択（quantity）と合いません/) do
+    rejected.call(/the keyword arguments of the block of command purchase \(count\) do not match the action parameters and the injected choices \(quantity\)/) do
       setup { Object.new }
       command(:purchase) { |_c, count:| count }
       command(:cancel) { |_c| nil }
     end
-    rejected.call(/command cancel の登録が重複/) do
+    rejected.call(/command cancel is registered more than once/) do
       setup { Object.new }
       command(:cancel) { |_c| nil }
       command(:cancel) { |_c| nil }
     end
-    rejected.call(/ブロックか method: のどちらか一方/) do
+    rejected.call(/command cancel takes exactly one of a block and method:/) do
       setup { Object.new }
       command(:cancel)
     end

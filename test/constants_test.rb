@@ -86,10 +86,10 @@ class ConstantsTest < Minitest::Test
 
   def test_overrides_are_checked_against_the_declared_type
     error = assert_raises(Fmspec::BuildError) { Tickets.with(capacity: true) }
-    assert_match(/定数 capacity の上書きの値: int の式が必要ですが、bool の式です/, error.message)
+    assert_match(/override value of constant capacity: an expression of int is required, but this is an expression of bool/, error.message)
 
     error = assert_raises(Fmspec::BuildError) { Tickets.with(limit: 3) }
-    assert_match(/宣言していない定数は上書きできません: limit/, error.message)
+    assert_match(/constants that were not declared cannot be overridden: limit/, error.message)
 
     menu = Fmspec.define(:menu) do
       item = enum(:item, :apple, :bread)
@@ -103,9 +103,9 @@ class ConstantsTest < Minitest::Test
     refute_includes JSON.generate(menu.to_ir["constants"]), '"variant":"bread"'
     assert_includes JSON.generate(menu.with(menu: Set[:bread]).to_ir["constants"]), '"variant":"bread"'
     error = assert_raises(Fmspec::BuildError) { menu.with(menu: Set[:milk]) }
-    assert_match(/定数 menu の上書きの値/, error.message)
+    assert_match(/override value of constant menu Set\[:milk\] is not a value of set_of\(enum\(item\)\) \(element :milk: the labels are :apple, :bread\)/, error.message)
     error = assert_raises(Fmspec::BuildError) { menu.with(favorite: :milk) }
-    assert_match(/列挙型 item に :milk はありません/, error.message)
+    assert_match(/enum item has no label :milk \(:apple, :bread\)/, error.message)
   end
 
   def test_the_number_of_processes_can_depend_on_a_constant
@@ -142,14 +142,14 @@ class ConstantsTest < Minitest::Test
 
   def test_sweep_rejects_malformed_candidates
     assert_raises(ArgumentError) { Tickets.sweep }
-    assert_match(/範囲か配列/, assert_raises(ArgumentError) { Tickets.sweep(capacity: 3) }.message)
-    assert_match(/終わりがありません/, assert_raises(ArgumentError) { Tickets.sweep(capacity: (2..)) }.message)
-    assert_match(/候補が空/, assert_raises(ArgumentError) { Tickets.sweep(capacity: []) }.message)
+    assert_match(/a range or an array/, assert_raises(ArgumentError) { Tickets.sweep(capacity: 3) }.message)
+    assert_match(/has no end/, assert_raises(ArgumentError) { Tickets.sweep(capacity: (2..)) }.message)
+    assert_match(/the candidates of constant capacity are empty/, assert_raises(ArgumentError) { Tickets.sweep(capacity: []) }.message)
   end
 
   def test_composed_models_cannot_be_rebuilt
     shop = Fmspec.compose(:shop, tickets: Tickets)
     error = assert_raises(Fmspec::BuildError) { shop.with(capacity: 4) }
-    assert_match(/Fmspec.define で定義した仕様ではない/, error.message)
+    assert_match(/was not defined with Fmspec.define/, error.message)
   end
 end

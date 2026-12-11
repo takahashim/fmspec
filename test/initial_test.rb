@@ -84,12 +84,12 @@ class InitialTest < Minitest::Test
 
   def test_build_errors
     error = ->(&block) { assert_raises(Fmspec::BuildError) { Fmspec.define(:bad, &block) }.message }
-    assert_match(/initial と initial_in のどちらか一方/, error.call { state :s, int(0..1) })
-    assert_match(/initial と initial_in のどちらか一方/, error.call { state :s, int(0..1), initial: 0, initial_in: [1] })
-    assert_match(/initial_in が空です/, error.call { state :s, int(0..1), initial_in: [] })
-    assert_match(/範囲外です/, error.call { state :s, int(0..1), initial_in: [0, 2] })
-    assert_match(/bool、int、enum だけ/, error.call { state :s, set_of(bool), initial_in: set_of(bool) })
-    assert_match(/initially は1つだけ/, error.call do
+    assert_match(/exactly one of initial and initial_in/, error.call { state :s, int(0..1) })
+    assert_match(/exactly one of initial and initial_in/, error.call { state :s, int(0..1), initial: 0, initial_in: [1] })
+    assert_match(/initial_in of state variable s is empty/, error.call { state :s, int(0..1), initial_in: [] })
+    assert_match(/initial value 2 of state variable s is out of range for int\(0\.\.1\)/, error.call { state :s, int(0..1), initial_in: [0, 2] })
+    assert_match(/initial_in of state variable s accepts only bool, int and enum as a type/, error.call { state :s, set_of(bool), initial_in: set_of(bool) })
+    assert_match(/only one initially is allowed/, error.call do
       state :s, int(0..1), initial_in: 0..1
       initially { |s| s.s == 0 }
       initially { |s| s.s == 1 }

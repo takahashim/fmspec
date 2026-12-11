@@ -102,12 +102,12 @@ class MigrationTest < Minitest::Test
 
   def test_invalid_migrations_are_rejected
     errors = {
-      /2つ以上の段階/ => proc { migration(:m, phases: [:a]) },
-      /重複/ => proc { migration(:m, phases: %i[a a]) },
-      /段階 c はありません/ => proc { migration(:m, phases: %i[a b]) { advance(:c) { |_s| nil } } },
-      /最初の段階 a へは進めません/ => proc { migration(:m, phases: %i[a b]) { advance(:a) { |_s| nil } } },
-      /holds h の段階 c はありません/ => proc { migration(:m, phases: %i[a b]) { holds(:h, during: [:c]) { |_s| true } } },
-      /移行 m に段階 c はありません/ => proc {
+      /at least two phases/ => proc { migration(:m, phases: [:a]) },
+      /duplicated/ => proc { migration(:m, phases: %i[a a]) },
+      /migration m: no phase c/ => proc { migration(:m, phases: %i[a b]) { advance(:c) { |_s| nil } } },
+      /migration m: cannot advance to the first phase a/ => proc { migration(:m, phases: %i[a b]) { advance(:a) { |_s| nil } } },
+      /migration m: holds h names unknown phases c/ => proc { migration(:m, phases: %i[a b]) { holds(:h, during: [:c]) { |_s| true } } },
+      /migration m has no phase c/ => proc {
         migration(:m, phases: %i[a b])
         invariant(:i) { |s| s.m.reached(:c) }
       }

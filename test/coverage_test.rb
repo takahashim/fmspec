@@ -54,7 +54,7 @@ class CoverageTest < Minitest::Test
     assert_equal [1, 8], coverage.transitions.to_a
     assert_equal 7, coverage.uncovered_count
     assert(coverage.uncovered.all? { |u| %w[purchase cancel].include?(u["action"]) })
-    assert_match(/覆っていない遷移（7 件）/, coverage.to_s)
+    assert_match(/Uncovered transitions \(7\)/, coverage.to_s)
 
     # 探索を打ち切ると、分母は到達可能な状態の一部になる。
     limited = result.coverage(max_states: 2)
@@ -104,7 +104,7 @@ class CoverageTest < Minitest::Test
     assert_equal 0, coverage.transitions.covered
     # 候補が2つに分かれるので、遷移後の状態も数えない。初期状態だけを数える。
     assert_equal 1, coverage.states.covered
-    assert_match(/遷移が1つに定まらなかったステップ: 5/, coverage.to_s)
+    assert_match(/Steps whose transition was ambiguous: 5/, coverage.to_s)
 
     seen = model.test(coin_binding(model, observe_x: true), cases: 5, steps: 2, seed: 0)
     assert_equal :passed, seen.status
@@ -138,7 +138,7 @@ class CoverageTest < Minitest::Test
     result = tickets.test(office, paths: partial)
     assert_equal [:inconclusive, :incomplete_paths], [result.status, result.reason]
     assert_equal partial.length, result.cases
-    assert_match(/テスト経路の探索を打ち切った/, result.to_s)
+    assert_match(/the search for test paths was cut off/, result.to_s)
     assert_raises(Fmspec::TestFailed) { result.assert_passed! }
 
     # 失敗はそのまま失敗として報告する。操作列の配列（Array）を渡せば、これまでどおり各操作列を再実行する。

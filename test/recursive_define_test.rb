@@ -184,89 +184,89 @@ class RecursiveDefineTest < Minitest::Test
       assert_match pattern, error.message
     end
     # 型を書いた定義は function で書く。define は展開する定義だけである。
-    rejected.(/引数と戻り値の型を書いた定義は、function で書きます/) do
+    rejected.(/a definition with parameter and return types is written with function/) do
       define(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
     end
-    rejected.(/戻り値の型を returns: に書きます/) do
+    rejected.(/give the return type as returns:/) do
       function(:f, n: int(0..3)) { |n| decreases(n) { n } }
     end
-    rejected.(/ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（n, m）/) do
+    rejected.(/the block parameters must have the same names in the same order as the typed parameters \(n, m\)/) do
       function(:f, n: int(0..3), m: int(0..3), returns: int(0..3)) { |m, n| decreases(n) { m } }
     end
-    rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
+    rejected.(/a definition that calls itself writes its body as decreases\(measure\) \{ \.\.\. \} and gives a measure/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 ? 0 : f(n - 1) }
     end
-    rejected.(/自分自身を呼ぶ定義には、本体を decreases\(減少量\) \{ 式 \} の形にして減少量を書きます/) do
+    rejected.(/a definition that calls itself writes its body as decreases\(measure\) \{ \.\.\. \} and gives a measure/) do
       function(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { |k| k < n && f(k) } }
     end
-    rejected.(/展開する定義の本体からは、それより前に定義したものだけを呼べます（f）/) do
+    rejected.(/the body of an expanded definition can call only definitions made before it \(f\)/) do
       define(:g) { |x| f(x) }
       function(:f, n: int(0..3), returns: int(0..3)) { |n| g(n) }
     end
-    rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
+    rejected.(/write decreases\(measure\) \{ \.\.\. \} as the body, without parentheses/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| (decreases(n) { n }) }
     end
-    rejected.(/decreases\(減少量\) \{ 式 \} は、括弧で囲まずに本体に書きます/) do
+    rejected.(/write decreases\(measure\) \{ \.\.\. \} as the body, without parentheses/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| ((decreases(n) { n })) }
     end
-    rejected.(/定義 f の本体: int の式が必要です/) do
+    rejected.(/body of definition f: an expression of int is required, but this is an expression of bool/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| n == 0 }
     end
-    rejected.(/decreases のブロックは引数を取りません/) do
+    rejected.(/the decreases block takes no parameters/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { |x| x } }
     end
-    rejected.(/定義 f の減少量: int の式が必要です/) do
+    rejected.(/measure of definition f: an expression of int is required, but this is an expression of bool/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n == 0) { n } }
     end
-    rejected.(/減少量からは自分自身も呼べません（f）/) do
+    rejected.(/a definition body can call only definitions made before it, and a measure cannot call the definition itself \(f\)/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(f(n)) { n } }
     end
-    rejected.(/呼び出し g は使えません/) do
+    rejected.(/the call g cannot be used\. Ruby helpers cannot be called\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { g(n) } }
       function(:g, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
     end
-    rejected.(/定義 f の本体: int の式が必要です/) do
+    rejected.(/body of definition f: an expression of int is required, but this is an expression of bool/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n == 0 } }
     end
-    rejected.(/番号付きのブロックの引数（_1）は使えません。ブロックの引数に名前を付けます/) do
+    rejected.(/numbered block parameters \(_1\) cannot be used\. Name the block parameter \(e\.g\. \{ \|x\| \.\.\. \}\)/) do
       function(:f, n: int(0..3), returns: bool) { |n| exists(int(0..3)) { _1 < n } }
     end
-    rejected.(/番号付きのブロックの引数（_1）は使えません/) do
+    rejected.(/numbered block parameters \(_1\) cannot be used\. Name the block parameter \(e\.g\. \{ \|x\| \.\.\. \}\)/) do
       define(:g) { |x| exists(int(0..3)) { _1 < x } }
     end
     label = "one"
-    rejected.(/ローカル変数 label の値（String）は埋め込めません/) do
+    rejected.(/the value of local variable label \(String\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { label == :one ? n : 0 } }
     end
-    rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
+    rejected.(/decreases can be written only at the outermost level of the body of a recursive definition/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { decreases(n) { n } } }
     end
-    rejected.(/decreases は、再帰的な定義の本体の最も外側にだけ書けます/) do
+    rejected.(/decreases can be written only at the outermost level of the body of a recursive definition/) do
       invariant(:i) { |s| decreases(s.n) { true } }
     end
-    rejected.(/引数の名前 _10 は、量化の変数の名前と重なるので使えません/) do
+    rejected.(/the parameter name _10 clashes with a quantifier variable name\. Use another name/) do
       function(:f, _10: int(0..3), returns: int(0..3)) { |_10| decreases(_10) { _10 } }
     end
-    rejected.(/const は式の関数の名前なので、定義の名前にできません/) do
+    rejected.(/const is the name of an expression function, so it cannot be a definition name/) do
       function(:const, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
     end
-    rejected.(/decreases は式の関数の名前なので、定義の名前にできません/) do
+    rejected.(/decreases is the name of an expression function, so it cannot be a definition name/) do
       define(:decreases) { |n| n }
     end
-    rejected.(/未定義の定数です: nope/) do
+    rejected.(/undefined constant: nope/) do
       invariant(:i) { |s| const(:nope) == s.n }
     end
-    rejected.(/const の引数は、定数の名前のシンボルリテラルです/) do
+    rejected.(/const takes a symbol literal naming a constant \(e\.g\. const\(:limit\)\)/) do
       invariant(:i) { |s| const("limit") == s.n }
     end
-    rejected.(/未定義の定数です: n/) do
+    rejected.(/undefined constant: n/) do
       invariant(:i) { |s| const(:n) == s.n }
     end
-    rejected.(/定義 f の引数 n: int の式が必要です/) do
+    rejected.(/parameter n of definition f: an expression of int is required, but this is an expression of bool/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n == 0) == 0 }
     end
-    rejected.(/f の引数は1個です（2個あります）/) do
+    rejected.(/f takes 1 argument\(s\) \(got 2\)/) do
       function(:f, n: int(0..3), returns: int(0..3)) { |n| decreases(n) { n } }
       invariant(:i) { |s| f(s.n, 1) == 0 }
     end
@@ -346,7 +346,7 @@ class RecursiveDefineTest < Minitest::Test
       [expr, record, values.transform_values { { "integer" => 0 } }]
     end
     error = assert_raises(Fmspec::InternalError) { build.call }
-    assert_match(/構文木と対応しません/, error.message)
+    assert_match(/does not correspond to the syntax tree/, error.message)
   ensure
     Fmspec::InvariantAST.define_singleton_method(:convert, original) if original
   end
@@ -371,7 +371,7 @@ class RecursiveDefineTest < Minitest::Test
           invariant(:i) { |s| capped(s.n) <= 3 }
         end
       end
-      assert_match(/構文木と対応しません/, error.message, what)
+      assert_match(/does not correspond to the syntax tree/, error.message, what)
     end
   ensure
     Fmspec::InvariantAST::Function.define_method(:record, original)
@@ -382,10 +382,10 @@ class RecursiveDefineTest < Minitest::Test
   def test_a_wrong_function_record_is_detected
     original = Fmspec::InvariantAST::Function.instance_method(:record)
     tampers = {
-      "本体" => [->(r) { r.merge("body" => JSON.parse(JSON.generate(r["body"]).sub('{"integer":1}', '{"integer":2}'))) }, /構文木と対応しません/],
-      "定数" => [->(r) { r.merge("body" => JSON.parse(JSON.generate(r["body"]).sub('"bonus"', '"other"'))) }, /対応を定めていない構文/],
-      "引数の名前" => [->(r) { r.merge("parameters" => %w[i l]) }, /構文木と対応しません/],
-      "名前" => [->(r) { r.merge("name" => "other") }, /検査できません/]
+      "本体" => [->(r) { r.merge("body" => JSON.parse(JSON.generate(r["body"]).sub('{"integer":1}', '{"integer":2}'))) }, /does not correspond to the syntax tree/],
+      "定数" => [->(r) { r.merge("body" => JSON.parse(JSON.generate(r["body"]).sub('"bonus"', '"other"'))) }, /construct without a defined correspondence/],
+      "引数の名前" => [->(r) { r.merge("parameters" => %w[i l]) }, /does not correspond to the syntax tree/],
+      "名前" => [->(r) { r.merge("name" => "other") }, /cannot check the invariant correspondence: the declaration records or the invariants of the IR cannot be read/]
     }
     tampers.each do |what, (tamper, message)|
       Fmspec::InvariantAST::Function.define_method(:record) { tamper.(original.bind(self).call) }
@@ -404,7 +404,7 @@ class RecursiveDefineTest < Minitest::Test
       ir["name"] == "half" ? ir.merge("decreases" => { "int" => 1 }) : ir
     end
     error = assert_raises(Fmspec::InternalError) { sums { invariant(:i) { |s| half(s.queue) >= 0 } } }
-    assert_match(/構文木と対応しません/, error.message)
+    assert_match(/does not correspond to the syntax tree/, error.message)
   ensure
     Fmspec::InvariantAST::Function.define_method(:ir, original)
   end

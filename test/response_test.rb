@@ -121,23 +121,23 @@ class ResponseTest < Minitest::Test
 
   def test_invalid_definitions_are_rejected
     errors = {
-      /trigger が必要/ => proc { responds(:r, within: 1) { response { |s| s.x == 0 } } },
-      /response が必要/ => proc { responds(:r, within: 1) { trigger { |s| s.x == 0 } } },
-      /within: は0以上の整数/ => proc { responds(:r, within: -1) { nil } },
+      /requires a trigger/ => proc { responds(:r, within: 1) { response { |s| s.x == 0 } } },
+      /requires a response/ => proc { responds(:r, within: 1) { trigger { |s| s.x == 0 } } },
+      /within: of bounded response r must be an integer of 0 or more: \-1/ => proc { responds(:r, within: -1) { nil } },
       /on_terminal:/ => proc { responds(:r, within: 1, on_terminal: :ignore) { nil } },
-      /未定義の操作です: missing/ => proc {
+      /bounded response r: undefined action: missing/ => proc {
         responds(:r, within: 1) do
           trigger :missing
           response { |s| s.x == 0 }
         end
       },
-      /trigger は1つだけ/ => proc {
+      /bounded response r: only one trigger is allowed/ => proc {
         responds(:r, within: 1) do
           trigger { |s| s.x == 0 }
           trigger { |s| s.x == 1 }
         end
       },
-      /不変条件 r は/ => proc {
+      /invariant r is already defined as invariant/ => proc {
         invariant(:r) { |s| s.x == 0 }
         responds(:r, within: 1) { nil }
       }
