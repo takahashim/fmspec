@@ -722,7 +722,7 @@ load path
 | 遷移契約 | `[:contract, "遷移契約の名前"]` |
 | 関数 | `[:function, "関数の名前"]` |
 
-設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
+設計は git の履歴の docs/plans/invariant_ast.md にある。
 
 ## モデル合成
 

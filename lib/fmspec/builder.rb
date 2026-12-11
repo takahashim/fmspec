@@ -274,7 +274,7 @@ module Fmspec
       nil
     end
 
-    # 状態不変条件。ブロックは実行せず、Prism の構文木から、本体の式1つを IR に変換する（docs/plans/invariant_ast.md）。
+    # 状態不変条件。ブロックは実行せず、Prism の構文木から、本体の式1つを IR に変換する（git の履歴の docs/plans/invariant_ast.md）。
     # 名前はシンボルリテラルで書き、ブロックは直接付ける。
     #
     #   invariant(:within_capacity) { |s| s.sold >= 0 && s.sold <= s.capacity }
@@ -291,7 +291,7 @@ module Fmspec
       claim(name, Fmspec::Messages.t(:"builder.invariant"), :invariant)
       expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
                                                       snapshot: @ast_snapshot)
-      # 宣言の記録は、モデルへの登録と同じステップで作り、登録した宣言を指す（docs/plans/ast_unification.md の
+      # 宣言の記録は、モデルへの登録と同じステップで作り、登録した宣言を指す（git の履歴の docs/plans/ast_unification.md の
       # 「検証したモデル」）。記録の名前は、登録した宣言の名前から読む。
       entry = { "name" => name.to_s, "expr" => expr, "source" => source_of([location]) }
       @invariants << entry
@@ -323,7 +323,7 @@ module Fmspec
       nil
     end
 
-    # 構文木から作る式（invariant、guard など）の中で使う、名前を付けた式（docs/plans/ast_unification.md の
+    # 構文木から作る式（invariant、guard など）の中で使う、名前を付けた式（git の履歴の docs/plans/ast_unification.md の
     # 「式の定義」）。ブロックは実行しない。式ブロックの中の `名前(引数, ...)` は、本体の引数の参照を呼び出しの引数に
     # 置き換えた式を表す。本体は閉じていて、参照できるのは、定義の引数、本体の中のブロックの引数、`const(:名前)` で
     # 書く定数と、定義の位置の構築時の値だけである。本体からは、それより前の定義を呼べる。
@@ -590,7 +590,7 @@ module Fmspec
     end
 
     # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの
-    # 対応を中核の検証済みの検査で確かめる（docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
+    # 対応を中核の検証済みの検査で確かめる（git の履歴の docs/plans/ast_unification.md の段階2）。不変条件の名前（終端条件は
     # シンボル :terminal、初期条件は :initial、操作の guard は [:guard, 操作の名前]、更新式は [:update, 操作の名前, 状態変数の名前]、
     # 出力は [:output, 操作の名前]、遷移契約は [:contract, 遷移契約の名前]）から、
     # "verified"（対応を確かめた）への Hash を返す。対応しないか、対応を定めていない構文を含むなら、変換器の誤りか
@@ -623,7 +623,7 @@ module Fmspec
         phases.empty? ? record : record.merge("phases" => phases)
       end
       # プロセスごとのインスタンスの数。インスタンスをたどる書き方の展開の数で、検査器はIRの状態変数と突き合わせる
-      # （docs/plans/ast_unification.md の「インスタンスの数」）。
+      # （git の履歴の docs/plans/ast_unification.md の「インスタンスの数」）。
       instances = @processes.map { |process, entry| { "name" => process.to_s, "count" => entry.fetch(:count) } }
       # 式ブロックの中で展開した define の定義。展開した定義の本体から呼ぶ定義も展開しているので、
       # 宣言した順に並べたこの列でも、本体から呼ぶ定義は前にある。再帰的な定義は展開しないので入れない。
