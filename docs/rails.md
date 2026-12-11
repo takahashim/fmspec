@@ -122,8 +122,13 @@ Checkout.test(binding, cases: 300, steps: 12).assert_passed!
 | `observe` のクエリキャッシュ | 観測は、クエリキャッシュを使わずに行う（`ActiveRecord::Base.uncached`）。Rails のテストはクエリキャッシュを有効にするので、別のスレッドや接続の変更が、観測に反映されないことがある |
 | `records: :all` | アプリケーションのすべてのテーブルを、隔離の検査と `:deletion` の対象にする。`:deletion` は、外部キーを無視して消す。クラスを依存の順に並べる必要がない |
 | process の既定の文脈 | process に `setup` を書かなければ、ステップに `Fmspec::Rails::Instance` が渡る。`i[:名前]` でインスタンスだけの値を持ち、`i.context` と `i.id` で、ケースの文脈とインスタンスの番号を読む。ほかのメソッドは、ケースの文脈に渡す |
+| `c.name(名前, レコード)`、`c.labels(クラス, ID の列)`、`c.label_of(レコード)` | レコードに、仕様での名前（ユーザー 0 など、仕様が使う値）を付ける。`labels` は、観測で、レコードの ID の列を名前の集合に写す。名前のないレコードは `:unnamed` になるので、仕様にないレコードが現れると、観測の食い違いとして見える。インスタンスのスレッドからも呼べる |
 
 ```ruby
+# setup でユーザーに名前を付け、観測で、メンバーのユーザー ID を仕様のユーザーの番号に写す。
+setup { |c| [u0, u1].each_with_index { |user, i| c.name(i, user) } }
+observe(:members) { |c| c.labels(User, Membership.where(room_id: c[:room_id]).pluck(:user_id)) }
+
 process :open_room do
   step(:set_kind) do |i|
     room = i[:room].becomes!(Rooms::Open)

@@ -134,6 +134,7 @@ module Fmspec
         @started = false
         @runners = {}
         @claimed = {}
+        @names = {}
         @lock = Mutex.new
       end
 
@@ -142,6 +143,27 @@ module Fmspec
 
       def []=(key, value)
         @values[key] = value
+      end
+
+      # ---- 実体の名前 ----
+
+      # レコードに、仕様での名前（ユーザー 0、:alice など、仕様が使う値）を付ける。`labels` が、観測でレコードの ID を
+      # 仕様の名前に写す。レコードを返す。インスタンスのスレッドからも呼べる。
+      def name(label, record)
+        @lock.synchronize { @names[[record.class.base_class.name, record.id]] = label }
+        record
+      end
+
+      # `name` で付けた名前。付けていなければ nil。
+      def label_of(record)
+        @lock.synchronize { @names[[record.class.base_class.name, record.id]] }
+      end
+
+      # `klass` のレコードの ID の列を、`name` で付けた名前の集合にする。名前のないレコードは `:unnamed` にする
+      # （仕様にないレコードが現れたことは、観測の食い違いとして見える）。
+      def labels(klass, ids)
+        base = klass.base_class.name
+        @lock.synchronize { ids.map { |id| @names.fetch([base, id], :unnamed) }.to_set }
       end
 
       # ---- リクエスト ----

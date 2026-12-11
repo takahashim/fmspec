@@ -126,4 +126,31 @@ class BindingHelpersTest < Minitest::Test
     assert_equal :passed, result.status
     assert(seen.all? { |id, mine, _| id == mine })
   end
+
+  def test_names_map_record_ids_to_spec_values
+    binding = Fmspec::Rails.bind(Counter, records: [Order], isolation: :deletion, time: false) do
+      setup { |c| c.name(:first, Order.create!(owner_id: 1)) }
+      command(:create) { |c| c.name(:"order#{Order.count}", Order.create!(owner_id: 0)) }
+      observe(:count) do |c|
+        ids = Order.pluck(:id)
+        labels = c.labels(Order, ids)
+        raise "unnamed order" if labels.include?(:unnamed)
+
+        labels.length - 1
+      end
+    end
+    assert_equal :passed, Counter.test(binding, cases: 5, steps: 3, seed: 1).status
+  end
+
+  def test_unnamed_records_show_up_as_unnamed
+    context = Fmspec::Rails::Context.new(app: nil, records: [Order], isolation: false, time: false)
+    named = Order.create!(owner_id: 1)
+    other = Order.create!(owner_id: 2)
+    context.name(0, named)
+    assert_equal 0, context.label_of(named)
+    assert_nil context.label_of(other)
+    assert_equal Set[0, :unnamed], context.labels(Order, [named.id, other.id])
+  ensure
+    Order.delete_all
+  end
 end
