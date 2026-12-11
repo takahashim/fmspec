@@ -594,3 +594,21 @@ common.detail: "（%{text}）"
 coverage.uncovered_first: "、先頭 %{shown} 件"
 testing.case_seed: "（ケースの seed: %{seed}）"
 binding_scaffold.action_notes: "  # %{name} — %{notes}"
+audit.heading_ok: '監査: 失敗はありません'
+audit.heading_not_ok: '監査: 失敗があります'
+audit.section_failure: 失敗（%{count}）
+audit.section_suspicious: 疑わしい点（%{count}）
+audit.section_info: 情報（%{count}）
+audit.initial_states: 初期状態は %{count} 個
+audit.states_visited: 到達できる状態を %{count} 個たどった
+audit.check_found_a_violation: check が %{property} の違反を見つけた
+audit.check_hit_an_evaluation_error: check が %{property} で評価エラーに当たった
+audit.check_stopped_before_covering_all_states: check は、すべての状態を覆う前に止まった（%{reason}）。何も証明していない
+audit.check_ended_with: check の結果は %{status} だった
+audit.dead_actions_could_not_be_decided: 探索が打ち切られたので、実行できない操作を判定できなかった
+audit.action_is_never_enabled: 操作 %{name} は、到達できるどの状態でも実行できない
+audit.reachable_cannot_be_reached: reachable %{name} に到達できない
+audit.reachable_hit_an_evaluation_error: reachable %{name} に到達する途中で評価エラーに当たった
+audit.reachable_is_undecided: reachable %{name} は判定できていない（%{reason}）
+audit.leads_to_has_a_counterexample: leads_to %{name} に反例がある
+audit.leads_to_is_undecided: 探索が打ち切られたので、leads_to %{name} を判定できなかった
