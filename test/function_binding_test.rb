@@ -72,7 +72,7 @@ class FunctionBindingTest < Minitest::Test
     result = Frame.test_function(binding)
 
     assert result.execution_error?, result.to_s
-    assert_match(/freeze されていません/, result.exception.message)
+    assert_match(/is not frozen/, result.exception.message)
   end
 
   def test_exceptions_in_the_implementation_are_execution_errors

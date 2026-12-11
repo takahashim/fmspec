@@ -22,7 +22,7 @@ module Fmspec
 
     # `ast_snapshot` は、合成のブロックのあるファイルの写し（`Fmspec.compose` が渡す）。invariant などが使う。
     def initialize(name, components, ast_snapshot: nil)
-      raise BuildError, "Fmspec.compose には1つ以上のモデルが必要です" if components.empty?
+      raise BuildError, Fmspec::Messages.t(:"compose.fmspec_compose_needs_at_least_one") if components.empty?
 
       @name = name
       @enums = {}
@@ -30,11 +30,11 @@ module Fmspec
       offset = 0
       components.each do |prefix, model|
         unless model.is_a?(Model)
-          raise BuildError, "Fmspec.compose の #{prefix} は Fmspec::Model ではありません: #{model.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"compose.given_to_fmspec_compose_is_not", prefix: prefix, model: model.inspect)
         end
 
         prefix = prefix.to_s
-        raise BuildError, "合成の接頭辞 #{prefix.inspect} に . は使えません" if prefix.include?(".")
+        raise BuildError, Fmspec::Messages.t(:"compose.the_composition_prefix_cannot_contain", prefix: prefix.inspect) if prefix.include?(".")
 
         ir = model.to_ir
         merge_enums(prefix, ir)
@@ -55,21 +55,21 @@ module Fmspec
 
     # 各モデルの操作を、名前 `name` の1つの操作に同期させる。`sync :checkout, cart: :pay, stock: :ship`。
     def sync(name, **actions)
-      raise BuildError, "sync #{name} には、同期させる操作を1つ以上書きます" if actions.empty?
+      raise BuildError, Fmspec::Messages.t(:"compose.sync_needs_at_least_one_action", name: name) if actions.empty?
 
-      name = unqualified!(name, "操作")
-      raise BuildError, "操作 #{name} は定義済みです" if @syncs.any? { |s| s[:name] == name }
+      name = unqualified!(name, Fmspec::Messages.t(:"compose.action"))
+      raise BuildError, Fmspec::Messages.t(:"compose.action_is_already_defined", name: name) if @syncs.any? { |s| s[:name] == name }
 
       members = actions.map do |prefix, action|
         part = part!(prefix)
         found = Array(part.ir["actions"]).find { |a| a["name"] == action.to_s }
-        raise BuildError, "sync #{name}: #{prefix} に操作 #{action} がありません" unless found
+        raise BuildError, Fmspec::Messages.t(:"compose.sync_has_no_action", name: name, prefix: prefix, action: action) unless found
         if crash_action?(part, found["name"])
-          raise BuildError, "sync #{name}: #{prefix}.#{action} はプロセスのクラッシュなので、同期できません"
+          raise BuildError, Fmspec::Messages.t(:"compose.sync_is_a_process_crash_and", name: name, prefix: prefix, action: action)
         end
 
         key = [part.prefix, found["name"]]
-        raise BuildError, "sync #{name}: #{key.join('.')} は sync #{@synced[key]} で同期済みです" if @synced.key?(key)
+        raise BuildError, Fmspec::Messages.t(:"compose.sync_is_already_synchronized_by_sync", name: name, key: key.join('.'), synced: @synced[key]) if @synced.key?(key)
 
         @synced[key] = name
         [part, found]
@@ -85,11 +85,11 @@ module Fmspec
     def invariant(name, *rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "不変条件 #{name}: #{where}: ブロックが必要です" unless block
-      raise BuildError, "不変条件 #{name}: #{where}: invariant の引数は名前だけです" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"compose.invariant_a_block_is_required", name: name, where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"compose.invariant_invariant_takes_only_a_name", name: name, where: where) unless rest.empty? && options.empty?
 
-      qualified = unqualified!(name, "不変条件")
-      raise BuildError, "不変条件 #{qualified} は定義済みです" if @invariants.any? { |i| i["name"] == qualified }
+      qualified = unqualified!(name, Fmspec::Messages.t(:"compose.invariant"))
+      raise BuildError, Fmspec::Messages.t(:"compose.invariant_is_already_defined", qualified: qualified) if @invariants.any? { |i| i["name"] == qualified }
 
       expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
                                                       snapshot: @ast_snapshot)
@@ -102,9 +102,9 @@ module Fmspec
     def terminal(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "終端条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "終端条件: #{where}: terminal は引数を取りません" unless rest.empty? && options.empty?
-      raise BuildError, "terminal は1つだけ書けます" if @terminal
+      raise BuildError, Fmspec::Messages.t(:"compose.terminal_condition_a_block_is_required", where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"compose.terminal_condition_terminal_takes_no_arguments", where: where) unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"compose.only_one_terminal_is_allowed") if @terminal
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :terminal)
@@ -117,9 +117,9 @@ module Fmspec
     def initially(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "初期条件: #{where}: ブロックが必要です" unless block
-      raise BuildError, "初期条件: #{where}: initially は引数を取りません" unless rest.empty? && options.empty?
-      raise BuildError, "initially は1つだけ書けます" if @initially
+      raise BuildError, Fmspec::Messages.t(:"compose.initial_condition_a_block_is_required", where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"compose.initial_condition_initially_takes_no_arguments", where: where) unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"compose.only_one_initially_is_allowed") if @initially
 
       expr, projection, values = InvariantAST.convert(builder: self, name: nil, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :initially)
@@ -133,10 +133,10 @@ module Fmspec
     # `s.接頭辞` だけでは、どの状態も指さない。
     def ast_reference(name, _ref = "var")
       if @parts.any? { |p| p.prefix == name.to_s }
-        raise BuildError, "合成したモデルの状態は、#{name}.名前 の形で参照します"
+        raise BuildError, Fmspec::Messages.t(:"compose.the_state_of_a_composed_model", name: name)
       end
 
-      raise BuildError, "合成したモデルの状態は、接頭辞.名前 の形で参照します: #{name}"
+      raise BuildError, Fmspec::Messages.t(:"compose.the_state_of_a_composed_model_2", name: name)
     end
 
     def ast_part?(name) = @parts.any? { |p| p.prefix == name.to_s }
@@ -144,14 +144,14 @@ module Fmspec
     def ast_process?(_name) = false
     def ast_migration?(_name) = false
     def ast_definition(_name) = nil
-    def ast_constant(name) = raise(BuildError, "合成したモデルの式からは定数 #{name} を参照できません")
+    def ast_constant(name) = raise(BuildError, Fmspec::Messages.t(:"compose.constant_cannot_be_referenced_from_an", name: name))
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
 
     # 合成したモデルの状態変数の式。
     def state_reference(name, ref)
       index = composed_states.index { |s| s["name"] == name }
-      raise BuildError, "未定義の状態変数です: #{name}" unless index
+      raise BuildError, Fmspec::Messages.t(:"compose.undefined_state_variable", name: name) unless index
 
       Expr.new({ ref => index }, @state_types.fetch(name).kind)
     end
@@ -189,7 +189,7 @@ module Fmspec
     # 合成のブロックで定義する名前。`.` を含む名前は、各モデルの名前と重なりうるので使えない。
     def unqualified!(name, what)
       name = name.to_s
-      raise BuildError, "#{what} #{name}: 合成のブロックで定義する名前に . は使えません" if name.include?(".")
+      raise BuildError, Fmspec::Messages.t(:"compose.a_name_defined_in_a_composition", what: what, name: name) if name.include?(".")
 
       name
     end
@@ -202,7 +202,7 @@ module Fmspec
     end
 
     def part!(prefix)
-      @parts.find { |p| p.prefix == prefix.to_s } or raise BuildError, "合成にないモデルです: #{prefix}"
+      @parts.find { |p| p.prefix == prefix.to_s } or raise BuildError, Fmspec::Messages.t(:"compose.no_such_model_in_the_composition", prefix: prefix)
     end
 
     # 名前と値が同じ列挙型は、1つにまとめる。
@@ -211,7 +211,7 @@ module Fmspec
         type = Types::Enum.new(e["name"].to_sym, e["variants"].map(&:to_sym))
         known = @enums[e["name"]]
         if known && known != type
-          raise BuildError, "列挙型 #{e['name']} が、#{prefix} と別のモデルで異なる値を持ちます。どちらかの名前を変えてください"
+          raise BuildError, Fmspec::Messages.t(:"compose.enum_has_different_values_in_and", e: e['name'], prefix: prefix)
         end
 
         @enums[e["name"]] = type
@@ -320,7 +320,7 @@ module Fmspec
         end
         names = (params + choices).map { |p| p[:binding]["name"] }
         duplicate = names.find { |n| names.count(n) > 1 }
-        raise BuildError, "sync #{sync[:name]}: 引数 #{duplicate} が、複数のモデルの公開引数と内部選択にあります" if duplicate
+        raise BuildError, Fmspec::Messages.t(:"compose.sync_parameter_appears_in_the_arguments", sync: sync[:name], duplicate: duplicate) if duplicate
 
         { members: members, params: params, choices: choices }
       end
@@ -334,7 +334,7 @@ module Fmspec
         return params.length - 1
       end
       unless params[known][:binding]["type"] == binding["type"]
-        raise BuildError, "sync #{sync[:name]}: 公開引数 #{binding['name']} の型が、#{part.prefix} と別のモデルで異なります"
+        raise BuildError, Fmspec::Messages.t(:"compose.sync_the_type_of_parameter_differs", sync: sync[:name], binding: binding['name'], part: part.prefix)
       end
 
       params[known][:also] << [part, binding]
@@ -356,7 +356,7 @@ module Fmspec
         guards << rename(m[:part], m[:action].fetch("guard", { "bool" => true }), m[:map])
       end
       outputs = plan[:members].select { |m| m[:action]["output"] }
-      raise BuildError, "sync #{sync[:name]}: 出力を持つ操作は1つまでです" if outputs.length > 1
+      raise BuildError, Fmspec::Messages.t(:"compose.sync_at_most_one_action_may", sync: sync[:name]) if outputs.length > 1
 
       action = {
         "name" => sync[:name],

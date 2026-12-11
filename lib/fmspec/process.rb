@@ -34,13 +34,13 @@ module Fmspec
       # ローカル変数。`state` と同じく、initial か initial_in のどちらか一方を書く。
       # `durable: true` のローカル変数は、`crash: :restart` のクラッシュで初期値に戻らない。
       def local(name, type, durable: false, **initial)
-        Builder.identifier!(name, "プロセス #{@name}: ローカル変数")
+        Builder.identifier!(name, Fmspec::Messages.t(:"process.process_local_variable", name: @name))
         name = name.to_sym
-        raise BuildError, "プロセス #{@name}: ローカル変数の名前 #{name} は予約されています" if RESERVED_LOCALS.include?(name)
-        raise BuildError, "プロセス #{@name}: ローカル変数 #{name} の durable: は true か false です" unless [true, false].include?(durable)
-        raise BuildError, "プロセス #{@name}: ローカル変数 #{name} は定義済みです" if @locals.any? { |l| l[0] == name }
+        raise BuildError, Fmspec::Messages.t(:"process.process_the_local_variable_name_is", name: @name, name3: name) if RESERVED_LOCALS.include?(name)
+        raise BuildError, Fmspec::Messages.t(:"process.process_durable_of_local_variable_must", name: @name, name3: name) unless [true, false].include?(durable)
+        raise BuildError, Fmspec::Messages.t(:"process.process_local_variable_is_already_defined", name: @name, name3: name) if @locals.any? { |l| l[0] == name }
         if @model.defined?(name)
-          raise BuildError, "プロセス #{@name}: ローカル変数 #{name} は、状態変数または定数と同じ名前です"
+          raise BuildError, Fmspec::Messages.t(:"process.process_local_variable_has_the_same", name: @name, name3: name)
         end
 
         @locals << [name, type, initial, caller_locations(1, 1)]
@@ -51,8 +51,8 @@ module Fmspec
       # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは状態を受け取り、
       # `update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
       def on_crash(&block)
-        raise BuildError, "プロセス #{@name} の on_crash にはブロックが必要です" unless block
-        raise BuildError, "プロセス #{@name}: on_crash は1つだけ書けます" if @crash
+        raise BuildError, Fmspec::Messages.t(:"process.on_crash_of_process_requires_a", name: @name) unless block
+        raise BuildError, Fmspec::Messages.t(:"process.process_only_one_on_crash_is", name: @name) if @crash
 
         @crash = [block, caller_locations(1, 1)&.first]
         nil
@@ -61,11 +61,11 @@ module Fmspec
       # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じメソッド（guard、update、choose、
       # returns、accept_if、ensures など）に加えて、`goto` と `goto` を使える。公開引数は持たない。
       def step(name, &block)
-        raise BuildError, "プロセス #{@name} のステップ #{name} にはブロックが必要です" unless block
+        raise BuildError, Fmspec::Messages.t(:"process.step_of_process_requires_a_block", name: @name, name3: name) unless block
 
         name = name.to_sym
-        raise BuildError, "プロセス #{@name}: ステップの名前 #{name} は予約されています" if RESERVED_STEPS.include?(name)
-        raise BuildError, "プロセス #{@name}: ステップ #{name} は定義済みです" if @steps.any? { |s| s[0] == name }
+        raise BuildError, Fmspec::Messages.t(:"process.process_the_step_name_is_reserved", name: @name, name3: name) if RESERVED_STEPS.include?(name)
+        raise BuildError, Fmspec::Messages.t(:"process.process_step_is_already_defined", name: @name, name3: name) if @steps.any? { |s| s[0] == name }
 
         @steps << [name, block, caller_locations(1, 1)&.first]
         nil
@@ -96,7 +96,7 @@ module Fmspec
       def enum(name, *labels) = @model.enum(name, *labels)
 
       def state_index(name)
-        raise BuildError, "プログラムカウンタは update では変えられません。goto を使います" if name.to_sym == :pc
+        raise BuildError, Fmspec::Messages.t(:"process.the_program_counter_cannot_be_changed") if name.to_sym == :pc
 
         @model.state_index(local?(name) ? :"#{@prefix}.#{name}" : name)
       end
@@ -106,7 +106,7 @@ module Fmspec
       # 構文木から作る式（guard など）の、状態の参照。ローカル変数はインスタンスの状態変数にする。
       # プログラムカウンタは goto で変えるので、式からは参照しない。
       def ast_reference(name, ref = "var")
-        raise BuildError, "ステップの式ブロックからプログラムカウンタ pc は参照できません" if name.to_sym == :pc
+        raise BuildError, Fmspec::Messages.t(:"process.the_program_counter_pc_cannot_be") if name.to_sym == :pc
         return @model.ast_reference(:"#{@prefix}.#{name}", ref) if local?(name)
 
         @model.ast_reference(name, ref)
@@ -154,14 +154,14 @@ module Fmspec
       # 書けない。条件は遷移前の状態で評価する。
       def goto(step = nil, *rest, **options, &block)
         location = caller_locations(1, 1)&.first
-        head = "操作 #{@name} の goto: #{location && "#{location.path}:#{location.lineno}"}"
+        head = Fmspec::Messages.t(:"process.goto_of_action", name: @name, location: location && "#{location.path}:#{location.lineno}")
         unless (block.nil? || step.is_a?(Symbol)) && rest.empty? && options.empty?
-          raise BuildError, "#{head}: goto の引数は、行き先のステップの名前1つです"
+          raise BuildError, Fmspec::Messages.t(:"process.goto_takes_the_name_of_the", head: head)
         end
 
         top_level!("goto")
         if @gotos.any? { |_, c| c.nil? }
-          raise BuildError, "操作 #{@name}: 条件のない goto のあとに goto は書けません（その goto には進みません）"
+          raise BuildError, Fmspec::Messages.t(:"process.action_no_goto_may_follow_an", name: @name)
         end
 
         target = label(step)
@@ -170,7 +170,7 @@ module Fmspec
           return
         end
 
-        expr, projection = convert_ast(block, location, :goto, "操作 #{@name} の goto の条件", name: step)
+        expr, projection = convert_ast(block, location, :goto, Fmspec::Messages.t(:"process.condition_of_goto_of_action", name: @name), name: step)
         @gotos << [target, expr]
         @ast_gotos << { "target" => step.to_s, "block" => projection }
         nil
@@ -208,7 +208,7 @@ module Fmspec
 
       def label(step)
         unless step.is_a?(Symbol) && @pc[:type].labels.include?(step)
-          raise BuildError, "操作 #{@name}: goto の行き先 #{step.inspect} は、ステップの名前か :done です"
+          raise BuildError, Fmspec::Messages.t(:"process.action_the_destination_of_goto_must", name: @name, step: step.inspect)
         end
 
         @pc[:type][step]
@@ -234,7 +234,7 @@ module Fmspec
       end
 
       %i[on_accept on_reject goto returns accept_if].each do |word|
-        define_method(word) { |*| raise BuildError, "操作 #{@name}: on_crash では #{word} を使えません" }
+        define_method(word) { |*| raise BuildError, Fmspec::Messages.t(:"process.action_cannot_be_used_in_on", name: @name, word: word) }
       end
 
       # 構文木から作る式の記録に添える、プロセスの名前、インスタンスの番号、ローカル変数の名前。
@@ -253,7 +253,7 @@ module Fmspec
       def build(&block)
         block ||= proc { |_s| nil }
         unless block.arity.negative? || block.arity == 1
-          raise BuildError, "操作 #{@name}: on_crash のブロックは |s| を受け取ります"
+          raise BuildError, Fmspec::Messages.t(:"process.action_the_block_of_on_crash", name: @name)
         end
 
         plan = @plan
@@ -286,7 +286,7 @@ module Fmspec
       def reset(plan)
         updates = @always.updates
         plan[:locals].each do |name, index, _|
-          raise BuildError, "操作 #{@name}: ローカル変数 #{name} は on_crash で更新できません" if updates.key?(index)
+          raise BuildError, Fmspec::Messages.t(:"process.action_local_variable_cannot_be_updated", name: @name, name3: name) if updates.key?(index)
         end
         if plan[:mode] == :abort
           updates[plan[:pc][:index]] = plan[:pc][:type][:crashed]
@@ -334,7 +334,7 @@ module Fmspec
       # 番号 `id` のインスタンス。
       def instance(id)
         unless id.is_a?(Integer) && id.between?(0, @count - 1)
-          raise BuildError, "プロセス #{@name} のインスタンスの番号は 0..#{@count - 1} です: #{id.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"process.the_instance_index_of_process_must", name: @name, count: @count - 1, id: id.inspect)
         end
 
         Instance.new(@model, "#{@name}[#{id}]", crashed: @crash == :abort, counted: @counted)
@@ -356,12 +356,12 @@ module Fmspec
       def reference(name, ref)
         return @model.reference(:"#{@prefix}.pc", ref).eq(:done) if name == :done
         if name == :crashed
-          raise BuildError, "#{@prefix}.crashed は crash: :abort か retries: のプロセスで使えます" unless @crashed
+          raise BuildError, Fmspec::Messages.t(:"process.crashed_is_available_in_processes_with", prefix: @prefix) unless @crashed
 
           return @model.reference(:"#{@prefix}.pc", ref).eq(:crashed)
         end
         if name == :crashes && !@counted
-          raise BuildError, "#{@prefix}.crashes は crash: :restart のプロセスで使えます"
+          raise BuildError, Fmspec::Messages.t(:"process.crashes_is_available_in_processes_with", prefix: @prefix)
         end
 
         @model.reference(:"#{@prefix}.#{name}", ref)

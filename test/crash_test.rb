@@ -213,7 +213,7 @@ class CrashTest < Minitest::Test
     { "returns" => -> { returns { true } }, "accept_if" => -> { accept_if { true } },
       "goto" => -> { goto(:a) { true } } }.each do |word, body|
       error = assert_raises(Fmspec::BuildError) { define.call(crash: :abort, crash_at: %i[b]) { on_crash { |_s| instance_exec(&body) } } }
-      assert_match(/on_crash では #{word} を使えません/, error.message)
+      assert_match(/#{word} cannot be used in on_crash/, error.message)
     end
     assert_raises(Fmspec::BuildError) { define.call(crash: :abort) { local :x, bool, initial: false, durable: true } }
     # 式ブロックは process のブロックの中に直接書くので、define を使わずに書き下す。
@@ -228,7 +228,7 @@ class CrashTest < Minitest::Test
         end
       end
     end
-    assert_match(/ローカル変数 x は on_crash で更新できません/, error.message)
+    assert_match(/action p\[0\]\.crash: local variable x cannot be updated in on_crash/, error.message)
     assert_raises(Fmspec::BuildError) { define.call { step(:crash) { |_s| unchanged } } }
     assert_raises(Fmspec::BuildError) { define.call { local :crashes, bool, initial: false } }
 

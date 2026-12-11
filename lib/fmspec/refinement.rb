@@ -35,7 +35,7 @@ module Fmspec
     def initialize(name, concrete, abstract, ast_snapshot: nil)
       { concrete: concrete, abstract: abstract }.each do |key, model|
         unless model.is_a?(Model)
-          raise BuildError, "Fmspec.refinement の #{key} は Fmspec::Model ではありません: #{model.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"refinement.given_to_fmspec_refinement_is_not", key: key, model: model.inspect)
         end
       end
       @name = name.to_sym
@@ -53,17 +53,17 @@ module Fmspec
 
     def add_map_ast(name, rest, options, location, &block)
       where = location && "#{location.path}:#{location.lineno}"
-      raise BuildError, "写像 #{name}: #{where}: ブロックが必要です" unless block
-      raise BuildError, "写像 #{name}: #{where}: map の引数は状態変数の名前だけです" unless rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"refinement.mapping_a_block_is_required", name: name, where: where) unless block
+      raise BuildError, Fmspec::Messages.t(:"refinement.mapping_map_takes_only_the_name", name: name, where: where) unless rest.empty? && options.empty?
 
       state = name.to_s
       type = @abstract_types[state]
-      raise BuildError, "抽象モデル #{@abstract.name} に状態変数 #{state} はありません" unless type
-      raise BuildError, "状態変数 #{state} の写像は定義済みです" if @maps.key?(state)
+      raise BuildError, Fmspec::Messages.t(:"refinement.abstract_model_has_no_state_variable", abstract: @abstract.name, state: state) unless type
+      raise BuildError, Fmspec::Messages.t(:"refinement.the_mapping_of_state_variable_is", state: state) if @maps.key?(state)
 
       expr, projection, values = InvariantAST.convert(builder: self, name: name, block: block, location: location,
                                                       snapshot: @ast_snapshot, method: :map,
-                                                      what: "写像 #{state}", kind: type.kind)
+                                                      what: Fmspec::Messages.t(:"refinement.mapping", state: state), kind: type.kind)
       @maps[state] = { "state" => state, "expr" => expr, "source" => source_of([location]) }
       @ast_records << [{ "kind" => "map", "name" => state }, projection, values]
       nil
@@ -72,7 +72,7 @@ module Fmspec
     # 写像を書き終えたことを確かめる。
     def finish!
       missing = @abstract_types.keys - @maps.keys
-      raise BuildError, "抽象モデルの状態変数 #{missing.join(', ')} の写像がありません" unless missing.empty?
+      raise BuildError, Fmspec::Messages.t(:"refinement.no_mapping_for_state_variables_of", missing: missing.join(', ')) unless missing.empty?
 
       @ir = Model.deep_freeze(
         {
@@ -92,7 +92,7 @@ module Fmspec
     # 写像の式の `s.名前` は、具体モデルの状態変数を指す。
     def ast_reference(name, ref = "var")
       index = @concrete.to_ir["states"].index { |s| s["name"] == name.to_s }
-      raise BuildError, "具体モデル #{@concrete.name} に状態変数 #{name} はありません" unless index && ref == "var"
+      raise BuildError, Fmspec::Messages.t(:"refinement.concrete_model_has_no_state_variable", concrete: @concrete.name, name: name) unless index && ref == "var"
 
       reference(name, ref)
     end
@@ -101,7 +101,7 @@ module Fmspec
     def ast_process?(_name) = false
     def ast_migration?(_name) = false
     def ast_definition(_name) = nil
-    def ast_constant(name) = raise(BuildError, "写像の式からは定数 #{name} を参照できません")
+    def ast_constant(name) = raise(BuildError, Fmspec::Messages.t(:"refinement.constant_cannot_be_referenced_from_a", name: name))
     def ast_definitions = []
     def enums = @enums.values.to_h { |e| [e.name, e] }
 
@@ -109,7 +109,7 @@ module Fmspec
     def reference(name, ref)
       name = name.to_s
       index = @concrete.to_ir["states"].index { |s| s["name"] == name }
-      raise BuildError, "具体モデル #{@concrete.name} に状態変数 #{name} はありません" unless index
+      raise BuildError, Fmspec::Messages.t(:"refinement.concrete_model_has_no_state_variable", concrete: @concrete.name, name: name) unless index
 
       Expr.new({ ref => index }, @concrete_types.fetch(name).kind)
     end
@@ -167,7 +167,7 @@ module Fmspec
         type = Types::Enum.new(e["name"].to_sym, e["variants"].map(&:to_sym))
         known = @enums[e["name"]]
         if known && known != type
-          raise BuildError, "列挙型 #{e['name']} のラベルが、具体モデルと抽象モデルで違います。どちらかの名前を変えてください"
+          raise BuildError, Fmspec::Messages.t(:"refinement.the_labels_of_enum_differ_between", e: e['name'])
         end
 
         @enums[e["name"]] = type

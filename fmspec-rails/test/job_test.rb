@@ -90,7 +90,7 @@ class JobTest < Minitest::Test
     in_transaction = NAIVE.test(binding_for(NAIVE, JobApp.job_class(transaction: true)), replay: [[:"job[0].charge", {}]])
     assert_equal :execution_error, in_transaction.status, in_transaction.to_s
     assert_kind_of Fmspec::Rails::CheckpointError, in_transaction.exception
-    assert_match(/トランザクションの中/, in_transaction.exception.message)
+    assert_match(/is inside a transaction/, in_transaction.exception.message)
     assert_equal 0, JobOrder.count
 
     missing = NAIVE.test(binding_for(NAIVE, JobApp.job_class(checkpoints: false)), replay: [[:"job[0].charge", {}]])

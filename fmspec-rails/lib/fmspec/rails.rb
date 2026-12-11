@@ -44,10 +44,10 @@ module Fmspec
     #   time       ケースの開始時刻。false なら時刻を固定しない
     def self.bind(model, app: nil, records: [], isolation: :transaction, time: EPOCH, &block)
       unless records == :all || records.is_a?(Array)
-        raise ArgumentError, "records は Active Record のクラスの配列か :all です: #{records.inspect}"
+        raise ArgumentError, Fmspec::Messages.t(:"rails.records_must_be_an_array_of", records: records.inspect)
       end
       unless Context::ISOLATIONS.include?(isolation)
-        raise ArgumentError, "isolation は :transaction、:deletion、false のいずれかです: #{isolation.inspect}"
+        raise ArgumentError, Fmspec::Messages.t(:"rails.isolation_must_be_transaction_deletion_or", isolation: isolation.inspect)
       end
 
       Binding.new(model, app: app, records: records, isolation: isolation, time: time, &block)
@@ -217,7 +217,7 @@ module Fmspec
         payload = adapter.enqueued_jobs.first
         return nil unless payload
         if @jobs.any? { |job| job.name == payload["job_class"] }
-          raise IsolationError, "#{payload['job_class']} は Binding#job に結合しているので、perform_next_job では実行しません"
+          raise IsolationError, Fmspec::Messages.t(:"rails.is_bound_with_binding_job_so", payload: payload['job_class'])
         end
 
         adapter.enqueued_jobs.shift
@@ -288,15 +288,15 @@ module Fmspec
         case @isolation
         when :transaction
           extra = @connection.open_transactions - @open_transactions
-          problems << "トランザクションの深さが合いません（開始時より #{extra - 1} 段ずれています）" unless extra == 1
+          problems << Fmspec::Messages.t(:"rails.transaction_depth_does_not_match_levels", extra: extra - 1) unless extra == 1
           @connection.rollback_transaction while @connection.open_transactions > @open_transactions
         when :deletion then delete_records
         end
         travel_back if @time
         ActiveJob::Base.queue_adapter = @previous_adapter
         leaked = counts.reject { |name, count| @baseline[name] == count }
-        leaked.each { |name, count| problems << "#{name} の行数が #{@baseline[name]} から #{count} に変わったまま残っています" }
-        raise IsolationError, "テストケースの隔離に失敗しました: #{problems.join('、')}" unless problems.empty?
+        leaked.each { |name, count| problems << Fmspec::Messages.t(:"rails.the_row_count_of_stayed_changed", name: name, baseline: @baseline[name], count: count) }
+        raise IsolationError, Fmspec::Messages.t(:"rails.failed_to_isolate_the_test_case", problems: problems.join(Fmspec::Messages.t(:"common.list_separator"))) unless problems.empty?
       end
 
       private
@@ -305,7 +305,7 @@ module Fmspec
                     locale timezone enqueued_at scheduled_at].freeze
 
       def session
-        raise ArgumentError, "リクエストを送るには、Fmspec::Rails.bind に app: を渡します" unless @app
+        raise ArgumentError, Fmspec::Messages.t(:"rails.to_send_requests_give_app_to") unless @app
 
         @session ||= ActionDispatch::Integration::Session.new(@app)
       end
@@ -314,7 +314,7 @@ module Fmspec
         adapter = ActiveJob::Base.queue_adapter
         return adapter if adapter.is_a?(ActiveJob::QueueAdapters::TestAdapter)
 
-        raise IsolationError, "Active Job のアダプターが、テストケースの途中で差し替えられました"
+        raise IsolationError, Fmspec::Messages.t(:"rails.the_active_job_adapter_was_replaced")
       end
 
       def counts
@@ -350,8 +350,8 @@ module Fmspec
 
       # setup のブロックは Context を受け取る。省略できる。
       def setup(&block)
-        raise BuildError, "setup にはブロックが必要です" unless block
-        raise BuildError, "setup は1つだけ書けます" if @user_setup
+        raise BuildError, Fmspec::Messages.t(:"rails.setup_requires_a_block") unless block
+        raise BuildError, Fmspec::Messages.t(:"rails.only_one_setup_is_allowed") if @user_setup
 
         @user_setup = block
       end
@@ -369,10 +369,10 @@ module Fmspec
       def job(name, job_class, crash: :exception, error: InjectedFailure, claim: nil, enqueue: nil, timeout: DEFAULT_TIMEOUT)
         name = name.to_sym
         declared = model.processes[name]
-        raise BuildError, "仕様にないプロセスです: #{name}" unless declared
-        raise BuildError, "job #{name} のジョブのクラスは ActiveJob::Base の子です: #{job_class.inspect}" unless job_class.is_a?(Class) && job_class <= ActiveJob::Base
-        raise BuildError, "job #{name} の crash: は :exception か :kill です: #{crash.inspect}" unless JOB_CRASHES.include?(crash)
-        raise BuildError, "job #{name} の error: は例外のクラスです: #{error.inspect}" unless error.is_a?(Class) && error <= Exception
+        raise BuildError, Fmspec::Messages.t(:"rails.the_spec_has_no_process", name: name) unless declared
+        raise BuildError, Fmspec::Messages.t(:"rails.the_job_class_of_job_must", name: name, job_class: job_class.inspect) unless job_class.is_a?(Class) && job_class <= ActiveJob::Base
+        raise BuildError, Fmspec::Messages.t(:"rails.crash_of_job_must_be_exception", name: name, crash: crash.inspect) unless JOB_CRASHES.include?(crash)
+        raise BuildError, Fmspec::Messages.t(:"rails.error_of_job_must_be_an", name: name, error: error.inspect) unless error.is_a?(Class) && error <= Exception
 
         steps = declared[:steps]
         spec_crash = declared[:crash]
@@ -436,8 +436,7 @@ module Fmspec
         super
         return if processes.empty? || @context_options[:isolation] != :transaction
 
-        raise BuildError, "process を使う binding は、isolation: :transaction では隔離できません。" \
-                          ":deletion と専用のデータ、または専用のDBを使います"
+        raise BuildError, Fmspec::Messages.t(:"rails.a_binding_that_uses_process_cannot")
       end
 
       # setup は Context の開始で代えられるので、省略を許す。

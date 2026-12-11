@@ -179,15 +179,15 @@ class CompositeTest < Minitest::Test
 
   def test_build_errors
     error = ->(&block) { assert_raises(Fmspec::BuildError) { Fmspec.define(:bad, &block) }.message }
-    assert_match(/set_of の要素の型/, error.call { state :s, set_of(set_of(bool)), initial: [] })
-    assert_match(/初期値 \[5\] は set_of\(int\(0\.\.3\)\) の値ではありません/,
+    assert_match(/element type .* of set_of/, error.call { state :s, set_of(set_of(bool)), initial: [] })
+    assert_match(/initial value of state variable s \[5\] is not a value of set_of\(int\(0\.\.3\)\)/,
                  error.call { state :s, set_of(int(0..3)), initial: [5] })
-    assert_match(/上限 1 を超えます/, error.call { state :s, list_of(bool, max: 1), initial: [true, false] })
-    assert_match(/出力の型は bool、int、enum に限ります/, error.call do
+    assert_match(/initial value of state variable s \[true, false\] is not a value of list_of\(bool, max: 1\) \(2 elements exceed the limit 1\)/, error.call { state :s, list_of(bool, max: 1), initial: [true, false] })
+    assert_match(/action get: the output type must be bool, int or enum \(option\(int\)\)/, error.call do
       state :s, int(0..0), initial: 0
       action(:get) { |s| returns { some(s.s) } }
     end)
-    assert_match(/型が決まりません/, error.call do
+    assert_match(/when both sides are literals of undecided type, the type to compare cannot be decided/, error.call do
       state :s, int(0..0), initial: 0
       invariant(:p) { |_s| nil == nil }
     end)
@@ -293,7 +293,7 @@ class CompositeTest < Minitest::Test
     assert_match(/expected items: \["milk"\]\n  observed items: #{Regexp.escape(Set.new.inspect)}/, result.to_s)
   end
 
-  # set_of の観測値の Array は集合として扱う。重複は除いてエンジンに渡すので、重複があっても適合する。
+  # set_of の観測値の Array は集合として扱う。duplicatedは除いてエンジンに渡すので、duplicatedがあっても適合する。
   def test_set_observations_given_as_arrays_with_duplicates_conform
     model = cart_model
     added = model.bind do

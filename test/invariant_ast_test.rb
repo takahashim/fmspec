@@ -51,7 +51,7 @@ class InvariantAstTest < Minitest::Test
   def rejected(pattern, model = :base, &block)
     error = assert_raises(Fmspec::BuildError) { send(model, &block) }
     assert_match pattern, error.message
-    assert_match(/不変条件 \S+: #{Regexp.escape(__FILE__)}:\d+:\d+: /, error.message)
+    assert_match(/invariant \S+: #{Regexp.escape(__FILE__)}:\d+:\d+: /, error.message)
     error
   end
 
@@ -59,7 +59,7 @@ class InvariantAstTest < Minitest::Test
   def refused(pattern, &block)
     error = assert_raises(Fmspec::BuildError) { base(&block) }
     assert_match pattern, error.message
-    assert_match(/不変条件 \S+: #{Regexp.escape(__FILE__)}:\d+: /, error.message)
+    assert_match(/invariant \S+: #{Regexp.escape(__FILE__)}:\d+: /, error.message)
     error
   end
 
@@ -156,7 +156,7 @@ class InvariantAstTest < Minitest::Test
           state :n, int(0..1), initial: 0
         end
       end
-      assert_match(/は、式ブロックで s\..* と書けません/, error.message)
+      assert_match(/(state variable|constant) name ".*" cannot be written as s\..* in an expression block\. Use letters, digits and _/, error.message)
     end
 
     error = assert_raises(Fmspec::BuildError) do
@@ -167,7 +167,7 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/ローカル変数の名前 "a.b" は、式ブロックで/, error.message)
+    assert_match(/process job: local variable name "a\.b" cannot be written as s\.a\.b in an expression block\. Use letters, digits and _/, error.message)
   end
 
   def test_constants_are_named_ir_references
@@ -207,22 +207,22 @@ class InvariantAstTest < Minitest::Test
   end
 
   def test_unknown_ambiguous_and_mismatched_enum_labels_are_rejected
-    rejected(/列挙型 color に :blue はありません/) do
+    rejected(/enum color has no label :blue \(:red, :green\)/) do
       invariant(:i) { |s| s.c == :blue }
     end
-    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/) do
+    rejected(/when both sides are literals of undecided type, the type to compare cannot be decided/) do
       invariant(:i) { |_s| :red == :green }
     end
-    rejected(/同じ型の式どうしを比べます/) do
+    rejected(/eq: compares expressions of the same type/) do
       invariant(:i) { |s| s.c == s.other }
     end
-    rejected(/Enum のラベル :red は、int の式とは比べられません/) do
+    rejected(/the Enum label :red cannot be compared with an expression of int/) do
       invariant(:i) { |s| s.n == :red }
     end
-    rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
+    rejected(/Enum label :red can be written only where the type is decided by the other side \(operands of == and !=, a Map index, an argument of include\?, a branch of an if whose other branch is an expression\)/) do
       invariant(:i) { |_s| :red }
     end
-    rejected(/両方の枝が型の決まらないリテラルの if は、相手から型が決まる場所/) do
+    rejected(/an if whose branches are both literals of undecided type can be written only where the type is decided by the other side \(operands of == and !=, a Map index, an argument of include\?, a branch of an if whose other branch is an expression\)/) do
       invariant(:i) { |s| s.on ? :red : :green }
     end
   end
@@ -231,49 +231,49 @@ class InvariantAstTest < Minitest::Test
   # それ以外の値は取り込めない。引数で値を渡す書き方もない。
   def test_outer_values_are_not_captured
     empty = "0"
-    rejected(/ローカル変数 empty の値（String）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と/) do
+    rejected(/the value of local variable empty \(String\) cannot be embedded\. Only integers, symbols, true, false, nil, Sets of those \(other than nil\), and Hashes with symbol keys and such values can be embedded/) do
       invariant(:i) { |s| s.n == empty }
     end
-    refused(/invariant の引数は名前だけです/) do
+    refused(/invariant takes only a name\. Declare outer values with constant and refer to them with const\(:name\)/) do
       invariant(:i, capture: { empty: empty }) { |s| s.n == empty }
     end
-    refused(/invariant の引数は名前だけです/) do
+    refused(/invariant takes only a name\. Declare outer values with constant and refer to them with const\(:name\)/) do
       invariant(:i, :j) { |s| s.n == 0 }
     end
-    rejected(/s は状態です/) do
+    rejected(/s is the state\. Use s\.name for a state variable and const\(:name\) for a constant/) do
       invariant(:i) { |s| s }
     end
   end
 
   def test_type_errors_are_reported_at_the_ast_node
-    rejected(/\+: int の式が必要ですが、bool の式です/) do
+    rejected(/\+: an expression of int is required, but this is an expression of bool/) do
       invariant(:i) { |s| s.n + s.on > 0 }
     end
-    rejected(/<: int の式が必要ですが、bool の式です/) do
+    rejected(/<: an expression of int is required, but this is an expression of bool/) do
       invariant(:i) { |s| s.on < 1 }
     end
-    rejected(/&&: bool の式が必要ですが、int の式です/) do
+    rejected(/&&: an expression of bool is required, but this is an expression of int/) do
       invariant(:i) { |s| s.n > 0 && s.n }
     end
-    rejected(/\|\|: bool の式が必要ですが、int の式です/) do
+    rejected(/\|\|: an expression of bool is required, but this is an expression of int/) do
       invariant(:i) { |s| s.on || s.n }
     end
-    rejected(/!: bool の式が必要ですが、int の式です/) do
+    rejected(/!: an expression of bool is required, but this is an expression of int/) do
       invariant(:i) { |s| !s.n }
     end
-    rejected(/if の条件: bool の式が必要/) do
+    rejected(/condition of if: an expression of bool is required, but this is an expression of int/) do
       invariant(:i) { |s| (s.n ? 1 : 2) == 1 }
     end
-    rejected(/if: 2つの枝は同じ型にします/) do
+    rejected(/if: both branches must have the same type \(int and bool\)/) do
       invariant(:i) { |s| (s.on ? 1 : true) == 1 }
     end
-    rejected(/同じ型の式どうしを比べます/) do
+    rejected(/eq: compares expressions of the same type/) do
       invariant(:i) { |s| s.n == s.on }
     end
-    rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) do
+    rejected(/body of invariant i: an expression of bool is required, but this is an expression of int/) do
       invariant(:i) { |s| s.n + 1 }
     end
-    rejected(/整数リテラルが符号付き64ビット整数に収まりません/) do
+    rejected(/integer literal does not fit in a signed 64\-bit integer: 9223372036854775808/) do
       invariant(:i) { |_s| 9223372036854775808 > 0 }
     end
   end
@@ -286,26 +286,26 @@ class InvariantAstTest < Minitest::Test
         invariant(:i) { |s| s.n + s.on > 0 }
       end
     end
-    assert_match(/不変条件 i: #{Regexp.escape(__FILE__)}:#{source_line}:#{column}: \+: int の式が必要ですが、bool の式です/,
+    assert_match(/invariant i: #{Regexp.escape(__FILE__)}:#{source_line}:#{column}: \+: an expression of int is required, but this is an expression of bool/,
                  error.message)
   end
 
   def test_unsupported_syntax_is_rejected
-    rejected(/代入は使えません/) do
+    rejected(/assignment cannot be used/) do
       invariant(:i) { |_s| value = true }
     end
-    rejected(/Ruby の定数は、A::B の形では参照できません/) do
+    rejected(/Ruby constants cannot be referenced in the form A::B\. Declare it with constant, or refer to it by name only/) do
       invariant(:i) { |_s| Fmspec::I64_MAX > 0 }
     end
     # if は式として書き、else を必ず書く。ite は取り除いた。
-    rejected(/if には else を書きます/) do
+    rejected(/write else in if\. An if without else has no value when the condition is false/) do
       invariant(:i) do |s|
         if s.on
           true
         end
       end
     end
-    rejected(/if には else を書きます/) do
+    rejected(/write else in if\. An if without else has no value when the condition is false/) do
       invariant(:i) do |s|
         if s.on
           true
@@ -314,10 +314,10 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    rejected(/後置の if は使えません/) do
+    rejected(/a postfix if cannot be used\. Write if condition \.\.\. else \.\.\. end, or condition \? true_value : false_value/) do
       invariant(:i) { |s| true if s.on }
     end
-    rejected(/if の枝は式1つにします/) do
+    rejected(/each branch of if is a single expression/) do
       invariant(:i) do |s|
         if s.on
           s.n > 0
@@ -327,121 +327,121 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    rejected(/unless は使えません。if 条件 \.\.\. else \.\.\. end を使います/) do
+    rejected(/unless cannot be used\. Use if condition \.\.\. else \.\.\. end/) do
       invariant(:i) { |s| unless s.on then true else false end }
     end
-    rejected(/case は使えません/) do
+    rejected(/case cannot be used\. Use if condition \.\.\. elsif condition \.\.\. else \.\.\. end/) do
       invariant(:i) { |s| case s.n when 0 then true else false end }
     end
-    rejected(/呼び出し ite は使えません/) do
+    rejected(/the call ite cannot be used\. Ruby helpers cannot be called\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) { |s| ite(s.on, true, false) }
     end
-    rejected(/メソッド呼び出し map は使えません/) do
+    rejected(/the method call map cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) do |s|
         [s.n].map { |x| x > 0 }.first
       end
     end
-    rejected(/呼び出し acceptable は使えません。Ruby のヘルパーは呼べません/) do
+    rejected(/the call acceptable cannot be used\. Ruby helpers cannot be called\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) { |s| acceptable(s.n == 0) }
     end
-    rejected(/and は使えません。&& を使います/) do
+    rejected(/and cannot be used\. Use &&/) do
       invariant(:i) { |s| s.on and true }
     end
-    rejected(/or は使えません。\|\| を使います/) do
+    rejected(/or cannot be used\. Use \|\|/) do
       invariant(:i) { |s| s.on or true }
     end
-    rejected(/not は使えません。! を使います/) do
+    rejected(/not cannot be used\. Use !/) do
       invariant(:i) { |s| not s.on }
     end
-    rejected(/&\. は使えません/) do
+    rejected(/&\. cannot be used/) do
       invariant(:i) { |s| s&.n == 0 }
     end
-    rejected(/未定義の状態変数です: missing/) do
+    rejected(/undefined state variable: missing/) do
       invariant(:i) { |s| s.missing == 0 }
     end
-    rejected(/メソッド呼び出し limit は使えません/) do
+    rejected(/the method call limit cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) { |s| self.limit == s.n }
     end
-    rejected(/- は前置の演算子として書きます/) do
+    rejected(/write \- as a prefix operator \(e\.g\. \-a\)/) do
       invariant(:i) { |s| s.n.-@ <= 0 }
     end
-    rejected(/メソッド呼び出し n は使えません/) do
+    rejected(/the method call n cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) { |s| (s).n >= 0 }
     end
-    rejected(/状態の参照 s\.n には、引数もブロックも付けられません/) do
+    rejected(/the state reference s\.n takes neither arguments nor a block/) do
       invariant(:i) { |s| s.n() >= 0 }
     end
-    rejected(/lambda は使えません/) do
+    rejected(/lambda cannot be used/) do
       invariant(:i) { |s| -> { s.on } }
     end
   end
 
   # 1つの演算には書き方を1つだけ与える。
   def test_each_operation_has_one_spelling
-    rejected(/eq は使えません。== を使います/) do
+    rejected(/eq cannot be used\. Use ==/) do
       invariant(:i) { |s| s.n.eq(1) }
     end
-    rejected(/ne は使えません。!= を使います/) do
+    rejected(/ne cannot be used\. Use !=/) do
       invariant(:i) { |s| s.n.ne(1) }
     end
-    rejected(/not_ は使えません。! を使います/) do
+    rejected(/not_ cannot be used\. Use !/) do
       invariant(:i) { |s| s.on.not_ }
     end
-    rejected(/\+ は演算子として書きます/) do
+    rejected(/write \+ as an operator \(e\.g\. a \+ b\)/) do
       invariant(:i) { |s| s.n.+(1) == 1 }
     end
-    rejected(/< は演算子として書きます/) do
+    rejected(/write < as an operator \(e\.g\. a < b\)/) do
       invariant(:i) { |s| s.n.<(2) }
     end
-    rejected(/== は演算子として書きます/) do
+    rejected(/write == as an operator \(e\.g\. a == b\)/) do
       invariant(:i) { |s| s.n.==(1) }
     end
-    rejected(/! は前置の演算子として書きます/) do
+    rejected(/write ! as a prefix operator \(e\.g\. !a\)/) do
       invariant(:i) { |s| s.on.! }
     end
   end
 
   def test_the_block_must_have_one_regular_positional_parameter
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s, other| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s = nil| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s, *rest| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s, value: 1| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |(s)| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s, &block| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { |s; local| true }
     end
-    rejected(/ブロックは通常の位置引数を1つ/) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/) do
       invariant(:i) { it.n >= 0 }
     end
   end
 
   def test_the_body_must_be_one_expression
-    rejected(/ブロックの本体は式1つにします（文が 2 個あります）/) do
+    rejected(/the body of the block is a single expression \(it has 2 statements\)/) do
       invariant(:i) do |s|
         s.n >= 0
         s.n <= 3
       end
     end
-    rejected(/括弧の中は式1つにします/) do
+    rejected(/write a single expression inside parentheses/) do
       invariant(:i) { |s| (s.n >= 0; s.n <= 3) }
     end
-    rejected(/ブロックの本体は式1つにします（文が 0 個あります）/) do
+    rejected(/the body of the block is a single expression \(it has 0 statements\)/) do
       invariant(:i) { |_s| }
     end
   end
@@ -460,7 +460,7 @@ class InvariantAstTest < Minitest::Test
         invariant(:i) { |s| test.acceptable(s.n == 0) }
       end
     end
-    assert_match(/メソッド呼び出し acceptable は使えません/, error.message)
+    assert_match(/the method call acceptable cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/, error.message)
     assert_equal 0, test.acceptable_calls
 
     # 受理する式でも、ブロックは実行しない。
@@ -485,37 +485,37 @@ class InvariantAstTest < Minitest::Test
         invariant(:i) { |s| s.n >= 0 }
       end
     end
-    assert_match(/不変条件 i は、不変条件として定義済み/, error.message)
+    assert_match(/invariant i is already defined as invariant/, error.message)
   end
 
   # ブロックの特定。ブロックを直接持つ呼び出しが invariant でなければ拒否する。
   def test_the_block_must_be_attached_directly_to_invariant_ast
     condition = proc { |s| s.n >= 0 }
-    refused(/ブロックが invariant に直接付いていません（proc に付いています）/) do
+    refused(/the block is not attached directly to invariant/) do
       invariant(:i, &condition)
     end
     arrow = ->(s) { s.n >= 0 }
-    refused(/同じ範囲のブロックがありません/) do
+    refused(/the loaded source has no block with the same range starting at \S+\.rb:\d+(?::\d+)?\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/) do
       invariant(:i, &arrow)
     end
-    refused(/ブロックのソースを読めない/) do
+    refused(/cannot read the source of the block, so it cannot be converted to a syntax tree/) do
       invariant(:i, &:itself)
     end
-    refused(/ブロックが invariant に直接付いていません（send に付いています）/) do
+    refused(/the block is not attached directly to invariant \(it is attached to send\)\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/) do
       send(:invariant, :i) { |s| s.n >= 0 }
     end
-    refused(/ブロックが invariant に直接付いていません（public_send に付いています）/) do
+    refused(/the block is not attached directly to invariant \(it is attached to public_send\)\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/) do
       public_send(:invariant, :i) { |s| s.n >= 0 }
     end
-    refused(/ブロックが invariant に直接付いていません（checked に付いています）/) do
+    refused(/the block is not attached directly to invariant \(it is attached to checked\)\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/) do
       define_singleton_method(:checked) { |name, &body| invariant(name, &body) }
       checked(:i) { |s| s.n >= 0 }
     end
-    refused(/ブロックが invariant に直接付いていません（aliased に付いています）/) do
+    refused(/the block is not attached directly to invariant \(it is attached to aliased\)\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/) do
       singleton_class.alias_method(:aliased, :invariant)
       aliased(:i) { |s| s.n >= 0 }
     end
-    refused(/invariant は受け手を付けずに呼びます/) do
+    refused(/call invariant without a receiver/) do
       self.invariant(:i) { |s| s.n >= 0 }
     end
     assert_raises(Fmspec::BuildError) { base { invariant(:i) } }
@@ -523,13 +523,13 @@ class InvariantAstTest < Minitest::Test
 
   def test_the_name_must_be_a_symbol_literal
     name = :i
-    refused(/invariant の引数は、不変条件の名前のシンボルリテラル1つです/) do
+    refused(/invariant takes a single symbol literal, the name of the invariant/) do
       invariant(name) { |s| s.n >= 0 }
     end
-    refused(/不変条件の名前はシンボルリテラルで書きます/) do
+    refused(/the name of the invariant must be a symbol literal: "i"/) do
       invariant("i") { |s| s.n >= 0 }
     end
-    refused(/invariant の引数は、不変条件の名前のシンボルリテラル1つです/) do
+    refused(/invariant takes a single symbol literal, the name of the invariant/) do
       invariant(:"#{name}") { |s| s.n >= 0 }
     end
     assert_raises(Fmspec::BuildError) do
@@ -555,7 +555,7 @@ class InvariantAstTest < Minitest::Test
         end
       RUBY
       error = with_source(source) { |path| assert_raises(Fmspec::BuildError, line) { evaluate(path) } }
-      assert_match(/ブロックが invariant に直接付いていません/, error.message, line)
+      assert_match(/the block is not attached directly to invariant/, error.message, line)
     end
   end
 
@@ -617,7 +617,7 @@ class InvariantAstTest < Minitest::Test
         end
       RUBY
     end
-    assert_match(/ブロックのソースを読めない/, error.message)
+    assert_match(/cannot read the source of the block, so it cannot be converted to a syntax tree/, error.message)
 
     # 宣言のブロックは、Fmspec.define のブロックと同じファイルに書く。
     source = <<~RUBY
@@ -631,7 +631,7 @@ class InvariantAstTest < Minitest::Test
     error = with_source(source) do |path|
       assert_raises(Fmspec::BuildError) { evaluate(path).call(proc { invariant(:i) { |s| s.n >= 0 } }) }
     end
-    assert_match(/Fmspec\.define のブロックと同じファイルに書きます/, error.message)
+    assert_match(/cannot read the source of the block, so it cannot be converted to a syntax tree.* Write the block of invariant in the same file as the Fmspec\.define block/, error.message)
   end
 
   # 読み込みから定義までの間にソースが変わると、写しは読み込んだ内容と合わない。
@@ -649,14 +649,14 @@ class InvariantAstTest < Minitest::Test
       File.write(path, "Fmspec.define(:broken) do\n")
       assert_raises(Fmspec::BuildError) { definition.call }
     end
-    assert_match(/構文解析に失敗しました/, error.message)
+    assert_match(/failed to parse\. unexpected end\-of\-input, assuming it is closing the parent top level context/, error.message)
 
     error = with_source(source) do |path|
       definition = evaluate(path)
       File.write(path, "# 行を足す\n#{source}")
       assert_raises(Fmspec::BuildError) { definition.call }
     end
-    assert_match(/同じ範囲のブロックがありません/, error.message)
+    assert_match(/the loaded source has no block with the same range starting at \S+\.rb:\d+(?::\d+)?\. Attach the block directly to the declaration method\. A separately built Proc passed with &, send, an alias, or a wrapper method cannot be used/, error.message)
   end
 
   def test_with_reuses_the_original_source_snapshot
@@ -905,52 +905,52 @@ class InvariantAstTest < Minitest::Test
   end
 
   def test_implies_and_composite_errors_are_reported
-    rejected(/implies: bool の式が必要ですが、int の式です/, :composite) do
+    rejected(/implies: an expression of bool is required, but this is an expression of int/, :composite) do
       invariant(:i) { |s| implies(s.n, true) }
     end
-    rejected(/implies の引数は2個です（1個あります）/, :composite) do
+    rejected(/implies takes 2 argument\(s\) \(got 1\)/, :composite) do
       invariant(:i) { |s| implies(s.n > 0) }
     end
-    rejected(/implies は使えません。implies\(a, b\) を使います/, :composite) do
+    rejected(/implies cannot be used\. Use implies\(a, b\)/, :composite) do
       invariant(:i) { |s| (s.n > 0).implies(s.n > 1) }
     end
-    rejected(/map のキー: .*の式が必要ですが、int の式です/, :composite) do
+    rejected(/key of map: an expression of enum\(color\) is required, but this is an expression of int/, :composite) do
       invariant(:i) { |s| s.m[s.n] == 0 }
     end
-    rejected(/列挙型 color に :blue はありません/, :composite) do
+    rejected(/enum color has no label :blue \(:red, :green\)/, :composite) do
       invariant(:i) { |s| s.m[:blue] == 0 }
     end
-    rejected(/record のフィールドは、シンボルリテラルで書きます/, :composite) do
+    rejected(/write a record field as a symbol literal/, :composite) do
       invariant(:i) { |s| s.r[s.n] == 0 }
     end
-    rejected(/フィールド missing はありません/, :composite) do
+    rejected(/record\(x: int, tag: enum\(color\)\) has no field missing/, :composite) do
       invariant(:i) { |s| s.r[:missing] == 0 }
     end
-    rejected(/tuple の要素の位置は、整数リテラルで書きます/, :composite) do
+    rejected(/write the index of a tuple element as an integer literal/, :composite) do
       invariant(:i) { |s| s.t[s.n] == 0 }
     end
-    rejected(/の要素の位置は 0 から 1 の整数です/, :composite) do
+    rejected(/the index of tuple\(int, enum\(color\)\) must be an integer from 0 to 1: 5/, :composite) do
       invariant(:i) { |s| s.t[5] == 0 }
     end
-    rejected(/\[\] は tuple、record、list_of、map_of の式に使います（int の式です）/, :composite) do
+    rejected(/\[\] is used on tuple, record, list_of and map_of expressions \(this is int\)/, :composite) do
       invariant(:i) { |s| s.n[0] == 0 }
     end
-    rejected(/\[\] は x\[k\] の形で書きます/, :composite) do
+    rejected(/write \[\] as x\[k\]/, :composite) do
       invariant(:i) { |s| s.m.[](:red) == 0 }
     end
-    rejected(/none\? は option の式に使います/, :composite) do
+    rejected(/none\? is used on option expressions \(this is int\)/, :composite) do
       invariant(:i) { |s| s.n.none? }
     end
-    rejected(/none\? には、引数もブロックも付けられません/, :composite) do
+    rejected(/none\? takes neither arguments nor a block/, :composite) do
       invariant(:i) { |s| s.o.none?(1) }
     end
-    rejected(/include\? は set_of と list_of の式に使います/, :composite) do
+    rejected(/include\? is used on set_of and list_of expressions \(this is map_of\(enum\(color\), int\(0\.\.2\)\)\)/, :composite) do
       invariant(:i) { |s| s.m.include?(:red) }
     end
-    rejected(/include\? の引数: .*の式が必要ですが、int の式です/, :composite) do
+    rejected(/argument of include\?: an expression of enum\(color\) is required, but this is an expression of int/, :composite) do
       invariant(:i) { |s| s.set.include?(1) }
     end
-    rejected(/同じ型の式どうしを比べます/, :composite) do
+    rejected(/eq: compares expressions of the same type/, :composite) do
       invariant(:i) { |s| s.o == s.r[:tag] }
     end
   end
@@ -958,86 +958,86 @@ class InvariantAstTest < Minitest::Test
   # 型の決まらないリテラル（Enum のラベル、配列で書いた Tuple か List の値、Hash で書いた Record か Map の値）は、
   # 相手から型が決まる場所にだけ書ける。
   def test_untyped_literals_need_a_typed_counterpart
-    rejected(/要素が 2 個の Array が必要です/, :composite) do
+    rejected(/an Array of 2 elements is required as a value of tuple\(int, enum\(color\)\): \[\#<Fmspec::Expr int \{"int" => 1\}>\]/, :composite) do
       invariant(:i) { |s| s.t == [1] }
     end
-    rejected(/配列で書いた値は、int の式とは比べられません/, :composite) do
+    rejected(/a value written as an array cannot be compared with an expression of int/, :composite) do
       invariant(:i) { |s| s.n == [1, 2] }
     end
-    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
+    rejected(/when both sides are literals of undecided type, the type to compare cannot be decided/, :composite) do
       invariant(:i) { |_s| [1, 2] == [1, 2] }
     end
-    rejected(/両方の枝が型の決まらないリテラルの if は、相手から型が決まる場所/, :composite) do
+    rejected(/an if whose branches are both literals of undecided type can be written only where the type is decided by the other side \(operands of == and !=, a Map index, an argument of include\?, a branch of an if whose other branch is an expression\)/, :composite) do
       invariant(:i) { |s| s.n > 0 ? [1, :red] : [2, :green] }
     end
-    rejected(/配列の中に、引数展開やキーと値の組は書けません/, :composite) do
+    rejected(/an array cannot contain a splat or a key\-value pair/, :composite) do
       invariant(:i) { |s| s.t == [*[1], :red] }
     end
-    rejected(/Hash で書いた値は、int の式とは比べられません/, :composite) do
+    rejected(/a value written as a Hash cannot be compared with an expression of int/, :composite) do
       invariant(:i) { |s| s.n == { x: 1 } }
     end
-    rejected(/Hash で書いた Map の値 は、record\(/, :composite) do
+    rejected(/a Map value written as a Hash cannot be compared with an expression of record\(x: int, tag: enum\(color\)\)/, :composite) do
       invariant(:i) { |s| s.r == { 1 => 1, tag: :red } }
     end
-    rejected(/要素が 2 個以下の Array が必要です/, :composite) do
+    rejected(/an Array of at most 2 elements is required as a value of list_of\(int\(0\.\.2\), max: 2\): \[\#<Fmspec::Expr int \{"int" => 1\}>, \#<Fmspec::Expr int \{"int" => 1\}>, \#<Fmspec::Expr int \{"int" => 1\}>\]/, :composite) do
       invariant(:i) { |s| s.l == [1, 1, 1] }
     end
-    rejected(/列挙型 color に :blue はありません/, :composite) do
+    rejected(/enum color has no label :blue \(:red, :green\)/, :composite) do
       invariant(:i) { |s| s.m == { blue: 0 } }
     end
-    rejected(/構築時の値の Hash は、Map の値として使えません/, :composite) do
+    rejected(/a build\-time Hash cannot be used as a Map value\. Write a Hash literal in the expression block/, :composite) do
       counts = { red: 0 } # rubocop:disable Lint/UselessAssignment
       invariant(:i) { |s| s.m == counts }
     end
-    rejected(/フィールド x, tag の Hash が必要です/, :composite) do
+    rejected(/a Hash with fields x, tag is required as a value of record\(x: int, tag: enum\(color\)\): \{x: \#<Fmspec::Expr int \{"int" => 1\}>\}/, :composite) do
       invariant(:i) { |s| s.r == { x: 1 } }
     end
-    rejected(/Set\[...\] で書いた Set の値は、int の式とは比べられません/, :composite) do
+    rejected(/a Set value written as Set\[\.\.\.\] cannot be compared with an expression of int/, :composite) do
       invariant(:i) { |s| s.n == Set[] }
     end
-    rejected(/Set\[...\] の中に、引数展開やキーと値の組は書けません/, :composite) do
+    rejected(/Set\[\.\.\.\] cannot contain a splat or a key\-value pair/, :composite) do
       invariant(:i) { |s| s.set == Set[*[:red]] }
     end
-    rejected(/両側が型の決まらないリテラルでは、比べる型が決まりません/, :composite) do
+    rejected(/when both sides are literals of undecided type, the type to compare cannot be decided/, :composite) do
       invariant(:i) { |_s| Set[] == Set[] }
     end
-    rejected(/Ruby の定数は、A::B の形では参照できません/, :composite) do
+    rejected(/Ruby constants cannot be referenced in the form A::B\. Declare it with constant, or refer to it by name only/, :composite) do
       invariant(:i) { |s| s.set == ::Set[:red] }
     end
-    rejected(/nil は、int の式とは比べられません/, :composite) do
+    rejected(/nil cannot be compared with an expression of int/, :composite) do
       invariant(:i) { |s| s.n == nil } # rubocop:disable Style/NilComparison
     end
-    rejected(/型の決まらないリテラルの some\(...\) は、int の式とは比べられません/, :composite) do
+    rejected(/some\(\.\.\.\) of a literal of undecided type cannot be compared with an expression of int/, :composite) do
       invariant(:i) { |s| s.n == some(:red) }
     end
-    rejected(/Enum のラベル :red は、option\(enum\(color\)\) の式とは比べられません。値のある Option は some\(:red\) と書きます/, :composite) do
+    rejected(/the Enum label :red cannot be compared with an expression of option\(enum\(color\)\)\. write an Option with a value as some\(:red\)/, :composite) do
       invariant(:i) { |s| s.o == :red }
     end
-    rejected(/some\(nil\) は書けません/, :composite) do
+    rejected(/some\(nil\) cannot be written/, :composite) do
       invariant(:i) { |s| s.o == some(nil) }
     end
   end
 
   def test_quantifier_errors_are_reported
-    rejected(/列挙型 missing は宣言されていません/, :composite) do
+    rejected(/enum missing is not declared/, :composite) do
       invariant(:i) { |_s| forall(:missing) { |c| c == c } }
     end
-    rejected(/forall の範囲は、Enum の名前のシンボルか、set_of、map_of、list_of の式にします（int の式です）/, :composite) do
+    rejected(/the range of forall must be the symbol of an Enum name, or a set_of, map_of or list_of expression \(this is int\)/, :composite) do
       invariant(:i) { |s| forall(s.n) { |c| c > 0 } }
     end
-    rejected(/束縛変数 s は、外側の名前と重なっています/, :composite) do
+    rejected(/the bound variable s clashes with an outer name\. Use another name/, :composite) do
       invariant(:i) { |s| forall(:color) { |s| true } }
     end
-    rejected(/束縛変数 c は、外側の名前と重なっています/, :composite) do
+    rejected(/the bound variable c clashes with an outer name\. Use another name/, :composite) do
       invariant(:i) { |_s| forall(:color) { |c| exists(:color) { |c| true } } }
     end
-    rejected(/ブロックは通常の位置引数を1つ/, :composite) do
+    rejected(/the block takes one ordinary positional parameter \(e\.g\. \|s\|\)/, :composite) do
       invariant(:i) { |_s| forall(:color) { |c, d| true } }
     end
-    rejected(/forall の本体: bool の式が必要ですが/, :composite) do
+    rejected(/body of forall: an expression of bool is required, but this is an expression of enum\(color\)/, :composite) do
       invariant(:i) { |_s| forall(:color) { |c| c } }
     end
-    rejected(/ブロックの本体は式1つにします/, :composite) do
+    rejected(/the body of the block is a single expression \(it has 2 statements\)/, :composite) do
       invariant(:i) do |s|
         forall(:color) do |c|
           s.m[c] > 0
@@ -1045,18 +1045,18 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    rejected(/exists には、束縛変数を受け取るブロックを直接付けます/, :composite) do
+    rejected(/attach a block that takes the bound variable directly to exists/, :composite) do
       invariant(:i) { |_s| exists(:color) }
     end
     body = proc { |_c| true }
-    rejected(/forall には、束縛変数を受け取るブロックを直接付けます/, :composite) do
+    rejected(/attach a block that takes the bound variable directly to forall/, :composite) do
       invariant(:i) { |_s| forall(:color, &body) }
     end
-    rejected(/all\? は使えません。forall\(範囲\) \{ \|x\| 式 \} を使います/, :composite) do
+    rejected(/all\? cannot be used\. Use forall\(range\) \{ \|x\| \.\.\. \}/, :composite) do
       invariant(:i) { |s| s.set.all? { |c| c == :red } }
     end
     # 束縛変数は、ブロックの外では使えない。
-    rejected(/呼び出し c は使えません/, :composite) do
+    rejected(/the call c cannot be used\. Ruby helpers cannot be called\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/, :composite) do
       invariant(:i) { |_s| forall(:color) { |c| c == :red } && c == :red }
     end
   end
@@ -1066,63 +1066,63 @@ class InvariantAstTest < Minitest::Test
     defined = lambda do |pattern, &block|
       error = assert_raises(Fmspec::BuildError) { composite(&block) }
       assert_match pattern, error.message
-      assert_match(/定義 \S+: #{Regexp.escape(__FILE__)}:\d+(:\d+)?: /, error.message)
+      assert_match(/definition \S+: #{Regexp.escape(__FILE__)}:\d+(:\d+)?: /, error.message)
     end
     # 本体は構築時の値を読めるので、本体の中のブロックの引数は、外側のローカル変数と重ねない。
     outer = 1
-    defined.(/ブロックの引数 outer が、外側のローカル変数と重なっています/) do
+    defined.(/the block parameter outer clashes with an outer local variable\. Use another name/) do
       define(:f) { |x| forall(:color) { |outer| x == outer } }
     end
-    defined.(/ブロックの引数 x が、定義の引数と重なっています/) do
+    defined.(/the block parameter x clashes with a definition parameter\. Use another name/) do
       define(:f) { |x| forall(:color) { |x| x == :red } }
     end
-    defined.(/定義の本体は式1つにします/) do
+    defined.(/the body of a definition is a single expression \(it has 2 statements\)/) do
       define(:f) do |x|
         x
         x
       end
     end
-    defined.(/定義のブロックは、通常の位置引数だけを受け取ります/) { define(:f) { |x, y = 1| x + y } }
-    defined.(/implies は式の関数の名前なので、定義の名前にできません/) { define(:implies) { |x| x } }
-    defined.(/f は定義済みです/) do
+    defined.(/the block of a definition takes only ordinary positional parameters \(e\.g\. \|c, m\|\)/) { define(:f) { |x, y = 1| x + y } }
+    defined.(/implies is the name of an expression function, so it cannot be a definition name/) { define(:implies) { |x| x } }
+    defined.(/f is already defined/) do
       define(:f) { |x| x }
       define(:f) { |x| x }
     end
-    defined.(/define の引数は、定義の名前のシンボル1つです/) { define("f") { |x| x } }
+    defined.(/define takes a single name symbol/) { define("f") { |x| x } }
 
-    rejected(/inc の引数は1個です（2個あります）/, :composite) do
+    rejected(/inc takes 1 argument\(s\) \(got 2\)/, :composite) do
       define(:inc) { |x| x + 1 }
       invariant(:i) { |s| inc(s.n, 1) <= 2 }
     end
-    rejected(/定義 inc の呼び出しにブロックは渡せません/, :composite) do
+    rejected(/a block cannot be given to a call of definition inc/, :composite) do
       define(:inc) { |x| x + 1 }
       invariant(:i) { |s| inc(s.n) { |y| y } <= 2 }
     end
-    rejected(/定義の本体からは、それより前に定義したものだけを呼べます（g）/, :composite) do
+    rejected(/a definition body can call only definitions made before it \(g\)/, :composite) do
       define(:f) { |x| g(x) }
       define(:g) { |x| x + 1 }
       invariant(:i) { |s| f(s.n) <= 2 }
     end
-    rejected(/定義の本体からは、それより前に定義したものだけを呼べます（f）/, :composite) do
+    rejected(/a definition body can call only definitions made before it \(f\)/, :composite) do
       define(:f) { |x| f(x) }
       invariant(:i) { |s| f(s.n) <= 2 }
     end
     # 本体のブロックの引数が、呼び出しの引数の名前を捕まえる展開は拒否する。
-    rejected(/定義 other を展開すると、ブロックの引数 c が、引数の式の名前 c を捕まえます/, :composite) do
+    rejected(/expanding definition other makes the block parameter c capture the name c in an argument expression\. Rename the block parameter/, :composite) do
       define(:other) { |x| exists(:color) { |c| c != x } }
       invariant(:i) { |_s| forall(:color) { |c| other(c) } }
     end
     # 引数の式の量化が、展開で本体の同じ名前の束縛変数の量化の中に入る展開も拒否する。
-    rejected(/束縛変数 c は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります/, :composite) do
+    rejected(/the bound variable c would end up inside a quantifier that binds the same name, after expanding a definition or expr\. Rename one of them/, :composite) do
       define(:every) { |x| forall(:color) { |c| x } }
       invariant(:i) { |_s| every(every(true)) }
     end
-    rejected(/lambda は呼べません。式に名前を付けるには、define\(:名前\)/, :composite) do
+    rejected(/a lambda cannot be called\. To name an expression, define it with define\(:name\) \{ \|param\| \.\.\. \} and call name\(arg\)/, :composite) do
       inc = ->(x) { x + 1 }
       invariant(:i) { |s| inc.(s.n) <= 2 }
     end
     # 定義の本体は閉じているので、状態は引数で渡す。
-    rejected(/定義の本体では、状態を引数に取って s\.n と参照できません/, :composite) do
+    rejected(/a definition body cannot take the state as a parameter and reference s\.n\. Pass the value of the state variable as an argument \(e\.g\. definition_name\(s\.n\)\)/, :composite) do
       define(:low) { |s| s.n < 2 }
       invariant(:i) { |s| low(s) }
     end
@@ -1130,59 +1130,59 @@ class InvariantAstTest < Minitest::Test
 
   # 本体の途中の代入 `名前 = 式` は、式ブロックの直下と関数の本体に、最後の式の前にだけ書ける。
   def test_body_local_errors_are_reported
-    rejected(/外側のローカル変数 outer には代入できません/) do
+    rejected(/cannot assign to the outer local variable outer\. Use another name/) do
       outer = 1
       invariant(:i) do |s|
         outer = s.n
         outer > 0
       end
     end
-    rejected(/代入の右辺は、代入する名前 x を参照できません/) do
+    rejected(/the right\-hand side of an assignment cannot reference the name being assigned, x/) do
       invariant(:i) do |s|
         x = s.n + x
         x > 0
       end
     end
-    rejected(/x は、この本体ですでに代入しています/) do
+    rejected(/x is already assigned in this body\. Assign each name once/) do
       invariant(:i) do |s|
         x = s.n
         x = s.n + 1
         x > 0
       end
     end
-    rejected(/s は、ブロックの引数か外側の名前と重なっています/) do
+    rejected(/s clashes with a block parameter or an outer name\. Use another name/) do
       invariant(:i) do |s|
         s = 1
         s > 0
       end
     end
-    rejected(/ready は関数か定義の名前なので、代入する名前にできません/) do
+    rejected(/ready is the name of a function or definition, so it cannot be assigned\. Use another name/) do
       define(:ready) { |x| x > 0 }
       invariant(:i) do |s|
         ready = s.n
         ready > 0
       end
     end
-    rejected(/代入の右辺には、ブロック（量化や繰り返し）を書けません/) do
+    rejected(/the right\-hand side of an assignment cannot contain a block \(quantifier or iteration\)/) do
       invariant(:i) do |s|
         every = forall(:color) { |c| c == s.c }
         every
       end
     end
-    rejected(/本体の最後には、代入ではなく式を書きます/) do
+    rejected(/end the body with an expression, not an assignment/) do
       invariant(:i) do |s|
         x = s.n > 0
         y = x
       end
     end
-    rejected(/ブロックの本体は式1つにします（文が 2 個あります）/) do
+    rejected(/the body of the block is a single expression \(it has 2 statements\)/) do
       invariant(:i) do |s|
         s.n > 0
         s.on
       end
     end
     # 量化などの内側のブロックの中には書けない。
-    rejected(/ブロックの本体は式1つにします（文が 2 個あります）/) do
+    rejected(/the body of the block is a single expression \(it has 2 statements\)/) do
       invariant(:i) do |s|
         forall(:color) do |c|
           same = c == s.c
@@ -1191,13 +1191,13 @@ class InvariantAstTest < Minitest::Test
       end
     end
     # 量化のブロックの引数は、本体の途中の値の名前とも、その右辺が参照する名前とも重ねられない。
-    rejected(/束縛変数 x は、外側の名前と重なっています/) do
+    rejected(/the bound variable x clashes with an outer name\. Use another name/) do
       invariant(:i) do |s|
         x = s.n
         forall(:color) { |x| x == s.c } && x >= 0
       end
     end
-    rejected(/束縛変数 k は、本体の途中の値 y の右辺が参照する名前と重なっています/) do
+    rejected(/the bound variable k clashes with a name referenced by the right\-hand side of the intermediate value y\. Use another name/) do
       k = 2
       invariant(:i) do |s|
         y = s.n + k
@@ -1205,7 +1205,7 @@ class InvariantAstTest < Minitest::Test
       end
     end
     # まだ代入していない名前は、Ruby ではメソッドの呼び出しになる。
-    rejected(/呼び出し later は使えません/) do
+    rejected(/the call later cannot be used\. Ruby helpers cannot be called\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/) do
       invariant(:i) do |s|
         x = later + 1
         later = s.n
@@ -1224,7 +1224,7 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/ブロックの本体は式1つにします（文が 2 個あります）。expr の途中の値は、別の expr に分けて名前を付けます/, error.message)
+    assert_match(/the body of the block is a single expression \(it has 2 statements\)\. name intermediate values of expr by splitting them into separate exprs/, error.message)
     error = assert_raises(Fmspec::BuildError) do
       base do
         define(:f) do |x|
@@ -1233,7 +1233,7 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/定義の本体は式1つにします（文が 2 個あります）/, error.message)
+    assert_match(/the body of a definition is a single expression \(it has 2 statements\)/, error.message)
     error = assert_raises(Fmspec::BuildError) do
       base do
         function(:f, x: int(0..3), returns: int(0..3)) do |x|
@@ -1242,7 +1242,7 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/decreases の前には代入を書けません。代入は decreases のブロックの中に書きます/, error.message)
+    assert_match(/no assignment may precede decreases\. Write assignments inside the decreases block/, error.message)
   end
 
   # expr の本体の量化も、定義の本体の量化の中に入るなら、同じ名前の束縛変数を拒否する。
@@ -1258,29 +1258,29 @@ class InvariantAstTest < Minitest::Test
         end
       end
     end
-    assert_match(/操作 go の guard: .*束縛変数 c は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります/, error.message)
+    assert_match(/the bound variable c would end up inside a quantifier that binds the same name, after expanding a definition or expr\. Rename one of them/, error.message)
   end
 
   def test_process_state_errors_are_reported
-    rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
+    rejected(/the state of process worker is referenced as worker\[index\]\.name/, :composite) do
       invariant(:i) { |s| s.worker == 0 }
     end
-    rejected(/プロセス worker の状態は、worker\[番号\]\.名前 の形で参照します/, :composite) do
+    rejected(/the state of process worker is referenced as worker\[index\]\.name/, :composite) do
       invariant(:i) { |s| s.worker[0] == 0 }
     end
-    rejected(/プロセス worker のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます/, :composite) do
+    rejected(/write the instance index of process worker as an integer literal, a process block parameter, or an integer build\-time value/, :composite) do
       invariant(:i) { |s| s.worker[s.n].holding }
     end
-    rejected(/プロセス worker のインスタンスの番号は 0\.\.1 です/, :composite) do
+    rejected(/the instance index of process worker must be in 0\.\.1: 2/, :composite) do
       invariant(:i) { |s| s.worker[2].holding }
     end
-    rejected(/未定義の状態変数または定数です: worker\[0\]\.missing/, :composite) do
+    rejected(/undefined state variable or constant: worker\[0\]\.missing/, :composite) do
       invariant(:i) { |s| s.worker[0].missing }
     end
-    rejected(/worker\[0\]\.crashed は crash: :abort か retries: のプロセスで使えます/, :composite) do
+    rejected(/worker\[0\]\.crashed is available in processes with crash: :abort or retries:/, :composite) do
       invariant(:i) { |s| s.worker[0].crashed }
     end
-    rejected(/\[\] は x\[k\] の形で書きます/, :composite) do
+    rejected(/write \[\] as x\[k\]/, :composite) do
       invariant(:i) { |s| s.worker.[](0).holding }
     end
   end
@@ -1316,48 +1316,48 @@ class InvariantAstTest < Minitest::Test
   end
 
   def test_iteration_errors_are_reported
-    rejected(/all\? には、インスタンスを受け取るブロックを直接付けます/, :composite) do
+    rejected(/attach a block that takes the instance directly to all\? \(e\.g\. s\.worker\.all\? \{ \|w\| \.\.\. \}\)/, :composite) do
       invariant(:i) { |s| s.worker.all? }
     end
     body = proc { |_w| true }
-    rejected(/count には、インスタンスを受け取るブロックを直接付けます/, :composite) do
+    rejected(/attach a block that takes the instance directly to count \(e\.g\. s\.worker\.count \{ \|w\| \.\.\. \}\)/, :composite) do
       invariant(:i) { |s| s.worker.count(&body) == 0 }
     end
-    rejected(/count の引数は0個です（1個あります）/, :composite) do
+    rejected(/count takes 0 argument\(s\) \(got 1\)/, :composite) do
       invariant(:i) { |s| s.worker.count(1) { |w| w.holding } == 0 }
     end
-    rejected(/ブロックは、インスタンスと、その番号（省略できる）を受け取ります/, :composite) do
+    rejected(/the block takes the instance and, optionally, its index \(e\.g\. \|w\| or \|w, i\|\)/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w, i, extra| true } }
     end
-    rejected(/ブロックは、インスタンスと、その番号（省略できる）を受け取ります/, :composite) do
+    rejected(/the block takes the instance and, optionally, its index \(e\.g\. \|w\| or \|w, i\|\)/, :composite) do
       invariant(:i) { |s| s.worker.all? { true } }
     end
-    rejected(/束縛変数 s は、外側の名前と重なっています/, :composite) do
+    rejected(/the bound variable s clashes with an outer name\. Use another name/, :composite) do
       invariant(:i) { |s| s.worker.all? { |s| true } }
     end
-    rejected(/束縛変数 w は、外側の名前と重なっています/, :composite) do
+    rejected(/the bound variable w clashes with an outer name\. Use another name/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w| s.worker.any? { |w| w.holding } } }
     end
-    rejected(/束縛変数 i は、外側の名前と重なっています/, :composite) do
+    rejected(/the bound variable i clashes with an outer name\. Use another name/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w, i| forall(:color) { |i| w.holding } } }
     end
-    rejected(/w はプロセス worker のインスタンスです。w\.名前 で状態を参照します/, :composite) do
+    rejected(/w is an instance of process worker\. Use w\.name to reference its state/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w| w } }
     end
-    rejected(/未定義の状態変数または定数です: worker\[0\]\.missing/, :composite) do
+    rejected(/undefined state variable or constant: worker\[0\]\.missing/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w| w.missing } }
     end
-    rejected(/any\? の本体: bool の式が必要ですが、int の式です/, :composite) do
+    rejected(/body of any\?: an expression of bool is required, but this is an expression of int/, :composite) do
       invariant(:i) { |s| s.worker.any? { |_w, i| i } }
     end
-    rejected(/メソッド呼び出し count は使えません/, :composite) do
+    rejected(/the method call count cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/, :composite) do
       invariant(:i) { |s| s.set.count { |c| c == :red } == 0 }
     end
-    rejected(/メソッド呼び出し map は使えません/, :composite) do
+    rejected(/the method call map cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/, :composite) do
       invariant(:i) { |s| s.worker.map { |w| w.holding } }
     end
     # インスタンスの変数は、ブロックの外では使えない。
-    rejected(/メソッド呼び出し holding は使えません/, :composite) do
+    rejected(/the method call holding cannot be used\. Available: integer operations \(\+ \- \* \/ %\), comparisons \(< <= > >= == !=\), &&, \|\|, !, if and the conditional operator, implies, some, min, max, all, any, forall, exists, const, \[\], some\?, none\?, include\?, empty\?, size, first, last, pop, shift, unwrap, keys, add, push, delete, key\?, put, union, intersection, difference, subset\?/, :composite) do
       invariant(:i) { |s| s.worker.all? { |w| w.holding } && w.holding }
     end
   end

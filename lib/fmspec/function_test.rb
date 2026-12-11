@@ -18,8 +18,8 @@ module Fmspec
   class FunctionBinding < Binding
     # 実装の初期状態を返すブロック。
     def initial(&block)
-      raise BuildError, "initial にはブロックが必要です" unless block
-      raise BuildError, "initial は1つだけ書けます" if @initial
+      raise BuildError, Fmspec::Messages.t(:"function_test.initial_requires_a_block") unless block
+      raise BuildError, Fmspec::Messages.t(:"function_test.only_one_initial_is_allowed") if @initial
 
       @initial = block
     end
@@ -27,15 +27,15 @@ module Fmspec
     def initial_block = @initial
 
     def setup(*)
-      raise BuildError, "bind_function では、setup の代わりに initial で実装の初期状態を返します"
+      raise BuildError, Fmspec::Messages.t(:"function_test.bind_function_returns_the_initial_state")
     end
 
     def teardown(*)
-      raise BuildError, "bind_function には teardown を書けません（実装の状態は値なので、片付けるものがありません）"
+      raise BuildError, Fmspec::Messages.t(:"function_test.bind_function_takes_no_teardown_the")
     end
 
     def process(*)
-      raise BuildError, "bind_function は並行するプロセスを扱いません。プロセスのある仕様は bind と test で検査します"
+      raise BuildError, Fmspec::Messages.t(:"function_test.bind_function_does_not_handle_concurrent")
     end
 
     private
@@ -43,8 +43,8 @@ module Fmspec
     def setup_required? = false
 
     def validate!
-      raise BuildError, "bind_function は並行するプロセスを扱いません" unless @model.processes.empty?
-      raise BuildError, "bind_function には initial が必要です" unless @initial
+      raise BuildError, Fmspec::Messages.t(:"function_test.bind_function_does_not_handle_concurrent_2") unless @model.processes.empty?
+      raise BuildError, Fmspec::Messages.t(:"function_test.bind_function_requires_initial") unless @initial
 
       super
     end
@@ -170,8 +170,7 @@ module Fmspec
     def unfrozen(state, steps)
       return nil if state.frozen?
 
-      error = ArgumentError.new("実装の状態 #{state.class} が freeze されていません。bind_function の状態は、" \
-                                "変更できない値（Data や freeze した Struct など）にします")
+      error = ArgumentError.new(Fmspec::Messages.t(:"function_test.the_implementation_state_is_not_frozen", state: state.class))
       Outcome.new(:execution_error, steps, [steps.length - 1, 0].max, nil, error)
     end
 
@@ -190,7 +189,7 @@ module Fmspec
       first, *rest = reports
       answers = [ask(session.initial(first))] + rest.map { |report| ask(session.observe(report)) }
       unless answers.all? { |a| a["status"] == "continue" }
-        raise InternalError, "照合済みの応答の列を渡し直したセッションが、照合を続けませんでした: #{JSON.generate(answers.last)}"
+        raise InternalError, Fmspec::Messages.t(:"function_test.the_session_that_was_given_the", generate: JSON.generate(answers.last))
       end
 
       session

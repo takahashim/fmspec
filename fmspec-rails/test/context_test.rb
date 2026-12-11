@@ -56,7 +56,7 @@ class ContextTest < Minitest::Test
     result = Orders.test(binding(isolation: false), cases: 20, steps: 3, seed: 1)
     assert_equal :setup_error, result.status
     assert_instance_of Fmspec::Rails::IsolationError, result.exception
-    assert_match(/Order の行数が 0 から \d に変わったまま残っています/, result.exception.message)
+    assert_match(/the row count of Order stayed changed from 0 to \d/, result.exception.message)
     assert_raises(Fmspec::TestFailed) { result.assert_passed! }
   end
 
@@ -66,7 +66,7 @@ class ContextTest < Minitest::Test
     end
     result = Orders.test(leaky, cases: 1, steps: 1, seed: 1)
     assert_equal :setup_error, result.status
-    assert_match(/トランザクションの深さが合いません/, result.exception.message)
+    assert_match(/transaction depth does not match/, result.exception.message)
     # 余分に開いたトランザクションも、巻き戻してある。
     assert_equal 0, ActiveRecord::Base.lease_connection.open_transactions
     assert_equal 0, Order.count
@@ -130,14 +130,14 @@ class ContextTest < Minitest::Test
     end
     result = Orders.test(no_app, cases: 1, steps: 1, seed: 1)
     assert_equal :execution_error, result.status
-    assert_match(/app: を渡します/, result.exception.message)
+    assert_match(/give app: to Fmspec::Rails\.bind/, result.exception.message)
   end
 
   def test_options_are_checked
     assert_raises(ArgumentError) { binding(isolation: :truncate) }
     # Rails の binding でも、登録は仕様と照合する。
     error = assert_raises(Fmspec::BuildError) { Fmspec::Rails.bind(Orders, records: [Order]) { observe(:count) { 0 } } }
-    assert_match(/command が登録されていない操作があります: create/, error.message)
+    assert_match(/actions without a command: create/, error.message)
   end
 
   Workers = Fmspec.define(:workers) do
@@ -153,7 +153,7 @@ class ContextTest < Minitest::Test
       end
     end
     error = assert_raises(Fmspec::BuildError) { bind.call(:transaction) }
-    assert_match(/isolation: :transaction では隔離できません/, error.message)
+    assert_match(/cannot be isolated with isolation: :transaction/, error.message)
     # 複数の接続での実行は、PostgreSQL を使う isolation_test.rb で確かめる。
     assert_kind_of Fmspec::Binding, bind.call(:deletion)
   end

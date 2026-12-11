@@ -1,0 +1,596 @@
+---
+rails.records_must_be_an_array_of: 'records は Active Record のクラスの配列か :all です: %{records}'
+rails.isolation_must_be_transaction_deletion_or: 'isolation は :transaction、:deletion、false のいずれかです: %{isolation}'
+rails.is_bound_with_binding_job_so: "%{payload} は Binding#job に結合しているので、perform_next_job では実行しません"
+rails.transaction_depth_does_not_match_levels: トランザクションの深さが合いません（開始時より %{extra} 段ずれています）
+rails.the_row_count_of_stayed_changed: "%{name} の行数が %{baseline} から %{count} に変わったまま残っています"
+rails.failed_to_isolate_the_test_case: 'テストケースの隔離に失敗しました: %{problems}'
+rails.to_send_requests_give_app_to: 'リクエストを送るには、Fmspec::Rails.bind に app: を渡します'
+rails.the_active_job_adapter_was_replaced: Active Job のアダプターが、テストケースの途中で差し替えられました
+rails.setup_requires_a_block: setup にはブロックが必要です
+rails.only_one_setup_is_allowed: setup は1つだけ書けます
+rails.the_spec_has_no_process: '仕様にないプロセスです: %{name}'
+rails.the_job_class_of_job_must: 'job %{name} のジョブのクラスは ActiveJob::Base の子です: %{job_class}'
+rails.crash_of_job_must_be_exception: 'job %{name} の crash: は :exception か :kill です: %{crash}'
+rails.error_of_job_must_be_an: 'job %{name} の error: は例外のクラスです: %{error}'
+rails.a_binding_that_uses_process_cannot: 'process を使う binding は、isolation: :transaction では隔離できません。:deletion と専用のデータ、または専用のDBを使います'
+job.raised_by_fmspec_rails_to_unwind: fmspec-rails がテストケースの終わりに perform を巻き戻すために上げた例外です
+job.raised_by_fmspec_rails_as_the: fmspec-rails が %{name}[%{id}] のクラッシュとして上げた例外です
+job.retried_job_id: '再試行される %{job_class}（job_id: %{job_id}）'
+job.is_not_in_the_queue: "%{name}[%{id}]: キューに %{what} がありません"
+job.does_not_include_fmspec_rails_checkpoints: "%{job_class} は Fmspec::Rails::Checkpoints を include していません"
+job.checkpoint_of_is_not_a_step: "%{job_class} の checkpoint %{step} は、仕様のプロセス %{name} のステップにありません"
+job.checkpoint_of_is_inside_a_transaction: "%{job_class} の checkpoint %{step} がトランザクションの中にあります。仕様のステップはatomicなので、checkpoint はトランザクションの外に書きます"
+fmspec.fmspec_the_native_extension_version_does: 'fmspec: native extension のバージョン（%{version}）が gem（%{gem_version}）と一致しません。ビルドし直してください'
+binding.bind_requires_a_block: bind にはブロックが必要です
+binding.setup_requires_a_block: setup にはブロックが必要です
+binding.only_one_setup_is_allowed: setup は1つだけ書けます
+binding.teardown_requires_a_block: teardown にはブロックが必要です
+binding.only_one_teardown_is_allowed: teardown は1つだけ書けます
+binding.process_requires_a_block: process %{name} にはブロックが必要です
+binding.the_spec_has_no_process: '仕様にないプロセスです: %{name}'
+binding.process_is_registered_more_than_once: process %{name} の登録が重複しています
+binding.timeout_of_process_must_be_a: 'process %{name} の timeout: は正の数です: %{timeout}'
+binding.command_is_registered_more_than_once: command %{action} の登録が重複しています
+binding.setup_of_process_requires_a_block: process %{name} の setup にはブロックが必要です
+binding.only_one_setup_is_allowed_in: process %{name} の setup は1つだけ書けます
+binding.teardown_of_process_requires_a_block: process %{name} の teardown にはブロックが必要です
+binding.only_one_teardown_is_allowed_in: process %{name} の teardown は1つだけ書けます
+binding.process_has_no_step: プロセス %{name} にステップ %{name3} はありません
+binding.step_of_process_is_registered_more: process %{name} の step %{name3} の登録が重複しています
+binding.process_in_the_spec_has_no: '仕様のプロセス %{name} は crash: を持ちません'
+binding.crash_of_process_is_registered_more: process %{name} の crash の登録が重複しています
+binding.takes_exactly_one_of_a_block: "%{what} には、ブロックか method: のどちらか一方を渡します"
+binding.is_registered_more_than_once: "%{what} %{name} の登録が重複しています"
+binding.takes_exactly_one_of_a_block_2: "%{what} %{name} には、ブロックか method: のどちらか一方を渡します"
+binding.bind_requires_a_setup: bind には setup が必要です
+binding.actions_without_a_command: 'command が登録されていない操作があります: %{missing}'
+binding.commands_for_actions_that_are_not: '仕様にない操作の command があります: %{extra}'
+binding.observe_for_state_variables_that_are: '仕様にない状態変数の observe があります: %{unknown}'
+binding.inject_of_command_names_choices_that: 'command %{handler} の inject に、操作にない内部選択があります: %{unknown}'
+binding.the_keyword_arguments_of_the_block: command %{handler} のブロックのキーワード引数（%{keywords}）が、操作の引数と注入する選択（%{params}）と合いません
+binding_scaffold.binding_scaffold_for_replace_each_todo: "# %{model} の binding の雛形。TODO を、実装の呼び出しに書き換える。"
+binding_scaffold.todo_build_the_initial_state_of: "    # TODO: 仕様の初期状態を作る。初期値: %{initial}"
+binding_scaffold.process_instance_s: "  # プロセス %{name}（インスタンス %{info} 個%{crash}）"
+binding_scaffold.without_a_setup_steps_receive_a: "    # setup を書かなければ、ステップに Fmspec::Rails::Instance が渡る（`i[:名前]`、`i.context`、`i.id`）"
+binding_scaffold.crash_i_raise_notimplementederror_todo_crash: '    crash { |i| raise NotImplementedError, "TODO: %{name} の crash" }'
+binding_scaffold.parameters: '引数: %{params}'
+binding_scaffold.choices_can_be_injected_with_inject: '内部選択: %{choices}（inject: で注入できる）'
+binding_scaffold.observe_state_variables_a_state_variable: "  # 状態変数の観測。観測しない状態変数は、省略できる（部分観測）。"
+binding_scaffold.ghost_observe_it_from_a_record: "  # ghost: 実装の記録から観測する"
+builder.has_no_value_called_use_it: "%{what} は値を持ちません（%{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します。値に名前を付けて使い回すなら、操作の中では `名前 = expr { 式 }`、仕様全体では `define` を使います"
+builder.enum_is_already_declared_with_different: 列挙型 %{name} は、別のラベルで宣言済みです
+builder.state_variable: 状態変数
+builder.name_cannot_be_written_as_s: "%{what}の名前 %{name} は、式ブロックで s.%{name3} と書けません。英数字と _ の名前にします"
+builder.state_variable_2: 状態変数 %{name}
+builder.state_variable_takes_exactly_one_of: 状態変数 %{name} には initial と initial_in のどちらか一方を書きます
+builder.initial_in_of_state_variable_is: 状態変数 %{name} の initial_in が空です
+builder.domain_a_block_is_required: 'ドメイン: %{where}: ブロックが必要です'
+builder.domain_domain_takes_no_arguments: 'ドメイン: %{where}: domain は引数を取りません'
+builder.initial_condition_a_block_is_required: '初期条件: %{where}: ブロックが必要です'
+builder.initial_condition_initially_takes_no_arguments: '初期条件: %{where}: initially は引数を取りません'
+builder.only_one_initially_is_allowed: initially は1つだけ書けます
+builder.constant: 定数
+builder.write_constant_as_constant_name_value: constant は constant(名前, 値) か constant(名前, 型, 値) と書きます
+builder.override_value_of_constant: 定数 %{name} の上書きの値
+builder.constant_2: 定数 %{name}
+builder.value_of_constant: 定数 %{name} の値
+builder.action_requires_a_block: 操作 %{name} にはブロックが必要です
+builder.action: 操作
+builder.process_requires_a_block: プロセス %{name} にはブロックが必要です
+builder.process: プロセス
+builder.count_of_process_must_be_an: 'プロセス %{name} の count: は1以上の整数です: %{count}'
+builder.process_has_no_steps: プロセス %{name} にステップがありません
+builder.the_step_names_and_order_of: プロセス %{name} のステップの名前と順序は、インスタンスごとに同じにします
+builder.symmetric_of_process_needs_at_least: 'プロセス %{name} の symmetric: には、2つ以上のインスタンスが必要です'
+builder.symmetric_needs_at_least_two_blocks: symmetric には2つ以上のブロックが必要です
+builder.invariant_a_block_is_required: '不変条件 %{name}: %{where}: ブロックが必要です'
+builder.invariant_invariant_takes_only_a_name: '不変条件 %{name}: %{where}: invariant の引数は名前だけです。外側の値は constant で宣言して、const(:名前) で参照します'
+builder.invariant: 不変条件
+builder.reachability_check_a_block_is_required: '到達できることの検査 %{name}: %{where}: ブロックが必要です'
+builder.reachability_check_reachable_takes_a_single: '到達できることの検査 %{name}: %{where}: reachable の引数は、名前のシンボル1つです'
+builder.reachability_check: 到達できることの検査 %{name}
+builder.definition_a_block_is_required: '定義 %{name}: %{where}: ブロックが必要です'
+builder.definition_define_takes_a_single_name: '定義 %{name}: %{where}: define の引数は、定義の名前のシンボル1つです'
+builder.definition_a_definition_with_parameter_and: '定義 %{name}: %{where}: 引数と戻り値の型を書いた定義は、function で書きます（function(:%{name3}, 引数: 型, ..., returns: 型)）'
+builder.function_a_block_is_required: '関数 %{name}: %{where}: ブロックが必要です'
+builder.function_function_takes_the_name_symbol: '関数 %{name}: %{where}: function の引数は、関数の名前のシンボルと、引数と戻り値の型です'
+builder.function_give_the_return_type_as: '関数 %{name}: %{where}: 戻り値の型を returns: に書きます'
+builder.parameter_of_function: 関数 %{name} の引数 %{parameter}
+builder.return_value_of_function: 関数 %{name} の戻り値
+builder.terminal_condition_a_block_is_required: '終端条件: %{where}: ブロックが必要です'
+builder.terminal_condition_terminal_takes_no_arguments: '終端条件: %{where}: terminal は引数を取りません'
+builder.only_one_terminal_is_allowed: terminal は1つだけ書けます
+builder.migration: 移行
+builder.phases_of_migration_needs_at_least: '移行 %{name} の phases: には2つ以上の段階を書きます'
+builder.phase_names_of_migration_are_duplicated: 移行 %{name} の段階の名前が重複しています
+builder.invariant_2: 不変条件 %{qualified}
+builder.bounded_response_requires_a_block: 有界応答性 %{name} にはブロックが必要です
+builder.within_of_bounded_response_must_be: '有界応答性 %{name} の within: は0以上の整数です: %{within}'
+builder.on_terminal_of_bounded_response_must: '有界応答性 %{name} の on_terminal: は :violation か :allowed です: %{on_terminal}'
+builder.bounded_response_requires_a_trigger: 有界応答性 %{name} には trigger が必要です
+builder.bounded_response_requires_a_response: 有界応答性 %{name} には response が必要です
+builder.unbounded_response_a_block_is_required: '上限のない応答 %{name}: ブロックが必要です'
+builder.the_name_of_an_unbounded_response: '上限のない応答の名前はシンボルです: %{name}'
+builder.unbounded_response_requires: 上限のない応答 %{name} には %{what} が必要です
+builder.undefined_state_variable_or_constant: '未定義の状態変数または定数です: %{name}'
+builder.constant_is_referenced_as_const_s: 定数 %{name} は const(:%{name3}) で参照します（s.名前 と t.名前 は状態変数だけを指します）
+builder.the_state_of_process_cannot_be: 遷移後の状態からは、プロセス %{name} の状態を参照できません
+builder.the_state_of_process_is_referenced: プロセス %{name} の状態は、%{name3}[番号].名前 の形で参照します
+builder.the_phase_of_migration_is_referenced: 移行 %{name} の段階は、%{name3}.phase、%{name4}.during(:段階, ...)、%{name5}.reached(:段階) で参照します
+builder.undefined_state_variable: '未定義の状態変数です: %{name}'
+builder.undefined_constant: '未定義の定数です: %{name}'
+builder.transition_contract: 遷移契約
+builder.constants_that_were_not_declared_cannot: '宣言していない定数は上書きできません: %{unknown}'
+builder.initial_value_of_state_variable_is: 状態変数 %{name} の初期値 %{value} が %{type} の範囲外です
+builder.initial_value_of_state_variable: 状態変数 %{name} の初期値
+builder.initial_in_of_state_variable_accepts: 状態変数 %{name} の initial_in に型を書けるのは bool、int、enum だけです
+builder.initial_in_of_state_variable_must: 状態変数 %{name} の initial_in は、値の配列、範囲、または型です
+builder.process_crash_at_max_crashes_and: 'プロセス %{name}: crash_at:、max_crashes:、retries: は crash: と一緒に書きます'
+builder.process_on_crash_goes_with_crash: 'プロセス %{name}: on_crash は crash: と一緒に書きます'
+builder.crash_of_process_must_be_abort: 'プロセス %{name} の crash: は :abort か :restart です: %{mode}'
+builder.process_max_crashes_and_retries_go: 'プロセス %{name}: max_crashes: と retries: は crash: :restart で書きます'
+builder.process_a_durable_local_variable_is: 'プロセス %{name}: durable: のローカル変数は crash: :restart で使います'
+builder.process_max_crashes_and_retries_cannot: 'プロセス %{name}: max_crashes: と retries: は一緒に書けません'
+builder.retries_of_process_must_be_an: 'プロセス %{name} の retries: は1以上の整数です（再試行しないなら crash: :abort）: %{retries}'
+builder.max_crashes_of_process_must_be: 'プロセス %{name} の max_crashes: は1以上の整数です: %{max_crashes}'
+builder.crash_at_of_process_names_unknown: 'プロセス %{name} の crash_at: にないステップがあります: %{unknown}'
+builder.process_there_is_no_position_where: 'プロセス %{name}: クラッシュしうる位置がありません。crash_at: で指定します'
+builder.the_name_of_must_be_a: "%{what}の名前は Symbol か String で書きます: %{name}"
+builder.is_already_defined_as: "%{what} %{name} は、%{names}として定義済みです"
+builder.parameter_of_action: 操作 %{name} の引数 %{param}
+builder.the_block_of_action_takes: 操作 %{name} のブロックは |%{names}| を受け取ります
+builder.the_state_of_action: 操作 %{name} の状態
+builder.guard_of_action_a_block_is: '操作 %{name} の guard: %{where}: ブロックが必要です'
+builder.guard_of_action_guard_takes_no: '操作 %{name} の guard: %{where}: guard は引数を取りません'
+builder.guard_of_action: 操作 %{name} の guard
+builder.expr_of_action_a_block_is: '操作 %{name} の expr: %{where}: ブロックが必要です'
+builder.expr_of_action_expr_takes_no: '操作 %{name} の expr: %{where}: expr は引数を取りません'
+builder.expr_of_action: 操作 %{name} の expr
+builder.let_of_action_write_a_named: '操作 %{name} の let: %{location}: 名前付きの式は、名前 = expr { 式 } と書きます（let は expr に改めました）'
+builder.update_of_in_action: '操作 %{name} の %{target} の更新: %{location}'
+builder.a_block_is_required: "%{head}: ブロックが必要です"
+builder.update_takes_the_name_of_the: "%{head}: update の引数は、更新する状態変数の名前1つです"
+builder.action_is_assigned_more_than_once: '操作 %{name}: %{target} への代入が重複しています'
+builder.update_of_in_action_2: 操作 %{name} の %{target} の更新
+builder.output_of_action_a_block_is: '操作 %{name} の出力: ブロックが必要です'
+builder.action_returns_is_given_more_than: '操作 %{name}: returns が重複しています'
+builder.output_of_action: 操作 %{name} の出力
+builder.accept_if_of_action_a_block: '操作 %{name} の accept_if: ブロックが必要です'
+builder.accept_if_of_action_accept_if: '操作 %{name} の accept_if: accept_if は引数を取りません'
+builder.action_only_one_accept_if_is: '操作 %{name}: accept_if は1つだけ書けます'
+builder.accept_if_of_action: 操作 %{name} の accept_if
+builder.choice_of_action: '操作 %{name} の内部選択: %{location}'
+builder.write_choose_type_instead_of_choose: "%{head}: choose(:%{domain}, 型) は、%{domain3} = choose(型) と書きます。代入先の局所変数の名前が、内部選択の名前になります"
+builder.choose_takes_a_type_or_domain: "%{head}: choose の引数は、型か domain { ... } の1つです"
+builder.the_same_choose_ran_more_than: "%{head}: 同じ choose が2回以上実行されました。choose は、%{ast_owner} のブロックの直下に、1回だけ実行される文として書きます"
+builder.choice_of_action_2: 操作 %{name} の内部選択 %{name3}
+builder.choice_domain_of_action_a_block: '操作 %{name} の内部選択のドメイン: ブロックが必要です'
+builder.choice_domain_of_action_domain_takes: '操作 %{name} の内部選択のドメイン: domain は引数を取りません'
+builder.choice_domain_of_action: 操作 %{name} の内部選択のドメイン
+builder.transition_contract_of_action_a_block: '操作 %{name} の遷移契約 %{name3}: ブロックが必要です'
+builder.action_ensures_takes_a_single_transition: '操作 %{name}: ensures の引数は、遷移契約の名前のシンボル1つです'
+builder.action_build_time_value_differs_between: '操作 %{name}: 構築時の値 %{key} が式ブロックによって違います'
+builder.action_parameter_is_already_defined: '操作 %{name}: 引数 %{name3} は定義済みです'
+builder.choice: 内部選択 %{name}
+builder.action_the_output_type_must_be: '操作 %{name}: 出力の型は bool、int、enum に限ります（%{kind_name}）'
+builder.action_write_outside_on_accept_and: '操作 %{name}: %{what} は on_accept と on_reject の外に書きます'
+builder.action_requires_a_block_2: '操作 %{name}: %{what} にはブロックが必要です'
+builder.action_only_one_is_allowed: '操作 %{name}: %{what} は1つだけ書けます'
+builder.action_write_accept_if_before: '操作 %{name}: %{what} の前に accept_if を書きます'
+builder.domain_of_parameter_of_action: 操作 %{name} の引数 %{param} のドメイン
+builder.parameter: 引数 %{param}
+builder.of_action_the_domain_must_be: '操作 %{name} の%{what}: ドメインは set_of か list_of の式です（%{kind_name} の式です）'
+builder.action_is_assigned_more_than_once_2: '操作 %{name}: %{name3} への代入が重複しています'
+builder.action_write_returns_in_both_on: '操作 %{name}: returns は on_accept と on_reject の両方に書きます'
+builder.action_the_output_types_of_on: '操作 %{name}: on_accept と on_reject の出力の型が合いません'
+builder.transition_contract_2: 遷移契約 %{name}
+compose.fmspec_compose_needs_at_least_one: Fmspec.compose には1つ以上のモデルが必要です
+compose.given_to_fmspec_compose_is_not: 'Fmspec.compose の %{prefix} は Fmspec::Model ではありません: %{model}'
+compose.the_composition_prefix_cannot_contain: 合成の接頭辞 %{prefix} に . は使えません
+compose.sync_needs_at_least_one_action: sync %{name} には、同期させる操作を1つ以上書きます
+compose.action: 操作
+compose.action_is_already_defined: 操作 %{name} は定義済みです
+compose.sync_has_no_action: 'sync %{name}: %{prefix} に操作 %{action} がありません'
+compose.sync_is_a_process_crash_and: 'sync %{name}: %{prefix}.%{action} はプロセスのクラッシュなので、同期できません'
+compose.sync_is_already_synchronized_by_sync: 'sync %{name}: %{key} は sync %{synced} で同期済みです'
+compose.invariant_a_block_is_required: '不変条件 %{name}: %{where}: ブロックが必要です'
+compose.invariant_invariant_takes_only_a_name: '不変条件 %{name}: %{where}: invariant の引数は名前だけです'
+compose.invariant: 不変条件
+compose.invariant_is_already_defined: 不変条件 %{qualified} は定義済みです
+compose.terminal_condition_a_block_is_required: '終端条件: %{where}: ブロックが必要です'
+compose.terminal_condition_terminal_takes_no_arguments: '終端条件: %{where}: terminal は引数を取りません'
+compose.only_one_terminal_is_allowed: terminal は1つだけ書けます
+compose.initial_condition_a_block_is_required: '初期条件: %{where}: ブロックが必要です'
+compose.initial_condition_initially_takes_no_arguments: '初期条件: %{where}: initially は引数を取りません'
+compose.only_one_initially_is_allowed: initially は1つだけ書けます
+compose.the_state_of_a_composed_model: 合成したモデルの状態は、%{name}.名前 の形で参照します
+compose.the_state_of_a_composed_model_2: '合成したモデルの状態は、接頭辞.名前 の形で参照します: %{name}'
+compose.constant_cannot_be_referenced_from_an: 合成したモデルの式からは定数 %{name} を参照できません
+compose.undefined_state_variable: '未定義の状態変数です: %{name}'
+compose.a_name_defined_in_a_composition: "%{what} %{name}: 合成のブロックで定義する名前に . は使えません"
+compose.no_such_model_in_the_composition: '合成にないモデルです: %{prefix}'
+compose.enum_has_different_values_in_and: 列挙型 %{e} が、%{prefix} と別のモデルで異なる値を持ちます。どちらかの名前を変えてください
+compose.sync_parameter_appears_in_the_arguments: 'sync %{sync}: 引数 %{duplicate} が、複数のモデルの公開引数と内部選択にあります'
+compose.sync_the_type_of_parameter_differs: 'sync %{sync}: 公開引数 %{binding} の型が、%{part} と別のモデルで異なります'
+compose.sync_at_most_one_action_may: 'sync %{sync}: 出力を持つ操作は1つまでです'
+coverage.steps_whose_transition_was_ambiguous_not: "  遷移が1つに定まらなかったステップ: %{ambiguous_steps}（カバレッジに数えていません）"
+coverage.uncovered_transitions: "  覆っていない遷移（%{count} 件%{limited}）:"
+coverage.the_search_was_cut_off_so: "  探索を打ち切ったので、分母は到達可能な状態と遷移の一部です"
+dsl.fmspec_requires_the_native_extension: 'fmspec: %{purpose}には native extension が要ります（%{e}）'
+dsl.fmspec_define_requires_a_block: Fmspec.define にはブロックが必要です
+dsl.fmspec_refinement_requires_a_block: Fmspec.refinement にはブロックが必要です
+expr.integer_literal_does_not_fit_in: '整数リテラルが符号付き64ビット整数に収まりません: %{value}'
+expr.cannot_decide_the_type_of_write: "%{value} の型が決まりません。型の決まる位置に書くか、型.value(値)、some(値)、none(型) で書いてください"
+expr.not_a_value_that_can_be: '式にできない値です: %{value}'
+expr.found_in: "（%{found} にあります）"
+expr.cannot_decide_which_enum_the_label: "%{label} がどの列挙型のラベルか決まりません%{hint}。型[%{label3}] と書いてください"
+expr.an_array_of_elements_is_required: "%{kind_name} の値として、要素が %{kind} 個の Array が必要です: %{value}"
+expr.element_of_tuple: tuple の要素
+expr.a_hash_with_fields_is_required: "%{kind_name} の値として、フィールド %{names} の Hash が必要です: %{value}"
+expr.field: フィールド %{n}
+expr.content_of_option: option の中身
+expr.a_set_or_an_array_is: "%{kind} の値として Set か Array が必要です: %{value}"
+expr.element_of: "%{kind} の要素"
+expr.a_hash_is_required_as_a: "%{kind} の値として Hash が必要です: %{value}"
+expr.key_of: "%{kind} のキー"
+expr.value_of: "%{kind} の値"
+expr.an_array_of_at_most_elements: "%{kind} の値として、要素が %{kind3} 個以下の Array が必要です: %{value}"
+expr.an_expression_of_is_required_but: "%{what}: %{kind_name} の式が必要ですが、%{kind_name3} の式です"
+expr.cannot_be_used_on_an_expression: 式に == は使えません。eq を使ってください
+expr.cannot_be_used_on_an_expression_2: 式に != は使えません。ne を使ってください
+expr.cannot_be_used_on_an_expression_3: 式に ! は使えません。not_ を使ってください
+expr.the_index_of_must_be_an: "%{kind_name} の要素の位置は 0 から %{kind} の整数です: %{key}"
+expr.has_no_field: "%{kind_name} にフィールド %{key} はありません"
+expr.index_of_list: list の位置
+expr.key_of_map: map のキー
+expr.is_used_on_tuple_record_list: "[] は tuple、record、list_of、map_of の式に使います（%{kind_name} の式です）"
+expr.element_of_set: set の要素
+expr.element_of_list: list の要素
+expr.include_is_used_on_set_of: include? は set_of と list_of の式に使います（%{kind_name} の式です）
+expr.delete_is_used_on_set_of: delete は set_of と map_of の式に使います（%{kind_name} の式です）
+expr.value_of_map: map の値
+expr.requires_a_block: "%{op} にはブロックが必要です"
+expr.body_of: "%{op} の本体"
+expr.compares_expressions_of_the_same_type: "%{op}: 同じ型の式どうしを比べます（%{kind_name} と %{kind_name3}）"
+expr.is_used_on_option_expressions_this: "%{what} は option の式に使います（%{kind_name} の式です）"
+expr.is_used_on_expressions_this_is: "%{what} は %{classes} の式に使います（%{kind_name} の式です）"
+expr.used_on_set_of_values_of: "%{op}: 同じ型の set_of どうしに使います（%{kind_name} と %{kind_name3}）"
+expr.all_and_any: all? と any?
+expr.condition_of_if: if の条件
+expr.if_both_branches_must_have_the: 'if: 2つの枝は同じ型にします（%{kind_name} と %{kind_name3}）'
+function_test.initial_requires_a_block: initial にはブロックが必要です
+function_test.only_one_initial_is_allowed: initial は1つだけ書けます
+function_test.bind_function_returns_the_initial_state: bind_function では、setup の代わりに initial で実装の初期状態を返します
+function_test.bind_function_takes_no_teardown_the: bind_function には teardown を書けません（実装の状態は値なので、片付けるものがありません）
+function_test.bind_function_does_not_handle_concurrent: bind_function は並行するプロセスを扱いません。プロセスのある仕様は bind と test で検査します
+function_test.bind_function_does_not_handle_concurrent_2: bind_function は並行するプロセスを扱いません
+function_test.bind_function_requires_initial: bind_function には initial が必要です
+function_test.the_implementation_state_is_not_frozen: 実装の状態 %{state} が freeze されていません。bind_function の状態は、変更できない値（Data や freeze した Struct など）にします
+function_test.the_session_that_was_given_the: '照合済みの応答の列を渡し直したセッションが、照合を続けませんでした: %{generate}'
+invariant_ast.failed_to_parse: "%{path}:%{position}:%{position3}: 構文解析に失敗しました。%{error}"
+invariant_ast.checking_that_the_syntax_trees_of: 式ブロックの構文木とIRの対応の検査
+invariant_ast.cannot_check_the_invariant_correspondence: 'invariant の対応を検査できません: %{body}'
+invariant_ast.terminal_condition: 終端条件
+invariant_ast.initial_condition: 初期条件
+invariant_ast.invariant: 不変条件 %{record}
+invariant_ast.of_bounded_response: 有界応答性 %{record} の %{record3}
+invariant_ast.guard_of_action: 操作 %{record} の guard
+invariant_ast.update_of_in_action: 操作 %{record} の %{record3} の更新
+invariant_ast.output_of_action: 操作 %{record} の出力
+invariant_ast.goto_of_action: 操作 %{record} の goto
+invariant_ast.domain_of_parameter_of_action: 操作 %{record} の %{record3} 番目の引数のドメイン
+invariant_ast.domain_of_choice_of_action: 操作 %{record} の %{record3} 番目の内部選択のドメイン
+invariant_ast.transition_contract: 遷移契約 %{record}
+invariant_ast.mapping: 写像 %{record}
+invariant_ast.recursive_definition: 再帰的な定義 %{record}
+invariant_ast.the_ir_built_from_the_syntax: "%{what}: 構文木から作ったIRが、構文木と対応しません（invariant の変換器の誤り）"
+invariant_ast.the_core_treated_this_as_a: "%{what}: 中核が対応を定めていない構文として扱いました（変換器と中核の受理文法のずれ）"
+invariant_ast.invariant_2: 不変条件 %{name}
+invariant_ast.the_block_of_the_action_takes: "%{head}: 操作のブロックの引数は、状態と公開引数（%{args}個）です"
+invariant_ast.definition: 定義 %{name}
+invariant_ast.is_the_name_of_an_expression: "%{name} は式の関数の名前なので、定義の名前にできません"
+invariant_ast.is_a_type_name_so_it: "%{name} は型の名前なので、定義の名前にできません"
+invariant_ast.is_already_defined: "%{name} は定義済みです"
+invariant_ast.the_block_of_a_definition_takes: '定義のブロックは、通常の位置引数だけを受け取ります（例: |c, m|）'
+invariant_ast.the_body_of_a_definition_is: 定義の本体は式1つにします（文が %{statements} 個あります）
+invariant_ast.function: 関数 %{name}
+invariant_ast.the_block_parameters_must_have_the: ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（%{types}）
+invariant_ast.the_parameter_name_clashes_with_a: 引数の名前 %{fresh} は、量化の変数の名前と重なるので使えません。別の名前にします
+invariant_ast.write_an_expression_as_the_body: 関数の本体に式を書きます
+invariant_ast.numbered_block_parameters_cannot_be_used: '番号付きのブロックの引数（%{name}）は使えません。ブロックの引数に名前を付けます（例: { |x| ... }）'
+invariant_ast.a_definition_body_can_reference_only: 定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（%{name}）
+invariant_ast.the_block_parameter_clashes_with_a: ブロックの引数 %{name} が、定義の引数と重なっています。別の名前にします
+invariant_ast.the_block_parameter_clashes_with_an: ブロックの引数 %{name} が、外側のローカル変数と重なっています。別の名前にします
+invariant_ast.invariant_cannot_project_the_syntax_tree: 'invariant: 構文木を写せません（%{node}）'
+invariant_ast.attach_the_block_directly_to_the: ブロックは宣言のメソッドに直接付けます。別に作った Proc を & で渡すことや、send、別名、ラッパーのメソッドを経由することはできません
+invariant_ast.must_be_a_symbol_literal: "%{head}: %{fetch}はシンボルリテラルで書きます: %{name}"
+invariant_ast.cannot_read_the_source_of_the: "%{head}: ブロックのソースを読めないので、構文木に変換できません（%{file}）。invariant のブロックは、Fmspec.define のブロックと同じファイルに書きます"
+invariant_ast.cannot_get_the_range_of_the: "%{head}: ブロックの範囲を得られません（%{file}:%{line}）。%{direct}"
+invariant_ast.the_loaded_source_has_no_block: "%{head}: 読み込んだソースに、%{file}:%{range}:%{range3} から始まる同じ範囲のブロックがありません。%{direct}"
+invariant_ast.the_name_of_the_invariant: 不変条件の名前
+invariant_ast.the_name_of_the_state_variable: 更新する状態変数の名前
+invariant_ast.the_name_of_the_transition_contract: 遷移契約の名前
+invariant_ast.the_name_of_the_definition: 定義の名前
+invariant_ast.the_name_of_the_function: 関数の名前
+invariant_ast.the_name_of_the_destination_step: 行き先のステップの名前
+invariant_ast.the_name_of_the_state_variable_2: 抽象モデルの状態変数の名前
+invariant_ast.the_block_of_or_the_on: "%{owner} のブロックか、その中の on_accept と on_reject のブロック"
+invariant_ast.the_block_of: "%{owner} のブロック"
+invariant_ast.write_directly_in_it_cannot_be: "%{head}: %{method} は、%{where}に直接書きます（ほかのブロックの中には書けません）"
+invariant_ast.the_action_block_has_no_parameters: "%{head}: 操作のブロックの引数がありません"
+invariant_ast.assigns_to_the_action_block_parameter: "%{head}: 操作のブロックの引数 %{name} に代入しています"
+invariant_ast.assigns_more_than_once_to_defined: "%{head}: expr で定義した %{name} に、2回以上代入しています"
+invariant_ast.the_step_block_is_not_inside: "%{head}: step のブロックが process のブロックの中にありません"
+invariant_ast.assigns_to_the_process_block_parameter: "%{head}: プロセスのブロックの引数 %{name} に代入しています"
+invariant_ast.write_expr_in_the_action_block: "%{head}: expr は、操作のブロックに `名前 = expr { 式 }` の文として書きます"
+invariant_ast.the_expression_of_expr_cannot_contain: "%{head}: expr の式には、ブロック（量化や繰り返し）を書けません"
+invariant_ast.the_expression_of_expr_cannot_reference: "%{head}: expr の式は、定義する名前 %{write} を参照できません"
+invariant_ast.the_block_parameter_inside_the_action: "%{head}: 操作の中のブロックの引数 %{node} は、expr %{write} の式が参照する名前と重なっています。別の名前にします"
+invariant_ast.choose_can_be_used_only_when: "%{head}: choose は、Ruby を Prism のパーサーで動かしたときだけ使えます（--parser=parse.y では、呼び出しの位置から名前を決められません）"
+invariant_ast.cannot_read_the_call_position_of: "%{head}: choose の呼び出しの位置を読めません。choose は、Fmspec.define のブロックと同じファイルに書きます"
+invariant_ast.node_numbers_of_the_syntax_tree: "%{head}: 実行中の Ruby と prism gem（%{prism_version}）で、構文木の節点の番号が一致しません。Ruby に組み込みの Prism と同じ版の prism gem を使います"
+invariant_ast.cannot_identify_the_choose_call_in: "%{head}: choose の呼び出しを、読み込んだソースの構文木で特定できません"
+invariant_ast.write_choose_directly_in_the_block: "%{head}: choose は、%{owner} のブロックの直下に、名前 = choose(型) の文として書きます"
+invariant_ast.it_is_attached_to: "（%{name} に付いています）"
+invariant_ast.the_block_is_not_attached_directly: "%{head}: ブロックが %{method} に直接付いていません%{through}。%{direct}"
+invariant_ast.call_without_a_receiver: "%{head}: %{method} は受け手を付けずに呼びます"
+invariant_ast.takes_no_arguments: "%{head}: %{method} は引数を取りません"
+invariant_ast.takes_a_single_symbol_literal: "%{head}: %{method} の引数は、%{fetch}のシンボルリテラル1つです"
+invariant_ast.the_name_written_in_the_source: "%{head}: ソースに書いた名前（:%{unescaped}）が、渡された名前（%{name}）と一致しません"
+invariant_ast.forall_range_x: forall(範囲) { |x| 式 }
+invariant_ast.exists_range_x: exists(範囲) { |x| 式 }
+invariant_ast.unless_cannot_be_used_use_if: unless は使えません。if 条件 ... else ... end を使います
+invariant_ast.case_cannot_be_used_use_if: case は使えません。if 条件 ... elsif 条件 ... else ... end を使います
+invariant_ast.case_in_cannot_be_used_use: case/in は使えません。if 条件 ... elsif 条件 ... else ... end を使います
+invariant_ast.assignment_cannot_be_used: 代入は使えません
+invariant_ast.ruby_constants_cannot_be_referenced_declare: Ruby の定数は参照できません。constant で宣言して、const(:名前) で参照します
+invariant_ast.ruby_constants_cannot_be_referenced_in: Ruby の定数は、A::B の形では参照できません。constant で宣言するか、名前だけで参照します
+invariant_ast.lambda_cannot_be_used: lambda は使えません
+invariant_ast.self_cannot_be_used: self は使えません
+invariant_ast.available_integer_operations_comparisons_if_and: 使えるのは、整数の演算（+ - * / %%）、比較（< <= > >= == !=）、&&、||、!、if と条件演算子、implies、some、min、max、all、any、forall、exists、const、[]、some?、none?、include?、empty?、size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、union、intersection、difference、subset? です
+invariant_ast.body_of: "%{what} の本体"
+invariant_ast.write_decreases_measure_as_the_body: decreases(減少量) { 式 } は、括弧で囲まずに本体に書きます
+invariant_ast.body_of_definition: 定義 %{name} の本体
+invariant_ast.no_assignment_may_precede_decreases_write: decreases の前には代入を書けません。代入は decreases のブロックの中に書きます
+invariant_ast.attach_the_block_of_the_body: decreases には、本体の式のブロックを直接付けます
+invariant_ast.the_decreases_block_takes_no_parameters: decreases のブロックは引数を取りません
+invariant_ast.measure_of_definition: 定義 %{name} の減少量
+invariant_ast.name_intermediate_values_of_expr_by: expr の途中の値は、別の expr に分けて名前を付けます
+invariant_ast.the_block_takes_the_next_state: 'ブロックは遷移後の状態と出力を受け取ります（例: |t| か |t, out|）'
+invariant_ast.the_block_takes_the_next_state_2: 'ブロックは遷移後の状態を受け取ります（例: |t|）'
+invariant_ast.the_block_of_a_domain_takes: 'ドメインのブロックは、状態と前の公開引数を受け取ります（例: |s| か |s, a|）'
+invariant_ast.the_block_of_takes_no_parameters: "%{what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します"
+invariant_ast.the_block_takes_one_ordinary_positional: 'ブロックは通常の位置引数を1つ受け取ります（例: |s|）'
+invariant_ast.the_bound_variable_clashes_with_an: 束縛変数 %{name} は、外側の名前と重なっています。別の名前にします
+invariant_ast.the_bound_variable_clashes_with_a: 束縛変数 %{name} は、本体の途中の値 %{local} の右辺が参照する名前と重なっています。別の名前にします
+invariant_ast.name_an_intermediate_value_with_an: 途中の値には、最後の式の前に 名前 = 式 の代入で名前を付けます
+invariant_ast.the_body_of_the_block_is: ブロックの本体は式1つにします（文が %{statements} 個あります）
+invariant_ast.end_the_body_with_an_expression: 本体の最後には、代入ではなく式を書きます
+invariant_ast.cannot_assign_to_the_outer_local: 外側のローカル変数 %{name} には代入できません。別の名前にします
+invariant_ast.is_already_assigned_in_this_body: "%{name} は、この本体ですでに代入しています。代入は名前ごとに1回にします"
+invariant_ast.is_the_name_of_a_function: "%{name} は関数か定義の名前なので、代入する名前にできません。別の名前にします"
+invariant_ast.clashes_with_a_block_parameter_or: "%{name} は、ブロックの引数か外側の名前と重なっています。別の名前にします"
+invariant_ast.the_right_hand_side_of_an: 代入の右辺には、ブロック（量化や繰り返し）を書けません
+invariant_ast.the_right_hand_side_of_an_2: 代入の右辺は、代入する名前 %{name} を参照できません
+invariant_ast.can_be_written_only_where_the: "%{describe} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の if の枝）にだけ書けます"
+invariant_ast.the_enum_label_cannot_be_compared: Enum のラベル %{value} は、%{kind_name} の式とは比べられません。値のある Option は some(%{value3}) と書きます
+invariant_ast.the_enum_label_cannot_be_compared_2: Enum のラベル %{value} は、%{kind_name} の式とは比べられません
+invariant_ast.a_value_written_as_an_array: 配列で書いた値は、%{kind_name} の式とは比べられません
+invariant_ast.a_value_written_as_a_hash: Hash で書いた値は、%{kind_name} の式とは比べられません
+invariant_ast.cannot_be_compared_with_an_expression: "%{describe} は、%{kind_name} の式とは比べられません"
+invariant_ast.nil_cannot_be_compared_with_an: nil は、%{kind_name} の式とは比べられません
+invariant_ast.a_set_value_written_as_set: Set[...] で書いた Set の値は、%{kind_name} の式とは比べられません
+invariant_ast.a_build_time_hash_cannot_be: 構築時の値の Hash は、Map の値として使えません。Hash リテラルを式ブロックに書きます
+invariant_ast.map_key: Map のキー
+invariant_ast.map_value: Map の値
+invariant_ast.cannot_decide_the_type_of: "%{describe} の型が決まりません"
+invariant_ast.some_nil_cannot_be_written: some(nil) は書けません
+invariant_ast.enum_label: Enum のラベル %{value}
+invariant_ast.an_if_whose_branches_are_both: 両方の枝が型の決まらないリテラルの if
+invariant_ast.a_record_value_written_as_a: Hash で書いた Record の値
+invariant_ast.a_set_value_written_as_set_2: Set[...] で書いた Set の値
+invariant_ast.a_map_value_written_as_a: Hash で書いた Map の値
+invariant_ast.some_of_a_literal_of_undecided: 型の決まらないリテラルの some(...)
+invariant_ast.a_tuple_value_written_as_an: 配列で書いた Tuple の値
+invariant_ast.constant_is_not_defined: 定数 %{node} は定義されていません
+invariant_ast.syntax_that_cannot_be_used_in: invariant の式に使えない構文です（%{node}）
+invariant_ast.a_symbol_with_interpolation_cannot_be: 式を埋め込んだシンボルは使えません
+invariant_ast.write_a_tuple_value_as_a: Tuple の値は [a, b] の形で書きます
+invariant_ast.an_array_cannot_contain_a_splat: 配列の中に、引数展開やキーと値の組は書けません
+invariant_ast.write_a_hash_value_as_name: 'Hash の値は { 名前: 値, ... } か { キー => 値, ... } の形で書きます'
+invariant_ast.the_field_is_written_twice_in: Record の値に、フィールド %{name} を2度書いています
+invariant_ast.a_block_cannot_be_given_to: Set[...] にブロックは渡せません
+invariant_ast.set_cannot_contain_a_splat_or: Set[...] の中に、引数展開やキーと値の組は書けません
+invariant_ast.is_the_next_state_use_name: "%{node} は遷移後の状態です。%{node3}.名前 で状態変数を、const(:名前) で定数を参照します"
+invariant_ast.is_an_instance_of_process_use: "%{node} はプロセス %{process} のインスタンスです。%{node3}.名前 で状態を参照します"
+invariant_ast.is_the_state_use_name_for: "%{node} は状態です。%{node3}.名前 で状態変数を、const(:名前) で定数を参照します"
+invariant_ast.the_local_variable_cannot_be_referenced: ローカル変数 %{node} は参照できません。constant で宣言して、const(:名前) で参照します
+invariant_ast.constant: 定数 %{name}
+invariant_ast.local_variable: ローカル変数 %{name}
+invariant_ast.is_assigned_more_than_once_so: "%{what} は2回以上代入されているので、値を埋め込めません。代入を1回にします"
+invariant_ast.has_no_assignment_that_decides_its: "%{what} に値を決める代入がないので、値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、1回だけ代入します"
+invariant_ast.the_assignment_to_is_inside_a: "%{what} への代入は、条件や繰り返しの中にあるか、||= などで書いていて、実行されたとは限らないので、値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、名前 = 値 の形で代入します"
+invariant_ast.holds_the_state_parameters_or_choices: "%{what} には、操作のブロックの状態、引数、内部選択が入っています。式ブロックからは、ブロックの引数と、名前 = choose(型) で代入した局所変数の名前で参照します"
+invariant_ast.holds_the_enum_write_a_quantifier: "%{what} には列挙型 %{value} が入っています。量化の範囲は forall(:%{value3}) のように型の名前のシンボルで、ラベルは :%{value4} のようにシンボルだけで書きます（型は相手から決まります）"
+invariant_ast.holds_a_type_write_a_value: "%{what} には型が入っています。値は、型.value(値) ではなく、値のリテラルで書きます（型は相手から決まります）"
+invariant_ast.the_value_of_cannot_be_embedded: "%{what} の値（%{value}）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と、nil 以外のそれらを要素とする Set、キーがシンボルで値がそれらの Hash です"
+invariant_ast.write_a_single_expression_inside_parentheses: 括弧の中は式1つにします
+invariant_ast.cannot_be_used_use: "%{written} は使えません。%{operator} を使います"
+invariant_ast.cannot_be_used: "&. は使えません"
+invariant_ast.a_definition_that_calls_itself_writes: 自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます
+invariant_ast.the_body_of_an_expanded_definition: 展開する定義の本体からは、それより前に定義したものだけを呼べます（%{name}）
+invariant_ast.cannot_be_used_use_2: "%{name} は使えません。%{fetch} を使います"
+invariant_ast.the_state_reference_takes_neither_arguments: 状態の参照 %{parameter}.%{name} には、引数もブロックも付けられません
+invariant_ast.a_definition_body_cannot_take_the: '定義の本体では、状態を引数に取って %{node}.%{name} と参照できません。状態変数の値を引数で渡します（例: 定義の名前(s.%{name3})）'
+invariant_ast.a_lambda_cannot_be_called_to: lambda は呼べません。式に名前を付けるには、define(:名前) { |引数| 式 } で定義し、名前(引数) で呼びます
+invariant_ast.type_value_value_cannot_be_used: 型.value(値) は使えません。値をリテラル（シンボル、配列、Hash、Set[...]、nil）で書きます（型は相手から決まります）
+invariant_ast.the_method_call_cannot_be_used: メソッド呼び出し %{name} は使えません。%{vocabulary}
+invariant_ast.a_definition_body_can_call_only: 定義の本体からは、それより前に定義したものだけを呼べます（%{name}）
+invariant_ast.a_block_cannot_be_given_to_2: 定義 %{name} の呼び出しにブロックは渡せません
+invariant_ast.a_definition_body_can_call_only_2: 定義の本体からは、それより前に定義したものだけを呼べます。減少量からは自分自身も呼べません（%{name}）
+invariant_ast.parameter_of_definition: 定義 %{name} の引数 %{parameter}
+invariant_ast.expanding_definition_makes_the_block_parameter: 定義 %{e} を展開すると、ブロックの引数 %{e3} が、引数の式の名前 %{e4} を捕まえます。ブロックの引数を別の名前にします
+invariant_ast.the_state_of_a_composed_model: 合成したモデルの状態 %{prefix}.%{node} には、引数もブロックも付けられません
+invariant_ast.the_phase_of_migration_is_referenced: 移行 %{migration} の段階は、%{migration3}.phase、%{migration4}.during(:段階, ...)、%{migration5}.reached(:段階) で参照します
+invariant_ast.write_the_instance_index_of_process: プロセス %{process} のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます
+invariant_ast.attach_a_block_that_takes_the: "%{node} には、インスタンスを受け取るブロックを直接付けます（例: %{parameter}.%{process}.%{node3} { |w| 式 }）"
+invariant_ast.the_block_takes_the_instance_and: 'ブロックは、インスタンスと、その番号（省略できる）を受け取ります（例: |w| か |w, i|）'
+invariant_ast.body_of_2: "%{node} の本体"
+invariant_ast.decreases_can_be_written_only_at: decreases は、再帰的な定義の本体の最も外側にだけ書けます
+invariant_ast.the_call_cannot_be_used_ruby: 呼び出し %{node} は使えません。Ruby のヘルパーは呼べません。%{vocabulary}
+invariant_ast.a_postfix_if_cannot_be_used: '後置の if は使えません。if 条件 ... else ... end か、条件 ? 真の値 : 偽の値 で書きます'
+invariant_ast.write_else_in_if_an_if: if には else を書きます。else のない if は、条件が偽のときの値が決まりません
+invariant_ast.each_branch_of_if_is_a: if の枝は式1つにします
+invariant_ast.takes_no_block: "%{node} にはブロックを付けられません"
+invariant_ast.splats_and_keyword_arguments_cannot_be: 引数展開とキーワード引数は使えません
+invariant_ast.takes_three_or_more_arguments_got: "%{node} の引数は3個以上です（%{list}個あります）。2個なら %{pair} で、1個なら式そのものを書きます"
+invariant_ast.const_takes_a_symbol_literal_naming: 'const の引数は、定数の名前のシンボルリテラルです（例: const(:limit)）'
+invariant_ast.attach_a_block_that_takes_the_2: "%{node} には、束縛変数を受け取るブロックを直接付けます"
+invariant_ast.the_bound_variable_would_end_up: 束縛変数 %{variable} は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります。どちらかを別の名前にします
+invariant_ast.the_range_of_must_be_the: "%{node} の範囲は、Enum の名前のシンボルか、set_of、map_of、list_of の式にします（%{kind_name} の式です）"
+invariant_ast.write_the_type_of_a_quantifier: 量化の範囲の型は、:Enumの名前、bool、int(下限..上限)、option(型) で書きます
+invariant_ast.write_an_int_range_as_low: int の範囲は、下限..上限 か 下限...終わり で書きます
+invariant_ast.int_range: 'int の範囲: %{e}'
+invariant_ast.option_cannot_contain_option: option の中に option は書けません
+invariant_ast.write_both_ends_of_an_int: int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます
+invariant_ast.enum_is_not_declared: 列挙型 %{name} は宣言されていません
+invariant_ast.write_as_a_prefix_operator_e: "- は前置の演算子として書きます（例: -a）"
+invariant_ast.not_cannot_be_used_use: not は使えません。! を使います
+invariant_ast.write_as_a_prefix_operator_e_2: "! は前置の演算子として書きます（例: !a）"
+invariant_ast.when_both_sides_are_literals_of: 両側が型の決まらないリテラルでは、比べる型が決まりません
+invariant_ast.key_of_map: map のキー
+invariant_ast.index_of_list: list の位置
+invariant_ast.write_a_record_field_as_a: record のフィールドは、シンボルリテラルで書きます
+invariant_ast.write_the_index_of_a_tuple: tuple の要素の位置は、整数リテラルで書きます
+invariant_ast.is_used_on_tuple_record_list: "[] は tuple、record、list_of、map_of の式に使います（%{kind_name} の式です）"
+invariant_ast.takes_neither_arguments_nor_a_block: "%{node} には、引数もブロックも付けられません"
+invariant_ast.write_as_receiver_arg: "%{node} は 受け手.%{node3}(引数) の形で書きます"
+invariant_ast.write_include_as_receiver_include_value: include? は 受け手.include?(値) の形で書きます
+invariant_ast.include_is_used_on_set_of: include? は set_of と list_of の式に使います（%{kind_name} の式です）
+invariant_ast.argument_of_include: include? の引数
+invariant_ast.write_as_an_operator_e_g: "%{node} は演算子として書きます（例: a %{node3} b）"
+invariant_ast.write_as_x_k: "[] は x[k] の形で書きます"
+invariant_ast.takes_argument_s_got: "%{node} の引数は%{count}個です（%{list}個あります）"
+liveness.unbounded_response_only_one_is_allowed: '上限のない応答 %{name}: %{what} は1つだけ書けます'
+liveness.unbounded_response_takes_a_block_that: '上限のない応答 %{name}: %{what} には、状態を受け取るブロックを渡します'
+liveness.of_unbounded_response: 上限のない応答 %{name} の %{what}
+migration.migration_advance_requires_a_block: '移行 %{name}: advance にはブロックが必要です'
+migration.migration_no_phase: '移行 %{name}: 段階 %{phase} はありません'
+migration.migration_cannot_advance_to_the_first: '移行 %{name}: 最初の段階 %{phase} へは進めません'
+migration.migration_advance_is_already_defined: '移行 %{name}: advance %{phase} は定義済みです'
+migration.migration_holds_requires_a_block: '移行 %{name}: holds %{name3} にはブロックが必要です'
+migration.migration_holds_names_unknown_phases: '移行 %{name}: holds %{name3} の段階 %{unknown} はありません'
+migration.migration_during_of_holds_is_empty: '移行 %{name}: holds %{name3} の during: が空です'
+migration.migration_has_no_phase: 移行 %{name} に段階 %{p} はありません
+model.reachable_that_was_not_declared: '宣言していない reachable です: %{unknown}'
+model.reachability_does_not_accept: reachability は %{bad} を受け付けません
+model.leads_to_that_was_not_declared: '宣言していない leads_to です: %{unknown}'
+model.was_not_defined_with_fmspec_define: "%{name} は Fmspec.define で定義した仕様ではないので、定数を上書きできません"
+model.sweep_takes_at_least_one_constant: sweep には、定数の名前と値の候補を1つ以上渡します
+model.replay_and_paths_cannot_be_given: replay と paths は同時に指定できません
+model.this_is_not_a_bind_function: この仕様の bind_function の binding ではありません
+model.max_states_must_be_an_integer: max_states は1以上の整数です
+model.max_depth_must_be_an_integer: max_depth は1以上の整数です
+model.max_steps_must_be_an_integer: max_steps は1以上の整数です
+model.the_candidates_of_constant_must_be: '定数 %{name} の候補は、範囲か配列で書きます: %{domain}'
+model.the_candidate_range_of_constant_has: 定数 %{name} の候補の範囲に終わりがありません
+model.the_candidates_of_constant_are_empty: 定数 %{name} の候補が空です
+model.this_is_not_a_binding_of: この仕様の binding ではありません
+model.check_a_bind_function_binding_with: bind_function の binding は test_function で検査します
+model.cases_and_steps_must_be_integers: cases と steps は0以上の整数です
+model.unknown_options: '未知のオプション: %{unknown}'
+process.process_local_variable: 'プロセス %{name}: ローカル変数'
+process.process_the_local_variable_name_is: 'プロセス %{name}: ローカル変数の名前 %{name3} は予約されています'
+process.process_durable_of_local_variable_must: 'プロセス %{name}: ローカル変数 %{name3} の durable: は true か false です'
+process.process_local_variable_is_already_defined: 'プロセス %{name}: ローカル変数 %{name3} は定義済みです'
+process.process_local_variable_has_the_same: 'プロセス %{name}: ローカル変数 %{name3} は、状態変数または定数と同じ名前です'
+process.on_crash_of_process_requires_a: プロセス %{name} の on_crash にはブロックが必要です
+process.process_only_one_on_crash_is: 'プロセス %{name}: on_crash は1つだけ書けます'
+process.step_of_process_requires_a_block: プロセス %{name} のステップ %{name3} にはブロックが必要です
+process.process_the_step_name_is_reserved: 'プロセス %{name}: ステップの名前 %{name3} は予約されています'
+process.process_step_is_already_defined: 'プロセス %{name}: ステップ %{name3} は定義済みです'
+process.the_program_counter_cannot_be_changed: プログラムカウンタは update では変えられません。goto を使います
+process.the_program_counter_pc_cannot_be: ステップの式ブロックからプログラムカウンタ pc は参照できません
+process.goto_of_action: '操作 %{name} の goto: %{location}'
+process.goto_takes_the_name_of_the: "%{head}: goto の引数は、行き先のステップの名前1つです"
+process.action_no_goto_may_follow_an: '操作 %{name}: 条件のない goto のあとに goto は書けません（その goto には進みません）'
+process.condition_of_goto_of_action: 操作 %{name} の goto の条件
+process.action_the_destination_of_goto_must: '操作 %{name}: goto の行き先 %{step} は、ステップの名前か :done です'
+process.action_cannot_be_used_in_on: '操作 %{name}: on_crash では %{word} を使えません'
+process.action_the_block_of_on_crash: '操作 %{name}: on_crash のブロックは |s| を受け取ります'
+process.action_local_variable_cannot_be_updated: '操作 %{name}: ローカル変数 %{name3} は on_crash で更新できません'
+process.the_instance_index_of_process_must: 'プロセス %{name} のインスタンスの番号は 0..%{count} です: %{id}'
+process.crashed_is_available_in_processes_with: "%{prefix}.crashed は crash: :abort か retries: のプロセスで使えます"
+process.crashes_is_available_in_processes_with: "%{prefix}.crashes は crash: :restart のプロセスで使えます"
+refinement.given_to_fmspec_refinement_is_not: 'Fmspec.refinement の %{key} は Fmspec::Model ではありません: %{model}'
+refinement.mapping_a_block_is_required: '写像 %{name}: %{where}: ブロックが必要です'
+refinement.mapping_map_takes_only_the_name: '写像 %{name}: %{where}: map の引数は状態変数の名前だけです'
+refinement.abstract_model_has_no_state_variable: 抽象モデル %{abstract} に状態変数 %{state} はありません
+refinement.the_mapping_of_state_variable_is: 状態変数 %{state} の写像は定義済みです
+refinement.mapping: 写像 %{state}
+refinement.no_mapping_for_state_variables_of: 抽象モデルの状態変数 %{missing} の写像がありません
+refinement.concrete_model_has_no_state_variable: 具体モデル %{concrete} に状態変数 %{name} はありません
+refinement.constant_cannot_be_referenced_from_a: 写像の式からは定数 %{name} を参照できません
+refinement.the_labels_of_enum_differ_between: 列挙型 %{e} のラベルが、具体モデルと抽象モデルで違います。どちらかの名前を変えてください
+response.bounded_response_only_one_is_allowed: '有界応答性 %{name}: %{what} は1つだけ書けます'
+response.bounded_response_takes_action_names_or: '有界応答性 %{name}: %{what} には、操作の名前かブロックを渡します'
+response.of_bounded_response: 有界応答性 %{name} の %{what}
+response.bounded_response_undefined_action: '有界応答性 %{spec}: 未定義の操作です: %{action}'
+scheduler.step_did_not_finish_within_seconds: ステップ %{action} が %{timeout} 秒以内に終わりませんでした
+scheduler.setup_of: "%{spec} の setup"
+testing.this_result_did_not_record_coverage: この結果はカバレッジを記録していません
+testing.passed_cases_steps_checked_seed: 'Passed: %{model}（%{r} ケース、照合済み %{r3} ステップ、seed %{r4}）
+
+  '
+testing.steps_before_shrinking: "  （縮小前は %{r} ステップ）"
+testing.all_paths_passed_but_the_search: "  %{r} 経路はすべて成功しましたが、テスト経路の探索を打ち切ったので、経路は到達可能な状態と入力の組の一部しか覆っていません。成功として扱いません"
+testing.steps_checked_a_run_that_includes: "  照合済み %{r} ステップ。未完了のケースを含む実行は、成功として扱いません"
+testing.no_command_for_the_action_of: トレースの操作 %{step} の command がありません
+testing.undefined_action: 未定義の操作 %{action}
+types.is_not_a_value_of: "%{what} %{value} は %{self} の値ではありません%{problem}"
+types.invalid_integer_range: '整数型の範囲が不正です: %{min}..%{max}'
+types.an_integer_range_must_fit_in: '整数型の範囲は符号付き64ビット整数に収めます: %{min}..%{max}'
+types.an_integer_is_required_as_a: "%{self} の値として整数が必要です: %{value}"
+types.not_an_integer: 整数ではありません
+types.out_of_range: 範囲外です
+types.true_or_false_is_required_as: 'bool の値として true か false が必要です: %{value}'
+types.not_true_or_false: true か false ではありません
+types.enum_needs_at_least_one_label: 列挙型 %{name} にはラベルが1つ以上必要です
+types.labels_of_enum_must_be_symbols: 列挙型 %{name} のラベルは Symbol で書きます
+types.labels_of_enum_are_duplicated: 列挙型 %{name} のラベルが重複しています
+types.enum_has_no_label: 列挙型 %{name} に %{value} はありません（%{labels}）
+types.the_labels_are: ラベルは %{labels} です
+types.tuple_needs_at_least_one_element: tuple には要素の型が1つ以上必要です
+types.element_of_tuple: tuple の %{i} 番目の要素
+types.not_an_array_of_elements: 要素が %{items} 個の Array ではありません
+types.element: "%{i} 番目の要素: %{inner}"
+types.record_needs_at_least_one_field: record にはフィールドが1つ以上必要です
+types.field_of_record: record のフィールド %{name}
+types.not_a_hash: Hash ではありません
+types.the_fields_are: フィールドは %{fields} です
+types.field: 'フィールド %{n}: %{inner}'
+types.content_of_option: option の中身
+types.element_of_set_of: set_of の要素
+types.the_element_type_of_set_of: set_of の要素の型 %{elem} は、値が少なく、set、map、list を含まない型に限ります
+types.not_a_set: Set ではありません
+types.element_2: '要素 %{v}: %{inner}'
+types.key_of_map_of: map_of のキー
+types.value_of_map_of: map_of の値
+types.the_key_type_of_map_of: map_of のキーの型 %{key} は、値が少なく、set、map、list を含まない型に限ります
+types.key: 'キー %{k}: %{inner}'
+types.value_of_key: 'キー %{k} の値: %{inner}'
+types.element_of_list_of: list_of の要素
+types.max_of_list_of_must_be: 'list_of の max: は0以上の整数で書きます: %{max}'
+types.not_an_array: Array ではありません
+types.elements_exceed_the_limit: 要素が %{value} 個あり、上限 %{max} を超えます
+types.both_ends_of_a_range_must: "%{what}: 範囲は両端が整数でなければなりません: %{spec}"
+types.a_type_is_required_int_0: "%{what}: 型が必要です（int(0..3)、bool、enum、tuple、record、option、set_of、map_of、list_of、または整数の範囲）: %{spec}"
+types.an_integer_range_must_fit_in_2: '整数型の範囲は符号付き64ビット整数に収めます: %{written}'
+types.invalid_integer_range_2: '整数型の範囲が不正です: %{written}'
+common.list_separator: "、"
+common.sentence_separator: "。"
+common.detail: "（%{text}）"
+coverage.uncovered_first: "、先頭 %{shown} 件"
+testing.case_seed: "（ケースの seed: %{seed}）"
+binding_scaffold.action_notes: "  # %{name} — %{notes}"

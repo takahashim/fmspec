@@ -219,6 +219,6 @@ class CrashMbtTest < Minitest::Test
         end
       end
     end
-    assert_match(/crash: を持ちません/, error.message)
+    assert_match(/has no crash:/, error.message)
   end
 end

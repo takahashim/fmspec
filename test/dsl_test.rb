@@ -22,127 +22,127 @@ class DslTest < Minitest::Test
   end
 
   def test_types_and_initial_values
-    rejected(/整数型の範囲が不正です/) { state :x, int(3..0), initial: 0 }
-    rejected(/符号付き64ビット整数に収めます/) { state :x, int(0..(2**63)), initial: 0 }
+    rejected(/invalid integer range/) { state :x, int(3..0), initial: 0 }
+    rejected(/must fit in a signed 64-bit integer/) { state :x, int(0..(2**63)), initial: 0 }
     # 終わりを含まない範囲も、1を引く前の終わりが64ビット整数に収まることを確かめる。
-    rejected(/符号付き64ビット整数に収めます: 0\.\.\.9223372036854775808/) { state :x, int(0...(2**63)), initial: 0 }
-    rejected(/整数型の範囲が不正です: 0\.\.\.0/) { state :x, int(0...0), initial: 0 }
-    rejected(/整数型の範囲が不正です: -9223372036854775808\.\.\.-9223372036854775808/) do
+    rejected(/must fit in a signed 64-bit integer: 0\.\.\.9223372036854775808/) { state :x, int(0...(2**63)), initial: 0 }
+    rejected(/invalid integer range: 0\.\.\.0/) { state :x, int(0...0), initial: 0 }
+    rejected(/invalid integer range: -9223372036854775808\.\.\.-9223372036854775808/) do
       state :x, int(Fmspec::I64_MIN...Fmspec::I64_MIN), initial: 0
     end
-    rejected(/初期値 4 が int\(0\.\.3\) の範囲外/) { state :x, int(0..3), initial: 4 }
-    rejected(/整数が必要です/) { state :x, int(0..3), initial: true }
-    rejected(/true か false が必要です/) { state :x, bool, initial: 0 }
-    rejected(/列挙型 color に :blue はありません/) { state :x, enum(:color, :red, :green), initial: :blue }
-    rejected(/型が必要です/) { state :x, :int, initial: 0 }
-    rejected(/別のラベルで宣言済み/) { enum(:color, :red) }
-    rejected(/ラベルが1つ以上必要/) { enum(:empty) }
+    rejected(/initial value 4 of state variable x is out of range for int\(0\.\.3\)/) { state :x, int(0..3), initial: 4 }
+    rejected(/an integer is required as a value of int\(0\.\.3\): true/) { state :x, int(0..3), initial: true }
+    rejected(/true or false is required as a bool value: 0/) { state :x, bool, initial: 0 }
+    rejected(/enum color has no label :blue \(:red, :green\)/) { state :x, enum(:color, :red, :green), initial: :blue }
+    rejected(/state variable x: a type is required \(int\(0\.\.3\), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range\): :int/) { state :x, :int, initial: 0 }
+    rejected(/enum color is already declared with different labels/) { enum(:color, :red) }
+    rejected(/enum empty needs at least one label/) { enum(:empty) }
     model = base { state :x, 1...4, initial: 3 }
     assert_equal({ "int" => { "min" => 1, "max" => 3 } }, model.to_ir["states"][3]["type"])
   end
 
   def test_duplicate_and_undefined_names
-    rejected(/状態変数 n は、状態変数として定義済み/) { state :n, bool, initial: true }
-    rejected(/定数 n は、状態変数として定義済み/) { constant :n, 1 }
-    rejected(/操作 a は、操作として定義済み/) do
+    rejected(/state variable n is already defined/) { state :n, bool, initial: true }
+    rejected(/constant n is already defined/) { constant :n, 1 }
+    rejected(/action a is already defined as action/) do
       action(:a) { |_s| unchanged }
       action(:a) { |_s| unchanged }
     end
-    rejected(/不変条件 i は、不変条件として定義済み/) do
+    rejected(/invariant i is already defined as invariant/) do
       invariant(:i) { |_s| true }
       invariant(:i) { |_s| true }
     end
-    rejected(/遷移契約 e は、遷移契約として定義済み/) do
+    rejected(/transition contract e is already defined as transition contract/) do
       action :a do |_s|
         ensures(:e) { |_after| true }
         ensures(:e) { |_after| true }
       end
     end
-    rejected(/未定義の状態変数です: missing/) { invariant(:i) { |s| s.missing > 0 } }
+    rejected(/undefined state variable: missing/) { invariant(:i) { |s| s.missing > 0 } }
     # 定数は const(:名前) で参照する。s.名前 と t.名前 は状態変数だけを指す。
-    rejected(/定数 limit は const\(:limit\) で参照します/) { invariant(:i) { |s| s.n <= s.limit } }
-    rejected(/定数 limit は const\(:limit\) で参照します/) do
+    rejected(/constant limit is referenced as const\(:limit\) \(s\.name and t\.name refer to state variables only\)/) { invariant(:i) { |s| s.n <= s.limit } }
+    rejected(/constant limit is referenced as const\(:limit\) \(s\.name and t\.name refer to state variables only\)/) do
       action :a do |s|
         update(:n) { s.n }
         ensures(:e) { |t| t.n <= t.limit }
       end
     end
-    rejected(/未定義の定数です: missing/) { invariant(:i) { |s| s.n <= const(:missing) } }
-    rejected(/未定義の状態変数です: missing/) { action(:a) { |_s| update(:missing) { 1 } } }
-    rejected(/terminal は1つだけ/) do
+    rejected(/undefined constant: missing/) { invariant(:i) { |s| s.n <= const(:missing) } }
+    rejected(/undefined state variable: missing/) { action(:a) { |_s| update(:missing) { 1 } } }
+    rejected(/only one terminal is allowed/) do
       terminal { |_s| true }
       terminal { |_s| true }
     end
   end
 
   def test_expression_types
-    rejected(/\+: int の式が必要ですが、bool の式です/) { invariant(:i) { |s| (s.on + 1) > 0 } }
-    rejected(/&&: bool の式が必要ですが、int の式です/) { invariant(:i) { |s| s.n && s.on } }
-    rejected(/不変条件 i の本体: bool の式が必要ですが、int の式です/) { invariant(:i) { |s| s.n + 1 } }
-    rejected(/eq: 同じ型の式どうしを比べます（int と bool）/) { invariant(:i) { |s| s.n == s.on } }
-    rejected(/列挙型 color に :blue はありません/) { invariant(:i) { |s| s.c == :blue } }
-    rejected(/if: 2つの枝は同じ型にします/) { invariant(:i) { |s| (s.on ? 1 : true) == 1 } }
-    rejected(/if の条件: bool の式が必要/) { invariant(:i) { |s| (s.n ? 1 : 2) == 1 } }
-    rejected(/invariant の式に使えない構文です（StringNode）/) { invariant(:i) { |s| s.n == "x" } }
-    rejected(/整数リテラルが符号付き64ビット整数に収まりません/) { invariant(:i) { |s| s.n < 9_223_372_036_854_775_808 } }
-    rejected(/状態の参照 s.n には、引数もブロックも付けられません/) { invariant(:i) { |s| s.n(1) > 0 } }
+    rejected(/\+: an expression of int is required, but this is an expression of bool/) { invariant(:i) { |s| (s.on + 1) > 0 } }
+    rejected(/&&: an expression of bool is required, but this is an expression of int/) { invariant(:i) { |s| s.n && s.on } }
+    rejected(/body of invariant i: an expression of bool is required, but this is an expression of int/) { invariant(:i) { |s| s.n + 1 } }
+    rejected(/eq: compares expressions of the same type \(int and bool\)/) { invariant(:i) { |s| s.n == s.on } }
+    rejected(/enum color has no label :blue \(:red, :green\)/) { invariant(:i) { |s| s.c == :blue } }
+    rejected(/if: both branches must have the same type \(int and bool\)/) { invariant(:i) { |s| (s.on ? 1 : true) == 1 } }
+    rejected(/condition of if: an expression of bool is required, but this is an expression of int/) { invariant(:i) { |s| (s.n ? 1 : 2) == 1 } }
+    rejected(/syntax that cannot be used in an invariant expression \(StringNode\)/) { invariant(:i) { |s| s.n == "x" } }
+    rejected(/integer literal does not fit in a signed 64\-bit integer: 9223372036854775808/) { invariant(:i) { |s| s.n < 9_223_372_036_854_775_808 } }
+    rejected(/the state reference s\.n takes neither arguments nor a block/) { invariant(:i) { |s| s.n(1) > 0 } }
   end
 
   def test_actions
-    rejected(/操作 a の guard の本体: bool の式が必要/) { action(:a) { |s| guard { s.n } } }
-    rejected(/操作 a の n の更新 の本体: int の式が必要ですが、bool の式です/) { action(:a) { |s| update(:n) { s.on } } }
-    rejected(/n への代入が重複/) do
+    rejected(/body of guard of action a: an expression of bool is required/) { action(:a) { |s| guard { s.n } } }
+    rejected(/body of update of n in action a: an expression of int is required, but this is an expression of bool/) { action(:a) { |s| update(:n) { s.on } } }
+    rejected(/action a: n is assigned more than once/) do
       action :a do |s|
         update(:n) { 1 }
         update(:n) { s.n }
       end
     end
-    rejected(/操作 a のブロックは \|s, x, y\| を受け取ります/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
-    rejected(/操作 a の引数 x: 型が必要です/) { action(:a, x: [1, 2]) { |_s, _x| unchanged } }
-    rejected(/引数 x は定義済み/) { action(:a, x: 0..1) { |_s, _x| x = choose(bool) } }
-    rejected(/returns が重複/) do
+    rejected(/the block of action a takes \|s, x, y\|/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
+    rejected(/parameter x of action a: a type is required \(int\(0\.\.3\), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range\): \[1, 2\]/) { action(:a, x: [1, 2]) { |_s, _x| unchanged } }
+    rejected(/action a: parameter x is already defined/) { action(:a, x: 0..1) { |_s, _x| x = choose(bool) } }
+    rejected(/action a: returns is given more than once/) do
       action :a do |s|
         returns { s.n }
         returns { s.n }
       end
     end
-    rejected(/操作 a の出力 の本体: bool の式が必要ですが、int の式です/) { action(:a) { |s| returns(bool) { s.n } } }
+    rejected(/body of output of action a: an expression of bool is required, but this is an expression of int/) { action(:a) { |s| returns(bool) { s.n } } }
     # AST版の Enum のラベルは、相手から型が決まる場所にだけ書ける。出力の式のラベルだけでは、型を決めない。
-    rejected(/Enum のラベル :red は、相手から型が決まる場所/) do
+    rejected(/Enum label :red can be written only where the type is decided by the other side \(operands of == and !=, a Map index, an argument of include\?, a branch of an if whose other branch is an expression\)/) do
       enum(:shade, :red, :dark)
       action(:a) { |_s| returns { :red } }
     end
-    rejected(/遷移契約 e の本体: bool の式が必要/) { action(:a) { |_s| ensures(:e) { |after| after.n } } }
+    rejected(/body of transition contract e: an expression of bool is required, but this is an expression of int/) { action(:a) { |_s| ensures(:e) { |after| after.n } } }
   end
 
   def test_accept_and_reject
-    rejected(/on_accept の前に accept_if を書きます/) { action(:a) { |_s| on_accept { unchanged } } }
-    rejected(/accept_if は1つだけ/) do
+    rejected(/write accept_if before on_accept/) { action(:a) { |_s| on_accept { unchanged } } }
+    rejected(/only one accept_if is allowed/) do
       action :a do |s|
         accept_if { s.on }
         accept_if { s.on }
       end
     end
-    rejected(/returns は on_accept と on_reject の両方に書きます/) do
+    rejected(/action a: write returns in both on_accept and on_reject/) do
       action :a do |s|
         accept_if { s.on }
         on_accept { returns { 1 } }
       end
     end
-    rejected(/n への代入が重複/) do
+    rejected(/action a: n is assigned more than once/) do
       action :a do |s|
         accept_if { s.on }
         update(:n) { 0 }
         on_accept { update(:n) { 1 } }
       end
     end
-    rejected(/guard は on_accept と on_reject の外に書きます/) do
+    rejected(/action a: write guard outside on_accept and on_reject/) do
       action :a do |s|
         accept_if { s.on }
         on_accept { guard { s.on } }
       end
     end
-    rejected(/出力の型が合いません/) do
+    rejected(/action a: the output types of on_accept and on_reject differ/) do
       action :a do |s|
         accept_if { s.on }
         on_accept { returns { 1 } }
@@ -178,11 +178,11 @@ class DslTest < Minitest::Test
       error = assert_raises(Fmspec::BuildError, name) do
         base { action(:a, x: int(0..1), &block) }
       end
-      assert_match(/値を持ちません/, error.message, name)
+      assert_match(/has no value/, error.message, name)
       # 値に名前を付けて使い回す方法（expr と define）を案内する。
-      assert_match(/`名前 = expr \{ 式 \}`.*`define`/, error.message, name)
+      assert_match(/`name = expr \{ \.\.\. \}`.*`define`/, error.message, name)
     end
-    rejected(/値を持ちません/) do
+    rejected(/has no value/) do
       action :a do |_s|
         c = choose(bool)
         c.to_s
@@ -215,23 +215,23 @@ class DslTest < Minitest::Test
     refute Fmspec::InvariantAST::Snapshot.new(snapshot.path, File.binread(__FILE__), nil).numbered?
     original = Fmspec::InvariantAST::Snapshot.instance_method(:numbered?)
     Fmspec::InvariantAST::Snapshot.define_method(:numbered?) { false }
-    rejected(/構文木の節点の番号が一致しません/) { action(:a) { |_s| x = choose(bool) } }
+    rejected(/node numbers of the syntax tree differ/) { action(:a) { |_s| x = choose(bool) } }
   ensure
     Fmspec::InvariantAST::Snapshot.define_method(:numbered?, original) if original
   end
 
   def test_choice_errors
-    rejected(/choose\(:x, 型\) は、x = choose\(型\) と書きます/) { action(:a) { |_s| x = choose(:x, bool) } }
-    rejected(/choose の引数は、型か domain/) { action(:a) { |_s| x = choose(bool, bool) } }
-    rejected(/choose の引数は、型か domain/) { action(:a) { |_s| x = choose } }
-    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) do
+    rejected(/write x = choose\(type\) instead of choose\(:x, type\)/) { action(:a) { |_s| x = choose(:x, bool) } }
+    rejected(/choose takes a type or domain/) { action(:a) { |_s| x = choose(bool, bool) } }
+    rejected(/choose takes a type or domain/) { action(:a) { |_s| x = choose } }
+    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) do
       action(:a) { |_s| (x = choose(bool)) if true }
     end
-    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) { action(:a) { |_s| choose(bool) } }
-    rejected(/action のブロックの直下に、名前 = choose\(型\) の文として書きます/) do
+    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) { action(:a) { |_s| choose(bool) } }
+    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) do
       action(:a) { |_s| [1].each { x = choose(bool) } }
     end
-    rejected(/同じ choose が2回以上実行されました/) do
+    rejected(/the same choose ran more than once\. Write choose as a statement directly in the block of action, run exactly once/) do
       runs = 0
       action :a do |_s|
         x = choose(bool)

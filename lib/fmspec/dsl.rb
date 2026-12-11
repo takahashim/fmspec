@@ -5,6 +5,7 @@
 # 式ブロックを含む仕様は、組み立てのときに構文木とIRの対応を確かめるので、native extension をそのときに読み込む。
 require "json"
 require_relative "version"
+require_relative "messages"
 require_relative "errors"
 require_relative "types"
 require_relative "expr"
@@ -32,7 +33,7 @@ module Fmspec
 
     require_relative "../fmspec"
   rescue LoadError => e
-    raise LoadError, "fmspec: #{purpose}には native extension が要ります（#{e.message}）"
+    raise LoadError, Fmspec::Messages.t(:"dsl.fmspec_requires_the_native_extension", purpose: purpose, e: e.message)
   end
 end
 
@@ -55,7 +56,7 @@ module Fmspec
   # 仕様を定義する。ブロックの中で使うメソッドは Fmspec::Builder にある。
   # 返すモデルはブロックを保持し、`Model#with` で定数を上書きして作り直せる。
   def self.define(name, &block)
-    raise BuildError, "Fmspec.define にはブロックが必要です" unless block
+    raise BuildError, Fmspec::Messages.t(:"dsl.fmspec_define_requires_a_block") unless block
 
     # invariant が変換するソースの写し。作り直すときも、ここで読んだ内容を使う。
     snapshot = InvariantAST::Snapshot.take(block.source_location&.first, anchor: block)
@@ -89,7 +90,7 @@ module Fmspec
   #     map(:count) { |s| s.count }
   #   end.check.refines?
   def self.refinement(name, concrete:, abstract:, &block)
-    raise BuildError, "Fmspec.refinement にはブロックが必要です" unless block
+    raise BuildError, Fmspec::Messages.t(:"dsl.fmspec_refinement_requires_a_block") unless block
 
     # map が変換するソースの写し。
     snapshot = InvariantAST::Snapshot.take(block.source_location&.first)

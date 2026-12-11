@@ -84,8 +84,7 @@ module Fmspec
         return @result.value unless error
 
         position = error.location
-        raise BuildError, "#{@path}:#{position.start_line}:#{position.start_column + 1}: " \
-                          "構文解析に失敗しました。#{error.message}"
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.failed_to_parse", path: @path, position: position.start_line, position3: position.start_column + 1, error: error.message)
       end
     end
 
@@ -100,38 +99,38 @@ module Fmspec
       declarations = records.map { |record| record["kind"] == "map" ? record.merge("kind" => "invariant") : record }
       document = { "declarations" => declarations, "instances" => instances, "definitions" => definitions }
       # 式ブロックを持つ宣言は、fmspec/dsl だけを読み込んだときも、IRを作る前に対応を確かめる。
-      Fmspec.require_native("式ブロックの構文木とIRの対応の検査")
+      Fmspec.require_native(Fmspec::Messages.t(:"invariant_ast.checking_that_the_syntax_trees_of"))
       body = JSON.parse(Fmspec::Native.check_invariant_ast(JSON.generate(document), JSON.generate(ir)))
-      raise InternalError, "invariant の対応を検査できません: #{body['error']}" if body.key?("error")
+      raise InternalError, Fmspec::Messages.t(:"invariant_ast.cannot_check_the_invariant_correspondence", body: body['error']) if body.key?("error")
 
       records.zip(body.fetch("results")).to_h do |record, status|
         key, what = case record["kind"]
-                    when "terminal" then [:terminal, "終端条件"]
-                    when "initial" then [:initial, "初期条件"]
-                    when "holds", "reachable" then [record["name"], "不変条件 #{record['name']}"]
+                    when "terminal" then [:terminal, Fmspec::Messages.t(:"invariant_ast.terminal_condition")]
+                    when "initial" then [:initial, Fmspec::Messages.t(:"invariant_ast.initial_condition")]
+                    when "holds", "reachable" then [record["name"], Fmspec::Messages.t(:"invariant_ast.invariant", record: record['name'])]
                     when "trigger", "response" then [[record["kind"].to_sym, record["name"]],
-                                                     "有界応答性 #{record['name']} の #{record['kind']}"]
-                    when "guard" then [[:guard, record["name"]], "操作 #{record['name']} の guard"]
+                                                     Fmspec::Messages.t(:"invariant_ast.of_bounded_response", record: record['name'], record3: record['kind'])]
+                    when "guard" then [[:guard, record["name"]], Fmspec::Messages.t(:"invariant_ast.guard_of_action", record: record['name'])]
                     when "update" then [[:update, record["name"], record["target"]],
-                                        "操作 #{record['name']} の #{record['target']} の更新"]
-                    when "output" then [[:output, record["name"]], "操作 #{record['name']} の出力"]
-                    when "goto" then [[:goto, record["name"]], "操作 #{record['name']} の goto"]
+                                        Fmspec::Messages.t(:"invariant_ast.update_of_in_action", record: record['name'], record3: record['target'])]
+                    when "output" then [[:output, record["name"]], Fmspec::Messages.t(:"invariant_ast.output_of_action", record: record['name'])]
+                    when "goto" then [[:goto, record["name"]], Fmspec::Messages.t(:"invariant_ast.goto_of_action", record: record['name'])]
                     when "domain" then [[:domain, record["name"], record["index"]],
-                                        "操作 #{record['name']} の #{record['index']} 番目の引数のドメイン"]
+                                        Fmspec::Messages.t(:"invariant_ast.domain_of_parameter_of_action", record: record['name'], record3: record['index'])]
                     when "choice" then [[:choice, record["name"], record["index"]],
-                                        "操作 #{record['name']} の #{record['index']} 番目の内部選択のドメイン"]
-                    when "contract" then [[:contract, record["name"]], "遷移契約 #{record['name']}"]
-                    when "map" then [record["name"], "写像 #{record['name']}"]
-                    when "function" then [[:function, record["name"]], "再帰的な定義 #{record['name']}"]
-                    else [record.fetch("name"), "不変条件 #{record['name']}"]
+                                        Fmspec::Messages.t(:"invariant_ast.domain_of_choice_of_action", record: record['name'], record3: record['index'])]
+                    when "contract" then [[:contract, record["name"]], Fmspec::Messages.t(:"invariant_ast.transition_contract", record: record['name'])]
+                    when "map" then [record["name"], Fmspec::Messages.t(:"invariant_ast.mapping", record: record['name'])]
+                    when "function" then [[:function, record["name"]], Fmspec::Messages.t(:"invariant_ast.recursive_definition", record: record['name'])]
+                    else [record.fetch("name"), Fmspec::Messages.t(:"invariant_ast.invariant", record: record['name'])]
                     end
         if status == "mismatch"
-          raise InternalError, "#{what}: 構文木から作ったIRが、構文木と対応しません（invariant の変換器の誤り）"
+          raise InternalError, Fmspec::Messages.t(:"invariant_ast.the_ir_built_from_the_syntax", what: what)
         end
         # 変換器が受け付けた構文は、すべて中核が対応を定めている。対応を定めていない構文として扱われたなら、変換器と
         # 中核の受理文法がずれているので、確かめていない式をモデルに入れずに止める。
         if status == "unsupported"
-          raise InternalError, "#{what}: 中核が対応を定めていない構文として扱いました（変換器と中核の受理文法のずれ）"
+          raise InternalError, Fmspec::Messages.t(:"invariant_ast.the_core_treated_this_as_a", what: what)
         end
 
         [key, status]
@@ -145,7 +144,7 @@ module Fmspec
     # :response、:map）。`what` はエラーの表示に使う宣言の説明（省略すれば `method` から決める）。
     # `kind` は式の型で、詳細化の写像では抽象モデルの状態変数の型にする。
     def convert(builder:, name:, block:, location:, snapshot:, method: :invariant, what: nil, kind: :bool)
-      what ||= { terminal: "終端条件", initially: "初期条件" }.fetch(method, "不変条件 #{name}")
+      what ||= { terminal: Fmspec::Messages.t(:"invariant_ast.terminal_condition"), initially: Fmspec::Messages.t(:"invariant_ast.initial_condition") }.fetch(method, Fmspec::Messages.t(:"invariant_ast.invariant_2", name: name))
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: method)
       chain = Locator.enclosing_block(snapshot.program, node)
@@ -182,7 +181,7 @@ module Fmspec
       defined = method == :expr ? Locator.let_name!(chain.last.last, node, head) : nil
       state, *params = scope.fetch("parameters")
       unless params.length == args.length
-        raise BuildError, "#{head}: 操作のブロックの引数は、状態と公開引数（#{args.length}個）です"
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_block_of_the_action_takes", head: head, args: args.length)
       end
 
       names = params.map(&:to_sym).zip(args).to_h
@@ -300,23 +299,23 @@ module Fmspec
     # 外側のローカル変数とも重ならない（展開するときに、構築時の値の参照と取り違えないため）。
     def define(builder:, name:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
-      what = "定義 #{name}"
+      what = Fmspec::Messages.t(:"invariant_ast.definition", name: name)
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :define)
       fail_at = lambda do |at, message|
         position = at.location
         raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
       end
       if Compiler::FUNCTIONS.key?(name) || name == Compiler::DECREASES
-        fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_the_name_of_an_expression", name: name))
       end
-      fail_at.(node, "#{name} は型の名前なので、定義の名前にできません") if Compiler::TYPE_NAMES.include?(name)
-      fail_at.(node, "#{name} は定義済みです") if builder.ast_definition(name)
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_a_type_name_so_it", name: name)) if Compiler::TYPE_NAMES.include?(name)
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_already_defined", name: name)) if builder.ast_definition(name)
 
       parameters = definition_parameters(node) or
-        fail_at.(node, "定義のブロックは、通常の位置引数だけを受け取ります（例: |c, m|）")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_block_of_a_definition_takes"))
       body = node.body
       statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
-      fail_at.(node, "定義の本体は式1つにします（文が #{statements.length} 個あります）") unless statements.length == 1
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_body_of_a_definition_is", statements: statements.length)) unless statements.length == 1
 
       build_time = BuildTime.new(block, snapshot.program)
       closed!(statements.first, parameters, parameters, fail_at, build_time: build_time, expanded: true)
@@ -331,28 +330,28 @@ module Fmspec
     # 本体からは、自分自身とそれより前の定義を、減少量からは、それより前の定義だけを呼べる。
     def function(builder:, name:, types:, returns:, block:, location:, snapshot:, index:)
       where = location ? "#{location.path}:#{location.lineno}" : block.source_location&.join(":")
-      what = "関数 #{name}"
+      what = Fmspec::Messages.t(:"invariant_ast.function", name: name)
       node = Locator.block_node(block, name, snapshot, "#{what}: #{where}", method: :function)
       fail_at = lambda do |at, message|
         position = at.location
         raise BuildError, "#{what}: #{block.source_location.first}:#{position.start_line}:#{position.start_column + 1}: #{message}"
       end
       if Compiler::FUNCTIONS.key?(name) || name == Compiler::DECREASES
-        fail_at.(node, "#{name} は式の関数の名前なので、定義の名前にできません")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_the_name_of_an_expression", name: name))
       end
-      fail_at.(node, "#{name} は型の名前なので、定義の名前にできません") if Compiler::TYPE_NAMES.include?(name)
-      fail_at.(node, "#{name} は定義済みです") if builder.ast_definition(name)
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_a_type_name_so_it", name: name)) if Compiler::TYPE_NAMES.include?(name)
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.is_already_defined", name: name)) if builder.ast_definition(name)
 
       parameters = definition_parameters(node) or
-        fail_at.(node, "定義のブロックは、通常の位置引数だけを受け取ります（例: |c, m|）")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_block_of_a_definition_takes"))
       unless parameters == types.keys
-        fail_at.(node, "ブロックの引数は、型を書いた引数と同じ名前を同じ順に書きます（#{types.keys.join(', ')}）")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_block_parameters_must_have_the", types: types.keys.join(', ')))
       end
       # 量化の束縛変数は、IR で _数字 の名前の局所変数になる。引数の局所変数と重ならないようにする。
       if (fresh = parameters.find { |parameter| parameter.match?(/\A_\d+\z/) })
-        fail_at.(node, "引数の名前 #{fresh} は、量化の変数の名前と重なるので使えません。別の名前にします")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_parameter_name_clashes_with_a", fresh: fresh))
       end
-      fail_at.(node, "関数の本体に式を書きます") if node.body.nil?
+      fail_at.(node, Fmspec::Messages.t(:"invariant_ast.write_an_expression_as_the_body")) if node.body.nil?
 
       build_time = BuildTime.new(block, snapshot.program)
       closed!(node.body, parameters, parameters, fail_at, build_time: build_time)
@@ -392,15 +391,15 @@ module Fmspec
         return if scope.include?(name) || build_time&.defined?(name)
 
         if name.match?(/\A_\d\z/)
-          fail_at.(node, "番号付きのブロックの引数（#{name}）は使えません。ブロックの引数に名前を付けます（例: { |x| ... }）")
+          fail_at.(node, Fmspec::Messages.t(:"invariant_ast.numbered_block_parameters_cannot_be_used", name: name))
         end
-        fail_at.(node, "定義の本体から参照できるのは、定義の引数、本体の中のブロックの引数、構築時の値だけです（#{name}）")
+        fail_at.(node, Fmspec::Messages.t(:"invariant_ast.a_definition_body_can_reference_only", name: name))
       when Prism::BlockNode
         names = definition_parameters(node) || []
         names.each do |name|
-          fail_at.(node, "ブロックの引数 #{name} が、定義の引数と重なっています。別の名前にします") if parameters.include?(name)
+          fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_block_parameter_clashes_with_a", name: name)) if parameters.include?(name)
           if expanded && build_time.defined?(name)
-            fail_at.(node, "ブロックの引数 #{name} が、外側のローカル変数と重なっています。別の名前にします")
+            fail_at.(node, Fmspec::Messages.t(:"invariant_ast.the_block_parameter_clashes_with_an", name: name))
           end
         end
         closed!(node.body, scope + names, parameters, fail_at, build_time: build_time, expanded: expanded) if node.body
@@ -572,7 +571,7 @@ module Fmspec
       end
 
       def unexpected(node)
-        raise InternalError, "invariant: 構文木を写せません（#{node.class.name.split('::').last}）"
+        raise InternalError, Fmspec::Messages.t(:"invariant_ast.invariant_cannot_project_the_syntax_tree", node: node.class.name.split('::').last)
       end
     end
 
@@ -601,8 +600,7 @@ module Fmspec
     # 呼び出しや、send、別名、ラッパーのメソッドを経由した呼び出しは、ブロックを直接持つ呼び出しがそのメソッドでは
     # ないので拒否される。
     module Locator
-      DIRECT = "ブロックは宣言のメソッドに直接付けます。別に作った Proc を & で渡すことや、" \
-               "send、別名、ラッパーのメソッドを経由することはできません"
+      DIRECT = Fmspec::Messages.lazy(:"invariant_ast.attach_the_block_directly_to_the")
 
       module_function
 
@@ -611,17 +609,16 @@ module Fmspec
       # それを直接持つ呼び出しの組を、外側から順に並べたもの。
       def block_node(block, name, snapshot, head, method: :invariant, outer: false)
         if NAMED.key?(method) && !name.is_a?(Symbol)
-          raise BuildError, "#{head}: #{NAMED.fetch(method)}はシンボルリテラルで書きます: #{name.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.must_be_a_symbol_literal", head: head, fetch: NAMED.fetch(method), name: name.inspect)
         end
 
         file, line = block.source_location
         unless snapshot && file && File.expand_path(file) == snapshot.path
-          raise BuildError, "#{head}: ブロックのソースを読めないので、構文木に変換できません（#{file.inspect}）。" \
-                            "invariant のブロックは、Fmspec.define のブロックと同じファイルに書きます"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.cannot_read_the_source_of_the", head: head, file: file.inspect)
         end
 
         range = code_range(block)
-        raise BuildError, "#{head}: ブロックの範囲を得られません（#{file}:#{line}）。#{DIRECT}" unless range
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.cannot_get_the_range_of_the", head: head, file: file, line: line, direct: DIRECT) unless range
 
         program = begin
           snapshot.program
@@ -630,8 +627,7 @@ module Fmspec
         end
         found = blocks_at(program, range)
         if found.length != 1
-          raise BuildError, "#{head}: 読み込んだソースに、#{file}:#{range[0]}:#{range[1] + 1} から始まる" \
-                            "同じ範囲のブロックがありません。#{DIRECT}"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_loaded_source_has_no_block", head: head, file: file, range: range[0], range3: range[1] + 1, direct: DIRECT)
         end
 
         call, node = found.first
@@ -708,8 +704,8 @@ module Fmspec
       end
 
       # 名前を引数に取る宣言のメソッドと、その名前の説明。
-      NAMED = { invariant: "不変条件の名前", update: "更新する状態変数の名前", ensures: "遷移契約の名前",
-                define: "定義の名前", function: "関数の名前", goto: "行き先のステップの名前", map: "抽象モデルの状態変数の名前" }.freeze
+      NAMED = { invariant: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_invariant"), update: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_state_variable"), ensures: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_transition_contract"),
+                define: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_definition"), function: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_function"), goto: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_destination_step"), map: Fmspec::Messages.lazy(:"invariant_ast.the_name_of_the_state_variable_2") }.freeze
       # on_accept と on_reject のブロックの中にも書ける、操作の式ブロックのメソッド。
       BRANCHED = %i[update returns].freeze
 
@@ -727,22 +723,22 @@ module Fmspec
           call, block = chain[index]
         end
         unless receiverless?(call, block, owner)
-          where = BRANCHED.include?(method) ? "#{owner} のブロックか、その中の on_accept と on_reject のブロック" : "#{owner} のブロック"
-          raise BuildError, "#{head}: #{method} は、#{where}に直接書きます（ほかのブロックの中には書けません）"
+          where = BRANCHED.include?(method) ? Fmspec::Messages.t(:"invariant_ast.the_block_of_or_the_on", owner: owner) : Fmspec::Messages.t(:"invariant_ast.the_block_of", owner: owner)
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.write_directly_in_it_cannot_be", head: head, method: method, where: where)
         end
 
         parameters = Projection.parameters(block)
-        raise BuildError, "#{head}: 操作のブロックの引数がありません" if parameters.empty?
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_action_block_has_no_parameters", head: head) if parameters.empty?
 
         writes = Hash.new { |hash, key| hash[key] = [] }
         walk(block) { |node| writes[node.name.to_s] << node if WRITES.any? { |kind| node.is_a?(kind) } }
         parameters.each do |name|
-          raise BuildError, "#{head}: 操作のブロックの引数 #{name} に代入しています" if writes.key?(name)
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.assigns_to_the_action_block_parameter", head: head, name: name) if writes.key?(name)
         end
         choices = writes.select { |_name, nodes| nodes.length == 1 && choice_write?(nodes.first) }.keys
         lets = writes.select { |_name, nodes| nodes.any? { |node| let_write?(node) } }
         lets.each do |name, nodes|
-          raise BuildError, "#{head}: expr で定義した #{name} に、2回以上代入しています" if nodes.length > 1
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.assigns_more_than_once_to_defined", head: head, name: name) if nodes.length > 1
         end
         scope = { "parameters" => parameters, "choices" => choices, "lets" => lets.keys }
         scope["process_parameter"] = process_parameter(chain.first(index), head) if step
@@ -753,14 +749,14 @@ module Fmspec
       # 引数は、process のブロックの中で書き換えられていないこと。
       def process_parameter(outer, head)
         call, block = outer.reverse.find { |c, b| receiverless?(c, b, :process) }
-        raise BuildError, "#{head}: step のブロックが process のブロックの中にありません" unless call
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_step_block_is_not_inside", head: head) unless call
 
         name = Projection.parameters(block).first
         return unless name
 
         walk(block) do |node|
           if WRITES.any? { |kind| node.is_a?(kind) } && node.name.to_s == name
-            raise BuildError, "#{head}: プロセスのブロックの引数 #{name} に代入しています"
+            raise BuildError, Fmspec::Messages.t(:"invariant_ast.assigns_to_the_process_block_parameter", head: head, name: name)
           end
         end
         name
@@ -781,12 +777,12 @@ module Fmspec
       def let_name!(owner, block, head)
         statements = owner.body.is_a?(Prism::StatementsNode) ? owner.body.body : []
         write = statements.find { |statement| let_write?(statement) && statement.value.block.equal?(block) }
-        raise BuildError, "#{head}: expr は、操作のブロックに `名前 = expr { 式 }` の文として書きます" unless write
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.write_expr_in_the_action_block", head: head) unless write
 
         walk(block.body) do |node|
-          raise BuildError, "#{head}: expr の式には、ブロック（量化や繰り返し）を書けません" if node.is_a?(Prism::BlockNode)
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_expression_of_expr_cannot_contain", head: head) if node.is_a?(Prism::BlockNode)
           if node.is_a?(Prism::LocalVariableReadNode) && node.name == write.name
-            raise BuildError, "#{head}: expr の式は、定義する名前 #{write.name} を参照できません"
+            raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_expression_of_expr_cannot_reference", head: head, write: write.name)
           end
         end
         # 中核は、操作の記録のどこかのブロックの引数が expr の式の読む名前を束縛すると、代入で名前が捕まるとして
@@ -796,8 +792,7 @@ module Fmspec
         walk(owner.body) do |node|
           next unless node.is_a?(Prism::RequiredParameterNode) && reads.include?(node.name)
 
-          raise BuildError, "#{head}: 操作の中のブロックの引数 #{node.name} は、expr #{write.name} の式が参照する名前と" \
-                            "重なっています。別の名前にします"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_block_parameter_inside_the_action", head: head, node: node.name, write: write.name)
         end
         write.name
       end
@@ -814,8 +809,7 @@ module Fmspec
       # 節点は、`owner` のブロックの直下の文 `名前 = choose(...)` の右辺でなければならない。
       def choice_name(snapshot, location, owner, head)
         unless RUBY_DESCRIPTION.include?("+PRISM")
-          raise BuildError, "#{head}: choose は、Ruby を Prism のパーサーで動かしたときだけ使えます" \
-                            "（--parser=parse.y では、呼び出しの位置から名前を決められません）"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.choose_can_be_used_only_when", head: head)
         end
         id = begin
           location && RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
@@ -823,7 +817,7 @@ module Fmspec
           nil
         end
         unless id && snapshot && File.expand_path(location.path) == snapshot.path
-          raise BuildError, "#{head}: choose の呼び出しの位置を読めません。choose は、Fmspec.define のブロックと同じファイルに書きます"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.cannot_read_the_call_position_of", head: head)
         end
 
         program = begin
@@ -832,20 +826,19 @@ module Fmspec
           raise BuildError, "#{head}: #{e.message}"
         end
         unless snapshot.numbered?
-          raise BuildError, "#{head}: 実行中の Ruby と prism gem（#{Prism::VERSION}）で、構文木の節点の番号が一致しません。" \
-                            "Ruby に組み込みの Prism と同じ版の prism gem を使います"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.node_numbers_of_the_syntax_tree", head: head, prism_version: Prism::VERSION)
         end
         call = snapshot.node(id)
         unless call.is_a?(Prism::CallNode) && call.name == :choose &&
                (call.location.start_line..call.location.end_line).cover?(location.lineno)
-          raise InternalError, "#{head}: choose の呼び出しを、読み込んだソースの構文木で特定できません"
+          raise InternalError, Fmspec::Messages.t(:"invariant_ast.cannot_identify_the_choose_call_in", head: head)
         end
 
         parent, block = enclosing_block(program, call)&.last
         statements = block&.body.is_a?(Prism::StatementsNode) ? block.body.body : []
         write = statements.find { |statement| statement.is_a?(Prism::LocalVariableWriteNode) && statement.value.equal?(call) }
         unless write && receiverless?(parent, block, owner)
-          raise BuildError, "#{head}: choose は、#{owner} のブロックの直下に、名前 = choose(型) の文として書きます"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.write_choose_directly_in_the_block", head: head, owner: owner)
         end
         [write.name, call]
       end
@@ -888,11 +881,11 @@ module Fmspec
       # ほかは引数を取らない。
       def direct!(call, name, head, method)
         unless call.is_a?(Prism::CallNode) && call.name == method && call.block.is_a?(Prism::BlockNode)
-          through = call.is_a?(Prism::CallNode) ? "（#{call.name} に付いています）" : ""
-          raise BuildError, "#{head}: ブロックが #{method} に直接付いていません#{through}。#{DIRECT}"
+          through = call.is_a?(Prism::CallNode) ? Fmspec::Messages.t(:"invariant_ast.it_is_attached_to", name: call.name) : ""
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_block_is_not_attached_directly", head: head, method: method, through: through, direct: DIRECT)
         end
         if call.receiver || call.safe_navigation?
-          raise BuildError, "#{head}: #{method} は受け手を付けずに呼びます"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.call_without_a_receiver", head: head, method: method)
         end
         # returns の引数は出力の型で、trigger と response の引数は操作の名前で、holds の引数は名前と段階で、
         # Ruby の式として評価する
@@ -900,7 +893,7 @@ module Fmspec
         return if %i[returns trigger response holds reachable].include?(method)
 
         unless NAMED.key?(method)
-          raise BuildError, "#{head}: #{method} は引数を取りません" if call.arguments
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.takes_no_arguments", head: head, method: method) if call.arguments
 
           return
         end
@@ -910,11 +903,11 @@ module Fmspec
         arguments = arguments[0, 1] if method == :function && arguments.length == 2 && arguments[1].is_a?(Prism::KeywordHashNode)
         first = arguments.first
         unless arguments.length == 1 && first.is_a?(Prism::SymbolNode) && first.unescaped
-          raise BuildError, "#{head}: #{method} の引数は、#{NAMED.fetch(method)}のシンボルリテラル1つです"
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.takes_a_single_symbol_literal", head: head, method: method, fetch: NAMED.fetch(method))
         end
         return if first.unescaped.b == name.to_s.b
 
-        raise BuildError, "#{head}: ソースに書いた名前（:#{first.unescaped}）が、渡された名前（#{name.inspect}）と一致しません"
+        raise BuildError, Fmspec::Messages.t(:"invariant_ast.the_name_written_in_the_source", head: head, unescaped: first.unescaped, name: name.inspect)
       end
     end
 
@@ -995,26 +988,23 @@ module Fmspec
       COLLECTION_METHODS = { add: 1, push: 1, delete: 1, key?: 1, union: 1, intersection: 1, difference: 1, subset?: 1,
                              put: 2 }.freeze
       # 1つの演算には書き方を1つだけ与える。ほかの書き方は、代わりの書き方を案内して拒否する。
-      TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: "forall(範囲) { |x| 式 }",
-                  any?: "exists(範囲) { |x| 式 }" }.freeze
+      TRACING = { eq: "==", ne: "!=", not_: "!", implies: "implies(a, b)", all?: Fmspec::Messages.lazy(:"invariant_ast.forall_range_x"),
+                  any?: Fmspec::Messages.lazy(:"invariant_ast.exists_range_x") }.freeze
       SYNTAX = {
-        Prism::UnlessNode => "unless は使えません。if 条件 ... else ... end を使います",
-        Prism::CaseNode => "case は使えません。if 条件 ... elsif 条件 ... else ... end を使います",
-        Prism::CaseMatchNode => "case/in は使えません。if 条件 ... elsif 条件 ... else ... end を使います",
-        Prism::LocalVariableWriteNode => "代入は使えません",
-        Prism::InstanceVariableWriteNode => "代入は使えません",
-        Prism::GlobalVariableWriteNode => "代入は使えません",
-        Prism::ClassVariableWriteNode => "代入は使えません",
-        Prism::ConstantWriteNode => "代入は使えません",
-        Prism::ConstantReadNode => "Ruby の定数は参照できません。constant で宣言して、const(:名前) で参照します",
-        Prism::ConstantPathNode => "Ruby の定数は、A::B の形では参照できません。constant で宣言するか、名前だけで参照します",
-        Prism::LambdaNode => "lambda は使えません",
-        Prism::SelfNode => "self は使えません"
+        Prism::UnlessNode => Fmspec::Messages.lazy(:"invariant_ast.unless_cannot_be_used_use_if"),
+        Prism::CaseNode => Fmspec::Messages.lazy(:"invariant_ast.case_cannot_be_used_use_if"),
+        Prism::CaseMatchNode => Fmspec::Messages.lazy(:"invariant_ast.case_in_cannot_be_used_use"),
+        Prism::LocalVariableWriteNode => Fmspec::Messages.lazy(:"invariant_ast.assignment_cannot_be_used"),
+        Prism::InstanceVariableWriteNode => Fmspec::Messages.lazy(:"invariant_ast.assignment_cannot_be_used"),
+        Prism::GlobalVariableWriteNode => Fmspec::Messages.lazy(:"invariant_ast.assignment_cannot_be_used"),
+        Prism::ClassVariableWriteNode => Fmspec::Messages.lazy(:"invariant_ast.assignment_cannot_be_used"),
+        Prism::ConstantWriteNode => Fmspec::Messages.lazy(:"invariant_ast.assignment_cannot_be_used"),
+        Prism::ConstantReadNode => Fmspec::Messages.lazy(:"invariant_ast.ruby_constants_cannot_be_referenced_declare"),
+        Prism::ConstantPathNode => Fmspec::Messages.lazy(:"invariant_ast.ruby_constants_cannot_be_referenced_in"),
+        Prism::LambdaNode => Fmspec::Messages.lazy(:"invariant_ast.lambda_cannot_be_used"),
+        Prism::SelfNode => Fmspec::Messages.lazy(:"invariant_ast.self_cannot_be_used")
       }.freeze
-      VOCABULARY = "使えるのは、整数の演算（+ - * / %）、比較（< <= > >= == !=）、&&、||、!、" \
-                   "if と条件演算子、implies、some、min、max、all、any、forall、exists、const、[]、some?、none?、include?、empty?、" \
-                   "size、first、last、pop、shift、unwrap、keys、add、push、delete、key?、put、" \
-                   "union、intersection、difference、subset? です"
+      VOCABULARY = Fmspec::Messages.lazy(:"invariant_ast.available_integer_operations_comparisons_if_and")
 
       # `file` はエラーの表示にだけ使う。
       # `state` と `outer` は、操作の中の式ブロック（guard）のときに渡す。ブロックは引数を取らず、
@@ -1068,10 +1058,10 @@ module Fmspec
       def convert_value(block, kind = :bool)
         body = prepare(block, locals: true)
         return expression(body) if kind.nil?
-        return typed(body, kind, "#{@what} の本体") unless kind == :bool
+        return typed(body, kind, Fmspec::Messages.t(:"invariant_ast.body_of", what: @what)) unless kind == :bool
 
         value = expression(body)
-        checked(block) { value.expect(:bool, "#{@what} の本体") }
+        checked(block) { value.expect(:bool, Fmspec::Messages.t(:"invariant_ast.body_of", what: @what)) }
       end
 
       # 再帰的な定義のブロック `block` の本体 `decreases(減少量) { 式 }` を、[減少量の Int の式, 戻り値の型の式] に変換する。
@@ -1084,26 +1074,26 @@ module Fmspec
         @open = types.keys
         call = body_of(block, locals: true)
         if parenthesized_decreases?(call)
-          fail_at(call, "decreases(減少量) { 式 } は、括弧で囲まずに本体に書きます")
+          fail_at(call, Fmspec::Messages.t(:"invariant_ast.write_decreases_measure_as_the_body"))
         end
         unless call.is_a?(Prism::CallNode) && call.name == :decreases && call.receiver.nil?
           @limit = index + 1
           @unmeasured = [name, index]
-          return [Expr.lift(0), typed(call, returns.kind, "定義 #{name} の本体")]
+          return [Expr.lift(0), typed(call, returns.kind, Fmspec::Messages.t(:"invariant_ast.body_of_definition", name: name))]
         end
         unless @locals.empty?
-          fail_at(call, "decreases の前には代入を書けません。代入は decreases のブロックの中に書きます")
+          fail_at(call, Fmspec::Messages.t(:"invariant_ast.no_assignment_may_precede_decreases_write"))
         end
         inner = call.block
-        fail_at(call, "decreases には、本体の式のブロックを直接付けます") unless inner.is_a?(Prism::BlockNode)
-        fail_at(inner, "decreases のブロックは引数を取りません") unless inner.parameters.nil?
+        fail_at(call, Fmspec::Messages.t(:"invariant_ast.attach_the_block_of_the_body")) unless inner.is_a?(Prism::BlockNode)
+        fail_at(inner, Fmspec::Messages.t(:"invariant_ast.the_decreases_block_takes_no_parameters")) unless inner.parameters.nil?
 
         measure = arguments(call, 1, block: true).first
         @function = [name, index, types, returns]
         @limit = index
-        measure = checked(measure) { expression(measure).expect(:int, "定義 #{name} の減少量") }
+        measure = checked(measure) { expression(measure).expect(:int, Fmspec::Messages.t(:"invariant_ast.measure_of_definition", name: name)) }
         @limit = index + 1
-        [measure, typed(body_of(inner, locals: true), returns.kind, "定義 #{name} の本体")]
+        [measure, typed(body_of(inner, locals: true), returns.kind, Fmspec::Messages.t(:"invariant_ast.body_of_definition", name: name))]
       end
 
       # 括弧で囲んだ `(decreases(...) { ... })`。
@@ -1119,7 +1109,7 @@ module Fmspec
 
       # expr の BlockNode の本体の式を確かめ、その構文木を返す。式の型は、参照した位置で相手から決まる。
       def let_body(block)
-        body = prepare(block, locals: "expr の途中の値は、別の expr に分けて名前を付けます")
+        body = prepare(block, locals: Fmspec::Messages.t(:"invariant_ast.name_intermediate_values_of_expr_by"))
         convert_node(body)
         body
       end
@@ -1132,19 +1122,19 @@ module Fmspec
           @parameter = @state
           count = @contract[:output] ? 1..2 : 1..1
           names = parameters(block, count) do
-            @contract[:output] ? "ブロックは遷移後の状態と出力を受け取ります（例: |t| か |t, out|）" : "ブロックは遷移後の状態を受け取ります（例: |t|）"
+            @contract[:output] ? Fmspec::Messages.t(:"invariant_ast.the_block_takes_the_next_state") : Fmspec::Messages.t(:"invariant_ast.the_block_takes_the_next_state_2")
           end
           fresh!(block, names)
           @next, @out = names
         elsif @domain
           names = parameters(block, 1..(@domain.length + 1)) do
-            "ドメインのブロックは、状態と前の公開引数を受け取ります（例: |s| か |s, a|）"
+            Fmspec::Messages.t(:"invariant_ast.the_block_of_a_domain_takes")
           end
           @parameter = names.first
           names.drop(1).each_with_index { |name, i| @outer[name] = @domain.fetch(i) }
         elsif @state
           unless block.parameters.nil?
-            fail_at(block, "#{@what} のブロックは引数を取りません。操作のブロックの引数をそのまま参照します")
+            fail_at(block, Fmspec::Messages.t(:"invariant_ast.the_block_of_takes_no_parameters", what: @what))
           end
           @parameter = @state
         else
@@ -1155,7 +1145,7 @@ module Fmspec
 
       # ブロックの、ただ1つの通常の位置引数の名前。
       def parameter(block)
-        parameters(block, 1..1) { "ブロックは通常の位置引数を1つ受け取ります（例: |s|）" }.first
+        parameters(block, 1..1) { Fmspec::Messages.t(:"invariant_ast.the_block_takes_one_ordinary_positional") }.first
       end
 
       # ブロックの通常の位置引数の名前。数は `count` の範囲に収まること。
@@ -1177,13 +1167,13 @@ module Fmspec
         names.each do |name|
           if name == @parameter || @bound.key?(name) || @instances.key?(name) || @outer.key?(name) ||
              @lets.key?(name) || @locals&.key?(name) || name == @next || name == @out || names.count(name) > 1
-            fail_at(block, "束縛変数 #{name} は、外側の名前と重なっています。別の名前にします")
+            fail_at(block, Fmspec::Messages.t(:"invariant_ast.the_bound_variable_clashes_with_an", name: name))
           end
           # 本体の途中の値は、参照した位置に右辺を代入して中核と照らす。右辺が参照する名前を束縛すると、代入した右辺の
           # 名前が束縛変数に捕まるので、拒否する（中核の localized の衛生条件）。
           local = @locals&.find { |_, (value, _)| reads?(value, name) }&.first
           if local
-            fail_at(block, "束縛変数 #{name} は、本体の途中の値 #{local} の右辺が参照する名前と重なっています。別の名前にします")
+            fail_at(block, Fmspec::Messages.t(:"invariant_ast.the_bound_variable_clashes_with_a", name: name, local: local))
           end
         end
       end
@@ -1202,33 +1192,33 @@ module Fmspec
         return statements.first if statements.length == 1
         unless locals == true && statements.length > 1 && statements[...-1].all?(Prism::LocalVariableWriteNode)
           hint = case locals
-                 when true then "途中の値には、最後の式の前に 名前 = 式 の代入で名前を付けます"
+                 when true then Fmspec::Messages.t(:"invariant_ast.name_an_intermediate_value_with_an")
                  when String then locals
                  end
-          fail_at(block, ["ブロックの本体は式1つにします（文が #{statements.length} 個あります）", hint].compact.join("。"))
+          fail_at(block, [Fmspec::Messages.t(:"invariant_ast.the_body_of_the_block_is", statements: statements.length), hint].compact.join(Fmspec::Messages.t(:"common.sentence_separator")))
         end
 
         *writes, last = statements
         writes.each { |write| local_write(write) }
-        fail_at(last, "本体の最後には、代入ではなく式を書きます") if last.is_a?(Prism::LocalVariableWriteNode)
+        fail_at(last, Fmspec::Messages.t(:"invariant_ast.end_the_body_with_an_expression")) if last.is_a?(Prism::LocalVariableWriteNode)
         last
       end
 
       # 本体の途中の代入 `名前 = 式`。右辺は、代入した位置の環境で、参照した位置ごとに変換する。
       def local_write(node)
         name = node.name
-        fail_at(node, "外側のローカル変数 #{name} には代入できません。別の名前にします") unless node.depth.zero?
-        fail_at(node, "#{name} は、この本体ですでに代入しています。代入は名前ごとに1回にします") if @locals.key?(name)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.cannot_assign_to_the_outer_local", name: name)) unless node.depth.zero?
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_already_assigned_in_this_body", name: name)) if @locals.key?(name)
         if FUNCTIONS.key?(name) || name == DECREASES || @builder.ast_definition(name)
-          fail_at(node, "#{name} は関数か定義の名前なので、代入する名前にできません。別の名前にします")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_the_name_of_a_function", name: name))
         end
         if name == @parameter || name == @next || name == @out || [@bound, @outer, @lets, @instances, @arguments].any? { |names| names&.key?(name) }
-          fail_at(node, "#{name} は、ブロックの引数か外側の名前と重なっています。別の名前にします")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.clashes_with_a_block_parameter_or", name: name))
         end
         Locator.walk(node.value) do |child|
-          fail_at(child, "代入の右辺には、ブロック（量化や繰り返し）を書けません") if child.is_a?(Prism::BlockNode)
+          fail_at(child, Fmspec::Messages.t(:"invariant_ast.the_right_hand_side_of_an")) if child.is_a?(Prism::BlockNode)
           if child.is_a?(Prism::LocalVariableReadNode) && child.name == name
-            fail_at(child, "代入の右辺は、代入する名前 #{name} を参照できません")
+            fail_at(child, Fmspec::Messages.t(:"invariant_ast.the_right_hand_side_of_an_2", name: name))
           end
         end
         env = environment
@@ -1241,7 +1231,7 @@ module Fmspec
         value = convert_node(node)
         return value if value.is_a?(Expr)
 
-        fail_at(node, "#{describe(value)} は、相手から型が決まる場所（== と != のオペランド、Map の添字、include? の引数、もう一方が式の if の枝）にだけ書けます")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.can_be_written_only_where_the", describe: describe(value)))
       end
 
       # `kind` の式。型の決まらないリテラルは、`kind` で読む。
@@ -1260,30 +1250,29 @@ module Fmspec
         end
 
         if value.is_a?(Label) && kind.is_a?(Types::OptionKind)
-          fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません。" \
-                              "値のある Option は some(#{value.value.inspect}) と書きます")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.the_enum_label_cannot_be_compared", value: value.value.inspect, kind_name: Types.kind_name(kind), value3: value.value.inspect))
         end
         if value.is_a?(Label) && !kind.is_a?(Types::Enum)
-          fail_at(value.node, "Enum のラベル #{value.value.inspect} は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.the_enum_label_cannot_be_compared_2", value: value.value.inspect, kind_name: Types.kind_name(kind)))
         end
         if value.is_a?(TupleLiteral) && !kind.is_a?(Types::TupleKind) && !kind.is_a?(Types::ListOf)
-          fail_at(value.node, "配列で書いた値は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.a_value_written_as_an_array", kind_name: Types.kind_name(kind)))
         end
         if value.is_a?(RecordLiteral) && !kind.is_a?(Types::RecordKind) && !kind.is_a?(Types::MapOf)
-          fail_at(value.node, "Hash で書いた値は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.a_value_written_as_a_hash", kind_name: Types.kind_name(kind)))
         end
         if value.is_a?(MapLiteral) && !kind.is_a?(Types::MapOf)
-          fail_at(value.node, "#{describe(value)} は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.cannot_be_compared_with_an_expression", describe: describe(value), kind_name: Types.kind_name(kind)))
         end
         return map_value(value, kind) if kind.is_a?(Types::MapOf)
         if value.is_a?(Nothing) && !kind.is_a?(Types::OptionKind)
-          fail_at(value.node, "nil は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.nil_cannot_be_compared_with_an", kind_name: Types.kind_name(kind)))
         end
         if value.is_a?(SomeLiteral) && !kind.is_a?(Types::OptionKind)
-          fail_at(value.node, "#{describe(value)} は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.cannot_be_compared_with_an_expression", describe: describe(value), kind_name: Types.kind_name(kind)))
         end
         if value.is_a?(SetLiteral) && !kind.is_a?(Types::SetOf)
-          fail_at(value.node, "Set[...] で書いた Set の値は、#{Types.kind_name(kind)} の式とは比べられません")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.a_set_value_written_as_set", kind_name: Types.kind_name(kind)))
         end
 
         checked(value.node) { Expr.lift(raw(value, kind), kind) }
@@ -1293,13 +1282,13 @@ module Fmspec
       # 構築時の値の Hash は、Record の値にだけ対応を定めているので、Map の値には使えない。
       def map_value(value, kind)
         unless value.node.is_a?(Prism::HashNode)
-          fail_at(value.node, "構築時の値の Hash は、Map の値として使えません。Hash リテラルを式ブロックに書きます")
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.a_build_time_hash_cannot_be"))
         end
 
         pairs = value.is_a?(MapLiteral) ? value.pairs : value.fields.map { |name, item| [Label.new(name, value.node), item] }
         items = pairs.map do |key, item|
-          [elaborate(key, kind.key.kind).expect(kind.key.kind, "Map のキー").node,
-           elaborate(item, kind.value.kind).expect(kind.value.kind, "Map の値").node]
+          [elaborate(key, kind.key.kind).expect(kind.key.kind, Fmspec::Messages.t(:"invariant_ast.map_key")).node,
+           elaborate(item, kind.value.kind).expect(kind.value.kind, Fmspec::Messages.t(:"invariant_ast.map_value")).node]
         end
         Expr.new({ "map" => { "key" => kind.key.to_ir, "value" => kind.value.to_ir, "items" => items } }, kind)
       end
@@ -1310,7 +1299,7 @@ module Fmspec
       def raw(value, kind = nil)
         case value
         when Branches
-          fail_at(value.node, "#{describe(value)} の型が決まりません") unless kind
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.cannot_decide_the_type_of", describe: describe(value))) unless kind
 
           elaborate(value, kind)
         when Label then value.value
@@ -1329,7 +1318,7 @@ module Fmspec
         when Nothing then nil
         when SomeLiteral
           # Option の値は、値そのもので書く（Expr.lift が some にする）。値のない Option を包んだ値は書けない。
-          fail_at(value.node, "some(nil) は書けません") if value.value.is_a?(Nothing)
+          fail_at(value.node, Fmspec::Messages.t(:"invariant_ast.some_nil_cannot_be_written")) if value.value.is_a?(Nothing)
 
           raw(value.value, kind.is_a?(Types::OptionKind) ? kind.inner : nil)
         else value
@@ -1338,14 +1327,14 @@ module Fmspec
 
       def describe(value)
         case value
-        when Label then "Enum のラベル #{value.value.inspect}"
-        when Branches then "両方の枝が型の決まらないリテラルの if"
-        when RecordLiteral then "Hash で書いた Record の値"
-        when SetLiteral then "Set[...] で書いた Set の値"
+        when Label then Fmspec::Messages.t(:"invariant_ast.enum_label", value: value.value.inspect)
+        when Branches then Fmspec::Messages.t(:"invariant_ast.an_if_whose_branches_are_both")
+        when RecordLiteral then Fmspec::Messages.t(:"invariant_ast.a_record_value_written_as_a")
+        when SetLiteral then Fmspec::Messages.t(:"invariant_ast.a_set_value_written_as_set_2")
         when Nothing then "nil"
-        when MapLiteral then "Hash で書いた Map の値"
-        when SomeLiteral then "型の決まらないリテラルの some(...)"
-        else "配列で書いた Tuple の値"
+        when MapLiteral then Fmspec::Messages.t(:"invariant_ast.a_map_value_written_as_a")
+        when SomeLiteral then Fmspec::Messages.t(:"invariant_ast.some_of_a_literal_of_undecided")
+        else Fmspec::Messages.t(:"invariant_ast.a_tuple_value_written_as_an")
         end
       end
 
@@ -1363,29 +1352,29 @@ module Fmspec
           return fail_at(node, SYNTAX.fetch(node.class)) unless @build_time
           return build_time(node) if @build_time.constant?(node.name)
 
-          fail_at(node, "定数 #{node.name} は定義されていません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.constant_is_not_defined", node: node.name))
         when Prism::ParenthesesNode then parentheses(node)
         when Prism::AndNode then logical(node, "&&")
         when Prism::OrNode then logical(node, "||")
         when Prism::IfNode then conditional(node)
         when Prism::CallNode then call(node)
         when Prism::LocalVariableReadNode then local(node)
-        else fail_at(node, SYNTAX[node.class] || "invariant の式に使えない構文です（#{node.class.name.split('::').last}）")
+        else fail_at(node, SYNTAX[node.class] || Fmspec::Messages.t(:"invariant_ast.syntax_that_cannot_be_used_in", node: node.class.name.split('::').last))
         end
       end
 
       def label(node)
-        fail_at(node, "式を埋め込んだシンボルは使えません") unless node.unescaped
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_symbol_with_interpolation_cannot_be")) unless node.unescaped
 
         Label.new(node.unescaped.to_sym, node)
       end
 
       def tuple(node)
         unless node.opening_loc&.slice == "["
-          fail_at(node, "Tuple の値は [a, b] の形で書きます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_a_tuple_value_as_a"))
         end
         if node.elements.any? { |element| element.is_a?(Prism::SplatNode) || element.is_a?(Prism::KeywordHashNode) }
-          fail_at(node, "配列の中に、引数展開やキーと値の組は書けません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.an_array_cannot_contain_a_splat"))
         end
 
         TupleLiteral.new(node.elements.map { |element| convert_node(element) }, node)
@@ -1393,7 +1382,7 @@ module Fmspec
 
       def record(node)
         unless node.elements.all? { |element| element.is_a?(Prism::AssocNode) }
-          fail_at(node, "Hash の値は { 名前: 値, ... } か { キー => 値, ... } の形で書きます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_a_hash_value_as_name"))
         end
         unless node.elements.all? { |element| element.key.is_a?(Prism::SymbolNode) && element.key.unescaped }
           return MapLiteral.new(node.elements.map { |element| [convert_node(element.key), convert_node(element.value)] }, node)
@@ -1403,7 +1392,7 @@ module Fmspec
         node.elements.each do |element|
 
           name = element.key.unescaped.to_sym
-          fail_at(element, "Record の値に、フィールド #{name} を2度書いています") if fields.key?(name)
+          fail_at(element, Fmspec::Messages.t(:"invariant_ast.the_field_is_written_twice_in", name: name)) if fields.key?(name)
 
           fields[name] = convert_node(element.value)
         end
@@ -1416,10 +1405,10 @@ module Fmspec
       end
 
       def set_literal(node)
-        fail_at(node, "Set[...] にブロックは渡せません") if node.block
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_block_cannot_be_given_to")) if node.block
         arguments = node.arguments&.arguments || []
         if arguments.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }
-          fail_at(node, "Set[...] の中に、引数展開やキーと値の組は書けません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.set_cannot_contain_a_splat_or"))
         end
 
         SetLiteral.new(arguments.map { |argument| convert_node(argument) }, node)
@@ -1440,59 +1429,51 @@ module Fmspec
         return Expr.new({ "output" => {} }, @contract.fetch(:output)) if @out && node.name == @out
 
         if @next && node.name == @next
-          fail_at(node, "#{node.name} は遷移後の状態です。#{node.name}.名前 で状態変数を、const(:名前) で定数を参照します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_the_next_state_use_name", node: node.name, node3: node.name))
         end
 
         if @instances.key?(node.name)
           process, = @instances.fetch(node.name)
-          fail_at(node, "#{node.name} はプロセス #{process} のインスタンスです。#{node.name}.名前 で状態を参照します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_an_instance_of_process_use", node: node.name, process: process, node3: node.name))
         end
 
         if node.name == @parameter
-          fail_at(node, "#{node.name} は状態です。#{node.name}.名前 で状態変数を、const(:名前) で定数を参照します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_the_state_use_name_for", node: node.name, node3: node.name))
         end
         return build_time(node) if @build_time&.defined?(node.name)
 
-        fail_at(node, "ローカル変数 #{node.name} は参照できません。constant で宣言して、const(:名前) で参照します")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_local_variable_cannot_be_referenced", node: node.name))
       end
 
       # 構築時の値（ローカル変数か Ruby の定数の値）を、リテラルとして読む。
       def build_time(node)
         name = node.name
         constant = node.is_a?(Prism::ConstantReadNode)
-        what = constant ? "定数 #{name}" : "ローカル変数 #{name}"
+        what = constant ? Fmspec::Messages.t(:"invariant_ast.constant", name: name) : Fmspec::Messages.t(:"invariant_ast.local_variable", name: name)
         case !constant && @build_time.assignment_problem(node)
         when :reassigned
-          fail_at(node, "#{what} は2回以上代入されているので、値を埋め込めません。代入を1回にします")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_assigned_more_than_once_so", what: what))
         when :unassigned
-          fail_at(node, "#{what} に値を決める代入がないので、値を埋め込めません。" \
-                        "変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、1回だけ代入します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.has_no_assignment_that_decides_its", what: what))
         when :conditional
-          fail_at(node, "#{what} への代入は、条件や繰り返しの中にあるか、||= などで書いていて、実行されたとは限らないので、" \
-                        "値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、" \
-                        "名前 = 値 の形で代入します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_assignment_to_is_inside_a", what: what))
         end
 
         value = constant ? @build_time.constant_value(name) : @build_time.value(name)
         if Placeholder === value # rubocop:disable Style/CaseEquality
-          fail_at(node, "#{what} には、操作のブロックの状態、引数、内部選択が入っています。" \
-                        "式ブロックからは、ブロックの引数と、名前 = choose(型) で代入した局所変数の名前で参照します")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.holds_the_state_parameters_or_choices", what: what))
         end
         if value.is_a?(Types::Enum)
           # 型の書き方は、名前のシンボルの1通りにする（型[:ラベル] と forall(型) は使えない）。
-          fail_at(node, "#{what} には列挙型 #{value.name} が入っています。量化の範囲は " \
-                        "forall(:#{value.name}) のように型の名前のシンボルで、ラベルは :#{value.labels.first} " \
-                        "のようにシンボルだけで書きます（型は相手から決まります）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.holds_the_enum_write_a_quantifier", what: what, value: value.name, value3: value.name, value4: value.labels.first))
         end
         if value.is_a?(Types::Common)
-          fail_at(node, "#{what} には型が入っています。値は、型.value(値) ではなく、値のリテラルで書きます（型は相手から決まります）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.holds_a_type_write_a_value", what: what))
         end
 
         literal, projection = built_literal(value, node)
         if literal.nil?
-          fail_at(node, "#{what} の値（#{value.class}）は埋め込めません。" \
-                        "埋め込めるのは、整数、シンボル、true、false、nil と、nil 以外のそれらを要素とする Set、" \
-                        "キーがシンボルで値がそれらの Hash です")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_value_of_cannot_be_embedded", what: what, value: value.class))
         end
         @values[name.to_s] = projection
         literal
@@ -1528,14 +1509,14 @@ module Fmspec
       def parentheses(node)
         body = node.body
         statements = body.is_a?(Prism::StatementsNode) ? body.body : [body].compact
-        fail_at(node, "括弧の中は式1つにします") unless statements.length == 1
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_a_single_expression_inside_parentheses")) unless statements.length == 1
 
         convert_node(statements.first)
       end
 
       def logical(node, operator)
         written = node.operator_loc.slice
-        fail_at(node, "#{written} は使えません。#{operator} を使います") unless written == operator
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.cannot_be_used_use", written: written, operator: operator)) unless written == operator
 
         left = operand(node.left, :bool, operator)
         right = operand(node.right, :bool, operator)
@@ -1543,7 +1524,7 @@ module Fmspec
       end
 
       def call(node)
-        fail_at(node, "&. は使えません") if node.safe_navigation?
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.cannot_be_used")) if node.safe_navigation?
 
         name = node.name
         return set_literal(node) if set_literal?(node)
@@ -1558,9 +1539,9 @@ module Fmspec
         if node.receiver.nil? && @unmeasured && name == @unmeasured.first
           # 展開する定義の本体の中（@limit がその定義の番号）からは、後の定義をそもそも呼べない。
           if @limit > @unmeasured.last
-            fail_at(node, "自分自身を呼ぶ定義には、本体を decreases(減少量) { 式 } の形にして減少量を書きます")
+            fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_definition_that_calls_itself_writes"))
           end
-          fail_at(node, "展開する定義の本体からは、それより前に定義したものだけを呼べます（#{name}）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_body_of_an_expanded_definition", name: name))
         end
         if node.receiver.nil? && (definition = @builder.ast_definition(name))
           return function_call(node, definition.name, definition.index, definition.types, definition.returns) if definition.is_a?(Function)
@@ -1578,21 +1559,20 @@ module Fmspec
         return collection_method(node) if COLLECTION_METHODS.key?(name)
         return inclusion(node) if name == :include?
 
-        fail_at(node, "#{name} は使えません。#{TRACING.fetch(name)} を使います") if TRACING.key?(name)
-        fail_at(node, "状態の参照 #{@parameter}.#{name} には、引数もブロックも付けられません") if state?(node.receiver)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.cannot_be_used_use_2", name: name, fetch: TRACING.fetch(name))) if TRACING.key?(name)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_state_reference_takes_neither_arguments", parameter: @parameter, name: name)) if state?(node.receiver)
         if @arguments && plain_call?(node) && node.receiver.is_a?(Prism::LocalVariableReadNode) &&
            @arguments.key?(node.receiver.name)
-          fail_at(node, "定義の本体では、状態を引数に取って #{node.receiver.name}.#{name} と参照できません。" \
-                        "状態変数の値を引数で渡します（例: 定義の名前(s.#{name})）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_definition_body_cannot_take_the", node: node.receiver.name, name: name, name3: name))
         end
         if name == :call && node.receiver.is_a?(Prism::LocalVariableReadNode)
-          fail_at(node, "lambda は呼べません。式に名前を付けるには、define(:名前) { |引数| 式 } で定義し、名前(引数) で呼びます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_lambda_cannot_be_called_to"))
         end
         if name == :value && node.arguments&.arguments&.length == 1
-          fail_at(node, "型.value(値) は使えません。値をリテラル（シンボル、配列、Hash、Set[...]、nil）で書きます（型は相手から決まります）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.type_value_value_cannot_be_used"))
         end
 
-        fail_at(node, "メソッド呼び出し #{name} は使えません。#{VOCABULARY}")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_method_call_cannot_be_used", name: name, vocabulary: VOCABULARY))
       end
 
       # 定義の呼び出し `名前(引数, ...)`。定義の本体を、定義の引数を呼び出しの引数に結んだ環境で変換する。
@@ -1601,9 +1581,9 @@ module Fmspec
       def definition_call(node, definition)
         name = definition.name
         if @limit && definition.index >= @limit
-          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます（#{name}）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_definition_body_can_call_only", name: name))
         end
-        fail_at(node, "定義 #{name} の呼び出しにブロックは渡せません") if node.block
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_block_cannot_be_given_to_2", name: name)) if node.block
         arguments = arguments(node, definition.parameters.length)
         hygienic!(node)
         caller = environment
@@ -1618,11 +1598,11 @@ module Fmspec
       # 再帰的な定義の呼び出し `名前(引数, ...)`。IR の関数の呼び出しになる。引数は、定義の引数の型の式にする。
       def function_call(node, name, index, types, returns)
         if @limit && index >= @limit
-          fail_at(node, "定義の本体からは、それより前に定義したものだけを呼べます。減少量からは自分自身も呼べません（#{name}）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_definition_body_can_call_only_2", name: name))
         end
-        fail_at(node, "定義 #{name} の呼び出しにブロックは渡せません") if node.block
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_block_cannot_be_given_to_2", name: name)) if node.block
         arguments = arguments(node, types.length).zip(types).map do |argument, (parameter, type)|
-          typed(argument, type.kind, "定義 #{name} の引数 #{parameter}").node
+          typed(argument, type.kind, Fmspec::Messages.t(:"invariant_ast.parameter_of_definition", name: name, parameter: parameter)).node
         end
         Expr.new({ "call" => { "fn" => name.to_s, "args" => arguments } }, returns.kind)
       end
@@ -1634,8 +1614,7 @@ module Fmspec
         definitions = definitions.first(@limit) if @limit
         Expansion.expand(Projection.node(node), definitions.grep(Definition).map(&:projection))
       rescue Expansion::Capture => e
-        fail_at(node, "定義 #{e.definition} を展開すると、ブロックの引数 #{e.name} が、引数の式の名前 #{e.name} を捕まえます。" \
-                      "ブロックの引数を別の名前にします")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.expanding_definition_makes_the_block_parameter", e: e.definition, e3: e.name, e4: e.name))
       end
 
       # 名前を解決する環境。`@build_time` と `@values` は、構築時の値を読む位置と、読んだ値の記録である。展開する定義の
@@ -1689,7 +1668,7 @@ module Fmspec
       def part_reference(node)
         prefix = node.receiver.name
         unless plain_call?(node)
-          fail_at(node, "合成したモデルの状態 #{prefix}.#{node.name} には、引数もブロックも付けられません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_state_of_a_composed_model", prefix: prefix, node: node.name))
         end
 
         checked(node) { @builder.ast_part_reference(prefix, node.name) }
@@ -1703,8 +1682,7 @@ module Fmspec
 
       def migration_reference(node)
         migration = node.receiver.name
-        usage = "移行 #{migration} の段階は、#{migration}.phase、#{migration}.during(:段階, ...)、" \
-                "#{migration}.reached(:段階) で参照します"
+        usage = Fmspec::Messages.t(:"invariant_ast.the_phase_of_migration_is_referenced", migration: migration, migration3: migration, migration4: migration, migration5: migration)
         fail_at(node, usage) if node.block
         arguments = node.arguments&.arguments || []
         phases = arguments.map { |argument| argument.is_a?(Prism::SymbolNode) ? argument.unescaped.to_sym : nil }
@@ -1738,8 +1716,7 @@ module Fmspec
 
       # インスタンスの番号。
       def instance_number(number, process)
-        integer_value(number, "プロセス #{process} のインスタンスの番号は、整数リテラル、プロセスのブロックの引数、" \
-                              "整数の構築時の値で書きます")
+        integer_value(number, Fmspec::Messages.t(:"invariant_ast.write_the_instance_index_of_process", process: process))
       end
 
       # インスタンスの番号と量化の範囲の両端に書く整数（中核の `instance_number`）。整数リテラルか、値が整数に決まる
@@ -1753,7 +1730,7 @@ module Fmspec
                   local(node)
                 when Prism::ConstantReadNode
                   fail_at(node, message) unless @build_time
-                  fail_at(node, "定数 #{node.name} は定義されていません") unless @build_time.constant?(node.name)
+                  fail_at(node, Fmspec::Messages.t(:"invariant_ast.constant_is_not_defined", node: node.name)) unless @build_time.constant?(node.name)
                   build_time(node)
                 else
                   fail_at(node, message)
@@ -1787,17 +1764,17 @@ module Fmspec
         process = node.receiver.name
         block = node.block
         unless block.is_a?(Prism::BlockNode) && node.call_operator_loc&.slice == "."
-          fail_at(node, "#{node.name} には、インスタンスを受け取るブロックを直接付けます（例: #{@parameter}.#{process}.#{node.name} { |w| 式 }）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.attach_a_block_that_takes_the", node: node.name, parameter: @parameter, process: process, node3: node.name))
         end
 
         arguments(node, 0, block: true)
-        names = parameters(block, 1..2) { "ブロックは、インスタンスと、その番号（省略できる）を受け取ります（例: |w| か |w, i|）" }
+        names = parameters(block, 1..2) { Fmspec::Messages.t(:"invariant_ast.the_block_takes_the_instance_and") }
         fresh!(block, names)
         instance, number = names
         bodies = (0...@builder.ast_process_count(process)).map do |id|
           @instances[instance] = [process, id]
           @bound[number] = Expr.lift(id) if number
-          operand(body_of(block), :bool, "#{node.name} の本体")
+          operand(body_of(block), :bool, Fmspec::Messages.t(:"invariant_ast.body_of_2", node: node.name))
         ensure
           @instances.delete(instance)
           @bound.delete(number)
@@ -1811,21 +1788,21 @@ module Fmspec
       end
 
       def function(node)
-        fail_at(node, "decreases は、再帰的な定義の本体の最も外側にだけ書けます") if node.name == DECREASES
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.decreases_can_be_written_only_at")) if node.name == DECREASES
         handler = FUNCTIONS[node.name]
         return send(handler, node) if handler
 
-        fail_at(node, "呼び出し #{node.name} は使えません。Ruby のヘルパーは呼べません。#{VOCABULARY}")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.the_call_cannot_be_used_ruby", node: node.name, vocabulary: VOCABULARY))
       end
 
       # 式として書いた if/elsif/else と、条件演算子 c ? a : b。IR の ite になる。
       def conditional(node)
         if node.if_keyword_loc&.slice == "if" && node.end_keyword_loc.nil?
-          fail_at(node, "後置の if は使えません。if 条件 ... else ... end か、条件 ? 真の値 : 偽の値 で書きます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.a_postfix_if_cannot_be_used"))
         end
-        fail_at(node, "if には else を書きます。else のない if は、条件が偽のときの値が決まりません") if node.subsequent.nil?
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_else_in_if_an_if")) if node.subsequent.nil?
         on_true, on_false = Conditional.branches(node)
-        fail_at(node, "if の枝は式1つにします") unless on_true && on_false
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.each_branch_of_if_is_a")) unless on_true && on_false
         c = expression(node.predicate)
         a = convert_node(on_true)
         b = convert_node(on_false)
@@ -1840,14 +1817,14 @@ module Fmspec
       # n項の論理演算 all(a, b, c, ...) と any(...)。1つの演算の書き方を1つにするため、引数は3個以上にする。
       # 2個なら && と || で、1個なら式そのもので書く。
       def junction(node)
-        fail_at(node, "#{node.name} にはブロックを付けられません") if node.block
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_no_block", node: node.name)) if node.block
         list = node.arguments&.arguments || []
         if list.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }
-          fail_at(node, "引数展開とキーワード引数は使えません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.splats_and_keyword_arguments_cannot_be"))
         end
         if list.length < 3
           pair = node.name == :all ? "&&" : "||"
-          fail_at(node, "#{node.name} の引数は3個以上です（#{list.length}個あります）。2個なら #{pair} で、1個なら式そのものを書きます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_three_or_more_arguments_got", node: node.name, list: list.length, pair: pair))
         end
         operands = list.map { |argument| operand(argument, :bool, node.name.to_s) }
         node.name == :all ? Functions.all(*operands) : Functions.any(*operands)
@@ -1868,7 +1845,7 @@ module Fmspec
       def constant_reference(node)
         symbol = arguments(node, 1).first
         unless symbol.is_a?(Prism::SymbolNode) && symbol.unescaped
-          fail_at(node, "const の引数は、定数の名前のシンボルリテラルです（例: const(:limit)）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.const_takes_a_symbol_literal_naming"))
         end
 
         checked(node) { @builder.ast_constant(symbol.unescaped.to_sym) }
@@ -1877,20 +1854,19 @@ module Fmspec
       # `forall(範囲) { |x| 式 }` と `exists(範囲) { |x| 式 }`。ブロックは実行せず、本体を束縛変数の式とともに変換する。
       def quantifier(node)
         block = node.block
-        fail_at(node, "#{node.name} には、束縛変数を受け取るブロックを直接付けます") unless block.is_a?(Prism::BlockNode)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.attach_a_block_that_takes_the_2", node: node.name)) unless block.is_a?(Prism::BlockNode)
 
         domain = arguments(node, 1, block: true).first
         variable = parameter(block)
         fresh!(block, [variable])
         if @open.include?(variable)
-          fail_at(block, "束縛変数 #{variable} は、定義か expr の展開で、同じ名前の束縛変数の量化の中に入ります。" \
-                         "どちらかを別の名前にします")
+          fail_at(block, Fmspec::Messages.t(:"invariant_ast.the_bound_variable_would_end_up", variable: variable))
         end
 
         body = lambda do |bound|
           @bound[variable] = bound
           @open.push(variable)
-          operand(body_of(block), :bool, "#{node.name} の本体")
+          operand(body_of(block), :bool, Fmspec::Messages.t(:"invariant_ast.body_of_2", node: node.name))
         ensure
           @open.pop if @open.last == variable
           @bound.delete(variable)
@@ -1901,8 +1877,7 @@ module Fmspec
         else
           over = expression(domain)
           unless [Types::SetOf, Types::MapOf, Types::ListOf].any? { |collection| over.kind.is_a?(collection) }
-            fail_at(domain, "#{node.name} の範囲は、Enum の名前のシンボルか、set_of、map_of、list_of の式にします" \
-                            "（#{Types.kind_name(over.kind)} の式です）")
+            fail_at(domain, Fmspec::Messages.t(:"invariant_ast.the_range_of_must_be_the", node: node.name, kind_name: Types.kind_name(over.kind)))
           end
 
           node.name == :forall ? over.all?(&body) : over.any?(&body)
@@ -1920,7 +1895,7 @@ module Fmspec
       def domain_type(node, nested: false)
         return enum_type(node) if node.is_a?(Prism::SymbolNode)
 
-        usage = "量化の範囲の型は、:Enumの名前、bool、int(下限..上限)、option(型) で書きます"
+        usage = Fmspec::Messages.t(:"invariant_ast.write_the_type_of_a_quantifier")
         fail_at(node, usage) unless type_form?(node) && !node.safe_navigation?
         case node.name
         when :bool
@@ -1929,41 +1904,41 @@ module Fmspec
         when :int
           range = arguments(node, 1).first
           unless range.is_a?(Prism::RangeNode) && range.left && range.right
-            fail_at(range, "int の範囲は、下限..上限 か 下限...終わり で書きます")
+            fail_at(range, Fmspec::Messages.t(:"invariant_ast.write_an_int_range_as_low"))
           end
           low, high = [range.left, range.right].map { |bound| type_bound(bound) }
           begin
             Types.int_range(low, high, range.exclude_end?)
           rescue BuildError => e
-            fail_at(range, "int の範囲: #{e.message}")
+            fail_at(range, Fmspec::Messages.t(:"invariant_ast.int_range", e: e.message))
           end
         else
-          fail_at(node, "option の中に option は書けません") if nested
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.option_cannot_contain_option")) if nested
           Types::Option.new(domain_type(arguments(node, 1).first, nested: true))
         end
       end
 
       # 型の範囲の端。インスタンスの番号と同じく、値が整数に決まるものに限る。
       def type_bound(bound)
-        integer_value(bound, "int の範囲の両端は、整数リテラル、プロセスのブロックの引数、整数の構築時の値で書きます")
+        integer_value(bound, Fmspec::Messages.t(:"invariant_ast.write_both_ends_of_an_int"))
       end
 
       def enum_type(node)
         name = label(node).value
-        @builder.enums[name] or fail_at(node, "列挙型 #{name} は宣言されていません")
+        @builder.enums[name] or fail_at(node, Fmspec::Messages.t(:"invariant_ast.enum_is_not_declared", name: name))
       end
 
       # 単項のマイナス `-a`。0 からの引き算にする。
       def minus(node)
-        fail_at(node, "- は前置の演算子として書きます（例: -a）") if node.call_operator_loc
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_as_a_prefix_operator_e")) if node.call_operator_loc
 
         arguments(node, 0)
         Expr.binary("sub", 0, operand(node.receiver, :int, "-"), :int, :int)
       end
 
       def negation(node)
-        fail_at(node, "not は使えません。! を使います") unless node.message_loc&.slice == "!"
-        fail_at(node, "! は前置の演算子として書きます（例: !a）") if node.call_operator_loc
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.not_cannot_be_used_use")) unless node.message_loc&.slice == "!"
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_as_a_prefix_operator_e_2")) if node.call_operator_loc
 
         arguments(node, 0)
         operand(node.receiver, :bool, "!").not_
@@ -1974,7 +1949,7 @@ module Fmspec
         left = convert_node(node.receiver)
         right = convert_node(arguments(node, 1).first)
         unless left.is_a?(Expr) || right.is_a?(Expr)
-          fail_at(node, "両側が型の決まらないリテラルでは、比べる型が決まりません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.when_both_sides_are_literals_of"))
         end
 
         left = elaborate(left, right.kind) unless left.is_a?(Expr)
@@ -2000,23 +1975,23 @@ module Fmspec
         key = arguments(node, 1).first
         receiver = expression(node.receiver)
         case receiver.kind
-        when Types::MapOf then checked(node) { receiver[typed(key, receiver.kind.key.kind, "map のキー")] }
-        when Types::ListOf then checked(node) { receiver[typed(key, :int, "list の位置")] }
+        when Types::MapOf then checked(node) { receiver[typed(key, receiver.kind.key.kind, Fmspec::Messages.t(:"invariant_ast.key_of_map"))] }
+        when Types::ListOf then checked(node) { receiver[typed(key, :int, Fmspec::Messages.t(:"invariant_ast.index_of_list"))] }
         when Types::RecordKind
-          fail_at(key, "record のフィールドは、シンボルリテラルで書きます") unless key.is_a?(Prism::SymbolNode)
+          fail_at(key, Fmspec::Messages.t(:"invariant_ast.write_a_record_field_as_a")) unless key.is_a?(Prism::SymbolNode)
 
           checked(node) { receiver[label(key).value] }
         when Types::TupleKind
-          fail_at(key, "tuple の要素の位置は、整数リテラルで書きます") unless key.is_a?(Prism::IntegerNode)
+          fail_at(key, Fmspec::Messages.t(:"invariant_ast.write_the_index_of_a_tuple")) unless key.is_a?(Prism::IntegerNode)
 
           checked(node) { receiver[key.value] }
         else
-          fail_at(node, "[] は tuple、record、list_of、map_of の式に使います（#{Types.kind_name(receiver.kind)} の式です）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.is_used_on_tuple_record_list", kind_name: Types.kind_name(receiver.kind)))
         end
       end
 
       def predicate(node)
-        fail_at(node, "#{node.name} には、引数もブロックも付けられません") unless plain_call?(node)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_neither_arguments_nor_a_block", node: node.name)) unless plain_call?(node)
 
         receiver = expression(node.receiver)
         checked(node) do
@@ -2030,7 +2005,7 @@ module Fmspec
 
       # `c.size` など、引数のない複合型のメソッド。意味は式の API（Expr）のメソッドと同じ。
       def accessor(node)
-        fail_at(node, "#{node.name} には、引数もブロックも付けられません") unless plain_call?(node)
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_neither_arguments_nor_a_block", node: node.name)) unless plain_call?(node)
 
         receiver = expression(node.receiver)
         checked(node) { receiver.public_send(node.name) }
@@ -2040,7 +2015,7 @@ module Fmspec
       # 式の API が受け手の型から読む。
       def collection_method(node)
         unless node.call_operator_loc&.slice == "."
-          fail_at(node, "#{node.name} は 受け手.#{node.name}(引数) の形で書きます")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_as_receiver_arg", node: node.name, node3: node.name))
         end
 
         receiver = expression(node.receiver)
@@ -2077,16 +2052,16 @@ module Fmspec
       end
 
       def inclusion(node)
-        fail_at(node, "include? は 受け手.include?(値) の形で書きます") unless node.call_operator_loc&.slice == "."
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_include_as_receiver_include_value")) unless node.call_operator_loc&.slice == "."
 
         value = arguments(node, 1).first
         receiver = expression(node.receiver)
         kind = receiver.kind
         unless kind.is_a?(Types::SetOf) || kind.is_a?(Types::ListOf)
-          fail_at(node, "include? は set_of と list_of の式に使います（#{Types.kind_name(kind)} の式です）")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.include_is_used_on_set_of", kind_name: Types.kind_name(kind)))
         end
 
-        checked(node) { receiver.include?(typed(value, kind.elem.kind, "include? の引数")) }
+        checked(node) { receiver.include?(typed(value, kind.elem.kind, Fmspec::Messages.t(:"invariant_ast.argument_of_include"))) }
       end
 
       # 型を確かめたオペランド。型の誤りは、書いた演算子の名前で、オペランドの位置に報告する。
@@ -2099,27 +2074,27 @@ module Fmspec
       def operator!(node)
         return if node.call_operator_loc.nil?
 
-        fail_at(node, "#{node.name} は演算子として書きます（例: a #{node.name} b）")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_as_an_operator_e_g", node: node.name, node3: node.name))
       end
 
       # 添字は `x[k]` の形で書く。
       def bracket!(node)
         return if node.call_operator_loc.nil? && node.opening_loc&.slice == "["
 
-        fail_at(node, "[] は x[k] の形で書きます")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.write_as_x_k"))
       end
 
       # 位置引数の並び。`block:` が真のときだけ、ブロックを付けられる。
       def arguments(node, count, block: false)
-        fail_at(node, "#{node.name} にはブロックを付けられません") if node.block && !block
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_no_block", node: node.name)) if node.block && !block
 
         list = node.arguments&.arguments || []
         if list.any? { |argument| argument.is_a?(Prism::SplatNode) || argument.is_a?(Prism::KeywordHashNode) }
-          fail_at(node, "引数展開とキーワード引数は使えません")
+          fail_at(node, Fmspec::Messages.t(:"invariant_ast.splats_and_keyword_arguments_cannot_be"))
         end
         return list if list.length == count
 
-        fail_at(node, "#{node.name} の引数は#{count}個です（#{list.length}個あります）")
+        fail_at(node, Fmspec::Messages.t(:"invariant_ast.takes_argument_s_got", node: node.name, count: count, list: list.length))
       end
 
       # 再利用する式の API が返す型エラーに、構文木の位置を添える。

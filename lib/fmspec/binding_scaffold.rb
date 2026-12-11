@@ -14,7 +14,7 @@ module Fmspec
       ir = model.to_ir
       const ||= model.name.to_s.split(/[^A-Za-z0-9]+/).map(&:capitalize).join
       lines = []
-      lines << "# #{model.name} の binding の雛形。TODO を、実装の呼び出しに書き換える。"
+      lines << Fmspec::Messages.t(:"binding_scaffold.binding_scaffold_for_replace_each_todo", model: model.name)
       lines << (rails ? "#{header(const)} = Fmspec::Rails.bind(#{const}, records: :all, isolation: :deletion, time: false) do" : "#{header(const)} = #{const}.bind do")
       lines.concat(setup_lines(ir, model, rails))
       lines.concat(process_lines(model, rails))
@@ -29,7 +29,7 @@ module Fmspec
     def setup_lines(ir, model, rails)
       initial = observable_states(ir, model).map { |s| "#{s['name']} = #{format_json(s['initial'] || s['initial_in'])}" }
       block = rails ? "|c|" : ""
-      body = ["    # TODO: 仕様の初期状態を作る。初期値: #{initial.join(', ')}"]
+      body = [Fmspec::Messages.t(:"binding_scaffold.todo_build_the_initial_state_of", initial: initial.join(', '))]
       body << "    raise NotImplementedError, \"TODO: setup\""
       ["  setup do #{block}".rstrip, *body, "  end", ""]
     end
@@ -37,11 +37,11 @@ module Fmspec
     def process_lines(model, rails)
       model.processes.flat_map do |name, info|
         crash = info[:crash] ? ", crash: #{info[:crash].inspect}" : ""
-        lines = ["  # プロセス #{name}（インスタンス #{info[:count]} 個#{crash}）"]
+        lines = [Fmspec::Messages.t(:"binding_scaffold.process_instance_s", name: name, info: info[:count], crash: crash)]
         lines << "  process #{name.inspect} do"
-        lines << "    # setup を書かなければ、ステップに Fmspec::Rails::Instance が渡る（`i[:名前]`、`i.context`、`i.id`）" if rails
+        lines << Fmspec::Messages.t(:"binding_scaffold.without_a_setup_steps_receive_a") if rails
         info[:steps].each { |step| lines << "    step(#{step.inspect}) { |i| raise NotImplementedError, \"TODO: #{name}.#{step}\" }" }
-        lines << "    crash { |i| raise NotImplementedError, \"TODO: #{name} の crash\" }" if info[:crash]
+        lines << Fmspec::Messages.t(:"binding_scaffold.crash_i_raise_notimplementederror_todo_crash", name: name) if info[:crash]
         lines << "  end"
         lines << ""
       end
@@ -53,11 +53,11 @@ module Fmspec
         params = action["params"].map { |p| "#{p['name']} (#{type_text(p['type'])})" }
         choices = action["choices"].map { |c| "#{c['name']} (#{type_text(c['type'])})" }
         notes = []
-        notes << "引数: #{params.join(', ')}" unless params.empty?
-        notes << "内部選択: #{choices.join(', ')}（inject: で注入できる）" unless choices.empty?
+        notes << Fmspec::Messages.t(:"binding_scaffold.parameters", params: params.join(', ')) unless params.empty?
+        notes << Fmspec::Messages.t(:"binding_scaffold.choices_can_be_injected_with_inject", choices: choices.join(', ')) unless choices.empty?
         keywords = action["params"].map { |p| "#{p['name']}:" }.join(", ")
         block = keywords.empty? ? "|c|" : "|c, #{keywords}|"
-        [*(notes.empty? ? [] : ["  # #{action['name']} — #{notes.join('、')}"]),
+        [*(notes.empty? ? [] : [Fmspec::Messages.t(:"binding_scaffold.action_notes", name: action["name"], notes: notes.join(Fmspec::Messages.t(:"common.list_separator")))]),
          "  command(#{action['name'].to_sym.inspect}) { #{block} raise NotImplementedError, \"TODO: #{action['name']}\" }",
          ""]
       end
@@ -65,9 +65,9 @@ module Fmspec
 
     def observe_lines(ir, model)
       ghosts = model.ghosts.map(&:to_s)
-      lines = ["  # 状態変数の観測。観測しない状態変数は、省略できる（部分観測）。"]
+      lines = [Fmspec::Messages.t(:"binding_scaffold.observe_state_variables_a_state_variable")]
       observable_states(ir, model).each do |state|
-        note = ghosts.include?(state["name"]) ? "  # ghost: 実装の記録から観測する" : ""
+        note = ghosts.include?(state["name"]) ? Fmspec::Messages.t(:"binding_scaffold.ghost_observe_it_from_a_record") : ""
         lines << "  observe(#{state['name'].to_sym.inspect}) { |c| raise NotImplementedError, \"TODO: #{state['name']}\" }#{note}"
       end
       lines

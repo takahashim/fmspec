@@ -74,16 +74,16 @@ module Fmspec
         lines << "  #{name}: #{a.steps} steps, transitions #{a.transitions}"
       end
       if ambiguous_steps.positive?
-        lines << "  遷移が1つに定まらなかったステップ: #{ambiguous_steps}（カバレッジに数えていません）"
+        lines << Fmspec::Messages.t(:"coverage.steps_whose_transition_was_ambiguous_not", ambiguous_steps: ambiguous_steps)
       end
       unless uncovered.empty?
-        lines << "  覆っていない遷移（#{uncovered_count} 件#{uncovered_count > uncovered.length ? "、先頭 #{uncovered.length} 件" : ''}）:"
+        lines << Fmspec::Messages.t(:"coverage.uncovered_transitions", count: uncovered_count, limited: uncovered_count > uncovered.length ? Fmspec::Messages.t(:"coverage.uncovered_first", shown: uncovered.length) : "")
         uncovered.each do |u|
           args = u["args"].merge(u["choices"]).map { |k, v| "#{k}: #{JSON.generate(v)}" }.join(", ")
           lines << "    #{u['action']}(#{args}) from #{JSON.generate(u['state'])}"
         end
       end
-      lines << "  探索を打ち切ったので、分母は到達可能な状態と遷移の一部です" unless complete?
+      lines << Fmspec::Messages.t(:"coverage.the_search_was_cut_off_so") unless complete?
       lines.join("\n") + "\n"
     end
 

@@ -17,7 +17,7 @@ module Fmspec
 
       def initialize(action, timeout)
         @action = action
-        super("ステップ #{action} が #{timeout} 秒以内に終わりませんでした")
+        super(Fmspec::Messages.t(:"scheduler.step_did_not_finish_within_seconds", action: action, timeout: timeout))
       end
     end
 
@@ -34,7 +34,7 @@ module Fmspec
       end
 
       # スレッドの setup が終わるまで待つ。
-      def start = wait("#{@spec.name} の setup")
+      def start = wait(Fmspec::Messages.t(:"scheduler.setup_of", spec: @spec.name))
 
       # ステップが時間内に終わらず、まだ実行中かもしれない。
       def stuck? = @stuck

@@ -41,15 +41,15 @@ module Fmspec
       case value
       when Integer
         unless value.between?(I64_MIN, I64_MAX)
-          raise BuildError, "整数リテラルが符号付き64ビット整数に収まりません: #{value}"
+          raise BuildError, Fmspec::Messages.t(:"expr.integer_literal_does_not_fit_in", value: value)
         end
 
         new({ "int" => value }, :int)
       when true, false then new({ "bool" => value }, :bool)
       when Symbol then lift_label(value, kind, enums)
       when nil, Array, Hash, ::Set
-        raise BuildError, "#{value.inspect} の型が決まりません。型の決まる位置に書くか、型.value(値)、some(値)、none(型) で書いてください"
-      else raise BuildError, "式にできない値です: #{value.inspect}"
+        raise BuildError, Fmspec::Messages.t(:"expr.cannot_decide_the_type_of_write", value: value.inspect)
+      else raise BuildError, Fmspec::Messages.t(:"expr.not_a_value_that_can_be", value: value.inspect)
       end
     end
 
@@ -59,8 +59,8 @@ module Fmspec
       found = (enums || []).select { |e| e.labels.include?(label) }
       return found.first[label] if found.length == 1
 
-      hint = found.empty? ? "" : "（#{found.map(&:name).join('、')} にあります）"
-      raise BuildError, "#{label.inspect} がどの列挙型のラベルか決まりません#{hint}。型[#{label.inspect}] と書いてください"
+      hint = found.empty? ? "" : Fmspec::Messages.t(:"expr.found_in", found: found.map(&:name).join(Fmspec::Messages.t(:"common.list_separator")))
+      raise BuildError, Fmspec::Messages.t(:"expr.cannot_decide_which_enum_the_label", label: label.inspect, hint: hint, label3: label.inspect)
     end
 
     def self.lift_part(value, kind, enums, what)
@@ -72,45 +72,45 @@ module Fmspec
       node = case kind
              when Types::TupleKind
                unless value.is_a?(Array) && value.length == kind.items.length
-                 raise BuildError, "#{Types.kind_name(kind)} の値として、要素が #{kind.items.length} 個の Array が必要です: #{value.inspect}"
+                 raise BuildError, Fmspec::Messages.t(:"expr.an_array_of_elements_is_required", kind_name: Types.kind_name(kind), kind: kind.items.length, value: value.inspect)
                end
 
-               { "tuple" => kind.items.zip(value).map { |k, v| lift_part(v, k, enums, "tuple の要素") } }
+               { "tuple" => kind.items.zip(value).map { |k, v| lift_part(v, k, enums, Fmspec::Messages.t(:"expr.element_of_tuple")) } }
              when Types::RecordKind
                names = kind.fields.map(&:first)
                unless value.is_a?(Hash) && value.keys.map(&:to_sym).sort == names.sort
-                 raise BuildError, "#{Types.kind_name(kind)} の値として、フィールド #{names.join(', ')} の Hash が必要です: #{value.inspect}"
+                 raise BuildError, Fmspec::Messages.t(:"expr.a_hash_with_fields_is_required", kind_name: Types.kind_name(kind), names: names.join(', '), value: value.inspect)
                end
 
                { "record" => kind.fields.map do |n, k|
-                 { "name" => n.to_s, "expr" => lift_part(Types::Record.field(value, n), k, enums, "フィールド #{n}") }
+                 { "name" => n.to_s, "expr" => lift_part(Types::Record.field(value, n), k, enums, Fmspec::Messages.t(:"expr.field", n: n)) }
                end }
              when Types::OptionKind
                return none(Types.kind_type(kind.inner)) if value.nil?
 
-               { "some" => [lift_part(value, kind.inner, enums, "option の中身")] }
+               { "some" => [lift_part(value, kind.inner, enums, Fmspec::Messages.t(:"expr.content_of_option"))] }
              when Types::SetOf
                unless value.is_a?(::Set) || value.is_a?(Array)
-                 raise BuildError, "#{kind} の値として Set か Array が必要です: #{value.inspect}"
+                 raise BuildError, Fmspec::Messages.t(:"expr.a_set_or_an_array_is", kind: kind, value: value.inspect)
                end
 
                { "set" => { "of" => kind.elem.to_ir,
-                            "items" => value.map { |v| lift_part(v, kind.elem.kind, enums, "#{kind} の要素") } } }
+                            "items" => value.map { |v| lift_part(v, kind.elem.kind, enums, Fmspec::Messages.t(:"expr.element_of", kind: kind)) } } }
              when Types::MapOf
-               raise BuildError, "#{kind} の値として Hash が必要です: #{value.inspect}" unless value.is_a?(Hash)
+               raise BuildError, Fmspec::Messages.t(:"expr.a_hash_is_required_as_a", kind: kind, value: value.inspect) unless value.is_a?(Hash)
 
                { "map" => { "key" => kind.key.to_ir, "value" => kind.value.to_ir,
                             "items" => value.map do |k, v|
-                              [lift_part(k, kind.key.kind, enums, "#{kind} のキー"),
-                               lift_part(v, kind.value.kind, enums, "#{kind} の値")]
+                              [lift_part(k, kind.key.kind, enums, Fmspec::Messages.t(:"expr.key_of", kind: kind)),
+                               lift_part(v, kind.value.kind, enums, Fmspec::Messages.t(:"expr.value_of", kind: kind))]
                             end } }
              else
                unless value.is_a?(Array) && value.length <= kind.max
-                 raise BuildError, "#{kind} の値として、要素が #{kind.max} 個以下の Array が必要です: #{value.inspect}"
+                 raise BuildError, Fmspec::Messages.t(:"expr.an_array_of_at_most_elements", kind: kind, kind3: kind.max, value: value.inspect)
                end
 
                { "list" => { "of" => kind.elem.to_ir, "max" => kind.max,
-                             "items" => value.map { |v| lift_part(v, kind.elem.kind, enums, "#{kind} の要素") } } }
+                             "items" => value.map { |v| lift_part(v, kind.elem.kind, enums, Fmspec::Messages.t(:"expr.element_of", kind: kind)) } } }
              end
       new(node, kind)
     end
@@ -121,7 +121,7 @@ module Fmspec
     def expect(want, what)
       return self if kind == want
 
-      raise BuildError, "#{what}: #{Types.kind_name(want)} の式が必要ですが、#{Types.kind_name(kind)} の式です"
+      raise BuildError, Fmspec::Messages.t(:"expr.an_expression_of_is_required_but", what: what, kind_name: Types.kind_name(want), kind_name3: Types.kind_name(kind))
     end
 
     def self.binary(op, left, right, operand, result)
@@ -167,9 +167,9 @@ module Fmspec
     # `1 + s.sold` のように、整数を左に書けるようにする。
     def coerce(other) = [Expr.lift(other), self]
 
-    def ==(_other) = raise(BuildError, "式に == は使えません。eq を使ってください")
-    def !=(_other) = raise(BuildError, "式に != は使えません。ne を使ってください")
-    def ! = raise(BuildError, "式に ! は使えません。not_ を使ってください")
+    def ==(_other) = raise(BuildError, Fmspec::Messages.t(:"expr.cannot_be_used_on_an_expression"))
+    def !=(_other) = raise(BuildError, Fmspec::Messages.t(:"expr.cannot_be_used_on_an_expression_2"))
+    def ! = raise(BuildError, Fmspec::Messages.t(:"expr.cannot_be_used_on_an_expression_3"))
 
     def inspect = "#<Fmspec::Expr #{Types.kind_name(kind)} #{node}>"
     alias to_s inspect
@@ -182,18 +182,18 @@ module Fmspec
       case kind
       when Types::TupleKind
         unless key.is_a?(Integer) && key >= 0 && key < kind.items.length
-          raise BuildError, "#{Types.kind_name(kind)} の要素の位置は 0 から #{kind.items.length - 1} の整数です: #{key.inspect}"
+          raise BuildError, Fmspec::Messages.t(:"expr.the_index_of_must_be_an", kind_name: Types.kind_name(kind), kind: kind.items.length - 1, key: key.inspect)
         end
 
         Expr.new({ "nth" => { "of" => node, "index" => key } }, kind.items[key])
       when Types::RecordKind
-        field = kind[key.to_sym] or raise BuildError, "#{Types.kind_name(kind)} にフィールド #{key} はありません"
+        field = kind[key.to_sym] or raise BuildError, Fmspec::Messages.t(:"expr.has_no_field", kind_name: Types.kind_name(kind), key: key)
         Expr.new({ "field" => { "of" => node, "name" => key.to_s } }, field)
       when Types::ListOf
-        Expr.new({ "at" => [node, Expr.lift(key).expect(:int, "list の位置").node] }, kind.elem.kind)
+        Expr.new({ "at" => [node, Expr.lift(key).expect(:int, Fmspec::Messages.t(:"expr.index_of_list")).node] }, kind.elem.kind)
       when Types::MapOf
-        Expr.new({ "get" => [node, item(key, kind.key, "map のキー")] }, kind.value.kind)
-      else raise BuildError, "[] は tuple、record、list_of、map_of の式に使います（#{Types.kind_name(kind)} の式です）"
+        Expr.new({ "get" => [node, item(key, kind.key, Fmspec::Messages.t(:"expr.key_of_map"))] }, kind.value.kind)
+      else raise BuildError, Fmspec::Messages.t(:"expr.is_used_on_tuple_record_list", kind_name: Types.kind_name(kind))
       end
     end
 
@@ -212,24 +212,24 @@ module Fmspec
     # Set の要素か、List に含まれる。Set では、要素の型に属さない値は含まれない（偽）。
     def include?(value)
       case kind
-      when Types::SetOf then Expr.new({ "contains" => [node, item(value, kind.elem, "set の要素")] }, :bool)
-      when Types::ListOf then Expr.new({ "contains" => [node, item(value, kind.elem, "list の要素")] }, :bool)
-      else raise BuildError, "include? は set_of と list_of の式に使います（#{Types.kind_name(kind)} の式です）"
+      when Types::SetOf then Expr.new({ "contains" => [node, item(value, kind.elem, Fmspec::Messages.t(:"expr.element_of_set"))] }, :bool)
+      when Types::ListOf then Expr.new({ "contains" => [node, item(value, kind.elem, Fmspec::Messages.t(:"expr.element_of_list"))] }, :bool)
+      else raise BuildError, Fmspec::Messages.t(:"expr.include_is_used_on_set_of", kind_name: Types.kind_name(kind))
       end
     end
 
     # 要素を加えた Set。要素の型に属さない値なら not_in_domain の評価エラーになる。
     def add(value)
       collection!(Types::SetOf, "add")
-      Expr.new({ "insert" => [node, item(value, kind.elem, "set の要素")] }, kind)
+      Expr.new({ "insert" => [node, item(value, kind.elem, Fmspec::Messages.t(:"expr.element_of_set"))] }, kind)
     end
 
     # 要素を除いた Set、またはキーを除いた Map。
     def delete(value)
       case kind
-      when Types::SetOf then Expr.new({ "remove" => [node, item(value, kind.elem, "set の要素")] }, kind)
-      when Types::MapOf then Expr.new({ "delete" => [node, item(value, kind.key, "map のキー")] }, kind)
-      else raise BuildError, "delete は set_of と map_of の式に使います（#{Types.kind_name(kind)} の式です）"
+      when Types::SetOf then Expr.new({ "remove" => [node, item(value, kind.elem, Fmspec::Messages.t(:"expr.element_of_set"))] }, kind)
+      when Types::MapOf then Expr.new({ "delete" => [node, item(value, kind.key, Fmspec::Messages.t(:"expr.key_of_map"))] }, kind)
+      else raise BuildError, Fmspec::Messages.t(:"expr.delete_is_used_on_set_of", kind_name: Types.kind_name(kind))
       end
     end
 
@@ -252,13 +252,13 @@ module Fmspec
     # Map がキーを持つ。キーの型に属さない値なら偽。
     def key?(key)
       collection!(Types::MapOf, "key?")
-      Expr.new({ "has_key" => [node, item(key, kind.key, "map のキー")] }, :bool)
+      Expr.new({ "has_key" => [node, item(key, kind.key, Fmspec::Messages.t(:"expr.key_of_map"))] }, :bool)
     end
 
     # キーに値を置いた Map。キーか値が型に属さなければ not_in_domain の評価エラーになる。
     def put(key, value)
       collection!(Types::MapOf, "put")
-      Expr.new({ "put" => [node, item(key, kind.key, "map のキー"), item(value, kind.value, "map の値")] }, kind)
+      Expr.new({ "put" => [node, item(key, kind.key, Fmspec::Messages.t(:"expr.key_of_map")), item(value, kind.value, Fmspec::Messages.t(:"expr.value_of_map"))] }, kind)
     end
 
     # Map のキーの Set。
@@ -274,7 +274,7 @@ module Fmspec
     # 末尾に要素を加えた List。要素の型に属さなければ not_in_domain、満杯なら full の評価エラーになる。
     def push(value)
       collection!(Types::ListOf, "push")
-      Expr.new({ "push" => [node, item(value, kind.elem, "list の要素")] }, kind)
+      Expr.new({ "push" => [node, item(value, kind.elem, Fmspec::Messages.t(:"expr.element_of_list"))] }, kind)
     end
 
     # 末尾（pop）または先頭（shift）の要素を除いた List。空なら empty の評価エラーになる。
@@ -289,10 +289,10 @@ module Fmspec
 
     # 量化の式。`over` は `{"in" => 式}` か `{"type" => 型}`。
     def self.quantify(op, over, type, block)
-      raise BuildError, "#{op} にはブロックが必要です" unless block
+      raise BuildError, Fmspec::Messages.t(:"expr.requires_a_block", op: op) unless block
 
       name = fresh_local
-      body = lift(block.call(new({ "local" => name }, type.kind))).expect(:bool, "#{op} の本体")
+      body = lift(block.call(new({ "local" => name }, type.kind))).expect(:bool, Fmspec::Messages.t(:"expr.body_of", op: op))
       new({ op => { "name" => name, **over, "body" => body.node } }, :bool)
     end
 
@@ -302,7 +302,7 @@ module Fmspec
       # Symbol は、左辺の列挙型のラベルとして読む。複合型のリテラルも、左辺の種類で読む。
       right = Expr.lift(other, kind)
       unless right.kind == kind
-        raise BuildError, "#{op}: 同じ型の式どうしを比べます（#{Types.kind_name(kind)} と #{Types.kind_name(right.kind)}）"
+        raise BuildError, Fmspec::Messages.t(:"expr.compares_expressions_of_the_same_type", op: op, kind_name: Types.kind_name(kind), kind_name3: Types.kind_name(right.kind))
       end
 
       Expr.new({ op => [node, right.node] }, :bool)
@@ -313,21 +313,21 @@ module Fmspec
     def option!(what)
       return node if kind.is_a?(Types::OptionKind)
 
-      raise BuildError, "#{what} は option の式に使います（#{Types.kind_name(kind)} の式です）"
+      raise BuildError, Fmspec::Messages.t(:"expr.is_used_on_option_expressions_this", what: what, kind_name: Types.kind_name(kind))
     end
 
     def collection!(classes, what)
       return if Array(classes).any? { |c| kind.is_a?(c) }
 
       names = { Types::SetOf => "set_of", Types::MapOf => "map_of", Types::ListOf => "list_of" }
-      raise BuildError, "#{what} は #{Array(classes).map { |c| names[c] }.join('、')} の式に使います（#{Types.kind_name(kind)} の式です）"
+      raise BuildError, Fmspec::Messages.t(:"expr.is_used_on_expressions_this_is", what: what, classes: Array(classes).map { |c| names[c] }.join(Fmspec::Messages.t(:"common.list_separator")), kind_name: Types.kind_name(kind))
     end
 
     def set_operation(op, other, result)
       collection!(Types::SetOf, op)
       right = Expr.lift(other, kind)
       unless right.kind == kind
-        raise BuildError, "#{op}: 同じ型の set_of どうしに使います（#{Types.kind_name(kind)} と #{Types.kind_name(right.kind)}）"
+        raise BuildError, Fmspec::Messages.t(:"expr.used_on_set_of_values_of", op: op, kind_name: Types.kind_name(kind), kind_name3: Types.kind_name(right.kind))
       end
 
       Expr.new({ op => [node, right.node] }, result)
@@ -344,7 +344,7 @@ module Fmspec
     end
 
     def over_node
-      collection!([Types::SetOf, Types::MapOf, Types::ListOf], "all? と any?")
+      collection!([Types::SetOf, Types::MapOf, Types::ListOf], Fmspec::Messages.t(:"expr.all_and_any"))
       { "in" => node }
     end
 
@@ -394,12 +394,12 @@ module Fmspec
 
     # 条件に続いて、選ばれた枝だけを評価する条件式。
     def ite(condition, on_true, on_false)
-      c = Expr.lift(condition).expect(:bool, "if の条件")
+      c = Expr.lift(condition).expect(:bool, Fmspec::Messages.t(:"expr.condition_of_if"))
       # 片方が Symbol や複合型のリテラルなら、もう片方の式の型で読む。
       a = Expr.lift(on_true, on_false.is_a?(Expr) ? on_false.kind : nil)
       b = Expr.lift(on_false, a.kind)
       unless a.kind == b.kind
-        raise BuildError, "if: 2つの枝は同じ型にします（#{Types.kind_name(a.kind)} と #{Types.kind_name(b.kind)}）"
+        raise BuildError, Fmspec::Messages.t(:"expr.if_both_branches_must_have_the", kind_name: Types.kind_name(a.kind), kind_name3: Types.kind_name(b.kind))
       end
 
       Expr.new({ "ite" => [c.node, a.node, b.node] }, a.kind)
