@@ -35,18 +35,18 @@ pub enum TraceError {
 impl fmt::Display for TraceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TraceError::Json(message) => write!(f, "JSONとして読めません: {message}"),
+            TraceError::Json(message) => write!(f, "cannot read as JSON: {message}"),
             TraceError::Format(message) => write!(f, "{message}"),
             TraceError::DigestMismatch { expected, found } => {
                 write!(
                     f,
-                    "別のモデルに対する証拠です（モデルのdigestは {expected}、証拠のdigestは {found}）"
+                    "the evidence is for another model (model digest {expected}, evidence digest {found})"
                 )
             }
             TraceError::OtherModel { found, error } => {
                 write!(
                     f,
-                    "別のモデル（証拠のdigestは {found}）に対する証拠を、このモデルでは読めません: {error}"
+                    "evidence for another model (evidence digest {found}) cannot be read with this model: {error}"
                 )
             }
         }
@@ -60,7 +60,7 @@ fn format<T>(message: impl Into<String>) -> Result<T, TraceError> {
 /// オブジェクトのキーが `allowed` に含まれることを確かめる。`what` は誤りの文で、どのオブジェクトかを言う。
 fn known_keys(map: &Map<String, Value>, what: &str, allowed: &[&str]) -> Result<(), TraceError> {
     match map.keys().find(|k| !allowed.contains(&k.as_str())) {
-        Some(key) => format(format!("{what}: 未知のキー {key:?}")),
+        Some(key) => format(format!("{what}: unknown key {key:?}")),
         None => Ok(()),
     }
 }
@@ -69,7 +69,7 @@ fn known_keys(map: &Map<String, Value>, what: &str, allowed: &[&str]) -> Result<
 fn text<'a>(map: &'a Map<String, Value>, what: &str, key: &str) -> Result<&'a str, TraceError> {
     match map.get(key).and_then(Value::as_str) {
         Some(s) => Ok(s),
-        None => format(format!("{what}.{key} は文字列です")),
+        None => format(format!("{what}.{key} must be a string")),
     }
 }
 
@@ -109,13 +109,13 @@ fn header<'a>(
 ) -> Result<(&'a Map<String, Value>, Option<String>), TraceError> {
     let map = match json.as_object() {
         Some(map) => map,
-        None => return format("オブジェクトが必要です"),
+        None => return format("an object is required"),
     };
     if map.get(version_key).and_then(Value::as_i64) != Some(version) {
-        return format(format!("未対応の {version_key} です（対応しているのは {version}）"));
+        return format(format!("unsupported {version_key} (supported: {version})"));
     }
     let Some(found) = map.get("model_digest").and_then(Value::as_str) else {
-        return format("model_digest（文字列）が必要です");
+        return format("model_digest (a string) is required");
     };
     if found == model.digest {
         return Ok((map, None));
@@ -147,7 +147,7 @@ fn loaded<T>(other: Option<String>, body: impl FnOnce() -> Result<T, TraceError>
 fn conditions_of(map: &Map<String, Value>, model: &Model) -> Result<Conditions, TraceError> {
     match map.get("conditions") {
         Some(c) => conditions_from_json(&model.names, c).map_err(TraceError::Format),
-        None => format("conditions が必要です"),
+        None => format("conditions is required"),
     }
 }
 
@@ -195,19 +195,21 @@ pub fn read_certificate(model: &Model, json: &str, allow_other_model: bool) -> R
 }
 
 fn certificate_body(model: &Model, map: &Map<String, Value>) -> Result<Certificate, TraceError> {
-    known_keys(map, "証明書", &CERTIFICATE_KEYS)?;
+    known_keys(map, "certificate", &CERTIFICATE_KEYS)?;
     let conditions = conditions_of(map, model)?;
     let Some(rows) = map.get("states").and_then(Value::as_array) else {
-        return format("states は状態の配列です");
+        return format("states must be an array of states");
     };
     let types = &model.names.state_types;
     let mut states = Vec::new();
     for (k, row) in rows.iter().enumerate() {
         let Some(row) = row.as_array() else {
-            return format(format!("states[{k}] は値の配列です"));
+            return format(format!("states[{k}] must be an array of values"));
         };
         if row.len() != types.len() {
-            return format(format!("states[{k}] の値の個数が状態変数の個数と合いません"));
+            return format(format!(
+                "the number of values in states[{k}] does not match the number of state variables"
+            ));
         }
         let mut state = Vec::new();
         for (v, ty) in row.iter().zip(types.iter()) {
@@ -268,7 +270,7 @@ fn failure_name(code: i64) -> Option<&'static str> {
 
 fn error_from_json(v: Option<&Value>) -> Result<ErrKind, TraceError> {
     let Some(map) = v.and_then(Value::as_object) else {
-        return format("claim.error はオブジェクトです");
+        return format("claim.error must be an object");
     };
     // 範囲外更新の type は表示用で、読み込みには使わない。
     let allowed: &[&str] = match map.get("kind").and_then(Value::as_str) {
@@ -283,18 +285,18 @@ fn error_from_json(v: Option<&Value>) -> Result<ErrKind, TraceError> {
         Some("unbound") => Ok(ErrKind::Unbound),
         Some("out_of_range") => match map.get("value").and_then(Value::as_i64) {
             Some(x) => Ok(ErrKind::OutOfRange(x)),
-            None => format("claim.error.value は整数です"),
+            None => format("claim.error.value must be an integer"),
         },
         Some("division_by_zero") => Ok(ErrKind::DivByZero),
         Some("failed") => match map.get("code").and_then(Value::as_i64) {
             Some(code) => Ok(ErrKind::Failed(code)),
-            None => format("claim.error.code は整数です"),
+            None => format("claim.error.code must be an integer"),
         },
         Some(name) => match FAILURES.iter().find(|(_, n)| *n == name) {
             Some((code, _)) => Ok(ErrKind::Failed(*code)),
-            None => format("claim.error.kind が不正です"),
+            None => format("claim.error.kind is invalid"),
         },
-        None => format("claim.error.kind が不正です"),
+        None => format("claim.error.kind is invalid"),
     }
 }
 
@@ -370,7 +372,7 @@ fn claim_keys(map: &Map<String, Value>) -> &'static [&'static str] {
 
 fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError> {
     let Some(map) = v.and_then(Value::as_object) else {
-        return format("claim はオブジェクトです");
+        return format("claim must be an object");
     };
     // violation と error は排他である。両方を持つ主張では、error の側のキー（error、site など）を未知のキーとする。
     known_keys(map, "claim", claim_keys(map))?;
@@ -379,14 +381,14 @@ fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError
         let name = text(map, "claim", "name")?;
         match names.invariant_index(name) {
             Some(i) => Ok(i),
-            None => format(format!("claim: 未定義の不変条件 {name:?}")),
+            None => format(format!("claim: undefined invariant {name:?}")),
         }
     };
     let contract = || {
         let name = text(map, "claim", "name")?;
         match names.contract_index(name) {
             Some(k) => Ok(k),
-            None => format(format!("claim: 未定義の遷移契約 {name:?}")),
+            None => format(format!("claim: undefined contract {name:?}")),
         }
     };
     if let Some(kind) = map.get("violation") {
@@ -394,7 +396,7 @@ fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError
             Some("invariant") => Ok(Claim::Invariant(invariant()?)),
             Some("contract") => Ok(Claim::Contract(contract()?)),
             Some("deadlock") => Ok(Claim::Deadlock),
-            _ => format("claim.violation が不正です"),
+            _ => format("claim.violation is invalid"),
         };
     }
     let kind = error_from_json(map.get("error"))?;
@@ -405,7 +407,7 @@ fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError
         Some(site @ ("guard" | "update" | "output")) => {
             let action_name = text(map, "claim", "action")?;
             let Some(a) = names.action_index(action_name) else {
-                return format(format!("claim: 未定義の操作 {action_name:?}"));
+                return format(format!("claim: undefined action {action_name:?}"));
             };
             let empty = json!({});
             let args = args_from_json(
@@ -425,7 +427,7 @@ fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError
                         None => 0,
                         Some(v) => match v.as_u64().and_then(|n| usize::try_from(n).ok()) {
                             Some(slot) => slot,
-                            None => return format("claim.slot は0以上の整数です"),
+                            None => return format("claim.slot must be an integer of at least 0"),
                         },
                     };
                     let index = names.state_index(target);
@@ -437,13 +439,13 @@ fn claim_from_json(model: &Model, v: Option<&Value>) -> Result<Claim, TraceError
                     });
                     match update {
                         Some(u) => Site::Update(u),
-                        None => return format(format!("claim: 操作 {action_name:?} は {target:?} を更新しません")),
+                        None => return format(format!("claim: action {action_name:?} does not update {target:?}")),
                     }
                 }
             };
             Ok(Claim::StepError(a, args, site, kind))
         }
-        _ => format("claim.site が不正です"),
+        _ => format("claim.site is invalid"),
     }
 }
 
@@ -486,7 +488,7 @@ pub fn read_trace(model: &Model, json: &str, allow_other_model: bool) -> Result<
 }
 
 fn trace_body(model: &Model, map: &Map<String, Value>) -> Result<Trace, TraceError> {
-    known_keys(map, "トレース", &TRACE_KEYS)?;
+    known_keys(map, "trace", &TRACE_KEYS)?;
     let conditions = conditions_of(map, model)?;
     // 開始状態が初期状態の1つであることは、判定ゲートが検査する。
     // 初期状態が1つのモデルでは、initial を省略できる。
@@ -494,22 +496,22 @@ fn trace_body(model: &Model, map: &Map<String, Value>) -> Result<Trace, TraceErr
     let start = match map.get("initial") {
         Some(initial) => state_from_json(model, initial).map_err(|e| TraceError::Format(format!("initial: {e}")))?,
         None if inits.len() == 1 => inits[0].clone(),
-        None => return format("初期状態が複数あるモデルでは initial が必要です"),
+        None => return format("initial is required for a model with several initial states"),
     };
     let Some(rows) = map.get("steps").and_then(Value::as_array) else {
-        return format("steps はステップの配列です");
+        return format("steps must be an array of steps");
     };
     let mut steps = Vec::new();
     let empty = json!({});
     for (k, row) in rows.iter().enumerate() {
         let at = |e: String| TraceError::Format(format!("steps[{k}]: {e}"));
         let Some(row) = row.as_object() else {
-            return format(format!("steps[{k}] はオブジェクトです"));
+            return format(format!("steps[{k}] must be an object"));
         };
         known_keys(row, &format!("steps[{k}]"), &STEP_KEYS)?;
         let name = text(row, &format!("steps[{k}]"), "action")?;
         let Some(action) = model.names.action_index(name) else {
-            return format(format!("steps[{k}]: 未定義の操作 {name:?}"));
+            return format(format!("steps[{k}]: undefined action {name:?}"));
         };
         let args = args_from_json(
             model,
@@ -520,11 +522,11 @@ fn trace_body(model: &Model, map: &Map<String, Value>) -> Result<Trace, TraceErr
         .map_err(at)?;
         let output = match row.get("output") {
             Some(o) => output_from_json(model, action, o).map_err(at)?,
-            None => return format(format!("steps[{k}]: output が必要です")),
+            None => return format(format!("steps[{k}]: output is required")),
         };
         let state = match row.get("state") {
             Some(s) => state_from_json(model, s).map_err(at)?,
-            None => return format(format!("steps[{k}]: state が必要です")),
+            None => return format(format!("steps[{k}]: state is required")),
         };
         steps.push(TraceStep {
             action,
@@ -539,7 +541,7 @@ fn trace_body(model: &Model, map: &Map<String, Value>) -> Result<Trace, TraceErr
         None | Some(Value::Null) => None,
         Some(v) => match v.as_u64() {
             Some(seed) => Some(seed),
-            None => return format("seed は null か0以上の整数です"),
+            None => return format("seed must be null or an integer of at least 0"),
         },
     };
     Ok(Trace {

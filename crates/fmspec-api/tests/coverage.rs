@@ -58,21 +58,24 @@ fn the_denominator_is_every_reachable_state_and_transition() {
 fn malformed_seen_values_are_errors_with_a_message() {
     let m = tickets();
     let error = |seen: Value| coverage(&m, &json!({"seen": seen}), None).unwrap_err();
-    assert_eq!(error(json!([])), "seen はオブジェクトです");
-    assert_eq!(error(json!({"states": {}})), "seen の states は配列です");
-    assert_eq!(error(json!({"transitions": 1})), "seen の transitions は配列です");
-    assert_eq!(error(json!({"states": [[0.5]]})), "seen の状態は整数の配列です");
+    assert_eq!(error(json!([])), "seen must be an object");
+    assert_eq!(error(json!({"states": {}})), "seen.states must be an array");
+    assert_eq!(error(json!({"transitions": 1})), "seen.transitions must be an array");
+    assert_eq!(
+        error(json!({"states": [[0.5]]})),
+        "seen state must be an array of integers"
+    );
     assert_eq!(
         error(json!({"transitions": [[[0], 0]]})),
-        "seen の遷移は [状態, 操作, 引数] です"
+        "a transition in seen must be [state, action, arguments]"
     );
     assert_eq!(
         error(json!({"transitions": [[[0], -1, []]]})),
-        "seen の遷移の操作は添字です"
+        "the action of a transition in seen must be an index"
     );
     assert_eq!(
         error(json!({"transitions": [[[0], 0, "2"]]})),
-        "seen の引数は整数の配列です"
+        "seen arguments must be an array of integers"
     );
     // null は省略と同じ。到達できない状態や遷移は、数えないだけで誤りではない。
     let ignored = json!({"states": [[9]], "transitions": [[[9], 7, []]]});

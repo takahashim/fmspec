@@ -49,16 +49,16 @@ fn with(change: impl FnOnce(&mut Value)) -> Result<fmspec_ir::Model, LoadError> 
 fn schema_error(change: impl FnOnce(&mut Value)) -> String {
     match with(change) {
         Err(LoadError::Schema { path, message }) => format!("{path}: {message}"),
-        Err(other) => panic!("形式の誤りとして拒否されるはず: {other:?}"),
-        Ok(_) => panic!("拒否されるはずのIRを受理した"),
+        Err(other) => panic!("should be rejected as a format error: {other:?}"),
+        Ok(_) => panic!("accepted an IR that should be rejected"),
     }
 }
 
 fn invalid(change: impl FnOnce(&mut Value)) -> InvalidModel {
     match with(change) {
         Err(LoadError::Invalid { reason, .. }) => reason,
-        Err(other) => panic!("IR検証で拒否されるはず: {other:?}"),
-        Ok(_) => panic!("拒否されるはずのIRを受理した"),
+        Err(other) => panic!("should be rejected by IR validation: {other:?}"),
+        Ok(_) => panic!("accepted an IR that should be rejected"),
     }
 }
 
@@ -73,63 +73,65 @@ fn the_base_model_loads() {
 
 #[test]
 fn unknown_versions_operators_and_keys_are_rejected() {
-    assert!(schema_error(|ir| ir["ir_version"] = json!(2)).contains("未対応のIRバージョン"));
-    assert!(schema_error(|ir| ir["ir_version"] = json!("1")).contains("未対応のIRバージョン"));
+    assert!(schema_error(|ir| ir["ir_version"] = json!(2)).contains("unsupported IR version"));
+    assert!(schema_error(|ir| ir["ir_version"] = json!("1")).contains("unsupported IR version"));
     assert!(
         schema_error(|ir| ir["invariants"][0]["expr"] = json!({"xor": [{"bool": true}, {"bool": true}]}))
-            .contains("未知の演算子")
+            .contains("unknown operator")
     );
-    assert!(schema_error(|ir| ir["extra"] = json!(1)).contains("未知のキー"));
-    assert!(schema_error(|ir| ir["actions"][0]["gaurd"] = json!({"bool": true})).contains("未知のキー"));
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"le": [{"var": 0}]})).contains("オペランド"));
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"int": 1.5})).contains("整数"));
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"int": 9223372036854775808u64})).contains("整数"));
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"var": -1})).contains("添字"));
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"bool": true, "int": 1})).contains("1つだけ"));
+    assert!(schema_error(|ir| ir["extra"] = json!(1)).contains("unknown key"));
+    assert!(schema_error(|ir| ir["actions"][0]["gaurd"] = json!({"bool": true})).contains("unknown key"));
+    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"le": [{"var": 0}]})).contains("operands"));
+    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"int": 1.5})).contains("integer"));
+    assert!(
+        schema_error(|ir| ir["invariants"][0]["expr"] = json!({"int": 9223372036854775808u64})).contains("integer")
+    );
+    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"var": -1})).contains("index"));
+    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = json!({"bool": true, "int": 1})).contains("exactly one"));
     assert!(matches!(load("{"), Err(LoadError::Json(_))));
     // List の長さの上限。2^32 + 1 は、32ビットで切り詰めると 1 になるが、そう読まない。
     for max in [json!(1025), json!(4_294_967_297u64), json!(-1)] {
         let list = json!({"list": {"of": {"bool": {}}, "max": max}});
-        assert!(schema_error(|ir| ir["states"][1]["type"] = list).contains("1024 以下"));
+        assert!(schema_error(|ir| ir["states"][1]["type"] = list).contains("from 0 to 1024"));
     }
 }
 
 #[test]
 fn undefined_names_are_rejected() {
-    assert!(schema_error(|ir| ir["states"][2]["type"] = json!({"enum": "shape"})).contains("未定義の列挙型"));
-    assert!(schema_error(|ir| ir["contracts"][0]["action"] = json!("dec")).contains("未定義の操作"));
+    assert!(schema_error(|ir| ir["states"][2]["type"] = json!({"enum": "shape"})).contains("undefined enum"));
+    assert!(schema_error(|ir| ir["contracts"][0]["action"] = json!("dec")).contains("undefined action"));
     let bad_label = json!({"eq": [{"var": 2}, {"enum": {"type": "color", "variant": "blue"}}]});
-    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = bad_label).contains("未定義のラベル"));
+    assert!(schema_error(|ir| ir["invariants"][0]["expr"] = bad_label).contains("undefined label"));
 }
 
 #[test]
 fn duplicate_definitions_are_rejected() {
-    assert!(schema_error(|ir| ir["states"][1]["name"] = json!("n")).contains("重複"));
-    assert!(schema_error(|ir| ir["enums"][0]["variants"] = json!(["red", "red"])).contains("重複"));
-    assert!(schema_error(|ir| ir["actions"][0]["choices"][0]["name"] = json!("d")).contains("重複"));
+    assert!(schema_error(|ir| ir["states"][1]["name"] = json!("n")).contains("more than once"));
+    assert!(schema_error(|ir| ir["enums"][0]["variants"] = json!(["red", "red"])).contains("more than once"));
+    assert!(schema_error(|ir| ir["actions"][0]["choices"][0]["name"] = json!("d")).contains("more than once"));
     assert!(schema_error(|ir| {
         let copy = ir["invariants"][0].clone();
         ir["invariants"].as_array_mut().unwrap().push(copy);
     })
-    .contains("重複"));
+    .contains("more than once"));
     assert!(schema_error(|ir| {
         let copy = ir["actions"][0].clone();
         ir["actions"].as_array_mut().unwrap().push(copy);
     })
-    .contains("重複"));
-    assert!(schema_error(|ir| ir["states"][1]["id"] = json!(2)).contains("添字"));
+    .contains("more than once"));
+    assert!(schema_error(|ir| ir["states"][1]["id"] = json!(2)).contains("definition index"));
 }
 
 #[test]
 fn type_errors_are_rejected() {
-    assert!(schema_error(|ir| ir["states"][1]["initial"] = json!({"int": 0})).contains("初期値の型"));
+    assert!(schema_error(|ir| ir["states"][1]["initial"] = json!({"int": 0})).contains("type of the initial value"));
     let constant = json!([{"name": "k", "type": {"int": {"min": 0, "max": 3}}, "value": {"bool": true}}]);
-    assert!(schema_error(|ir| ir["constants"] = constant).contains("定数の値の型"));
+    assert!(schema_error(|ir| ir["constants"] = constant).contains("type of the value of a constant"));
     // 範囲外の初期値は、初期状態を作る前に見つかるので、初期状態の添字（InvalidModel::Initial）でなく、
     // 初期値の位置を示す形式の誤りとする。
     assert_eq!(
         schema_error(|ir| ir["states"][0]["initial"] = json!({"int": 4})),
-        "$.states[0].initial: 状態変数 \"n\" の初期値 4 が型の範囲外です"
+        "$.states[0].initial: the initial value 4 of state variable \"n\" is outside its type"
     );
     assert_eq!(
         invalid(|ir| ir["states"][0]["type"] = json!({"int": {"min": 1, "max": 0}})),
@@ -198,7 +200,7 @@ fn type_errors_are_rejected() {
         .unwrap()
         .to_string();
     assert!(
-        message.contains("操作 \"inc\" の引数 \"d\" のドメインが不正です"),
+        message.contains("the domain of argument \"d\" of action \"inc\" is invalid"),
         "{message}"
     );
 }
@@ -367,14 +369,14 @@ fn initial_states_are_the_filtered_product_of_candidates() {
 
     let m = with(|ir| ir["initial_constraint"] = Value::Null).unwrap();
     assert_eq!(m.raw().inits, vec![vec![0, 0, 1]]);
-    assert!(schema_error(|ir| set_initial(ir, 0, json!([]))).contains("空でない"));
-    assert!(schema_error(|ir| ir["states"][0]["initial_in"] = json!([{"int": 0}])).contains("どちらか一方"));
-    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"int": 0})).contains("初期条件"));
-    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"bool": false})).contains("初期状態がありません"));
-    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"param": 0})).contains("初期条件"));
+    assert!(schema_error(|ir| set_initial(ir, 0, json!([]))).contains("non-empty"));
+    assert!(schema_error(|ir| ir["states"][0]["initial_in"] = json!([{"int": 0}])).contains("exactly one"));
+    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"int": 0})).contains("initial condition"));
+    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"bool": false})).contains("no initial state satisfies"));
+    assert!(schema_error(|ir| ir["initial_constraint"] = json!({"param": 0})).contains("initial condition"));
     assert_eq!(
         schema_error(|ir| set_initial(ir, 0, json!([{"int": 0}, {"int": 4}]))),
-        "$.states[0].initial_in[1]: 状態変数 \"n\" の初期値 4 が型の範囲外です"
+        "$.states[0].initial_in[1]: the initial value 4 of state variable \"n\" is outside its type"
     );
 }
 
@@ -427,7 +429,7 @@ fn map_transitions_preserve_public_arguments_internal_choices_and_pre_state_outp
                     .checked()
                     .successors(0, &state, &mut EvalState::new(256, 1_000_000))
             else {
-                panic!("有効な遷移の列挙に失敗: {before}");
+                panic!("failed to enumerate the valid transitions: {before}");
             };
             let mut actual = Vec::new();
             for transition in transitions {
@@ -501,7 +503,7 @@ fn map_encoding_and_get_agree_on_composite_key_rows() {
                 .checked()
                 .successors(action, &slots, &mut EvalState::new(256, 1_000_000))
         else {
-            panic!("Mapの存在するキーを読み取れません");
+            panic!("cannot read an existing key of the Map");
         };
         assert_eq!(transitions.len(), 1);
         assert_eq!(transitions[0].output, Some(expected));

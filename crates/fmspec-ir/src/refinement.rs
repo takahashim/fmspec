@@ -41,7 +41,7 @@ fn enums_of<'a>(model: &'a Map<String, Value>, path: &str) -> Res<Vec<(&'a str, 
             let obj = object(e, &p, &["name", "variants"])?;
             let name = required(obj, &p, "name")?.as_str().ok_or_else(|| LoadError::Schema {
                 path: format!("{p}.name"),
-                message: "文字列が必要です".to_string(),
+                message: "a string is required".to_string(),
             })?;
             out.push((name, required(obj, &p, "variants")?));
         }
@@ -58,7 +58,7 @@ fn merged_enums(concrete: &Map<String, Value>, abs: &Map<String, Value>) -> Res<
             Some(_) => {
                 return schema(
                     "$.abstract.enums",
-                    format!("列挙型 {name:?} のラベルが、具体モデルと抽象モデルで違います"),
+                    format!("the labels of enum {name:?} differ between the concrete and abstract models"),
                 )
             }
             None => merged.push((name, variants)),
@@ -84,7 +84,7 @@ pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
     if version.as_i64() != Some(IR_VERSION) {
         return schema(
             "$.ir_version",
-            format!("未対応のIRバージョン {version}（対応しているのは {IR_VERSION}）"),
+            format!("unsupported IR version {version} (supported: {IR_VERSION})"),
         );
     }
     let name = string(required(map, "$", "name")?, "$.name")?;
@@ -92,13 +92,13 @@ pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
         .as_object()
         .ok_or_else(|| LoadError::Schema {
             path: "$.concrete".to_string(),
-            message: "モデルのオブジェクトが必要です".to_string(),
+            message: "a model object is required".to_string(),
         })?;
     let abs = required(map, "$", "abstract")?
         .as_object()
         .ok_or_else(|| LoadError::Schema {
             path: "$.abstract".to_string(),
-            message: "モデルのオブジェクトが必要です".to_string(),
+            message: "a model object is required".to_string(),
         })?;
     let enums = merged_enums(concrete, abs)?;
     let concrete_root = with_enums(concrete, &enums);
@@ -126,13 +126,13 @@ pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
         let Some(j) = abstract_model.names.state_index(&state) else {
             return schema(
                 &format!("{path}.state"),
-                format!("抽象モデルに状態変数 {state:?} はありません"),
+                format!("the abstract model has no state variable {state:?}"),
             );
         };
         if !seen.insert(state.clone()) {
             return schema(
                 &format!("{path}.state"),
-                format!("状態変数 {state:?} の写像が重複しています"),
+                format!("the mapping of state variable {state:?} is duplicated"),
             );
         }
         entries[j] = Some((i, required(m, &path, "expr")?));
@@ -143,7 +143,7 @@ pub fn load_refinement(json: &str) -> Result<Refinement, LoadError> {
             return schema(
                 "$.mapping",
                 format!(
-                    "抽象モデルの状態変数 {:?} の写像がありません",
+                    "the mapping of state variable {:?} of the abstract model is missing",
                     abstract_model.names.states[j]
                 ),
             );

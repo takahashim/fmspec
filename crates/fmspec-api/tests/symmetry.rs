@@ -49,7 +49,7 @@ fn the_gate_checks_the_symmetry_itself() {
     // 検査は、対称でないことを報告する。
     assert!(check(&m, &json!({}), None)
         .unwrap_err()
-        .contains("対称性が成り立ちません"));
+        .contains("symmetry does not hold"));
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn representatives_and_supersets_are_accepted_and_missing_representatives_are_re
 
     // 代表元を1つ欠くと拒否する。
     let Evidence::Certificate(cert) = reduced else {
-        panic!("証明書ではない");
+        panic!("not a certificate");
     };
     let mut states = cert.states.clone();
     states.retain(|s| s != &vec![1, 1]);

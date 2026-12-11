@@ -40,8 +40,8 @@ pub(crate) fn options_only<'a>(v: &'a Value, allowed: &[&str]) -> Result<&'a Map
     object(
         v,
         |k| allowed.contains(&k) || EVAL_KEYS.contains(&k),
-        "オプションはオブジェクトです",
-        |key| format!("未知のオプション {key:?}"),
+        "options must be an object",
+        |key| format!("unknown option {key:?}"),
     )
 }
 
@@ -55,8 +55,8 @@ pub(crate) fn nested_object<'a>(v: &'a Value, name: &str, allowed: &[&str]) -> R
     object(
         v,
         |k| allowed.contains(&k),
-        &format!("{name} はオブジェクトです"),
-        |key| format!("{name} の未知のキー {key:?}"),
+        &format!("{name} must be an object"),
+        |key| format!("unknown key {key:?} in {name}"),
     )
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn indices(
     let mut out = Vec::new();
     for name in wanted.as_array().ok_or_else(&not_names)? {
         let name = name.as_str().ok_or_else(&not_names)?;
-        let i = find(name).ok_or_else(|| format!("未定義の{what} {name:?}"))?;
+        let i = find(name).ok_or_else(|| format!("undefined {what} {name:?}"))?;
         if !out.contains(&i) {
             out.push(i);
         }
@@ -93,7 +93,7 @@ pub(crate) fn select(
     let chosen = indices(
         wanted,
         what,
-        || format!("{what}の指定は名前の配列です（{wanted}）"),
+        || format!("the {what} option must be an array of names ({wanted})"),
         find,
     )?;
     mask.fill(false);
@@ -106,14 +106,14 @@ pub(crate) fn select(
 /// オプションから検査条件を作る。省略した項目は、すべてが対象で、デッドロック検査は無効。
 pub(crate) fn conditions(model: &Model, map: &Map<String, Value>) -> Result<Conditions, String> {
     let mut c = default_conditions(model, flag(map, "deadlock")?);
-    select(&mut c.actions, map.get("actions"), "操作", |n| {
+    select(&mut c.actions, map.get("actions"), "action", |n| {
         model.names.action_index(n)
     })?;
-    select(&mut c.invariants, map.get("invariants"), "不変条件", |n| {
+    select(&mut c.invariants, map.get("invariants"), "invariant", |n| {
         model.names.invariant_index(n)
     })?;
     model.names.spread_invariants(&mut c.invariants);
-    select(&mut c.contracts, map.get("contracts"), "遷移契約", |n| {
+    select(&mut c.contracts, map.get("contracts"), "contract", |n| {
         model.names.contract_index(n)
     })?;
     Ok(c)
@@ -125,7 +125,7 @@ pub(crate) fn count(map: &Map<String, Value>, key: &str, min: u64) -> Result<Opt
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_u64() {
             Some(n) if n >= min => Ok(Some(n)),
-            _ => Err(format!("{key} は{min}以上の整数です（{v}）")),
+            _ => Err(format!("{key} must be an integer of at least {min} ({v})")),
         },
     }
 }
@@ -142,7 +142,7 @@ pub(crate) fn eval_budget(map: &Map<String, Value>) -> Result<EvalBudget, String
     if let Some(d) = count(map, "max_eval_depth", 1)? {
         if d > MAX_EVAL_DEPTH_LIMIT {
             return Err(format!(
-                "max_eval_depth は1以上{MAX_EVAL_DEPTH_LIMIT}以下の整数です（{d}）"
+                "max_eval_depth must be an integer from 1 to {MAX_EVAL_DEPTH_LIMIT} ({d})"
             ));
         }
         b.max_depth = d;
@@ -172,7 +172,7 @@ pub(crate) fn optional_flag(map: &Map<String, Value>, key: &str) -> Result<Optio
     match map.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(v) => Err(format!("{key} は真偽値です（{v}）")),
+        Some(v) => Err(format!("{key} must be a boolean ({v})")),
     }
 }
 

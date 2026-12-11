@@ -6,7 +6,7 @@ use fmspec_api::{check, load, replay, verify_certificate, Model};
 use serde_json::{json, Value};
 
 fn model(ir: &Value) -> Model {
-    load(&ir.to_string()).unwrap_or_else(|e| panic!("モデルを読み込めません: {e}"))
+    load(&ir.to_string()).unwrap_or_else(|e| panic!("cannot load the model: {e}"))
 }
 
 fn run(ir: &Value) -> Value {
@@ -409,10 +409,10 @@ fn type_errors_name_the_definition() {
     );
     let mut ir = basket();
     ir["states"][0]["type"] = json!({"set": {"int": {"min": 0, "max": 100000}}});
-    assert!(load_err(ir).contains("値の数"));
+    assert!(load_err(ir).contains("values"));
     let mut ir = basket();
     ir["states"][0]["type"] = json!({"set": {"set": {"bool": {}}}});
-    assert!(load_err(ir).contains("set、map、list を含まない"));
+    assert!(load_err(ir).contains("contain no set, map or list"));
 }
 
 #[test]

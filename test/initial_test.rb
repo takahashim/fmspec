@@ -102,6 +102,6 @@ class InitialTest < Minitest::Test
       initially { |s| s.s > 1 }
     end
     error = assert_raises(Fmspec::Error) { model.check }
-    assert_match(/初期条件を満たす初期状態がありません/, error.message)
+    assert_match(/no initial state satisfies the initial condition/, error.message)
   end
 end

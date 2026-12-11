@@ -176,7 +176,7 @@ pub enum LoadError {
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LoadError::Json(message) => write!(f, "JSONとして読めません: {message}"),
+            LoadError::Json(message) => write!(f, "cannot read as JSON: {message}"),
             LoadError::Schema { path, message } => write!(f, "{path}: {message}"),
             LoadError::Invalid { message, .. } => write!(f, "{message}"),
             LoadError::Unavailable(message) => write!(f, "{message}"),
@@ -202,7 +202,7 @@ pub(crate) fn invalid(reason: InvalidModel, message: String) -> LoadError {
 fn stored_tree(ctx: &Ctx, v: &Value, path: &str, st: &SType, what: &str) -> Result<TExpr, LoadError> {
     resolved(ctx.stored(v, path, st), |detail| LoadError::Schema {
         path: path.to_string(),
-        message: format!("{what}（{detail}）"),
+        message: format!("{what} ({detail})"),
     })
 }
 
@@ -228,7 +228,7 @@ fn parse_bindings<'v>(
         let path = format!("{path}[{i}]");
         let map = object(item, &path, &["name", "type", "in"])?;
         let name = string(required(map, &path, "name")?, &format!("{path}.name"))?;
-        unique(seen, &name, &path, "引数")?;
+        unique(seen, &name, &path, "argument")?;
         out.types.push(parse_type(
             required(map, &path, "type")?,
             &format!("{path}.type"),
@@ -243,7 +243,7 @@ fn parse_bindings<'v>(
 /// 型の列の各型の位置。位置は中核の `slot_offsets` で求める。
 fn layouts(enums: &[EnumNames], types: &[SType], path: &str) -> Res<Vec<Layout>> {
     let Some(offsets) = types::offsets(enums, types) else {
-        return schema(path, "スロット数の合計が大きすぎます");
+        return schema(path, "the total number of slots is too large");
     };
     Ok(types
         .iter()
@@ -299,12 +299,14 @@ fn parse_action(v: &Value, path: &str, a: usize, base: &Ctx, state_names: &[Stri
     };
     let user_guard = match map.get("guard") {
         None | Some(Value::Null) => TExpr::Lit(CoreValue::Bool(true)),
-        Some(g) => resolved(ctx.prop(g, &format!("{path}.guard")), |d| {
-            invalid(
+        Some(g) => {
+            resolved(ctx.prop(g, &format!("{path}.guard")), |d| {
+                invalid(
                 InvalidModel::Guard(a),
-                format!("操作 {name:?} の guard が Bool 式でないか、未定義の参照を含みます（{d}）"),
+                format!("the guard of action {name:?} is not a Bool expression or contains an undefined reference ({d})"),
             )
-        })?,
+            })?
+        }
     };
     // 動的ドメイン。引数がドメインの式の値に含まれなければ、その組は無効にする。
     // ドメインの式は、状態と、それより前の引数だけを参照できる。
@@ -321,7 +323,7 @@ fn parse_action(v: &Value, path: &str, a: usize, base: &Ctx, state_names: &[Stri
             invalid(
                 InvalidModel::Guard(a),
                 format!(
-                    "操作 {name:?} の引数 {:?} のドメインが不正です（{d}）",
+                    "the domain of argument {:?} of action {name:?} is invalid ({d})",
                     arg_names_at(&params, &choices, i)
                 ),
             )
@@ -395,7 +397,10 @@ fn parse_updates(
         let Some(l) = states.get(target) else {
             return Err(invalid(
                 InvalidModel::Update(a, u),
-                format!("操作 {name:?} の {} 番目の更新の対象 {target} は未定義です", u + 1),
+                format!(
+                    "the target {target} of update #{} of action {name:?} is undefined",
+                    u + 1
+                ),
             ));
         };
         let expr = resolved(
@@ -404,7 +409,7 @@ fn parse_updates(
                 invalid(
                     InvalidModel::Update(a, u),
                     format!(
-                        "操作 {name:?} の {} 番目の更新（{:?}）が不正です（{d}）",
+                        "update #{} ({:?}) of action {name:?} is invalid ({d})",
                         u + 1,
                         state_names[target]
                     ),
@@ -426,14 +431,14 @@ fn parse_output(v: &Value, path: &str, a: usize, name: &str, ctx: &Ctx) -> Res<(
     let out = object(v, path, &["type", "expr"])?;
     let st = parse_type(required(out, path, "type")?, &format!("{path}.type"), ctx.enums)?;
     if st.core().is_none() {
-        return schema(&format!("{path}.type"), "出力の型は bool、int、enum に限ります");
+        return schema(&format!("{path}.type"), "the output type must be bool, int or enum");
     }
     let expr = resolved(
         ctx.stored(required(out, path, "expr")?, &format!("{path}.expr"), &st),
         |d| {
             invalid(
                 InvalidModel::Output(a),
-                format!("操作 {name:?} の出力の型または式が不正です（{d}）"),
+                format!("the output type or expression of action {name:?} is invalid ({d})"),
             )
         },
     )?;
@@ -491,7 +496,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     if version.as_i64() != Some(IR_VERSION) {
         return schema(
             "$.ir_version",
-            format!("未対応のIRバージョン {version}（対応しているのは {IR_VERSION}）"),
+            format!("unsupported IR version {version} (supported: {IR_VERSION})"),
         );
     }
     let model_name = string(required(map, path, "name")?, "$.name")?;
@@ -513,7 +518,9 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
             let path = "$.initial_constraint";
             Some(resolved(ctx.prop(e, path), |d| LoadError::Schema {
                 path: path.to_string(),
-                message: format!("初期条件が Bool 式でないか、未定義の参照を含みます（{d}）"),
+                message: format!(
+                    "the initial condition is not a Bool expression or contains an undefined reference ({d})"
+                ),
             })?)
         }
     };
@@ -524,7 +531,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
     for (i, item) in optional_array(map, path, "actions")?.iter().enumerate() {
         let path = format!("$.actions[{i}]");
         let (names, action) = parse_action(item, &path, i, &ctx, &states.names)?;
-        unique(&mut seen, &names.name, &path, "操作")?;
+        unique(&mut seen, &names.name, &path, "action")?;
         action_names.push(names);
         actions.push(action);
     }
@@ -537,7 +544,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
         Some(t) => Some(resolved(ctx.prop(t, "$.terminal"), |d| {
             invalid(
                 InvalidModel::Terminal,
-                format!("終端条件が Bool 式でないか、未定義の参照を含みます（{d}）"),
+                format!("the terminal condition is not a Bool expression or contains an undefined reference ({d})"),
             )
         })?),
     };
@@ -550,7 +557,7 @@ pub(crate) fn build(root: &Value, maps: &[MapSource]) -> Result<Built, LoadError
             m.expr,
             &m.path,
             &ty,
-            "写像の式の型が、抽象モデルの状態変数の型と合いません",
+            "the type of a mapping expression does not match the type of the state variable of the abstract model",
         )?;
         smaps.push(SMap {
             expr,
@@ -623,12 +630,12 @@ pub(crate) fn parse_value(root: &Value, maps: &[MapSource]) -> Result<(RawModel,
     let lowered =
         lower_checked(&crate::ir_json::to_json(root), &ir_names, &sm, &smaps).ok_or_else(|| LoadError::Schema {
             path: "$".to_string(),
-            message: "内部エラー: 名前を解決したモデルがIRと対応しません".to_string(),
+            message: "internal error: the name-resolved model does not correspond to the IR".to_string(),
         })?;
     let (mut raw, slots) = lowered.map_err(|e| match e {
         LowerError::Mapping(i) => LoadError::Schema {
             path: maps.get(i).map_or("$".to_string(), |m| m.path.clone()),
-            message: "内部エラー: 中核の lowering が写像の式を受理しません".to_string(),
+            message: "internal error: the core lowering does not accept the mapping expression".to_string(),
         },
         e => lower_error(e, &names, &constants, &init_paths),
     })?;
@@ -712,23 +719,26 @@ fn parse_symmetry(groups: &Value, names: &mut Names) -> Res<()> {
                 let path = format!("{bpath}[{k}]");
                 let name = string(name, &path)?;
                 let Some(v) = names.state_index(&name) else {
-                    return schema(&path, format!("未定義の状態変数 {name:?}"));
+                    return schema(&path, format!("undefined state variable {name:?}"));
                 };
                 if !used.insert(v) {
-                    return schema(&path, format!("状態変数 {name:?} は、別のブロックにも現れます"));
+                    return schema(&path, format!("state variable {name:?} also appears in another block"));
                 }
                 vars.push(v);
             }
             if let Some(first) = blocks.first() {
                 if first.len() != vars.len() {
-                    return schema(&bpath, "同じグループのブロックは、同じ数の状態変数を持ちます");
+                    return schema(
+                        &bpath,
+                        "blocks of the same group must have the same number of state variables",
+                    );
                 }
                 for (x, y) in first.iter().zip(&vars) {
                     if names.state_types[*x] != names.state_types[*y] {
                         return schema(
                             &bpath,
                             format!(
-                                "状態変数 {:?} と {:?} の型が違います",
+                                "state variables {:?} and {:?} have different types",
                                 names.states[*x], names.states[*y]
                             ),
                         );
@@ -738,7 +748,7 @@ fn parse_symmetry(groups: &Value, names: &mut Names) -> Res<()> {
             blocks.push(vars);
         }
         if blocks.len() < 2 {
-            return schema(&gpath, "グループには2つ以上のブロックが必要です");
+            return schema(&gpath, "a group needs at least two blocks");
         }
         for pair in blocks.windows(2) {
             let mut p: Vec<usize> = (0..n_slots).collect();
@@ -762,7 +772,7 @@ fn parse_enums(items: &[Value]) -> Res<Vec<EnumNames>> {
         let path = format!("$.enums[{i}]");
         let e = object(item, &path, &["name", "variants"])?;
         let name = string(required(e, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "列挙型")?;
+        unique(&mut seen, &name, &path, "enum")?;
         let mut variants = Vec::new();
         let mut seen_variants = HashSet::new();
         for (j, label) in array(required(e, &path, "variants")?, &format!("{path}.variants"))?
@@ -770,7 +780,7 @@ fn parse_enums(items: &[Value]) -> Res<Vec<EnumNames>> {
             .enumerate()
         {
             let label = string(label, &format!("{path}.variants[{j}]"))?;
-            unique(&mut seen_variants, &label, &path, "ラベル")?;
+            unique(&mut seen_variants, &label, &path, "label")?;
             variants.push(label);
         }
         enums.push(EnumNames { name, variants });
@@ -787,7 +797,7 @@ fn parse_constants(items: &[Value], enums: &[EnumNames], fields: &Fields) -> Res
         let path = format!("$.constants[{i}]");
         let c = object(item, &path, &["name", "type", "value"])?;
         let name = string(required(c, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "定数")?;
+        unique(&mut seen, &name, &path, "constant")?;
         let ty = parse_type(required(c, &path, "type")?, &format!("{path}.type"), enums)?;
         let ctx = Ctx::closed(enums, &constants, &[], fields);
         let expr = stored_tree(
@@ -795,7 +805,7 @@ fn parse_constants(items: &[Value], enums: &[EnumNames], fields: &Fields) -> Res
             required(c, &path, "value")?,
             &format!("{path}.value"),
             &ty,
-            "定数の値の型が定数の型と合いません",
+            "the type of the value of a constant does not match the type of the constant",
         )?;
         sconsts.push(SConst {
             ty: fields.stype(&ty),
@@ -826,7 +836,7 @@ fn parse_functions(
         // ソース位置は形だけを確かめる。関数の診断は、今は名前で場所を示す。
         source(f, &path)?;
         let name = string(required(f, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "関数")?;
+        unique(&mut seen, &name, &path, "function")?;
         let ppath = format!("{path}.params");
         let mut params = Vec::new();
         let mut seen_params = HashSet::new();
@@ -834,7 +844,7 @@ fn parse_functions(
             let path = format!("{ppath}[{j}]");
             let pm = object(p, &path, &["name", "type"])?;
             let pname = string(required(pm, &path, "name")?, &format!("{path}.name"))?;
-            unique(&mut seen_params, &pname, &path, "引数")?;
+            unique(&mut seen_params, &pname, &path, "argument")?;
             let ty = parse_type(required(pm, &path, "type")?, &format!("{path}.type"), enums)?;
             params.push((pname, ty));
         }
@@ -860,7 +870,7 @@ fn parse_functions(
             |d| LoadError::Schema {
                 path: dpath.clone(),
                 message: format!(
-                    "関数 {:?} の減少量が Int 式でないか、未定義の参照を含みます（{d}）",
+                    "the measure of function {:?} is not an Int expression or contains an undefined reference ({d})",
                     sig.name
                 ),
             },
@@ -869,12 +879,14 @@ fn parse_functions(
         let bpath = format!("{path}.body");
         let body = resolved(
             bctx.in_func(required(f, &path, "body")?, &bpath, &sig.params, &sig.ret.xtype()),
-            |d| LoadError::Schema {
+            |d| {
+                LoadError::Schema {
                 path: bpath.clone(),
                 message: format!(
-                    "関数 {:?} の本体の型が戻り値の型と合わないか、未定義の参照を含みます（{d}）",
+                    "the type of the body of function {:?} does not match its return type, or it contains an undefined reference ({d})",
                     sig.name
                 ),
+            }
             },
         )?;
         sfuncs.push(SFunc {
@@ -913,11 +925,11 @@ fn parse_states(items: &[Value], ctx: &Ctx) -> Res<States> {
         let s = object(item, &path, &["id", "name", "type", "initial", "initial_in", "source"])?;
         if let Some(id) = s.get("id") {
             if index(id, &format!("{path}.id"))? != i {
-                return schema(&format!("{path}.id"), format!("id は定義順の添字 {i} と一致させます"));
+                return schema(&format!("{path}.id"), format!("id must equal the definition index {i}"));
             }
         }
         let name = string(required(s, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "状態変数")?;
+        unique(&mut seen, &name, &path, "state variable")?;
         let ty = parse_type(required(s, &path, "type")?, &format!("{path}.type"), ctx.enums)?;
         let candidates: Vec<(String, &Value)> = match (s.get("initial"), s.get("initial_in")) {
             (Some(v), None) => vec![(format!("{path}.initial"), v)],
@@ -925,18 +937,24 @@ fn parse_states(items: &[Value], ctx: &Ctx) -> Res<States> {
                 let path = format!("{path}.initial_in");
                 let vs = array(vs, &path)?;
                 if vs.is_empty() {
-                    return schema(&path, "initial_in は空でない配列です");
+                    return schema(&path, "initial_in must be a non-empty array");
                 }
                 vs.iter()
                     .enumerate()
                     .map(|(j, v)| (format!("{path}[{j}]"), v))
                     .collect()
             }
-            _ => return schema(&path, "initial と initial_in のどちらか一方を書きます"),
+            _ => return schema(&path, "give exactly one of initial and initial_in"),
         };
         let mut exprs = Vec::new();
         for (p, v) in &candidates {
-            exprs.push(stored_tree(ctx, v, p, &ty, "初期値の型が状態変数の型と合いません")?);
+            exprs.push(stored_tree(
+                ctx,
+                v,
+                p,
+                &ty,
+                "the type of the initial value does not match the type of the state variable",
+            )?);
         }
         out.inits.push(exprs);
         out.init_paths.push(candidates.into_iter().map(|(p, _)| p).collect());
@@ -977,11 +995,11 @@ fn parse_invariants(items: &[Value], ctx: &Ctx) -> Res<Defs<TExpr>> {
         let path = format!("$.invariants[{i}]");
         let inv = object(item, &path, &["name", "expr", "source"])?;
         let name = string(required(inv, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "不変条件")?;
+        unique(&mut seen, &name, &path, "invariant")?;
         let expr = resolved(ctx.prop(required(inv, &path, "expr")?, &format!("{path}.expr")), |d| {
             invalid(
                 InvalidModel::Invariant(i),
-                format!("不変条件 {name:?} が Bool 式でないか、未定義の参照を含みます（{d}）"),
+                format!("invariant {name:?} is not a Bool expression or contains an undefined reference ({d})"),
             )
         })?;
         out.push(name, source(inv, &path)?, expr);
@@ -997,10 +1015,10 @@ fn parse_contracts(items: &[Value], ctx: &Ctx, actions: &[ActionNames]) -> Res<D
         let path = format!("$.contracts[{i}]");
         let con = object(item, &path, &["name", "action", "expr", "source"])?;
         let name = string(required(con, &path, "name")?, &format!("{path}.name"))?;
-        unique(&mut seen, &name, &path, "遷移契約")?;
+        unique(&mut seen, &name, &path, "contract")?;
         let action_name = string(required(con, &path, "action")?, &format!("{path}.action"))?;
         let Some(action) = actions.iter().position(|a| a.name == action_name) else {
-            return schema(&format!("{path}.action"), format!("未定義の操作 {action_name:?}"));
+            return schema(&format!("{path}.action"), format!("undefined action {action_name:?}"));
         };
         let act = &actions[action];
         let args = layouts(ctx.enums, &act.arg_types, &path)?;
@@ -1014,7 +1032,7 @@ fn parse_contracts(items: &[Value], ctx: &Ctx, actions: &[ActionNames]) -> Res<D
         let expr = resolved(cctx.prop(required(con, &path, "expr")?, &format!("{path}.expr")), |d| {
             invalid(
                 InvalidModel::Contract(i),
-                format!("遷移契約 {name:?} が Bool 式でないか、未定義の参照を含みます（{d}）"),
+                format!("contract {name:?} is not a Bool expression or contains an undefined reference ({d})"),
             )
         })?;
         out.push(name, source(con, &path)?, SContract { action, expr });

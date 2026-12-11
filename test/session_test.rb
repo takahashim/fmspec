@@ -173,7 +173,7 @@ class SessionTest < Minitest::Test
     assert_equal "valid", ask(s.check_input('{"action": "cancel", "args": {}}'))["status"]
     native = Fmspec::Native::Model.load(workflow.to_json)
     bad = Fmspec::Native::Session.start(native, '{"inject": {"start": ["missing"]}}')
-    assert_match(/内部選択 "missing" はありません/, ask(bad)["message"])
+    assert_match(/has no choice "missing"/, ask(bad)["message"])
   end
 
   def test_an_empty_candidate_set_reports_what_the_model_allows
@@ -201,7 +201,7 @@ class SessionTest < Minitest::Test
 
   def test_session_arguments_are_checked
     native = Fmspec::Native::Model.load(workflow.to_json)
-    assert_match(/未定義の状態変数/, ask(Fmspec::Native::Session.start(native, '{"observe": ["missing"]}'))["message"])
+    assert_match(/undefined state variable/, ask(Fmspec::Native::Session.start(native, '{"observe": ["missing"]}'))["message"])
     assert_raises(TypeError) { Fmspec::Native::Session.start(Object.new, "{}") }
     assert_raises(NoMethodError, TypeError) { Fmspec::Native::Session.new }
     s = session(workflow)

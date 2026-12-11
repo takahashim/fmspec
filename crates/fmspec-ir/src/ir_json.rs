@@ -111,7 +111,7 @@ mod tests {
     }
 
     fn accepts(v: &Value, tamper: impl FnOnce(&mut crate::model::Built)) -> bool {
-        let mut b = build(v, &[]).expect("組み立てられる");
+        let mut b = build(v, &[]).expect("should be buildable");
         tamper(&mut b);
         check_ir(&to_json(v), &b.ir_names, &b.sm)
     }

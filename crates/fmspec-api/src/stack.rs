@@ -42,9 +42,9 @@ pub(crate) fn run<R: Send>(f: impl FnOnce() -> R + Send) -> Result<R, String> {
     match joined {
         Ok(Ok(Some(r))) => Ok(r),
         Ok(Err(payload)) => std::panic::resume_unwind(payload),
-        Ok(Ok(None)) => Err("式を評価するスレッドが、評価の関数を受け取れませんでした".to_owned()),
+        Ok(Ok(None)) => Err("the thread that evaluates expressions did not receive the evaluation function".to_owned()),
         Err(e) => Err(format!(
-            "式を評価するスレッド（スタック {} MiB）を作れません: {e}",
+            "cannot create the thread that evaluates expressions (stack {} MiB): {e}",
             EVAL_STACK_BYTES / (1024 * 1024)
         )),
     }

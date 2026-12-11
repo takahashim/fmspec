@@ -66,7 +66,7 @@ class SymmetryTest < Minitest::Test
       end
     end
     error = assert_raises(ArgumentError) { model.check }
-    assert_match(/宣言した対称性が成り立ちません/, error.message)
+    assert_match(/the declared symmetry does not hold/, error.message)
     assert_predicate model.check(symmetry: false), :verified?
   end
 

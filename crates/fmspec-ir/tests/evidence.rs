@@ -56,7 +56,7 @@ fn read_back(m: &Model, json: &Value) -> Result<Trace, TraceError> {
 fn format_error(m: &Model, json: &Value) -> String {
     match read_back(m, json) {
         Err(TraceError::Format(message)) => message,
-        other => panic!("形式の誤りとして拒否されるはず: {other:?}"),
+        other => panic!("should be rejected as a format error: {other:?}"),
     }
 }
 
@@ -88,10 +88,10 @@ fn update_errors_name_the_target_and_the_slot_of_an_out_of_range_value() {
     // 更新しない状態変数やスロットは拒否する。
     let mut json = trace_json(&m, Claim::StepError(0, vec![], Site::Update(1), ErrKind::OutOfRange(4)));
     json["claim"]["slot"] = json!(2);
-    assert!(format_error(&m, &json).contains("\"p\" を更新しません"));
+    assert!(format_error(&m, &json).contains("does not update \"p\""));
     // 2^32 + 1 は、32ビットで切り詰めると 1 になるが、そう読まない。
     json["claim"]["slot"] = json!(4_294_967_297u64);
-    assert!(format_error(&m, &json).contains("を更新しません"));
+    assert!(format_error(&m, &json).contains("does not update"));
     // 整数でない slot を、最初のスロットとして読まない。
     json["claim"]["slot"] = json!("1");
     assert!(format_error(&m, &json).contains("claim.slot"));
@@ -127,7 +127,7 @@ fn malformed_traces_are_rejected_as_format_errors() {
         format_error(&m, &json)
     };
     assert!(broken(&|j| j["trace_version"] = json!(2)).contains("trace_version"));
-    assert!(broken(&|j| j["claim"]["name"] = json!("large")).contains("未定義の不変条件"));
+    assert!(broken(&|j| j["claim"]["name"] = json!("large")).contains("undefined invariant"));
     assert!(broken(&|j| j["claim"] = json!({"violation": "liveness"})).contains("claim.violation"));
     assert!(broken(&|j| j["steps"] = json!({})).contains("steps"));
     let step = json!({"action": "move", "args": {}, "choices": {}, "output": {"unit": true},
@@ -143,9 +143,9 @@ fn malformed_traces_are_rejected_as_format_errors() {
         s.as_object_mut().unwrap().remove(key);
         json!([s])
     };
-    assert!(broken(&|j| j["steps"] = without("output")).contains("steps[0]: output が必要"));
-    assert!(broken(&|j| j["steps"] = without("state")).contains("steps[0]: state が必要"));
-    assert!(broken(&|j| j["steps"] = json!([{"action": "jump"}])).contains("未定義の操作"));
+    assert!(broken(&|j| j["steps"] = without("output")).contains("steps[0]: output is required"));
+    assert!(broken(&|j| j["steps"] = without("state")).contains("steps[0]: state is required"));
+    assert!(broken(&|j| j["steps"] = json!([{"action": "jump"}])).contains("undefined action"));
     assert!(broken(&|j| j["initial"] = json!({"p": [0, 0]})).contains("initial"));
     assert!(matches!(trace_from_json(&m, "{"), Err(TraceError::Json(_))));
 }
@@ -168,7 +168,7 @@ fn evidence_without_a_model_digest_is_a_format_error() {
     json.as_object_mut().unwrap().remove("model_digest");
     match certificate_from_json(&m, &json.to_string()) {
         Err(TraceError::Format(message)) => assert!(message.contains("model_digest"), "{message}"),
-        other => panic!("形式の誤りとして拒否されるはず: {other:?}"),
+        other => panic!("should be rejected as a format error: {other:?}"),
     }
 }
 
@@ -224,16 +224,16 @@ fn conditions_name_defined_items_only() {
         c[key] = v;
         conditions_from_json(names, &c).unwrap_err()
     };
-    assert!(with("actions", json!(["jump"])).contains("未定義の名前 \"jump\""));
-    assert!(with("invariants", json!("small")).contains("名前の配列"));
+    assert!(with("actions", json!(["jump"])).contains("undefined name \"jump\""));
+    assert!(with("invariants", json!("small")).contains("array of names"));
     assert!(with("deadlock", json!(null)).contains("deadlock"));
-    assert!(with("fairness", json!(true)).contains("未知のキー"));
+    assert!(with("fairness", json!(true)).contains("unknown key"));
     // Setの要素の重複と同じく、名前の重複は形式の誤りとする。
     assert_eq!(
         with("actions", json!(["move", "move"])),
-        "conditions.actions: 名前 \"move\" が重複しています"
+        "conditions.actions: duplicate name \"move\""
     );
-    assert!(with("invariants", json!(["small", "small"])).contains("重複"));
+    assert!(with("invariants", json!(["small", "small"])).contains("duplicate"));
 }
 
 /// 証拠の状態にあるSetの要素の重複は、形式の誤りとして拒否する。
@@ -252,13 +252,16 @@ fn duplicate_set_elements_in_evidence_states_are_format_errors() {
     json["initial"] = json!({"s": [1, 1]});
     assert_eq!(
         format_error(&m, &json),
-        "initial: 状態変数 \"s\": 要素 1 が重複しています"
+        "initial: state variable \"s\": duplicate element 1"
     );
     json["initial"] = json!({"s": []});
     json["steps"] = json!([{"action": "noop", "args": {}, "choices": {}, "output": {"unit": true},
                             "state": {"s": [0, 1, 0]}}]);
     let message = format_error(&m, &json);
-    assert!(message.contains("状態変数 \"s\": 要素 0 が重複しています"), "{message}");
+    assert!(
+        message.contains("state variable \"s\": duplicate element 0"),
+        "{message}"
+    );
 
     let cert = Certificate {
         conditions: default_conditions(&m, false),
@@ -267,8 +270,8 @@ fn duplicate_set_elements_in_evidence_states_are_format_errors() {
     let mut json = certificate_to_json(&m, &cert);
     json["states"][0] = json!([[1, 1]]);
     match certificate_from_json(&m, &json.to_string()) {
-        Err(TraceError::Format(message)) => assert_eq!(message, "states[0]: 要素 1 が重複しています"),
-        other => panic!("形式の誤りとして拒否されるはず: {other:?}"),
+        Err(TraceError::Format(message)) => assert_eq!(message, "states[0]: duplicate element 1"),
+        other => panic!("should be rejected as a format error: {other:?}"),
     }
 }
 
@@ -291,30 +294,33 @@ fn unknown_keys_in_evidence_are_format_errors() {
         let initial = j.as_object_mut().unwrap().remove("initial").unwrap();
         j["intial"] = initial;
     });
-    assert_eq!(typo, "トレース: 未知のキー \"intial\"");
+    assert_eq!(typo, "trace: unknown key \"intial\"");
     assert_eq!(
         broken(&|j| j["steps"][0]["stat"] = json!(1)),
-        "steps[0]: 未知のキー \"stat\""
+        "steps[0]: unknown key \"stat\""
     );
-    assert_eq!(broken(&|j| j["claim"]["note"] = json!(1)), "claim: 未知のキー \"note\"");
+    assert_eq!(
+        broken(&|j| j["claim"]["note"] = json!(1)),
+        "claim: unknown key \"note\""
+    );
     // violation と error の両方を持つ主張を、violation の主張として読まない。
     let both = broken(&|j| {
         j["claim"]["error"] = json!({"kind": "overflow"});
         j["claim"]["site"] = json!("invariant");
     });
-    assert!(both.starts_with("claim: 未知のキー"), "{both}");
+    assert!(both.starts_with("claim: unknown key"), "{both}");
     assert_eq!(
         broken(&|j| j["claim"] = json!({"violation": "deadlock", "name": "small"})),
-        "claim: 未知のキー \"name\""
+        "claim: unknown key \"name\""
     );
     let mut error = trace_json(&m, Claim::TerminalError(ErrKind::Overflow));
     error["claim"]["error"]["value"] = json!(1);
-    assert_eq!(format_error(&m, &error), "claim.error: 未知のキー \"value\"");
+    assert_eq!(format_error(&m, &error), "claim.error: unknown key \"value\"");
     // slot は update の主張にだけ書ける。
     let mut guard = trace_json(&m, Claim::StepError(0, vec![], Site::Guard, ErrKind::Overflow));
     assert!(read_back(&m, &guard).is_ok());
     guard["claim"]["slot"] = json!("x");
-    assert_eq!(format_error(&m, &guard), "claim: 未知のキー \"slot\"");
+    assert_eq!(format_error(&m, &guard), "claim: unknown key \"slot\"");
 
     let cert = Certificate {
         conditions: default_conditions(&m, false),
@@ -323,8 +329,8 @@ fn unknown_keys_in_evidence_are_format_errors() {
     let mut json = certificate_to_json(&m, &cert);
     json["extra"] = json!(1);
     match certificate_from_json(&m, &json.to_string()) {
-        Err(TraceError::Format(message)) => assert_eq!(message, "証明書: 未知のキー \"extra\""),
-        other => panic!("形式の誤りとして拒否されるはず: {other:?}"),
+        Err(TraceError::Format(message)) => assert_eq!(message, "certificate: unknown key \"extra\""),
+        other => panic!("should be rejected as a format error: {other:?}"),
     }
 }
 
@@ -334,16 +340,16 @@ fn names_in_evidence_must_be_strings() {
     let m = model();
     let mut json = trace_json(&m, Claim::Invariant(0));
     json["steps"] = json!([{"action": 1, "output": {"unit": true}, "state": {"p": [1, 2], "n": 3}}]);
-    assert_eq!(format_error(&m, &json), "steps[0].action は文字列です");
+    assert_eq!(format_error(&m, &json), "steps[0].action must be a string");
     let mut json = trace_json(&m, Claim::Invariant(0));
     json["claim"]["name"] = json!(0);
-    assert_eq!(format_error(&m, &json), "claim.name は文字列です");
+    assert_eq!(format_error(&m, &json), "claim.name must be a string");
     let mut json = trace_json(&m, Claim::StepError(0, vec![], Site::Guard, ErrKind::Overflow));
     json["claim"]["action"] = Value::Null;
-    assert_eq!(format_error(&m, &json), "claim.action は文字列です");
+    assert_eq!(format_error(&m, &json), "claim.action must be a string");
     let mut json = trace_json(&m, Claim::StepError(0, vec![], Site::Update(2), ErrKind::Overflow));
     json["claim"]["target"] = json!(1);
-    assert_eq!(format_error(&m, &json), "claim.target は文字列です");
+    assert_eq!(format_error(&m, &json), "claim.target must be a string");
 }
 
 /// ステップと主張の args と choices は省略でき、省略すると {} とする。

@@ -158,7 +158,10 @@ fn b(e: TExpr) -> Box<TExpr> {
 impl<'a> Ctx<'a> {
     /// 型の誤り「`want` が必要ですが、`t` です」。
     fn mismatch<T>(&self, path: &str, want: &str, t: &XType) -> Res<T> {
-        type_error(path, format!("{want} が必要ですが、{} です", type_name(self.enums, t)))
+        type_error(
+            path,
+            format!("{want} is required, but found {}", type_name(self.enums, t)),
+        )
     }
 
     fn expect(&self, path: &str, t: &XType, want: &XType) -> Res<()> {
@@ -232,7 +235,10 @@ impl<'a> Ctx<'a> {
         if !t.is_scalar() {
             return type_error(
                 path,
-                format!("スカラー型の式が必要ですが、{} です", type_name(self.enums, &t)),
+                format!(
+                    "a scalar expression is required, but found {}",
+                    type_name(self.enums, &t)
+                ),
             );
         }
         self.expect(path, &t, &XType::Bool)?;
@@ -247,9 +253,13 @@ impl<'a> Ctx<'a> {
 
     fn tree(&self, v: &Value, path: &str, sc: &mut Vec<Local>) -> Res<(XType, TExpr)> {
         let Some(map) = v.as_object() else {
-            return schema(path, "式はオブジェクトです");
+            return schema(path, "an expression must be an object");
         };
-        let (key, body) = single(map, path, "式は演算子を表すキーを1つだけ持つオブジェクトです")?;
+        let (key, body) = single(
+            map,
+            path,
+            "an expression must be an object with exactly one key naming an operator",
+        )?;
         let path = format!("{path}.{key}");
         let path = path.as_str();
         let enums = self.enums;
@@ -260,30 +270,30 @@ impl<'a> Ctx<'a> {
             "int" => Ok((XType::Int, TExpr::Lit(CV::Int(int(body, path)?)))),
             "bool" => match body.as_bool() {
                 Some(x) => Ok((XType::Bool, TExpr::Lit(CV::Bool(x)))),
-                None => schema(path, "真偽値が必要です"),
+                None => schema(path, "a boolean is required"),
             },
             "enum" => {
                 let m = object(body, path, &["type", "variant"])?;
                 let ty = string(required(m, path, "type")?, &format!("{path}.type"))?;
                 let variant = string(required(m, path, "variant")?, &format!("{path}.variant"))?;
                 let Some(id) = enums.iter().position(|e| e.name == ty) else {
-                    return schema(path, format!("未定義の列挙型 {ty:?}"));
+                    return schema(path, format!("undefined enum {ty:?}"));
                 };
                 let Some(k) = enums[id].variants.iter().position(|x| *x == variant) else {
-                    return schema(path, format!("列挙型 {ty:?} に未定義のラベル {variant:?}"));
+                    return schema(path, format!("undefined label {variant:?} for enum {ty:?}"));
                 };
                 Ok((XType::Enum(id), TExpr::Lit(CV::Enum(id, k as i64))))
             }
             "var" | "next" => {
                 let Some(states) = self.states else {
-                    return type_error(path, "ここでは状態変数を参照できません");
+                    return type_error(path, "state variables cannot be referenced here");
                 };
                 if key == "next" && !self.next {
-                    return type_error(path, "next は遷移契約でだけ使えます");
+                    return type_error(path, "next can be used only in a contract");
                 }
                 let i = index(body, path)?;
                 let Some(l) = states.get(i) else {
-                    return type_error(path, format!("未定義の状態変数 {i}"));
+                    return type_error(path, format!("undefined state variable {i}"));
                 };
                 Ok((l.ty.xtype(), if key == "var" { TExpr::Var(i) } else { TExpr::Next(i) }))
             }
@@ -298,7 +308,7 @@ impl<'a> Ctx<'a> {
                     Some(l) if i < n => Ok((l.ty.xtype(), TExpr::Arg(i))),
                     _ => type_error(
                         path,
-                        format!("未定義の{} {}", if key == "param" { "引数" } else { "内部選択" }, i),
+                        format!("undefined {} {}", if key == "param" { "argument" } else { "choice" }, i),
                     ),
                 }
             }
@@ -306,33 +316,36 @@ impl<'a> Ctx<'a> {
                 object(body, path, &[])?;
                 match self.output {
                     Some(st) if self.next => Ok((st.xtype(), TExpr::Out)),
-                    _ => type_error(path, "output は出力を宣言した操作の遷移契約でだけ使えます"),
+                    _ => type_error(
+                        path,
+                        "output can be used only in a contract of an action that declares an output",
+                    ),
                 }
             }
             "local" => {
                 let name = string(body, path)?;
                 match sc.iter().rposition(|x| x.name == name) {
                     Some(i) => Ok((sc[i].ty.clone(), TExpr::Local(i))),
-                    None => schema(path, format!("未定義の局所変数 {name:?}")),
+                    None => schema(path, format!("undefined local variable {name:?}")),
                 }
             }
             "const" => {
                 let name = string(body, path)?;
                 match self.constants.iter().position(|c| c.name == name) {
                     Some(i) => Ok((self.constants[i].ty.xtype(), TExpr::Const(i))),
-                    None => schema(path, format!("未定義の定数 {name:?}")),
+                    None => schema(path, format!("undefined constant {name:?}")),
                 }
             }
             "call" => {
                 let m = object(body, path, &["fn", "args"])?;
                 let name = string(required(m, path, "fn")?, &format!("{path}.fn"))?;
                 let Some(g) = self.funcs.iter().position(|f| f.name == name) else {
-                    return schema(path, format!("未定義の関数 {name:?}"));
+                    return schema(path, format!("undefined function {name:?}"));
                 };
                 if g >= self.calls {
                     return type_error(
                         path,
-                        format!("ここでは関数 {name:?} を呼べません（呼べるのは、それより前の関数と、本体の中の自分自身です）"),
+                        format!("function {name:?} cannot be called here (only earlier functions and, in its own body, itself can be called)"),
                     );
                 }
                 let f = &self.funcs[g];
@@ -342,7 +355,7 @@ impl<'a> Ctx<'a> {
                     return type_error(
                         &apath,
                         format!(
-                            "関数 {name:?} の引数は {} 個ですが、{} 個です",
+                            "function {name:?} takes {} arguments, but {} were given",
                             f.params.len(),
                             items.len()
                         ),
@@ -423,7 +436,7 @@ impl<'a> Ctx<'a> {
             "tuple" => {
                 let items = array(body, path)?;
                 if items.is_empty() {
-                    return schema(path, "tuple は1つ以上の要素を持ちます");
+                    return schema(path, "a tuple needs at least one element");
                 }
                 let mut ts = Vec::new();
                 let mut es = Vec::new();
@@ -437,7 +450,7 @@ impl<'a> Ctx<'a> {
             "record" => {
                 let items = array(body, path)?;
                 if items.is_empty() {
-                    return schema(path, "record は1つ以上のフィールドを持ちます");
+                    return schema(path, "a record needs at least one field");
                 }
                 let mut seen = HashSet::new();
                 let mut fs = Vec::new();
@@ -448,7 +461,7 @@ impl<'a> Ctx<'a> {
                     let fv = object(item, &path, &["name", "expr"])?;
                     let name = string(required(fv, &path, "name")?, &format!("{path}.name"))?;
                     if !seen.insert(name.clone()) {
-                        return schema(&path, format!("フィールド {name:?} が重複しています"));
+                        return schema(&path, format!("duplicate field {name:?}"));
                     }
                     let (t, e) = self.tree(required(fv, &path, "expr")?, &format!("{path}.expr"), sc)?;
                     ids.push(f.id(&name));
@@ -466,7 +479,7 @@ impl<'a> Ctx<'a> {
                 };
                 match ts.get(i) {
                     Some(t) => Ok((t.clone(), TExpr::Nth(b(x), i))),
-                    None => type_error(path, format!("tuple の要素は {} 個です", ts.len())),
+                    None => type_error(path, format!("the tuple has {} elements", ts.len())),
                 }
             }
             "field" => {
@@ -478,7 +491,7 @@ impl<'a> Ctx<'a> {
                 };
                 match fs.iter().position(|(n, _)| *n == name) {
                     Some(i) => Ok((fs[i].1.clone(), TExpr::Field(b(x), f.id(&name), i))),
-                    None => type_error(path, format!("record にフィールド {name:?} がありません")),
+                    None => type_error(path, format!("the record has no field {name:?}")),
                 }
             }
             "none" => {
@@ -517,7 +530,7 @@ impl<'a> Ctx<'a> {
                 let m = object(body, path, &["of", "items"])?;
                 let st = parse_type(&serde_json::json!({"set": required(m, path, "of")?}), path, enums)?;
                 let SType::Set(elem) = &st else {
-                    return type_error(path, "set の型が不正です");
+                    return type_error(path, "the set type is invalid");
                 };
                 let mut es = Vec::new();
                 for (i, item) in array(required(m, path, "items")?, &format!("{path}.items"))?
@@ -536,7 +549,7 @@ impl<'a> Ctx<'a> {
                     enums,
                 )?;
                 let SType::Map(k, val) = &st else {
-                    return type_error(path, "map の型が不正です");
+                    return type_error(path, "the map type is invalid");
                 };
                 let mut items = Vec::new();
                 for (i, item) in array(required(m, path, "items")?, &format!("{path}.items"))?
@@ -559,11 +572,11 @@ impl<'a> Ctx<'a> {
                     enums,
                 )?;
                 let SType::List(t, max) = &st else {
-                    return type_error(path, "list の型が不正です");
+                    return type_error(path, "the list type is invalid");
                 };
                 let items = array(required(m, path, "items")?, &format!("{path}.items"))?;
                 if items.len() > *max {
-                    return type_error(path, format!("要素が {} 個あり、上限 {max} を超えます", items.len()));
+                    return type_error(path, format!("{} elements exceed the limit {max}", items.len()));
                 }
                 let mut es = Vec::new();
                 for (i, item) in items.iter().enumerate() {
@@ -583,7 +596,7 @@ impl<'a> Ctx<'a> {
                         let x = self.fitting(&items[1], &at(1), sc, elem)?;
                         Ok((XType::Bool, TExpr::ListContains(b(c), b(x))))
                     }
-                    _ => self.mismatch(path, "set か list", &tc),
+                    _ => self.mismatch(path, "set or list", &tc),
                 }
             }
             "insert" | "remove" => {
@@ -616,7 +629,7 @@ impl<'a> Ctx<'a> {
                 let items = ops(1)?;
                 let (t, x) = self.tree(&items[0], &at(0), sc)?;
                 if !matches!(t, XType::Set(_) | XType::Map(_, _) | XType::List(_, _)) {
-                    return self.mismatch(path, "set、map、list", &t);
+                    return self.mismatch(path, "set, map or list", &t);
                 }
                 Ok(if key == "size" {
                     (XType::Int, TExpr::Size(b(x)))
@@ -674,7 +687,7 @@ impl<'a> Ctx<'a> {
                 let x = self.fitting(&items[1], &at(1), sc, &t)?;
                 Ok((tl, TExpr::Push(f.stype(&t), max, b(l), b(x))))
             }
-            _ => schema(path, format!("未知の演算子 {key:?}")),
+            _ => schema(path, format!("unknown operator {key:?}")),
         }
     }
 
@@ -692,7 +705,7 @@ impl<'a> Ctx<'a> {
                     XType::Set(e) => (Over::Set(f.stype(&e), b(x)), e.xtype()),
                     XType::Map(k, _) => (Over::Map(f.stype(&k), b(x)), k.xtype()),
                     XType::List(e, _) => (Over::List(b(x)), e.xtype()),
-                    _ => return self.mismatch(&format!("{path}.in"), "set、map、list", &t),
+                    _ => return self.mismatch(&format!("{path}.in"), "set, map or list", &t),
                 }
             }
             (None, Some(t)) => {
@@ -700,12 +713,14 @@ impl<'a> Ctx<'a> {
                 if st.keys(enums).is_none() {
                     return schema(
                         &format!("{path}.type"),
-                        format!("量化する型は、値の数が {MAX_KEYS} 以下で、set、map、list を含まない型に限ります"),
+                        format!(
+                            "a quantified type must have at most {MAX_KEYS} values and contain no set, map or list"
+                        ),
                     );
                 }
                 (Over::Type(f.stype(&st)), st.xtype())
             }
-            _ => return schema(path, "in と type のどちらか一方が必要です"),
+            _ => return schema(path, "exactly one of in and type is required"),
         };
         sc.push(Local { name, ty });
         let r = self.closed_bool(body_v, &body_path, sc);

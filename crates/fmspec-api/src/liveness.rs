@@ -17,7 +17,7 @@ fn only_invariant(model: &Model, name: &str, what: &str) -> Result<Conditions, S
     let i = model
         .names
         .invariant_index(name)
-        .ok_or_else(|| format!("{what} {name:?} は不変条件にありません"))?;
+        .ok_or_else(|| format!("{what} {name:?} is not among the invariants"))?;
     let mut c = crate::options::conditions(model, &serde_json::Map::new())?;
     c.invariants = vec![false; n];
     c.invariants[i] = true;
@@ -35,18 +35,18 @@ pub fn liveness(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Val
         let name = |key: &str| -> Result<&str, String> {
             map.get(key)
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{key} は不変条件の名前です"))
+                .ok_or_else(|| format!("{key} must be the name of an invariant"))
         };
         let trigger = only_invariant(model, name("trigger")?, "trigger")?;
         let response = only_invariant(model, name("response")?, "response")?;
         let mut fair = Vec::new();
         for v in map.get("fair").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
-            let n = v.as_str().ok_or("fair は操作の名前の配列です")?;
+            let n = v.as_str().ok_or("fair must be an array of action names")?;
             fair.push(
                 model
                     .names
                     .action_index(n)
-                    .ok_or_else(|| format!("fair の操作 {n:?} がありません"))?,
+                    .ok_or_else(|| format!("fair names an action {n:?} that does not exist"))?,
             );
         }
         let cond = crate::options::conditions(model, &serde_json::Map::new())?;

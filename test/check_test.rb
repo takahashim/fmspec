@@ -12,7 +12,7 @@ class CheckTest < Minitest::Test
     assert_equal 4, result.visited_states
     assert_equal [[0], [1], [2], [3]], result.certificate["states"]
     assert_nil result.trace
-    assert_equal "Verified: tickets\n  証明書の状態数 4（判定ゲートが受理）\n  探索: 完走、訪問状態数 4、遷移数 8（探索器の報告）\n", result.to_s
+    assert_equal "Verified: tickets\n  certificate states: 4 (accepted by the gate)\n  search: complete, visited states 4, transitions 8 (reported by the searcher)\n", result.to_s
   end
 
   def test_a_violation_comes_with_the_shortest_trace_and_the_source_location
@@ -27,7 +27,7 @@ class CheckTest < Minitest::Test
     assert_equal [:purchase, :purchase], trace.steps.map(&:action)
     assert_equal [{ "quantity" => 2 }, { "quantity" => 2 }], trace.steps.map(&:args)
     assert_equal [{ "sold" => 2 }, { "sold" => 4 }], trace.states
-    assert_match(/\AViolated: tickets \/ 不変条件 capacity_respected の違反\n  定義: .*models\.rb:\d+\n/, result.to_s)
+    assert_match(/\AViolated: tickets \/ violation of invariant capacity_respected\n  defined at: .*models\.rb:\d+\n/, result.to_s)
     # トレースは、そのまま再生できる。
     assert_equal :violated, model.replay(trace).status
     assert_equal :violated, model.replay(trace.to_json).status
@@ -61,7 +61,7 @@ class CheckTest < Minitest::Test
     result = model.check(actions: [:cancel], deadlock: true)
     assert_equal [:violated, { "violation" => "deadlock", "source" => nil }], [result.status, result.property]
     error = assert_raises(ArgumentError) { model.check(actions: [:refund]) }
-    assert_match(/未定義の操作 "refund"/, error.message)
+    assert_match(/undefined action "refund"/, error.message)
     assert_raises(ArgumentError) { model.check(max_states: 0) }
     assert_raises(ArgumentError) { model.check(depth: 3) }
   end
@@ -143,7 +143,7 @@ class CheckTest < Minitest::Test
     result = model.simulate(traces: 30, max_steps: 10, seed: 42)
     assert_equal [:sampled, 42, 30, 300], [result.status, result.seed, *result.simulation.values_at("completed_traces", "steps")]
     refute_predicate result, :verified?
-    assert_match(/\ASampled: tickets（網羅性の主張なし）/, result.to_s)
+    assert_match(/\ASampled: tickets \(no claim of exhaustiveness\)/, result.to_s)
 
     unsafe = TestModels.tickets(guarded: false)
     first = unsafe.simulate(seed: 7)
@@ -245,20 +245,20 @@ class CheckTest < Minitest::Test
   # 探索器の内部の不整合は、公開APIからは起こせない。エンジンが返す形の結果を読めることを確かめる。
   def test_an_inconsistency_of_the_search_is_an_internal_error_with_its_content
     inconsistency = { "kind" => "successors", "action" => "purchase", "state" => nil, "encoded_state" => [9],
-                      "message" => "状態での操作の遷移を列挙できません。操作が未定義か、状態が状態型に従いません" }
+                      "message" => "cannot enumerate the transitions of an action in a state. The action is undefined or the state does not conform to the state type" }
     result = Fmspec::Result.new("status" => "internal_error", "model" => "tickets",
                                 "inconsistency" => inconsistency,
-                                "message" => "探索器の内部の不整合です。fmspec の不具合です")
+                                "message" => "an internal inconsistency in the searcher. This is a bug in fmspec")
     assert result.internal_error?
     assert_nil result.rejected
     assert_nil result.reason
     assert_equal "purchase", result.inconsistency["action"]
     assert_equal <<~TEXT, result.to_s
       InternalError: tickets
-        不整合: 状態での操作の遷移を列挙できません。操作が未定義か、状態が状態型に従いません
+        inconsistency: cannot enumerate the transitions of an action in a state. The action is undefined or the state does not conform to the state type
           action: purchase
           encoded_state: [9]
-        探索器の内部の不整合です。fmspec の不具合です
+        an internal inconsistency in the searcher. This is a bug in fmspec
     TEXT
   end
 end

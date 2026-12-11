@@ -39,14 +39,14 @@ impl Files {
         let mut args = args.to_vec();
         args.push("--json");
         let (code, out, err) = self.run(&args);
-        let body = serde_json::from_str(&out).unwrap_or_else(|e| panic!("JSONではない出力: {e}\n{out}\n{err}"));
+        let body = serde_json::from_str(&out).unwrap_or_else(|e| panic!("output is not JSON: {e}\n{out}\n{err}"));
         (code, body)
     }
 
     /// コマンドが書き出したJSONのファイル。
     fn get(&self, path: &str) -> Value {
         let text = self.0.borrow().get(path).cloned();
-        let text = text.unwrap_or_else(|| panic!("{path} が書かれていない"));
+        let text = text.unwrap_or_else(|| panic!("{path} was not written"));
         serde_json::from_str(&text).unwrap()
     }
 
@@ -259,7 +259,7 @@ fn traces_can_be_saved_and_replayed() {
         body["rejected"],
         json!({
             "reason": "step_mismatch", "step": 1,
-            "message": "トレースのステップがモデルの遷移と一致しません"
+            "message": "a trace step does not match a transition of the model"
         })
     );
     // 別のモデルのトレース。
@@ -284,7 +284,7 @@ fn evidence_for_another_model_is_checked_only_when_allowed() {
     assert_eq!(code, 1);
     assert!(
         text.contains(&format!(
-            "別のモデルに対する証拠を、指定によりこのモデルで扱いました（証拠のdigestは {}）",
+            "evidence for another model was used with this model by request (evidence digest: {})",
             found["model_digest"].as_str().unwrap()
         )),
         "{text}"
@@ -301,7 +301,7 @@ fn evidence_for_another_model_is_checked_only_when_allowed() {
         assert_eq!((code, &body["status"]), (2, &json!("usage_error")));
         assert_eq!(
             body["message"],
-            json!(format!("{command} は --allow-other-model を受け付けません"))
+            json!(format!("{command} does not accept --allow-other-model"))
         );
     }
 }
@@ -347,17 +347,17 @@ fn human_readable_output() {
     let (code, out, _) = f.run(&["check", "noguard.json"]);
     assert_eq!(code, 1);
     let expected = "\
-Violated: tickets / 不変条件 capacity_respected の違反
-  定義: spec/models/tickets.rb:12
-  初期状態 sold: 0
+Violated: tickets / violation of invariant capacity_respected
+  defined at: spec/models/tickets.rb:12
+  initial state sold: 0
   1. purchase(quantity: 2) → sold: 2
   2. purchase(quantity: 2) → sold: 4
-  （2 ステップ）
-  探索: 未完走、訪問状態数 5、遷移数 7（探索器の報告）
+  (2 steps)
+  search: incomplete, visited states 5, transitions 7 (reported by the searcher)
 ";
     assert_eq!(out, expected);
     let (_, out, _) = f.run(&["check", "const5.json"]);
-    assert!(out.starts_with("Error: tickets / 操作 purchase(quantity: 1) の更新式（sold）で評価エラー: 範囲外更新（値 5、型 0..4 の範囲外）\n"), "{out}");
+    assert!(out.starts_with("Error: tickets / evaluation error in update expression (sold) of action purchase(quantity: 1): out-of-range update (value 5, outside the type 0..4)\n"), "{out}");
 }
 
 #[test]
@@ -365,10 +365,10 @@ fn usage_errors() {
     let f = files();
     let (code, out, err) = f.run(&[]);
     assert_eq!((code, out.as_str()), (2, ""));
-    assert!(err.starts_with("使い方:"), "{err}");
+    assert!(err.starts_with("Usage:"), "{err}");
     let (code, out, _) = f.run(&["--help"]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("使い方:"), "{out}");
+    assert!(out.starts_with("Usage:"), "{out}");
     let (code, out, _) = f.run(&["--version"]);
     assert_eq!((code, out), (0, format!("fmspec {}\n", env!("CARGO_PKG_VERSION"))));
     for args in [
@@ -430,7 +430,7 @@ fn simulate_samples_traces_reproducibly() {
     let (_, out, _) = f.run(&["simulate", "tickets.json", "--traces", "3", "--max-steps", "5"]);
     assert_eq!(
         out,
-        "Sampled: tickets（網羅性の主張なし）\n  シミュレーション: seed 0、トレース 3/3、ステップ数 15（splitmix64）\n"
+        "Sampled: tickets (no claim of exhaustiveness)\n  simulation: seed 0, traces 3/3, steps 15 (splitmix64)\n"
     );
 }
 
@@ -451,7 +451,7 @@ fn shrink_shortens_a_trace_and_keeps_the_violation() {
             ]);
             body["status"] == "violated" && body["trace"]["steps"].as_array().unwrap().len() > 2
         })
-        .expect("2ステップより長い違反のトレースが見つかるはず");
+        .expect("a violation trace longer than 2 steps should be found");
     let (_, found) = f.json(&["simulate", "noguard.json", "--seed", &seed, "--trace-out", "long.json"]);
     let (code, body) = f.json(&["shrink", "noguard.json", "long.json", "--trace-out", "short.json"]);
     assert_eq!((code, &body["status"]), (1, &json!("violated")));
@@ -495,7 +495,7 @@ fn shrink_shortens_a_trace_and_keeps_the_violation() {
     let (code, body) = f.json(&["shrink", "noguard.json", "long.json", "--attempts", "0"]);
     assert_eq!(
         (code, &body["message"]),
-        (2, &json!("--attempts は1以上の整数です（\"0\"）"))
+        (2, &json!("--attempts must be an integer of at least 1 (\"0\")"))
     );
     // 見積もりが上限を超えるトレースは検査しない。
     for command in ["replay", "shrink"] {
@@ -506,12 +506,12 @@ fn shrink_shortens_a_trace_and_keeps_the_violation() {
     let (code, body) = f.json(&["replay", "noguard.json", "long.json", "--max-time-ms", "10"]);
     assert_eq!(
         (code, &body["message"]),
-        (2, &json!("replay は --max-time-ms を受け付けません"))
+        (2, &json!("replay does not accept --max-time-ms"))
     );
     let (code, body) = f.json(&["check", "noguard.json", "--attempts", "10"]);
     assert_eq!(
         (code, &body["message"]),
-        (2, &json!("check は --attempts を受け付けません"))
+        (2, &json!("check does not accept --attempts"))
     );
 }
 
@@ -534,8 +534,8 @@ fn refine_exit_codes_follow_the_status() {
     assert_eq!(body["property"]["violation"], json!("step"));
     let (code, out, _) = f.run(&["refine", "noguard.json"]);
     assert_eq!(code, 1);
-    assert!(out.starts_with("NotRefines: r（tickets → tickets）"), "{out}");
-    assert!(out.contains("（抽象 "), "{out}");
+    assert!(out.starts_with("NotRefines: r (tickets → tickets)"), "{out}");
+    assert!(out.contains("(abstract "), "{out}");
     let (code, body) = f.json(&["refine", "same.json", "--max-states", "1"]);
     assert_eq!((code, &body["reason"]), (3, &json!("max_states")));
     let (code, body) = f.json(&["refine", "broken.json"]);
@@ -616,7 +616,7 @@ fn commands_reject_options_they_do_not_use() {
         assert_eq!((code, &body["status"]), (2, &json!("usage_error")), "{args:?}");
         assert_eq!(
             body["message"],
-            json!(format!("{} は {flag} を受け付けません", args[0])),
+            json!(format!("{} does not accept {flag}", args[0])),
             "{args:?}"
         );
     }
@@ -630,47 +630,47 @@ fn usage_errors_go_to_stderr_without_json() {
     for (args, message) in [
         (
             vec!["check", "tickets.json", "--trace-out"],
-            "--trace-out には値が必要です",
+            "--trace-out needs a value",
         ),
         (
             vec!["check", "tickets.json", "--max-states", "-1"],
-            "--max-states は1以上の整数です（\"-1\"）",
+            "--max-states must be an integer of at least 1 (\"-1\")",
         ),
         (
             vec!["simulate", "tickets.json", "--seed", "x"],
-            "--seed は0以上の整数です（\"x\"）",
+            "--seed must be an integer of at least 0 (\"x\")",
         ),
         // 下限はフラグごとに違い、fmspec-api のキー名でなくフラグの名前で報告する。
         (
             vec!["check", "tickets.json", "--max-states", "0"],
-            "--max-states は1以上の整数です（\"0\"）",
+            "--max-states must be an integer of at least 1 (\"0\")",
         ),
         (
             vec!["simulate", "tickets.json", "--traces", "0"],
-            "--traces は1以上の整数です（\"0\"）",
+            "--traces must be an integer of at least 1 (\"0\")",
         ),
         (
             vec!["shrink", "tickets.json", "t.json", "--attempts", "0"],
-            "--attempts は1以上の整数です（\"0\"）",
+            "--attempts must be an integer of at least 1 (\"0\")",
         ),
         // 数字だけを整数として読む。
         (
             vec!["check", "tickets.json", "--max-states", "+5"],
-            "--max-states は1以上の整数です（\"+5\"）",
+            "--max-states must be an integer of at least 1 (\"+5\")",
         ),
         (
             vec!["check", "tickets.json", "--max-depth", " 5"],
-            "--max-depth は0以上の整数です（\" 5\"）",
+            "--max-depth must be an integer of at least 0 (\" 5\")",
         ),
         (
             vec!["check", "tickets.json", "--max-depth", ""],
-            "--max-depth は0以上の整数です（\"\"）",
+            "--max-depth must be an integer of at least 0 (\"\")",
         ),
         (
             vec!["check", "tickets.json", "--max-depth", "18446744073709551616"],
-            "--max-depth が大きすぎます（\"18446744073709551616\"）",
+            "--max-depth is too large (\"18446744073709551616\")",
         ),
-        (vec!["check", "tickets.json", "--bogus"], "未知のオプション --bogus"),
+        (vec!["check", "tickets.json", "--bogus"], "unknown option --bogus"),
     ] {
         let (code, out, err) = f.run(&args);
         assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
@@ -772,16 +772,13 @@ fn an_option_is_not_taken_as_the_value_of_another() {
         let body: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{args:?}: {e}\n{out}{err}"));
         assert_eq!(
             (code, &body["status"], &body["message"]),
-            (2, &json!("usage_error"), &json!("--trace-out には値が必要です")),
+            (2, &json!("usage_error"), &json!("--trace-out needs a value")),
             "{args:?}"
         );
     }
     assert!(!f.has("--json"));
     let (code, _, err) = f.run(&["check", "tickets.json", "--max-states", "--deadlock"]);
-    assert_eq!(
-        (code, err.as_str()),
-        (2, "usage_error: --max-states には値が必要です\n")
-    );
+    assert_eq!((code, err.as_str()), (2, "usage_error: --max-states needs a value\n"));
 }
 
 #[test]
@@ -791,19 +788,19 @@ fn the_command_is_identified_before_its_options_are_read() {
     for (args, message) in [
         (
             vec!["validate", "tickets.json", "--seed", "abc"],
-            "validate は --seed を受け付けません",
+            "validate does not accept --seed",
         ),
         (
             vec!["replay", "tickets.json", "t.json", "--trace-out"],
-            "replay は --trace-out を受け付けません",
+            "replay does not accept --trace-out",
         ),
         (
             vec!["chek", "tickets.json", "--max-states", "x"],
-            "未知のコマンド \"chek\"",
+            "unknown command \"chek\"",
         ),
         (
             vec!["check", "tickets.json", "--bogus", "--seed", "1"],
-            "未知のオプション --bogus",
+            "unknown option --bogus",
         ),
     ] {
         let (code, body) = f.json(&args);
@@ -817,7 +814,7 @@ fn the_command_is_identified_before_its_options_are_read() {
     let (code, out, err) = f.run(&["chek", "tickets.json"]);
     assert_eq!((code, out.as_str()), (2, ""));
     assert!(
-        err.starts_with("usage_error: 未知のコマンド \"chek\"\n使い方:"),
+        err.starts_with("usage_error: unknown command \"chek\"\nUsage:"),
         "{err}"
     );
 }
@@ -832,7 +829,7 @@ fn help_is_accepted_after_the_command() {
     ] {
         let (code, out, err) = f.run(&args);
         assert_eq!((code, err.as_str()), (0, ""), "{args:?}");
-        assert!(out.starts_with("使い方:"), "{args:?}: {out}");
+        assert!(out.starts_with("Usage:"), "{args:?}: {out}");
     }
 }
 
@@ -850,7 +847,7 @@ fn arguments_after_the_separator_are_files() {
     // `--` 以降の `--json` はファイル名なので、出力の形式は変わらない。
     let (code, out, err) = f.run(&["validate", "tickets.json", "--", "--json"]);
     assert_eq!((code, out.as_str()), (2, ""));
-    assert_eq!(err, "usage_error: validate にはモデルのファイルを1つ指定します\n");
+    assert_eq!(err, "usage_error: validate takes one model file\n");
 }
 
 #[test]
@@ -896,7 +893,7 @@ fn an_option_given_twice_is_an_error() {
             (
                 2,
                 &json!("usage_error"),
-                &json!(format!("{flag} は1回だけ指定できます"))
+                &json!(format!("{flag} can be given only once"))
             ),
             "{args:?}"
         );

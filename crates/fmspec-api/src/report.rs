@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 /// 判定ゲートが、探索器の生成した証拠を拒否したことを報告する `message`。
-const REJECTED_MESSAGE: &str = "探索器が生成した証拠を判定ゲートが拒否しました。fmspec の不具合です";
+const REJECTED_MESSAGE: &str = "the gate rejected the evidence produced by the searcher. This is a bug in fmspec";
 
 /// オプションの誤りの結果。結果と同じ形（`status` が `usage_error`）で表す。
 pub(crate) fn usage_error(message: &str) -> Value {
@@ -112,68 +112,70 @@ fn reject_json_in(model: &Model, states: Option<&Vec<Vec<i64>>>, reject: Reject)
     let action = |a: usize| names.actions.get(a).map(|n| json!(n.name)).unwrap_or(json!(a));
     match reject {
         Reject::ConditionMismatch => {
-            json!({"reason": "condition_mismatch", "message": "証明書の検査条件が、要求された検査条件と一致しません"})
+            json!({"reason": "condition_mismatch", "message": "the check conditions of the certificate do not match the requested check conditions"})
         }
-        Reject::MissingInitial(_) => json!({"reason": "missing_initial", "message": "証明書が初期状態を含みません"}),
+        Reject::MissingInitial(_) => {
+            json!({"reason": "missing_initial", "message": "the certificate contains no initial state"})
+        }
         Reject::BadStart => {
-            json!({"reason": "bad_start", "message": "トレースの開始状態がモデルの初期状態ではありません"})
+            json!({"reason": "bad_start", "message": "the start state of the trace is not an initial state of the model"})
         }
         Reject::IllTypedState(k) => {
-            json!({"reason": "ill_typed_state", "state": state(k), "message": "証明書の状態が状態型に従いません"})
+            json!({"reason": "ill_typed_state", "state": state(k), "message": "a state in the certificate does not conform to the state type"})
         }
         Reject::InvariantNotHeld(k, i) => json!({
             "reason": "invariant_not_held", "state": state(k),
             "invariant": names.invariants.get(i),
-            "message": "証明書の状態で不変条件が成立しません",
+            "message": "an invariant does not hold in a state of the certificate",
         }),
         Reject::StepFailed(k, a) => json!({
             "reason": "step_failed", "state": state(k), "action": action(a),
-            "message": "証明書の状態で操作の評価が失敗します",
+            "message": "evaluating an action fails in a state of the certificate",
         }),
         Reject::MissingSuccessor(k, a) => json!({
             "reason": "missing_successor", "state": state(k), "action": action(a),
-            "message": "証明書の状態からの遷移先が、証明書に含まれません",
+            "message": "a successor of a state in the certificate is not in the certificate",
         }),
         Reject::ContractNotHeld(k, c) => json!({
             "reason": "contract_not_held", "state": state(k),
             "contract": names.contracts.get(c),
-            "message": "証明書の状態からの遷移で遷移契約が成立しません",
+            "message": "a contract does not hold for a transition from a state of the certificate",
         }),
         Reject::Deadlock(k) => json!({
             "reason": "deadlock", "state": state(k),
-            "message": "証明書の状態が非終端のデッドロックです",
+            "message": "a state in the certificate is a non-terminal deadlock",
         }),
         Reject::BadStep(j) => json!({
             "reason": "bad_step", "step": j + 1,
-            "message": "トレースのステップの操作が対象外か、引数がドメインに従いません",
+            "message": "an action of a trace step is out of scope, or its arguments do not follow the domain",
         }),
         Reject::StepMismatch(j) => json!({
             "reason": "step_mismatch", "step": j + 1,
-            "message": "トレースのステップがモデルの遷移と一致しません",
+            "message": "a trace step does not match a transition of the model",
         }),
         Reject::ClaimNotReproduced => json!({
             "reason": "claim_not_reproduced",
-            "message": "トレースの末尾で、主張どおりの事象が起きません",
+            "message": "the claimed event does not happen at the end of the trace",
         }),
         Reject::Refine(RefReject::MappingFailed(k, _)) => json!({
             "reason": "mapping_failed", "state": state(k),
-            "message": "証明書の状態、またはその遷移先で、写像の評価が失敗します",
+            "message": "evaluating the mapping fails in a state of the certificate or its successor",
         }),
         Reject::Refine(RefReject::StepNotMapped(k, a)) => json!({
             "reason": "step_not_mapped", "state": state(k), "action": action(a),
-            "message": "証明書の状態からの遷移が、抽象モデルの遷移にも、状態の変わらないステップにも写りません",
+            "message": "a transition from a state of the certificate maps to neither a transition of the abstract model nor a stuttering step",
         }),
         Reject::Refine(RefReject::InitialMappingFailed(_, _)) => json!({
             "reason": "initial_mapping_failed",
-            "message": "初期状態で写像の評価が失敗します",
+            "message": "evaluating the mapping fails in the initial state",
         }),
         Reject::Refine(RefReject::InitialNotMapped(_)) => json!({
             "reason": "initial_not_mapped",
-            "message": "初期状態が、抽象モデルの初期状態に写りません",
+            "message": "the initial state does not map to an initial state of the abstract model",
         }),
         Reject::NotSymmetric(i) => json!({
             "reason": "not_symmetric", "swap": i,
-            "message": "宣言した入れ替えが、モデルの対称性ではありません",
+            "message": "the declared swap is not a symmetry of the model",
         }),
     }
 }
@@ -212,7 +214,7 @@ fn status_name(status: &Status) -> &'static str {
 }
 
 /// 探索器の内部の不整合を報告する `message`。
-const INCONSISTENCY_MESSAGE: &str = "探索器の内部の不整合です。fmspec の不具合です";
+const INCONSISTENCY_MESSAGE: &str = "an internal inconsistency in the searcher. This is a bug in fmspec";
 
 /// 探索器の内部の不整合の内容。状態は符号化列（`encoded_state`）で示し、状態型に従うときだけ値（`state`）も示す。
 fn inconsistency_json(model: &Model, inconsistency: &Inconsistency) -> Value {
@@ -229,12 +231,12 @@ fn inconsistency_json(model: &Model, inconsistency: &Inconsistency) -> Value {
                 "action": names.actions.get(*action).map(|n| json!(n.name)).unwrap_or(json!(action)),
                 "state": decoded,
                 "encoded_state": state,
-                "message": "状態での操作の遷移を列挙できません。操作が未定義か、状態が状態型に従いません",
+                "message": "cannot enumerate the transitions of an action in a state. The action is undefined or the state does not conform to the state type",
             })
         }
         Inconsistency::SymmetryTrace => json!({
             "kind": "symmetry_trace",
-            "message": "対称性による削減で、代表元の経路から具体的なトレースを作れません",
+            "message": "cannot build a concrete trace from the path of the representative under symmetry reduction",
         }),
     }
 }
@@ -418,7 +420,7 @@ pub(crate) fn shrink_report(model: &Model, judged: &Judged, provenance: &Provena
 }
 
 fn invalid_message(invalid: InvalidModel) -> String {
-    format!("モデルが整形式ではありません（{invalid:?}）")
+    format!("the model is not well-formed ({invalid:?})")
 }
 
 /// 形式が合わない、または別のモデルに対する証拠。検査条件を読めていないので、`conditions` は付けない。
@@ -445,8 +447,8 @@ mod tests {
     };
     use serde_json::{json, Value};
 
-    const INCONSISTENCY: &str = "探索器の内部の不整合です。fmspec の不具合です";
-    const SUCCESSORS: &str = "状態での操作の遷移を列挙できません。操作が未定義か、状態が状態型に従いません";
+    const INCONSISTENCY: &str = "an internal inconsistency in the searcher. This is a bug in fmspec";
+    const SUCCESSORS: &str = "cannot enumerate the transitions of an action in a state. The action is undefined or the state does not conform to the state type";
 
     /// 状態変数 `x`（`0..=3`、初期値0）と、`x` を1増やす操作 `inc` を持つモデル。
     fn counter() -> Model {
@@ -523,7 +525,7 @@ mod tests {
         assert_eq!(
             human(&body),
             format!(
-                "InternalError: counter\n  不整合: {SUCCESSORS}\n    action: inc\n    encoded_state: [1,2]\n  {INCONSISTENCY}\n  探索: 未完走、訪問状態数 2、遷移数 1（探索器の報告）\n"
+                "InternalError: counter\n  inconsistency: {SUCCESSORS}\n    action: inc\n    encoded_state: [1,2]\n  {INCONSISTENCY}\n  search: incomplete, visited states 2, transitions 1 (reported by the searcher)\n"
             )
         );
     }
@@ -624,16 +626,16 @@ mod tests {
             body["rejected"],
             json!({
                 "reason": "missing_successor", "state": {"x": 0}, "action": "inc",
-                "message": "証明書の状態からの遷移先が、証明書に含まれません",
+                "message": "a successor of a state in the certificate is not in the certificate",
             })
         );
-        let message = "探索器が生成した証拠を判定ゲートが拒否しました。fmspec の不具合です";
+        let message = "the gate rejected the evidence produced by the searcher. This is a bug in fmspec";
         assert_eq!(body["message"], message);
         assert!(body.get("inconsistency").is_none(), "{body}");
         assert_eq!(
             human(&body),
             format!(
-                "InternalError: counter\n  拒否の理由: 証明書の状態からの遷移先が、証明書に含まれません\n    state: x: 0\n    action: inc\n  {message}\n  証明書の状態数 1\n  探索: 未完走、訪問状態数 0、遷移数 0（探索器の報告）\n"
+                "InternalError: counter\n  reason for rejection: a successor of a state in the certificate is not in the certificate\n    state: x: 0\n    action: inc\n  {message}\n  certificate states: 1\n  search: incomplete, visited states 0, transitions 0 (reported by the searcher)\n"
             )
         );
     }
@@ -664,7 +666,7 @@ mod tests {
             let name = limit_name(limit);
             let body = json!({"status": "inconclusive", "model": "m", "reason": name});
             let text = human(&body);
-            assert!(text.contains(&format!("（{name}）")), "{text}");
+            assert!(text.contains(&format!("({name})")), "{text}");
         }
     }
 }

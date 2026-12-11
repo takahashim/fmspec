@@ -129,12 +129,13 @@ pub fn check(model: &Model, opts: &Value, interrupt: Interrupt) -> Result<Value,
         let outcome = if use_symmetry {
             if max_check_cost.is_some() || want_certificate {
                 return Err(
-                    "対称性による削減を使う検査では、max_check_cost と certificate を指定できません".to_string(),
+                    "max_check_cost and certificate cannot be given to a check that uses symmetry reduction"
+                        .to_string(),
                 );
             }
             check_sym(model.checked(), &cond, &model.names.symmetry, &opts).map_err(|i| {
                 format!(
-                    "宣言した対称性が成り立ちません（{}番目の入れ替え）。ブロックを入れ替えると、モデルの操作、不変条件、遷移契約、終端条件が対応しません",
+                    "the declared symmetry does not hold (swap #{}). Swapping the blocks does not map the actions, invariants, contracts and terminal conditions of the model onto each other",
                     i + 1
                 )
             })?
