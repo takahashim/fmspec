@@ -22,6 +22,7 @@ class ExamplesIrTest < Minitest::Test
     "crash/double_charge.rb" => [:DoubleCharge, [[:naive], [:idempotent]]],
     "crash/outbox.rb" => [:Outbox, [[:outbox], [:dedup]]],
     "crash/queue_worker.rb" => [:QueueWorker, [[]]],
+    "campfire/notify.rb" => [:Notify, [[]]],
     "campfire/room_destroy.rb" => [:RoomDestroy, [[:campfire], [:stale_open_check], [:in_txn_read], [:fixed]]]
   }.freeze
 

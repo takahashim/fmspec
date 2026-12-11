@@ -5,6 +5,7 @@
 
 | ファイル | 内容 | 変種と結果 |
 |---|---|---|
+| `notify.rb` | メッセージの通知（`Room#unread_memberships` と `Room::MessagePusher`）。未読は作成時、Web Push はジョブの時点で、別の状態を見る | 作成時に接続していた（その場で見た）受け手に、あとから通知が届く反例 |
 | `room_destroy.rb` | ルームの破棄（`Room#destroy_later`）と、ユーザーの参加、ルームの公開の競合 | `:campfire`（Campfire の現在の実装）、`:stale_open_check`、`:in_txn_read` は、破棄を要求したルームにメンバーが現れる。`:fixed` は通る |
 
 ```ruby
