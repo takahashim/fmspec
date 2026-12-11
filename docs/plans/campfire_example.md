@@ -150,6 +150,13 @@ Campfire（`8a58768`）のテスト（`test/models/room_test.rb`、11件）は�
 
 これで、Campfire の例は、仕様、反例、実装での再現、修正案、修正の確認まで一巡した。
 
+## 通知（B）
+
+`examples/campfire/notify.rb`（仕様）と `examples/campfire/reproduction/notify_conformance_test.rb`（適合性検査）を作った。
+未読はメッセージの作成時、Web Push はジョブの時点で、別の状態を見る。そのため、作成時に接続していた（その場で見た）受け手に、あとから通知が届く。反例を実装で再生すると、実装も同じ違反に至る。
+8通りの初期状態で、ランダムな順序でも、仕様と実装は食い違わなかった。
+この題材は、仕様が何もない状態から、Quint と fmspec の順に書いて、書きやすさを比べた（[quint_comparison.md](quint_comparison.md)）。
+
 ## 決めたこと
 
 - 題材は Campfire にする。第三者が書いた、公開されている Rails アプリケーションだからである。
