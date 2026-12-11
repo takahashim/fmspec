@@ -166,6 +166,37 @@ state :members, set_of(people), initial: Set[:alice]
 setup { |c| c.name(:alice, alice); c.name(:bob, bob) }
 ```
 
+### Minitest で使う
+
+Minitest 用の基底クラスはない。Rails のテストのトランザクションと fixtures を切り、`assert_passed!` で結果を確かめる。
+
+```ruby
+class CheckoutConformanceTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+  self.fixture_table_names = [] if respond_to?(:fixture_table_names=)
+
+  test "agrees with the spec" do
+    Checkout.test(build_binding, cases: 200, steps: 12).assert_passed!
+  end
+end
+```
+
+失敗すると `TestFailed` で、メッセージに縮小した操作列と初期状態が出る。
+
+### FactoryBot と使う
+
+FactoryBot は、普通に書く。`setup` と `command` の中では `FactoryBot.create(:user)` と書く（ブロックの `self` は Binding なので、`create` だけでは呼べない）。
+仕様での名前は `c.name` で付け、仕様の初期状態は `setup` の第2引数で受け取ってファクトリの属性に渡す。
+
+```ruby
+setup do |c, initial|
+  c[:order] = c.name(:alice, FactoryBot.create(:order, status: initial[:status].to_s))
+end
+command(:fulfill) { |_c| FactoryBot.create(:fulfillment) }
+```
+
+ファクトリが関連を暗黙に作るレコードも、`records:` に含まれていなければ、ケースの終わりに削除されない。`records: :all` にするのが安全である。
+
 ## 隔離
 
 各テストケースは、新しい `Context` で実行する。

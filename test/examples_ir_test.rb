@@ -8,8 +8,8 @@ require "fileutils"
 
 # examples/ の例のIRを、写し（test/fixtures/examples_ir/）と比べる。
 #
-# 例はAST版で書いてある。写しは、例をトレーシング版からAST版に書き換える前のIRから作った
-# （docs/ast_migration.md の「移行の手順」）。比べる前に、ソースの位置、量化の束縛変数の名前、定数の参照、
+# 例はAST版で書いてある。写しは、例をトレーシング版からAST版に書き換える前のIRから作った。
+# 比べる前に、ソースの位置、量化の束縛変数の名前、定数の参照、
 # 整数のリテラルどうしの演算、要素が1つの all と any をそろえる。あわせて、例の宣言の構文木とIRの対応の記録が
 # すべて verified であることを確かめる。UPDATE_EXAMPLES_IR=1 なら、写しを今の例のIRで作り直す。
 class ExamplesIrTest < Minitest::Test

@@ -4,7 +4,7 @@ require_relative "test_helper"
 require "fmspec"
 require "tmpdir"
 
-# Prism の構文木から不変条件を作る試行 API（docs/plans/invariant_ast.md の v0）。
+# Prism の構文木から不変条件を作る試行 API。
 # ブロックを実行せず、型と構文を構築時に検査する。
 class InvariantAstTest < Minitest::Test
   # 不変条件の期待するIR。トレーシング版（構文木から作る版より前の、ブロックを実行して式を作る書き方）で
@@ -699,7 +699,7 @@ class InvariantAstTest < Minitest::Test
     end
   end
 
-  # docs/plans/invariant_ast_rewrite.md で「v0 で書ける」とした8件と、含意を足せば書ける2件（26番、28番）。
+  # v0 で書ける8件と、含意を足せば書ける2件（26番、28番）。
   # 期待するIRは、トレーシング版で同じ不変条件を書いたときのIR（EXPECTED）である。
   # 定数を参照する30番だけは、リテラルが名前参照に変わる。
   def test_the_rewritable_invariants_match_the_expected_ir
@@ -769,8 +769,7 @@ class InvariantAstTest < Minitest::Test
     }
   end
 
-  # check_test.rb の test_expression_boundaries と同じ8通りの境界を、宣言ごとに書いたもの
-  # （docs/plans/invariant_ast_rewrite.md の31番）。
+  # check_test.rb の test_expression_boundaries と同じ8通りの境界を、宣言ごとに書いたもの。
   def test_overflow_boundaries_written_as_separate_declarations
     assert_equal :verified, check_ast {
       invariant(:p) { |s| implies(false, s.big + 1 > 0) }

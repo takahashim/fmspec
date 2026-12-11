@@ -722,8 +722,6 @@ load path
 | 遷移契約 | `[:contract, "遷移契約の名前"]` |
 | 関数 | `[:function, "関数の名前"]` |
 
-設計は [plans/invariant_ast.md](plans/invariant_ast.md) にある。
-
 ## モデル合成
 
 `Fmspec.compose` は、複数の仕様を1つの仕様に合成する（仕様書 §12.5）。

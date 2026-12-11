@@ -16,3 +16,5 @@ gem "pg", ">= 1.5"
 # RSpec 用の補助（test/rspec_test.rb）が使う。
 gem "rspec-core", "~> 3.13"
 gem "rspec-expectations", "~> 3.13"
+# FactoryBot と併用する例（test/factory_bot_test.rb）が使う。
+gem "factory_bot", ">= 6.4"
