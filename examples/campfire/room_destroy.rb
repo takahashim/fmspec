@@ -7,6 +7,8 @@
 # ジョブが動くまでの間に加わったユーザーを、そのルームに入れないためである。
 # 性質：破棄を要求したルームに、ジョブが終わるまで、メンバーは現れない（no_one_let_in）。
 #
+#   :campfire          Campfire の現在の実装：`open?` の判定は古い読み、ルームを開く要求は種類の書き換えと全員の追加が別のステップ。
+#                      2つの反例のどちらも許す（実装との照合は、この変種で行う）
 #   :stale_open_check  `open?` の判定を、トランザクションの外で読んだ種類で行う（RecordCache から取ったルーム）。
 #                      破棄の要求が読んだあとで、別のリクエストがルームを開いたルームにすると、閉じずにメンバーシップだけを消す。
 #                      ルームを開く要求は、種類の書き換えと全員の追加を1つのまとまりで行うものとして、古い読みだけを試す
@@ -20,7 +22,7 @@
 # 実装での再現は、まだ確かめていない（docs/plans/campfire_example.md の段階3）。
 module CampfireExamples
   module RoomDestroy
-    VARIANTS = %i[stale_open_check in_txn_read fixed].freeze
+    VARIANTS = %i[campfire stale_open_check in_txn_read fixed].freeze
 
     # 既存のユーザーは 0 と 1、あとからアカウントに加わるユーザーは 2。ルームのメンバーはユーザーの番号の集合。
     def self.define(variant)
@@ -40,7 +42,7 @@ module CampfireExamples
 
         # ルームを破棄する要求（RoomsController#destroy）。リクエストは再試行しない。
         process :destroy, crash: :abort do
-          if variant == :stale_open_check
+          if %i[campfire stale_open_check].include?(variant)
             local :was_open, bool, initial: false
             step(:read) { |s| update(:was_open) { s.kind == :open } }
             step(:txn) do |s|
@@ -61,7 +63,7 @@ module CampfireExamples
         # 閉じたルームを開いたルームにする要求（Rooms::OpensController#update）。
         # 要求を受けたとき、依頼者（ユーザー 0）はメンバーである。
         process :open_room do
-          if variant == :in_txn_read
+          if %i[campfire in_txn_read].include?(variant)
             step(:load) { |s| guard { s.kind == :closed && s.members.include?(0) } }
             step(:set_kind) { |_s| update(:kind) { :open } }
             # after_save_commit の grant_access_to_all_users。種類の書き換えとは別のトランザクションである。

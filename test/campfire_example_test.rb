@@ -9,6 +9,14 @@ class CampfireExampleTest < Minitest::Test
   def define(variant) = CampfireExamples::RoomDestroy.define(variant)
   def actions(result) = result.trace.steps.map(&:action)
 
+  # Campfire の現在の実装は、古い読みと、分割された公開の両方を許す。
+  def test_campfire
+    result = define(:campfire).check
+    assert_equal "no_one_let_in", result.property["name"]
+    assert_equal %i[destroy[0].read open_room[0].load destroy[0].txn open_room[0].set_kind open_room[0].grant_all],
+                 actions(result)
+  end
+
   # 読んだあとで別のリクエストがルームを開くと、閉じずにメンバーシップだけを消し、あとから加わった人が入る。
   def test_stale_open_check
     result = define(:stale_open_check).check

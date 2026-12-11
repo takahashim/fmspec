@@ -5,7 +5,7 @@
 
 | ファイル | 内容 | 変種と結果 |
 |---|---|---|
-| `room_destroy.rb` | ルームの破棄（`Room#destroy_later`）と、ユーザーの参加、ルームの公開の競合 | `:stale_open_check` と `:in_txn_read` は、破棄を要求したルームにメンバーが現れる。`:fixed` は通る |
+| `room_destroy.rb` | ルームの破棄（`Room#destroy_later`）と、ユーザーの参加、ルームの公開の競合 | `:campfire`（Campfire の現在の実装）、`:stale_open_check`、`:in_txn_read` は、破棄を要求したルームにメンバーが現れる。`:fixed` は通る |
 
 ```ruby
 require "fmspec"
@@ -41,3 +41,18 @@ Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
 リクエストのあと、DB のルームは開いたルームのまま、メンバーシップは消えていて、そのあとに作ったユーザーがメンバーになる。
 `RecordCache` は関係しない。古さは、リクエストの始めに読んだルームのオブジェクトを、`destroy` まで使うことから生じる。
 窓は、1つのリクエストの中の短い間だけで、実際に起きるには、別のリクエストのコミットがその間に入る必要がある。
+
+## `fmspec-rails` による適合性検査
+
+`reproduction/room_destroy_conformance_test.rb` は、変種 `:campfire` の仕様を、`Fmspec::Rails.bind` で Campfire の実装に結合する。
+仕様の4つのプロセス（破棄の要求、ルームを開く要求、ユーザーの参加、破棄のジョブ）のステップを、Campfire のコードの呼び出しに対応づける。
+モデル検査の反例のトレースを `replay:` に渡すと、5ステップとも実装の観測が仕様と一致し、結果は `:model_violation` になる。
+つまり、実装も仕様と同じ違反に至る。ランダムな順序（20回 × 20ケース × 12ステップ）でも、仕様と実装が食い違う観測は出なかった（どれも違反に至って止まる）。
+
+照合の感度は、スクラッチパッドのコピーで、`destroy_later` からメンバーシップの削除を取り除いて確かめた。反例の3ステップ目で、`members` の観測が食い違い、`:conformance_failure` になる。
+
+結合のための工夫が3つある。
+
+- ステップの境界は、コールバックの本体を差し替えて作る。`after_save_commit` の `grant_access_to_all_users` と、`after_create_commit` の `grant_membership_to_open_rooms` を、元のステップでは空にし、次のステップで `instance_method(...).bind_call` で元の本体を呼ぶ。
+- テストのスレッドは、Rails のテストのクエリキャッシュで、別の接続の変更を見られない。観測は `ActiveRecord::Base.uncached` の中で行う。
+- プロセスは別のスレッドと接続で動くので、`isolation: :deletion` を使い、トランザクションを使うテスト（`use_transactional_tests`）とフィクスチャは使わない。
