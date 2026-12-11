@@ -234,3 +234,35 @@ class SetupInitialTest < Minitest::Test
     assert_equal [[Fmspec::Rails::Context, { mode: :busy }]], received
   end
 end
+
+# レコードの名前に、整数ではなく enum のシンボルを使う。
+class SymbolLabelTest < Minitest::Test
+  Spec = Fmspec.define(:symbol_labels) do
+    people = enum(:person, :alice, :bob)
+    state :placed, set_of(people), initial: Set[]
+    action :place, who: people do |s, who|
+      guard { !s.placed.include?(who) }
+      update(:placed) { s.placed.add(who) }
+    end
+  end
+
+  def build_binding(skip_name: false)
+    Fmspec::Rails.bind(Spec, records: [Order], isolation: :deletion, time: false) do
+      command(:place) do |c, who:|
+        order = Order.create!(owner_id: 0)
+        c.name(who, order) unless skip_name && who == :bob
+      end
+      observe(:placed) { |c| c.labels(Order, Order.pluck(:id)) }
+    end
+  end
+
+  def test_symbols_name_records_and_match_the_spec
+    result = Spec.test(build_binding, cases: 20, steps: 4, seed: 1)
+    assert_equal :passed, result.status, result.to_s
+  end
+
+  def test_an_unnamed_record_is_reported_as_a_mismatch
+    result = Spec.test(build_binding(skip_name: true), cases: 20, steps: 4, seed: 1)
+    assert_equal :conformance_failure, result.status
+  end
+end

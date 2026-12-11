@@ -127,7 +127,7 @@ RSpec では、`require "fmspec/rails/rspec"` して `include Fmspec::Rails::RSp
 | `observe` のクエリキャッシュ | 観測は、クエリキャッシュを使わずに行う（`ActiveRecord::Base.uncached`）。Rails のテストはクエリキャッシュを有効にするので、別のスレッドや接続の変更が、観測に反映されないことがある |
 | `records: :all` | アプリケーションのすべてのテーブルを、隔離の検査と `:deletion` の対象にする。`:deletion` は、外部キーを無視して消す。クラスを依存の順に並べる必要がない |
 | process の既定の文脈 | process に `setup` を書かなければ、ステップに `Fmspec::Rails::Instance` が渡る。`i[:名前]` でインスタンスだけの値を持ち、`i.context` と `i.id` で、ケースの文脈とインスタンスの番号を読む。ほかのメソッドは、ケースの文脈に渡す |
-| `c.name(名前, レコード)`、`c.labels(クラス, ID の列)`、`c.label_of(レコード)` | レコードに、仕様での名前（ユーザー 0 など、仕様が使う値）を付ける。`labels` は、観測で、レコードの ID の列を名前の集合に写す。名前のないレコードは `:unnamed` になるので、仕様にないレコードが現れると、観測の食い違いとして見える。インスタンスのスレッドからも呼べる |
+| `c.name(名前, レコード)`、`c.labels(クラス, ID の列)`、`c.label_of(レコード)` | レコードに、仕様での名前（ユーザー 0 など、仕様が使う値）を付ける。`labels` は、観測で、レコードの ID の列を名前の集合に写す。名前のないレコードは `:unnamed` になるので、仕様にないレコードが現れると、観測の食い違いとして見える。名前は整数に限らず、仕様の `enum` の値（`:alice` など）でもよい。インスタンスのスレッドからも呼べる |
 
 引数のあるメソッドも遅らせられる（`Room#push_later(message)` など）。
 
@@ -153,6 +153,17 @@ process :open_room do
   end
   step(:grant_all) { |i| i[:grant].release }
 end
+```
+
+名前に整数ではなく `enum` の値を使うと、報告や反例が読みやすくなる。
+
+```ruby
+# 仕様
+people = enum(:person, :alice, :bob)
+state :members, set_of(people), initial: Set[:alice]
+
+# 結合
+setup { |c| c.name(:alice, alice); c.name(:bob, bob) }
 ```
 
 ## 隔離
