@@ -83,7 +83,8 @@ module Fmspec
       self
     end
 
-    def to_s = Report.new(@model, @binding, self).to_s
+    # `states: true` で、各ステップで観測した状態の変化（前のステップとの差分）を、操作の下に並べる。
+    def to_s(states: false) = Report.new(@model, @binding, self, states: states).to_s
     def inspect = "#<Fmspec::TestResult #{status}>"
   end
 
@@ -98,10 +99,11 @@ module Fmspec
       inconclusive: "Inconclusive"
     }.freeze
 
-    def initialize(model, binding, result)
+    def initialize(model, binding, result, states: false)
       @model = model
       @binding = binding
       @result = result
+      @states = states
     end
 
     def to_s
@@ -110,13 +112,30 @@ module Fmspec
 
       lines = ["#{HEADINGS.fetch(r.status)}: #{@model.name}#{subject}"]
       lines << "  seed: #{r.seed}#{r.case_seed && r.case_seed != r.seed ? Fmspec::Messages.t(:"testing.case_seed", seed: r.case_seed) : ''}"
-      r.steps.each_with_index { |s, i| lines << "  #{i + 1}. #{s.action}(#{pairs(s.args)})" }
+      previous = r.initial
+      r.steps.each_with_index do |s, i|
+        lines << "  #{i + 1}. #{s.action}(#{pairs(s.args)})"
+        lines.concat(state_diff(previous, s.observation)) if @states
+        previous = s.observation if s.observation
+      end
       lines << Fmspec::Messages.t(:"testing.steps_before_shrinking", r: r.original_steps) if r.original_steps && r.original_steps > r.steps.length
       lines.concat(details)
       lines.join("\n") + "\n"
     end
 
     private
+
+    # 前の観測との差分。観測がない（失敗したステップなど）ときは何も出さない。
+    def state_diff(before, after)
+      return [] unless after
+
+      changed = after.reject { |k, v| before && before.key?(k) && before[k] == v }
+      return ["     state: (no change)"] if changed.empty?
+
+      changed.map { |k, v| before&.key?(k) ? "     state: #{k}: #{show(before[k])} -> #{show(v)}" : "     state: #{k}: #{show(v)}" }
+    end
+
+    def show(value) = Types.unrepresentable?(value) ? value["unrepresentable"] : value.inspect
 
     def pairs(hash) = hash.map { |k, v| "#{k}: #{v.inspect}" }.join(", ")
 
