@@ -92,7 +92,7 @@ module Fmspec
 
       body = Process.new(name, declared[:steps], declared[:crash])
       body.instance_eval(&block)
-      @processes[name] = ProcessSpec.new(name, body.setup_block, body.teardown_block, timeout).freeze
+      @processes[name] = ProcessSpec.new(name, body.setup_block || default_process_setup, body.teardown_block, timeout).freeze
       handlers = body.steps.to_a
       handlers << [:crash, body.crash_handler] if body.crash_handler
       handlers.each do |step, (callable, source, inject)|
@@ -166,6 +166,14 @@ module Fmspec
         [callable, source, Array(inject).map(&:to_sym).freeze]
       end
     end
+
+    # 観測（observe のブロックの呼び出し）を包む。ブロックは、すべての観測を評価する。サブクラスが、
+    # 観測の前後の処理（キャッシュを避けるなど）を足す。
+    def around_observe(_context) = yield
+
+    # インスタンスの文脈の既定（process に setup を書かなかったとき）。nil なら、テストケースの文脈をそのまま渡す。
+    # サブクラスが、`->(context, id) { ... }` を返して変える。
+    def default_process_setup = nil
 
     def setup_block = @setup
     def teardown_block = @teardown

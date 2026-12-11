@@ -112,6 +112,29 @@ Checkout.test(binding, cases: 300, steps: 12).assert_passed!
 | `perform_next_job` | キューの先頭のジョブを1つ実行する。再試行を予約したジョブはキューに戻る |
 | `travel`、`travel_to` | 時刻を進める |
 
+### binding を書きやすくする補助
+
+実際の Rails アプリケーション（Campfire）に結合したときに、毎回書いた定型を、補助にした。
+
+| 補助 | 内容 |
+|---|---|
+| `Fmspec::Rails.defer_callback(record, :名前)` | `after_save_commit` などのコールバックの本体を、次のステップまで遅らせる。`save!` でコールバックは呼ばれるが本体は実行せず、返した `Deferred` の `release` で、元の本体（private でもよい）を実行する。1回の呼び出しの中で起きる処理を、仕様の2つのステップに分けたいときに使う |
+| `observe` のクエリキャッシュ | 観測は、クエリキャッシュを使わずに行う（`ActiveRecord::Base.uncached`）。Rails のテストはクエリキャッシュを有効にするので、別のスレッドや接続の変更が、観測に反映されないことがある |
+| `records: :all` | アプリケーションのすべてのテーブルを、隔離の検査と `:deletion` の対象にする。`:deletion` は、外部キーを無視して消す。クラスを依存の順に並べる必要がない |
+| process の既定の文脈 | process に `setup` を書かなければ、ステップに `Fmspec::Rails::Instance` が渡る。`i[:名前]` でインスタンスだけの値を持ち、`i.context` と `i.id` で、ケースの文脈とインスタンスの番号を読む。ほかのメソッドは、ケースの文脈に渡す |
+
+```ruby
+process :open_room do
+  step(:set_kind) do |i|
+    room = i[:room].becomes!(Rooms::Open)
+    i[:grant] = Fmspec::Rails.defer_callback(room, :grant_access_to_all_users)
+    room.save!
+    i[:room] = room
+  end
+  step(:grant_all) { |i| i[:grant].release }
+end
+```
+
 ## 隔離
 
 各テストケースは、新しい `Context` で実行する。
