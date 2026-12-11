@@ -30,7 +30,12 @@ class ExamplesIrTest < Minitest::Test
     attr_accessor :namespaces
   end
 
+  # 仕様ではない Ruby のファイル（Campfire に当てるテストと、Quint のドライバ）は、IR の写しの対象にしない。
+  NOT_SPECS = %w[campfire/reproduction/ campfire/quint/].freeze
+
   Dir[File.join(EXAMPLES, "**/*.rb")].sort.each do |path|
+    next if NOT_SPECS.any? { |dir| path.include?("/examples/#{dir}") }
+
     file = path.delete_prefix("#{EXAMPLES}/")
     define_method(:"test_ir_of_#{file.delete_suffix('.rb').tr('/', '_')}") { compare_snapshot(file) }
   end
