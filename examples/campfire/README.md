@@ -1,0 +1,75 @@
+# Campfire の例
+
+公開されている Rails アプリケーション Campfire（[basecamp/once-campfire](https://github.com/basecamp/once-campfire)、MIT ライセンス、`8a58768`）の一部を、fmspec で書いた例。
+計画は [docs/plans/campfire_example.md](../../docs/plans/campfire_example.md)、Campfire のコードとの対応は [docs/plans/campfire_mapping.md](../../docs/plans/campfire_mapping.md) にある。
+
+| ファイル | 内容 | 変種と結果 |
+|---|---|---|
+| `room_destroy.rb` | ルームの破棄（`Room#destroy_later`）と、ユーザーの参加、ルームの公開の競合 | `:campfire`（Campfire の現在の実装）、`:stale_open_check`、`:in_txn_read` は、破棄を要求したルームにメンバーが現れる。`:fixed` は通る |
+
+```ruby
+require "fmspec"
+require_relative "examples/campfire/room_destroy"
+
+CampfireExamples::RoomDestroy.define(:stale_open_check).check.trace.steps.map(&:action)
+# => [:"destroy[0].read", :"open_room[0].load", :"destroy[0].txn", :"open_room[0].set_kind", :"open_room[0].grant_all"]
+```
+
+期待する結果は `test/campfire_example_test.rb` にある。
+
+## 注意
+
+- 反例は、コードを読んで書いた仕様に対する結果であり、Campfire で再現できた不具合ではない。再現は、計画の段階3で行う。
+- 仕様は、SQLite の書き込みがトランザクションごとに直列化されることと、ユーザーの追加が1つの SQL 文であることを仮定する。
+- `:fixed` は、仕様の側の修正案である。Campfire の実装には存在しない。
+- `reachable` で、検証が空虚になっていないこと（ルームが破棄されること、あとから加わったユーザーがメンバーになること、閉じたルームが開くこと）を確かめている。
+
+## Campfire での再現
+
+`reproduction/room_destroy_race_test.rb` は、`:stale_open_check` と `:in_txn_read` の反例の順序を、Campfire のコードで1つずつ実行する Minitest である。
+Campfire の `test/` の下に置いて、`bin/rails test` で動かす。
+2件とも、`8a58768` では失敗する（反例の順序を、実装が許している）。
+
+- 順序を1つのスレッドで再現するだけで、本当の並行実行ではない。
+- 1件目の「古いルーム」は、`Room.find` で読んだオブジェクトで表す。実際のリクエストでも起きることは、`room_destroy_request_test.rb` で確かめた（下）。
+- 2件目は、`after_save_commit` のコールバックの直前に `destroy_later` を差し込んで、間に破棄が入ることを表す。
+
+動かすには、Rails のコミット（`Gemfile.lock` の `439aad5`）と、Ruby 4.0.10、libvips が要る。
+
+`reproduction/room_destroy_request_test.rb` は、`:stale_open_check` を `DELETE /rooms/:id` の実際のリクエストの中で再現する。
+別のリクエストのコミット（ルームを開いたルームにする）を、`set_room` のあと、`destroy` の前（`ensure_can_administer` の直前）に差し込む。
+リクエストのあと、DB のルームは開いたルームのまま、メンバーシップは消えていて、そのあとに作ったユーザーがメンバーになる。
+`RecordCache` は関係しない。古さは、リクエストの始めに読んだルームのオブジェクトを、`destroy` まで使うことから生じる。
+窓は、1つのリクエストの中の短い間だけで、実際に起きるには、別のリクエストのコミットがその間に入る必要がある。
+
+## `fmspec-rails` による適合性検査
+
+`reproduction/room_destroy_conformance_test.rb` は、変種 `:campfire` の仕様を、`Fmspec::Rails.bind` で Campfire の実装に結合する。
+仕様の4つのプロセス（破棄の要求、ルームを開く要求、ユーザーの参加、破棄のジョブ）のステップを、Campfire のコードの呼び出しに対応づける。
+モデル検査の反例のトレースを `replay:` に渡すと、5ステップとも実装の観測が仕様と一致し、結果は `:model_violation` になる。
+つまり、実装も仕様と同じ違反に至る。ランダムな順序（20回 × 20ケース × 12ステップ）でも、仕様と実装が食い違う観測は出なかった（どれも違反に至って止まる）。
+
+照合の感度は、スクラッチパッドのコピーで、`destroy_later` からメンバーシップの削除を取り除いて確かめた。反例の3ステップ目で、`members` の観測が食い違い、`:conformance_failure` になる。
+
+結合のための工夫が3つある。
+
+- ステップの境界は、コールバックの本体を差し替えて作る。`after_save_commit` の `grant_access_to_all_users` と、`after_create_commit` の `grant_membership_to_open_rooms` を、元のステップでは空にし、次のステップで `instance_method(...).bind_call` で元の本体を呼ぶ。
+- テストのスレッドは、Rails のテストのクエリキャッシュで、別の接続の変更を見られない。観測は `ActiveRecord::Base.uncached` の中で行う。
+- プロセスは別のスレッドと接続で動くので、`isolation: :deletion` を使い、トランザクションを使うテスト（`use_transactional_tests`）とフィクスチャは使わない。
+
+## 修正案の確認
+
+`fix/room_destroy.patch` は、2つの反例を防ぐ修正案で、Campfire（`8a58768`）に `git apply` で当たる。
+
+- `Room#destroy_later`：種類を、トランザクションの中で読み直す（古いルームのオブジェクトを使っても、閉じる）。
+- `Rooms::Open`：`after_save_commit` を `after_save` にし、種類の書き換えと全員の追加を1つのトランザクションにする。
+- `Room#open_by(user, attributes)`：同じトランザクションの中で、依頼者がまだメンバーであることを確かめてから変更する。`Rooms::OpensController#update` が使う。
+
+`reproduction/room_destroy_fixed_test.rb` は、仕様の変種 `:fixed` と、修正を当てた実装との適合性検査である。
+修正を当てると、ランダムな順序（20回 × 20ケース × 12ステップ）で、すべて `:passed` になる。
+修正前の実装では、同じテストが、`open_room[0].convert` のあと `destroy[0].txn` の観測（`kind`）で、すべて `:conformance_failure` になる。仕様は、破棄がルームを閉じると言い、実装は開いたままにする。
+
+注意点が2つある。
+
+- 修正案を当てたコピーで、Campfire の `test/models` と `test/controllers`（678件）は、すべて通った。`test/integration`、`test/channels`、システムテストは動かしていない。
+- `after_save` にすると、全員の追加の失敗がルームの変更を戻す（以前は、コミットのあとなので、失敗してもルームの変更は残った）。この変更が意図に合うかは、Campfire の保守者が判断することである。

@@ -1,0 +1,57 @@
+--- a/app/models/room.rb
++++ b/app/models/room.rb
+@@ -49,16 +49,28 @@
+   # the room's own transaction held the database's write lock, and stopped every other write, until the last one.
+   # An open room is closed first, so that no one who joins the account before the job runs is let in.
+   def destroy_later
+-    room = open? ? becomes!(Rooms::Closed) : self
+-
+-    former_member_ids = transaction do
+-      room.save!
+-      room.memberships.pluck(:user_id).tap { room.memberships.delete_all }
++    # The type is read again inside the transaction, so a room opened by another request after this one loaded it is
++    # still closed here.
++    room, former_member_ids = transaction do
++      current = Room.find(id)
++      current = current.becomes!(Rooms::Closed) if current.open?
++      current.save!
++      [ current, current.memberships.pluck(:user_id).tap { current.memberships.delete_all } ]
+     end
+ 
+     Room::DestroyJob.perform_later(room, former_member_ids)
+   end
+ 
++  # Changes the room as `user` asked, but only if `user` is still a member. The check, the change and the grant to
++  # everyone (Rooms::Open's after_save) happen in one transaction, so a destruction requested in between can't be
++  # undone by the grant.
++  def open_by(user, attributes = {})
++    transaction do
++      raise ActiveRecord::RecordNotFound unless memberships.exists?(user_id: user.id)
++      update!(attributes)
++    end
++  end
++
+   # Deleting the memberships skips the reset that revoking one does, so the former members get it here, all at once,
+   # before the messages go: their connections stop receiving the room's streams. It's done in the job, not the
+   # request, because it costs a Redis round trip per member.
+--- a/app/models/rooms/open.rb
++++ b/app/models/rooms/open.rb
+@@ -1,6 +1,6 @@
+ # Rooms open to all users on the account. When a new user is added to the account, they're automatically granted membership.
+ class Rooms::Open < Room
+-  after_save_commit :grant_access_to_all_users
++  after_save :grant_access_to_all_users
+ 
+   private
+     def grant_access_to_all_users
+--- a/app/controllers/rooms/opens_controller.rb
++++ b/app/controllers/rooms/opens_controller.rb
+@@ -28,7 +28,7 @@
+   end
+ 
+   def update
+-    @room.update! room_params
++    @room.open_by Current.user, room_params
+ 
+     broadcast_update_room
+     redirect_to room_url(@room)
