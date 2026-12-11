@@ -26,6 +26,15 @@ module Fmspec
 
     def seed = @raw["seed"]
 
+    # この操作列を実装に再実行する回帰テストのソースを返す（docs/plans/regression_tests.md）。
+    # 修正のあとも、同じ操作列が `:passed` になることを守る。`model` と `binding` は、テストの中で仕様と binding を指す式
+    # （`"Checkout"`、`"build_binding"`）。`framework` は :rspec か :minitest。`expect` を :passed 以外にすると、その状態を確かめる。
+    def to_regression_test(model:, binding: "build_binding", framework: :rspec, description: nil, expect: :passed)
+      Regression.render(model: model, binding: binding, framework: framework, expect: expect,
+                        description: description || Messages.t(:"regression.replays_the_recorded_trace", steps: length).to_s,
+                        origin: Messages.t(:"regression.generated_from_a_trace").to_s,
+                        prelude: Regression.trace_prelude(self), replay: "trace")
+    end
     # エンジンのトレース形式（docs/ir.md）。`Model#replay` に渡せる。
     def to_h = @raw
     def to_json(*) = JSON.generate(@raw)

@@ -612,3 +612,9 @@ audit.reachable_hit_an_evaluation_error: reachable %{name} に到達する途中
 audit.reachable_is_undecided: reachable %{name} は判定できていない（%{reason}）
 audit.leads_to_has_a_counterexample: leads_to %{name} に反例がある
 audit.leads_to_is_undecided: 探索が打ち切られたので、leads_to %{name} を判定できなかった
+regression.unknown_framework: '未知のテストフレームワークです: %{framework}（:rspec か :minitest）'
+regression.cannot_write_the_value: '値をソースに書けません: %{value}'
+regression.replays_the_recorded_trace: 記録したトレースを再実行する（%{steps} ステップ）
+regression.replays_the_failing_case: 失敗したケースを再実行する（%{steps} ステップ）
+regression.generated_from_a_trace: fmspec がトレースから生成した。実装で再実行し、仕様に適合していれば通る。
+regression.generated_from_a_failing_case: fmspec が失敗したケース（%{status}）から生成した。実装で再実行し、仕様に適合していれば通る。

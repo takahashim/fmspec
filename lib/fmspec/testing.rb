@@ -54,6 +54,15 @@ module Fmspec
     # 失敗に至る操作列。`Model#test(binding, replay: result.inputs)` で再実行できる。
     def inputs = steps.map { |s| [s.action, s.args] }
 
+    # 失敗した操作列と初期状態を実装に再実行する回帰テストのソースを返す（docs/plans/regression_tests.md）。
+    # 修正のあとも、同じ操作列が `:passed` になることを守る。引数は `Trace#to_regression_test` と同じ。
+    def to_regression_test(model:, binding: "build_binding", framework: :rspec, description: nil, expect: :passed)
+      Regression.render(model: model, binding: binding, framework: framework, expect: expect,
+                        description: description || Messages.t(:"regression.replays_the_failing_case", steps: steps.length).to_s,
+                        origin: Messages.t(:"regression.generated_from_a_failing_case", status: status).to_s,
+                        replay: Regression.literal(inputs), initial: initial && !initial.empty? ? Regression.literal(initial) : nil)
+    end
+
     # テストが確実に通ったモデルの状態と遷移を、到達可能な状態と遷移と比べる（仕様書 §11.3）。
     # 到達可能な状態と遷移は、呼び出したときに探索する。`max_states` はその探索の状態数の上限、
     # `max_time_ms` は時間の上限（ミリ秒）で、達すると探索を打ち切る（`Coverage#complete?` が偽になる）。
