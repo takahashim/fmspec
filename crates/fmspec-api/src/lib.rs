@@ -63,6 +63,19 @@ pub fn describe(model: &Model) -> Value {
     report::describe(model)
 }
 
+/// モデルの初期状態の一覧。各状態は、状態変数の名前から値のJSONへのオブジェクトで、初期状態の正規順に並ぶ。
+/// 実装との照合が、テストケースごとに初期状態を選んで、実装の `setup` に渡すのに使う。
+pub fn initial_states(model: &Model) -> Value {
+    Value::Array(
+        model
+            .checked()
+            .initials()
+            .iter()
+            .map(|state| fmspec_ir::state_to_json(model, state))
+            .collect(),
+    )
+}
+
 /// IRを読み込めなかったことの報告。読み込みを実行できなかった（`LoadError::Unavailable`）なら `internal_error`、
 /// それ以外は `invalid_model` にする。
 pub fn load_error(e: &LoadError) -> Value {

@@ -406,11 +406,11 @@ module Fmspec
       def setup_block
         options = @context_options
         user_setup = @user_setup
-        lambda do
+        lambda do |initial = nil|
           context = Context.new(**options)
           context.start
           begin
-            user_setup&.call(context)
+            user_setup&.call(context, initial)
           rescue StandardError
             context.finish
             raise

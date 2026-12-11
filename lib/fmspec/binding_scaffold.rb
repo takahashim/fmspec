@@ -55,10 +55,12 @@ module Fmspec
         notes = []
         notes << Fmspec::Messages.t(:"binding_scaffold.parameters", params: params.join(', ')) unless params.empty?
         notes << Fmspec::Messages.t(:"binding_scaffold.choices_can_be_injected_with_inject", choices: choices.join(', ')) unless choices.empty?
-        keywords = action["params"].map { |p| "#{p['name']}:" }.join(", ")
+        injected = action["choices"].map { |c| c["name"] }
+        keywords = (action["params"].map { |p| p["name"] } + injected).map { |name| "#{name}:" }.join(", ")
         block = keywords.empty? ? "|c|" : "|c, #{keywords}|"
+        inject = injected.empty? ? "" : ", inject: [#{injected.map { |name| name.to_sym.inspect }.join(', ')}]"
         [*(notes.empty? ? [] : [Fmspec::Messages.t(:"binding_scaffold.action_notes", name: action["name"], notes: notes.join(Fmspec::Messages.t(:"common.list_separator")))]),
-         "  command(#{action['name'].to_sym.inspect}) { #{block} raise NotImplementedError, \"TODO: #{action['name']}\" }",
+         "  command(#{action['name'].to_sym.inspect}#{inject}) { #{block} raise NotImplementedError, \"TODO: #{action['name']}\" }",
          ""]
       end
     end

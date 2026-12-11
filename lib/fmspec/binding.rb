@@ -175,6 +175,8 @@ module Fmspec
     # サブクラスが、`->(context, id) { ... }` を返して変える。
     def default_process_setup = nil
 
+    # テストケースの初期状態（状態変数の名前の Symbol から値への Hash）を、第1引数に受け取って呼ぶ。
+    # `setup` のブロックは、使わなければ引数を書かなくてよい。
     def setup_block = @setup
     def teardown_block = @teardown
 

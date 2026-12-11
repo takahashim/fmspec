@@ -49,7 +49,21 @@ class BindingScaffoldTest < Minitest::Test
     assert_match(/TODO/, error.message)
   end
 
-  def test_rails_form
+Choosy = Fmspec.define(:scaffold_choosy) do
+  state :x, int(0..2), initial: 0
+  action :pay, n: 1..2 do |s, n|
+    ok = choose(bool)
+    update(:x) { ok ? n : s.x }
+  end
+end
+
+def test_internal_choices_are_listed_in_inject
+  text = Choosy.binding_scaffold(const: "Choosy")
+  assert_includes text, "command(:pay, inject: [:ok]) { |c, n:, ok:|"
+  assert_includes text, "inject:"
+end
+
+def test_rails_form
     text = scaffold(rails: true)
     assert_includes text, "Fmspec::Rails.bind(Spec, records: :all, isolation: :deletion, time: false)"
     assert_includes text, "setup do |c|"

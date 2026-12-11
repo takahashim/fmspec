@@ -55,7 +55,7 @@ binding_scaffold.process_instance_s: "  # プロセス %{name}（インスタン
 binding_scaffold.without_a_setup_steps_receive_a: "    # setup を書かなければ、ステップに Fmspec::Rails::Instance が渡る（`i[:名前]`、`i.context`、`i.id`）"
 binding_scaffold.crash_i_raise_notimplementederror_todo_crash: '    crash { |i| raise NotImplementedError, "TODO: %{name} の crash" }'
 binding_scaffold.parameters: '引数: %{params}'
-binding_scaffold.choices_can_be_injected_with_inject: '内部選択: %{choices}（inject: で注入できる）'
+binding_scaffold.choices_can_be_injected_with_inject: '内部選択: %{choices}（inject: に並べた。実装が決めるものは、inject: から外す）'
 binding_scaffold.observe_state_variables_a_state_variable: "  # 状態変数の観測。観測しない状態変数は、省略できる（部分観測）。"
 binding_scaffold.ghost_observe_it_from_a_record: "  # ghost: 実装の記録から観測する"
 builder.has_no_value_called_use_it: "%{what} は値を持ちません（%{name} を呼びました）。式ブロック（guard { ... } など）の中で参照します。値に名前を付けて使い回すなら、操作の中では `名前 = expr { 式 }`、仕様全体では `define` を使います"

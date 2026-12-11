@@ -39,6 +39,9 @@ module Fmspec
     # モデルのdigest。トレースと証明書に記録される。
     def digest = describe.fetch("model_digest")
 
+    # モデルの初期状態の一覧。状態変数の名前（文字列）から値のJSONへの Hash の配列。
+    def initial_states = JSON.parse(native.initial_states)
+
     # モデル検査（仕様書 §8）。到達できるすべての状態と有効な遷移を、幅優先探索で検査する。
     #
     #   max_states      保持する異なる状態の数の上限。超える場合は :inconclusive
@@ -246,15 +249,24 @@ module Fmspec
     #   shrink   失敗した操作列を縮小する
     #   actions  対象の操作の名前の配列。省略時はすべて
     #   max_candidates  候補状態の数の上限。超える場合は :inconclusive
+    #   invariants、contracts  違反を失敗として扱う不変条件と遷移契約の名前の配列。省略時はすべて。
+    #                   空の配列 `[]` にすると、違反しても照合を続ける（違反の先の、仕様と実装の食い違いも探せる）。
+    #                   仕様の違反そのものは `check` で調べる
+    #   initial  `replay` で再実行するときの初期状態（`TestResult#initial`）。モデル検査のトレースを渡すときは、トレースの
+    #            初期状態を使うので、指定しない
+    #
+    # 初期状態が複数あるモデルでは、ケースごとに初期状態を選び、binding の `setup` のブロックの第2引数
+    # （`setup { |c, initial| ... }`）に渡す。`initial` は、状態変数の名前（Symbol）から値への Hash である。
+    # 実装の最初の観測は、その初期状態と一致する必要がある。
     #
     # 結果の `coverage` で、テストが確実に通ったモデルの状態と遷移の割合を確かめられる。
     def test(binding, cases: 100, steps: 20, seed: nil, replay: nil, paths: nil, shrink: true, shrink_runs: 200,
-             actions: nil, max_candidates: nil)
+             actions: nil, max_candidates: nil, invariants: nil, contracts: nil, initial: nil)
       raise ArgumentError, Fmspec::Messages.t(:"model.replay_and_paths_cannot_be_given") if replay && paths
 
       run = test_run(binding, cases: cases, steps: steps, seed: seed, shrink: shrink, shrink_runs: shrink_runs,
-                              actions: actions, max_candidates: max_candidates)
-      return run.replay(replay) if replay
+                              actions: actions, max_candidates: max_candidates, invariants: invariants, contracts: contracts)
+      return run.replay(replay, initial: initial) if replay
       return run.run_paths(paths == true ? run.paths(max_steps: steps, max_states: nil) : paths) if paths
 
       run.run
@@ -350,7 +362,8 @@ module Fmspec
       trace.is_a?(String) ? trace : JSON.generate(trace)
     end
 
-    def test_run(binding, cases: 0, steps: 0, seed: nil, shrink: true, shrink_runs: 200, actions: nil, max_candidates: nil)
+    def test_run(binding, cases: 0, steps: 0, seed: nil, shrink: true, shrink_runs: 200, actions: nil, max_candidates: nil,
+                 invariants: nil, contracts: nil)
       raise ArgumentError, Fmspec::Messages.t(:"model.this_is_not_a_binding_of") unless binding.is_a?(Binding) && binding.model.equal?(self)
       raise ArgumentError, Fmspec::Messages.t(:"model.check_a_bind_function_binding_with") if binding.is_a?(FunctionBinding)
       raise ArgumentError, Fmspec::Messages.t(:"model.cases_and_steps_must_be_integers") unless [cases, steps].all? { |n| n.is_a?(Integer) && n >= 0 }
@@ -358,6 +371,8 @@ module Fmspec
       options = {}
       options["actions"] = Array(actions).map(&:to_s) if actions
       options["max_candidates"] = max_candidates if max_candidates
+      options["invariants"] = Array(invariants).map(&:to_s) unless invariants.nil?
+      options["contracts"] = Array(contracts).map(&:to_s) unless contracts.nil?
       TestRun.new(self, native, binding, cases: cases, steps: steps, seed: seed || Random.new_seed % (2**64),
                                          shrink: shrink, shrink_runs: shrink_runs, options: options)
     end

@@ -212,3 +212,25 @@ class ScaffoldRailsTest < Minitest::Test
     assert_instance_of Fmspec::Rails::Binding, binding
   end
 end
+
+class SetupInitialTest < Minitest::Test
+  Spec = Fmspec.define(:setup_initial) do
+    modes = enum(:mode, :idle, :busy)
+    state :mode, modes, initial_in: modes
+    action :reset do |_s|
+      update(:mode) { :idle }
+    end
+  end
+
+  def test_setup_receives_the_context_and_the_initial_state
+    received = []
+    binding = Fmspec::Rails.bind(Spec, records: [], isolation: :deletion, time: false) do
+      setup { |c, initial| received << [c.class, initial] }
+      command(:reset) { |_c| }
+      observe(:mode) { |_c| :idle }
+    end
+    context = binding.setup_block.call({ mode: :busy })
+    context.finish
+    assert_equal [[Fmspec::Rails::Context, { mode: :busy }]], received
+  end
+end

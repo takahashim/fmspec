@@ -90,6 +90,12 @@ fn model_describe(ruby: &Ruby, this: Value) -> Result<Value, Error> {
     text(ruby, &fmspec_api::describe(&handle.data().model).to_string())
 }
 
+/// `#initial_states`: 初期状態の配列のJSON文字列。
+fn model_initial_states(ruby: &Ruby, this: Value) -> Result<Value, Error> {
+    let handle = MODEL.check(this)?;
+    text(ruby, &fmspec_api::initial_states(&handle.data().model).to_string())
+}
+
 /// [`search`] で実行する探索と証拠の検査。
 #[derive(Clone, Copy)]
 enum Search<'a> {
@@ -339,6 +345,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     MODEL_CLASS.set(model)?;
     model.define_singleton_method("load", function!(model_load, 1))?;
     model.define_method("describe", method!(model_describe, 0))?;
+    model.define_method("initial_states", method!(model_initial_states, 0))?;
     model.define_method("check", method!(model_check, 1))?;
     model.define_method("simulate", method!(model_simulate, 1))?;
     model.define_method("verify_certificate", method!(model_verify_certificate, 2))?;
