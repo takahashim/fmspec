@@ -49,6 +49,7 @@ Tickets.test(binding, cases: 100, steps: 20).assert_passed!
 
 最初に読むなら、1つの題材を段階的に育てる [docs/tutorial.md](docs/tutorial.md) がよい。
 DSLの説明は [docs/dsl.md](docs/dsl.md) に、Railsアプリケーションとの結合は [docs/rails.md](docs/rails.md) にある。
+Railsアプリケーションと照合する手順は、[docs/rails_tutorial.md](docs/rails_tutorial.md) で試せる。
 
 ## 構成
 

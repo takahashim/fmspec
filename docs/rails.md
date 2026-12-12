@@ -3,6 +3,7 @@
 `fmspec-rails` は、fmspecの仕様をRailsアプリケーションに結合するためのgemである。
 DBの変更、Active Jobのキュー、時刻をテストケースの中に閉じ込め、リクエストとジョブの実行を `command` から行えるようにする。
 仕様の書き方と `Model#test` は [dsl.md](dsl.md) にある。
+最初に読むなら、1つの題材で最後まで試す [rails_tutorial.md](rails_tutorial.md) がよい。この文書は、リファレンスである。
 設計の背景は[設計仕様書](ruby_model_checker_spec.md)§12にある。
 
 仕様が表すのは、利用者が書いた有限の状態と遷移である。

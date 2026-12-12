@@ -59,7 +59,7 @@ class FunctionBindingTest < Minitest::Test
 
     assert result.conformance_failure?, result.to_s
     assert_equal [[:feed, { byte: 3 }], [:feed, { byte: 3 }], [:feed, { byte: 1 }]], result.inputs
-    assert_includes result.to_s, %(expected phase: "body")
+    assert_includes result.to_s, "expected phase: :body"
   end
 
   def test_state_must_be_frozen

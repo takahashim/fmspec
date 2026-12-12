@@ -208,7 +208,7 @@ class MbtTest < Minitest::Test
     assert_equal [:conformance_failure, ["output"]], [result.status, result.detail["mismatch"]]
     assert_equal :cancel, result.inputs.last[0]
     assert_match(/\AConformance failure: orders \/ output\n/, result.to_s)
-    assert_match(/expected return value: "forbidden"\n  observed return value: :success/, result.to_s)
+    assert_match(/expected return value: :forbidden\n  observed return value: :success/, result.to_s)
   end
 
   # 外部の決済APIの応答を内部選択として書いた仕様。応答はテストが決めて、fake に指示する（仕様書 §12.3）。

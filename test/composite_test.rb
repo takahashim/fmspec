@@ -290,7 +290,7 @@ class CompositeTest < Minitest::Test
     result = model.test(cart_binding(model, bug: true), cases: 20, steps: 6, seed: 1)
     assert_equal :conformance_failure, result.status
     assert_equal [[:add, { x: :milk }]], result.inputs
-    assert_match(/expected items: \["milk"\]\n  observed items: #{Regexp.escape(Set.new.inspect)}/, result.to_s)
+    assert_match(/expected items: #{Regexp.escape(Set[:milk].inspect)}\n  observed items: #{Regexp.escape(Set.new.inspect)}/, result.to_s)
   end
 
   # set_of の観測値の Array は集合として扱う。duplicatedは除いてエンジンに渡すので、duplicatedがあっても適合する。
