@@ -15,8 +15,12 @@ require "prism"
 # 打ち切る演算（&&、||、implies、if、all、any）は、評価したオペランドの失敗だけを伝える。
 # 量化だけは、本体の失敗を保留して残りをたどる（docs/ir.md の「量化」）。
 # expr の名前と define の定義の引数は、参照した位置で式を評価する（名前を式に置き換えた式の意味）。
+#
+# process、migration、responds、compose は、IR への展開を経ずに、docs/dsl.md に書いた意味で直接評価する
+# （プログラムカウンタと goto、クラッシュ、段階、義務の経過、名前空間と同期）。状態は IR の状態変数の名前から
+# 値へのハッシュで表し、状態変数と操作は名前で比べる。並びは IR の組み立て方の選択だからである。
 module ConcreteDsl
-  # この解釈器が扱わない書き方（process、migration、responds、トレーシング版の式など）。
+  # この解釈器が扱わない書き方（leads_to、トレーシング版の式など）。
   class Unsupported < StandardError; end
 
   # DSL が構築時に拒否するはずの書き方。
@@ -346,18 +350,95 @@ module ConcreteDsl
     path.pop if path.last.equal?(node)
   end
 
+  # ---- 状態の見え方 ----
+
+  # `s.名前` の受け手になる値。member は `s.名前` の呼び出しの節点を読み、Val か、さらに受け手になる値を返す。
+  module View; end
+
+  # 状態変数、定数、名前空間（プロセス、移行、合成した仕様）を名前で読む。
+  class StateView
+    include View
+
+    def initialize(members)
+      @members = members
+    end
+
+    def with(extra) = StateView.new(@members.merge(extra))
+
+    def member(node, _ev, _env)
+      raise Unsupported, "引数のある状態の参照 #{node.name}" if node.arguments || node.block
+
+      @members.fetch(node.name) { raise Unsupported, "状態 #{node.name}" }
+    end
+  end
+
+  # `s.プロセス`。インスタンスの見え方の列。
+  class ProcessView
+    include View
+
+    def initialize(instances)
+      @instances = instances
+    end
+
+    def member(node, ev, env)
+      case node.name
+      when :[]
+        i = ev.value(node.arguments.arguments.first, env).value
+        @instances.fetch(i) { raise BuildError, "インスタンスの番号 #{i}" }
+      when :all?, :any?, :count then traverse(node, ev, env)
+      else raise Unsupported, "プロセスのメソッド #{node.name}"
+      end
+    end
+
+    # インスタンスを番号順にたどる。all? は最初の偽で、any? は最初の真で打ち切る。失敗はその場で伝える
+    # （インスタンスの数だけ本体を並べた all、any、和と同じ）。
+    def traverse(node, ev, env)
+      names = node.block.parameters.parameters.requireds.map(&:name)
+      body = ConcreteDsl.single(node.block.body)
+      count = 0
+      @instances.each_with_index do |instance, i|
+        benv = env.merge(names[0] => instance)
+        benv[names[1]] = Val.new(T::ANY_INT, i) if names[1]
+        held = ev.truth(body, benv)
+        return Val.new(T::BOOL, false) if node.name == :all? && !held
+        return Val.new(T::BOOL, true) if node.name == :any? && held
+
+        count += 1 if held
+      end
+      node.name == :count ? Val.new(T::ANY_INT, count) : Val.new(T::BOOL, node.name == :all?)
+    end
+  end
+
+  # `s.移行`。段階と、段階の比較。
+  class MigrationView
+    include View
+
+    def initialize(phase)
+      @phase = phase
+    end
+
+    def member(node, _ev, _env)
+      labels = (node.arguments&.arguments || []).map { |a| a.unescaped.to_sym }
+      type = @phase.type
+      case node.name
+      when :phase then @phase
+      when :reached then Val.new(T::BOOL, type.rank(@phase.value) >= type.rank(labels.fetch(0)))
+      when :during then Val.new(T::BOOL, labels.include?(@phase.value))
+      else raise Unsupported, "移行のメソッド #{node.name}"
+      end
+    end
+  end
+
   # ---- 式の評価 ----
 
   # 名前を参照した位置で評価する式（expr の名前と、define の定義の引数）。
   Thunk = Struct.new(:node, :env)
 
-  # 状態（遷移前か遷移後）。`s.名前` で、状態変数と定数の値を読む。
-  StateView = Struct.new(:values)
-
   # 環境の中の、構築時の値を読む束縛のキー（Ruby の名前には現れない）。
   BINDING = :"<binding>"
 
-  # 構文木を評価する。環境は、名前から Val、Thunk、StateView へのハッシュ。
+  # 構文木を評価する。環境は、名前から Val、Thunk、状態の見え方へのハッシュ。
+  # `model` は、定数（constants）、列挙型（enums）、式の定義（definitions）を読む。
   class Evaluator
     ARITHMETIC = %i[+ - * / %].freeze
     ORDERING = %i[< <= > >=].freeze
@@ -475,13 +556,30 @@ module ConcreteDsl
       node.receiver.is_a?(Prism::ConstantReadNode) && node.receiver.name == :Set && node.name == :[]
     end
 
-    def state_reference?(node, env)
-      node.receiver.is_a?(Prism::LocalVariableReadNode) && env[node.receiver.name].is_a?(StateView) && node.arguments.nil?
+    # 節点が状態の見え方（`s`、`s.プロセス`、`s.プロセス[0]`、`s.接頭辞` など）なら、その見え方。
+    def view_of(node, env)
+      case node
+      when Prism::LocalVariableReadNode
+        entry = env[node.name]
+        entry if entry.is_a?(View)
+      when Prism::CallNode
+        outer = node.receiver && view_of(node.receiver, env)
+        return unless outer
+
+        found = outer.member(node, self, env)
+        found if found.is_a?(View)
+      end
     end
 
     def call(node, env, expect)
       return set_items(arguments(node).map { |a| -> { value(a, env, expect&.elem) } }, expect) if set_literal?(node)
-      return env[node.receiver.name].values.fetch(node.name) if state_reference?(node, env)
+
+      if node.receiver && (view = view_of(node.receiver, env))
+        found = view.member(node, self, env)
+        raise Unsupported, "#{node.name} は値ではない" unless found.is_a?(Val)
+
+        return found
+      end
       return function(node, env, expect) if node.receiver.nil?
 
       name = node.name
@@ -684,7 +782,14 @@ module ConcreteDsl
 
     def call_type(node, env)
       return if set_literal?(node)
-      return env[node.receiver.name].values.fetch(node.name).type if state_reference?(node, env)
+
+      if node.receiver && (view = view_of(node.receiver, env))
+        return T::BOOL if view.is_a?(ProcessView) && %i[all? any?].include?(node.name)
+        return T::ANY_INT if view.is_a?(ProcessView) && node.name == :count
+
+        found = view.member(node, self, env)
+        return found.is_a?(Val) ? found.type : nil
+      end
 
       args = arguments(node)
       if node.receiver.nil?
@@ -735,19 +840,48 @@ module ConcreteDsl
 
   NONE = Object.new
 
+  # 初期値の候補（initial: か initial_in: の書き方）を、型の値の列にする。
+  def candidates(type, initial, initial_in)
+    return type.values if initial_in.is_a?(T::Common)
+
+    raw = initial_in.equal?(NONE) ? [initial] : initial_in.to_a
+    raw.map do |x|
+      v = from_ruby(x, type)
+      raise BuildError, "初期値が型に属さない" unless type.member?(v)
+
+      v
+    end.uniq
+  end
+
+  # Bool の式の評価の結果。"true"、"false"、または失敗の種類。
+  def result
+    yield ? "true" : "false"
+  rescue EvalError => e
+    e.kind
+  end
+
+  # 状態は、IR の状態変数の名前（文字列）から値へのハッシュで表す。
+  # 状態変数と操作の並びは IR の組み立て方の選択なので、名前で比べる。
+  StateVar = Struct.new(:name, :type, :candidates)
+
   # 仕様の定義のブロックを実行して、状態、定数、操作、性質を集める。
   class Model
     include Types
 
-    attr_reader :states, :constants, :actions, :invariants, :terminal_block, :initially_block, :enums, :definitions
+    attr_reader :constants, :enums, :definitions, :evaluator
 
     def initialize
-      @states = []
+      @vars = []
+      @types = {}
+      @plain = []
       @constants = {}
       @actions = []
       @invariants = []
       @enums = {}
       @definitions = {}
+      @processes = []
+      @migrations = []
+      @monitors = []
       @terminal_block = nil
       @initially_block = nil
       @evaluator = Evaluator.new(self)
@@ -762,8 +896,17 @@ module ConcreteDsl
       @enums[name.to_s] = T::Enum.new(name, labels)
     end
 
+    def add_var(name, type, candidates)
+      raise BuildError, "状態変数 #{name} が重なる" if @types.key?(name)
+
+      @vars << StateVar.new(name, type, candidates)
+      @types[name] = type
+    end
+
     def state(name, type, initial: NONE, initial_in: NONE)
-      @states << { name: name.to_sym, type: T.coerce(type), initial: initial, initial_in: initial_in }
+      type = T.coerce(type)
+      add_var(name.to_s, type, ConcreteDsl.candidates(type, initial, initial_in))
+      @plain << name.to_sym
     end
 
     def ghost(name, type, initial:) = state(name, type, initial: initial)
@@ -791,87 +934,112 @@ module ConcreteDsl
 
     def define(name, &block) = @definitions[name.to_sym] = ConcreteDsl.block(block)
     def initially(&block) = @initially_block = ConcreteDsl.block(block)
-    def invariant(name, &block) = @invariants << [name.to_s, ConcreteDsl.block(block)]
     def terminal(&block) = @terminal_block = ConcreteDsl.block(block)
     def action(name, **params, &block) = @actions << Action.new(self, name.to_s, params, block)
 
-    %i[process migration responds].each do |m|
-      define_method(m) { |*| raise Unsupported, m.to_s }
+    def invariant(name, &block)
+      found = ConcreteDsl.block(block)
+      add_invariant(name.to_s) { |st| evaluate(found, st) }
     end
 
-    def view(values)
-      names = @states.map { |s| s[:name] }
-      StateView.new(@constants.merge(names.zip(values.each_with_index.map { |v, i| Val.new(@states[i][:type], v) }).to_h))
+    def add_invariant(name, &check) = @invariants << [name, check]
+
+    def process(name, count: 1, crash: nil, crash_at: nil, max_crashes: nil, retries: nil, &block)
+      @processes << Process.new(self, name, count: count, crash: crash, crash_at: crash_at,
+                                            max_crashes: max_crashes, retries: retries, &block)
     end
 
-    # 状態変数ごとの初期値の候補。
-    def candidates(st)
-      type = st[:type]
-      raw = if st[:initial_in].equal?(NONE)
-              [st[:initial]]
-            elsif st[:initial_in].is_a?(T::Common)
-              return st[:initial_in].values
-            else
-              st[:initial_in].to_a
-            end
-      raw.map do |x|
-        v = ConcreteDsl.from_ruby(x, type)
-        raise BuildError, "初期値が型に属さない" unless type.member?(v)
+    def migration(name, phases:, &block) = @migrations << Migration.new(self, name, phases, &block)
 
-        v
-      end
+    def responds(name, within:, counting: nil, on_terminal: :violation, &block)
+      monitor = Monitor.new(self, name.to_s, within, counting&.map(&:to_s), on_terminal)
+      monitor.instance_exec(&block)
+      @monitors << monitor
+      @types[monitor.var] = monitor.type
+      add_invariant(name.to_s) { |st| monitor.check(st) }
     end
 
-    def initial_states
-      combos = @states.map { |st| candidates(st) }.reduce([[]]) { |acc, vs| acc.flat_map { |p| vs.map { |v| p + [v] } } }
-      combos = combos.select { |vs| holds?(@initially_block, vs) } if @initially_block
-      combos.uniq
+    # `update(:名前)` の更新先。action のブロックは、state と ghost の状態変数だけを更新する。
+    def resolve(target)
+      raise BuildError, "状態変数 #{target}" unless @plain.include?(target.to_sym)
+
+      target.to_s
     end
 
-    def holds?(block, values)
-      r = evaluate(block, values)
-      raise BuildError, "初期条件の評価が失敗した" unless r == "true" || r == "false"
+    def var_type(name) = @types.fetch(name)
+    def state_names = @vars.map(&:name) + @monitors.map(&:var)
+    def invariant_names = @invariants.map(&:first)
+    def invariant_result(name, state) = @invariants.to_h.fetch(name).(state)
 
-      r == "true"
+    # 状態の見え方。state と ghost の状態変数、定数、プロセス、移行を名前で読む。
+    def view(state)
+      members = @constants.dup
+      @plain.each { |n| members[n] = Val.new(@types.fetch(n.to_s), state.fetch(n.to_s)) }
+      @processes.each { |p| members[p.name] = p.view(state) }
+      @migrations.each { |m| members[m.name] = MigrationView.new(Val.new(m.type, state.fetch(m.var))) }
+      StateView.new(members)
     end
 
     # 性質のブロックを状態で評価し、"true"、"false"、または失敗の種類を返す。
-    def evaluate(block, values)
-      env = { block.params.first => view(values), BINDING => block.binding }
+    def evaluate(block, state, view = view(state))
+      env = { block.params.first => view, BINDING => block.binding }
       ConcreteDsl.result { @evaluator.truth(block.body, env) }
     end
-  end
 
-  # Bool の式の評価の結果。"true"、"false"、または失敗の種類。
-  def result
-    yield ? "true" : "false"
-  rescue EvalError => e
-    e.kind
-  end
+    # 終端条件。書かなければ、プロセスがあるときだけ「すべてのインスタンスが終えた」。
+    def terminal? = !@terminal_block.nil? || !@processes.empty?
 
-  # 操作。ブロックを一度実行して宣言を集め、式ブロックを状態と引数の値ごとに評価する。
-  class Action
-    attr_reader :name, :params
+    def terminal_result(state)
+      return evaluate(@terminal_block, state) if @terminal_block
 
-    def initialize(model, name, params, block)
-      @model = model
-      @name = name
-      @params = params
-      @block = block
-      @decl = Declarations.new(model, name)
-      @decl.instance_exec(*Array.new(block.parameters.length), &block)
+      @processes.all? { |p| p.finished?(state) } ? "true" : "false"
     end
 
-    # 状態と引数（公開引数、内部選択の値）での結果。
-    #   [:invalid]
-    #   [:error, 起こりうる失敗の集合（[箇所, 状態変数名, 種類] の配列）]
-    #   [:ok, 遷移先の状態, 出力（なければ nil）, 遷移契約の名前から結果へのハッシュ]
-    def run(state, args, choices)
-      Run.new(@model, @decl, state, @block.binding).outcome(@block.parameters.map(&:last), @params.values, args, choices)
+    def initial_states
+      combos = @vars.reduce([{}]) { |acc, v| acc.flat_map { |st| v.candidates.map { |x| st.merge(v.name => x) } } }
+      if @initially_block
+        combos = combos.select do |st|
+          r = evaluate(@initially_block, st)
+          raise BuildError, "初期条件の評価が失敗した" unless %w[true false].include?(r)
+
+          r == "true"
+        end
+      end
+      combos.uniq.map do |st|
+        @monitors.reduce(st) { |acc, m| acc.merge(m.var => m.initial(st)) }
+      rescue EvalError
+        raise BuildError, "初期状態でトリガーか応答の評価が失敗した"
+      end
+    end
+
+    def actions
+      @all_actions ||= all_actions
+    end
+
+    def all_actions
+      all = @actions + @processes.flat_map(&:actions) + @migrations.flat_map(&:actions)
+      @monitors.empty? ? all : all.map { |a| Monitored.new(a, @monitors) }
+    end
+  end
+
+  # ---- 操作 ----
+
+  # 遷移の前半（guard まで）を終えた状態。`state` は遷移前の状態、`env` は式ブロックの環境、`choices` は内部選択の値。
+  Ready = Struct.new(:state, :env, :choices)
+
+  # 操作の共通の流れ。prepare は [:invalid]、[:error, 失敗の列]、または Ready を返す。finish は
+  #   [:error, 起こりうる失敗の集合（[箇所, 状態変数名, 種類] の配列）]
+  #   [:ok, 遷移先の状態, 出力（なければ nil）, 遷移契約の名前から結果へのハッシュ]
+  # を返す。`params` と `choices` は、名前（文字列）から値へのハッシュ。
+  module Runnable
+    def run(state, params, choices)
+      ready = prepare(state, params, choices)
+      ready.is_a?(Array) ? ready : finish(ready)
     end
   end
 
   # 操作のブロックの中の宣言。ブロックを一度だけ実行して集める。
+  # `resolve` は update の名前を IR の状態変数の名前にし、`contract` は ensures の名前を IR の遷移契約の名前にする。
   class Declarations
     include Types
 
@@ -879,11 +1047,13 @@ module ConcreteDsl
     # 出力の式ブロックと、書いた型（なければ nil）。
     Output = Struct.new(:block, :type)
 
-    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts
+    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts, :gotos
 
-    def initialize(model, name)
+    def initialize(model, name, resolve:, contract: ->(n) { n }, gotos: false)
       @model = model
       @name = name
+      @resolve = resolve
+      @contract = contract
       @choices = []
       @lets = []
       @guards = []
@@ -893,6 +1063,7 @@ module ConcreteDsl
       @accept = nil
       @reject = nil
       @contracts = []
+      @gotos = gotos ? [] : nil
     end
 
     def enum(name, *labels) = @model.enum(name, *labels)
@@ -916,8 +1087,7 @@ module ConcreteDsl
     def guard(&block) = (@guards << ConcreteDsl.block(block)) && nil
 
     def update(target, &block)
-      index = @model.states.index { |s| s[:name] == target } or raise BuildError, "状態変数 #{target}"
-      @branch.updates[index] = ConcreteDsl.block(block)
+      @branch.updates[@resolve.(target)] = ConcreteDsl.block(block)
       nil
     end
 
@@ -938,64 +1108,79 @@ module ConcreteDsl
       @branch = @always
     end
 
-    def ensures(name, &block) = (@contracts << [name.to_s, ConcreteDsl.block(block)]) && nil
+    def ensures(name, &block) = (@contracts << [@contract.(name.to_s), ConcreteDsl.block(block)]) && nil
 
+    # 遷移契約 `操作_preserves_状態変数`。値は、比べる状態変数の名前（文字列）。
     def preserves(*names)
-      names.each do |n|
-        index = @model.states.index { |s| s[:name] == n.to_sym } or raise BuildError, "状態変数 #{n}"
-        @contracts << ["#{@name}_preserves_#{n}", index]
-      end
+      names.each { |n| @contracts << ["#{@name}_preserves_#{n}", @resolve.(n)] }
       nil
     end
 
-    %i[goto].each do |m|
-      define_method(m) { |*| raise Unsupported, m.to_s }
+    # 次に実行するステップ。条件のない goto のあとには書けない。
+    def goto(target, &block)
+      raise Unsupported, "goto はプロセスのステップの中だけ" unless @gotos
+      raise BuildError, "条件のない goto のあとの goto" if @gotos.any? { |_, b| b.nil? }
+
+      @gotos << [target.to_sym, block && ConcreteDsl.block(block)]
+      nil
     end
+
+    def output? = !!(@always.output || @accept&.output || @reject&.output)
   end
 
-  # 1つの状態と引数での、操作の評価。
-  class Run
-    # `binding` は、構築時の値を読む束縛（操作のブロックの外側）。
-    def initialize(model, decl, state, binding)
+  # 操作の本体（action、ステップ、advance、on_crash のブロック）。ブロックを一度実行して宣言を集め、
+  # 状態と引数ごとに式ブロックを評価する。`params` は公開引数の名前（文字列）から型の書き方へのハッシュ。
+  # `view` は、状態から状態の見え方を作る手続き（ステップでは、インスタンスのローカル変数を加える）。
+  class Body
+    attr_reader :decl
+
+    def initialize(model, decl, block, params, view)
       @model = model
       @decl = decl
-      @state = state
-      @binding = binding
-      @evaluator = Evaluator.new(model)
+      @block_params = block ? block.parameters.map(&:last) : []
+      @binding = block&.binding
+      @params = params
+      @view = view
+      @evaluator = model.evaluator
+      decl.instance_exec(*Array.new(@block_params.length), &block) if block
     end
 
     def value(block, env, type = nil) = @evaluator.value(block.body, env, type)
+    def output? = @decl.output?
 
-    def outcome(names, specs, args, choices)
-      pre = @model.view(@state)
-      state_name, *param_names = names
-      env = { state_name => pre, BINDING => @binding }
+    def prepare(state, params, choices)
+      pre = @view.(state)
+      state_name, *param_names = @block_params
+      env = { BINDING => @binding }
+      env[state_name] = pre if state_name
       # 動的ドメイン（公開引数、内部選択の順）。[ドメインを評価する手続き, 値] の列。
       domains = []
       bound = []
-      specs.each_with_index do |spec, i|
+      @params.each_with_index do |(name, spec), i|
+        v = params.fetch(name)
         type = if spec.is_a?(DomainAst)
                  block = spec.block
                  denv = { block.params.first => pre, BINDING => block.binding }
                  block.params.drop(1).each_with_index { |n, j| denv[n] = bound[j] }
-                 domains << [-> { value(block, denv) }, args[i]]
+                 domains << [-> { value(block, denv) }, v]
                  @evaluator.type_of(block.body, denv).elem
                else
                  T.coerce(spec)
                end
-        bound << Val.new(type, args[i])
-        env[param_names[i]] = bound.last
+        bound << Val.new(type, v)
+        env[param_names[i]] = bound.last if param_names[i]
       end
-      @decl.choices.each_with_index do |(name, spec), i|
+      @decl.choices.each do |name, spec|
+        v = choices.fetch(name.to_s)
         type = if spec.is_a?(DomainAst)
                  block = spec.block
                  denv = env.dup
-                 domains << [-> { value(block, denv) }, choices[i]]
+                 domains << [-> { value(block, denv) }, v]
                  @evaluator.type_of(block.body, denv).elem
                else
                  T.coerce(spec)
                end
-        env[name] = Val.new(type, choices[i])
+        env[name] = Val.new(type, v)
       end
       @decl.lets.each { |name, block| env[name] = Thunk.new(block.body, env) }
 
@@ -1009,11 +1194,14 @@ module ConcreteDsl
       rescue EvalError => e
         return [:error, [["guard", "", e.kind]]]
       end
-      transition(env)
+      Ready.new(state, env, choices)
     end
 
-    def transition(env)
-      updates = @decl.always.updates.to_h { |i, block| [i, -> { value(block, env, state_type(i)) }] }
+    # `extra` は、展開が加える更新。状態変数の名前から、環境を受け取って Val を返す手続きへのハッシュ。
+    def finish(ready, extra = {})
+      env = ready.env
+      state = ready.state
+      updates = @decl.always.updates.to_h { |n, block| [n, -> { value(block, env, @model.var_type(n)) }] }
       output = @decl.always.output&.then { |o| [-> { value(o.block, env, o.type) }, o.type] }
       if (condition = @decl.condition)
         accept = @decl.accept || Declarations::Branch.new({}, nil)
@@ -1023,12 +1211,12 @@ module ConcreteDsl
         rescue EvalError => e
           e
         end
-        (accept.updates.keys | reject.updates.keys).each do |i|
-          updates[i] = lambda do
+        (accept.updates.keys | reject.updates.keys).each do |n|
+          updates[n] = lambda do
             raise chosen if chosen.is_a?(EvalError)
 
-            block = chosen.updates[i]
-            block ? value(block, env, state_type(i)) : Val.new(state_type(i), @state[i])
+            block = chosen.updates[n]
+            block ? value(block, env, @model.var_type(n)) : Val.new(@model.var_type(n), state[n])
           end
         end
         if accept.output || reject.output
@@ -1041,18 +1229,19 @@ module ConcreteDsl
           end, type]
         end
       end
+      extra.each { |n, fn| updates[n] = -> { fn.(env) } }
 
       errors = []
-      after = @state.dup
-      updates.each do |i, thunk|
+      after = state.dup
+      updates.each do |n, thunk|
         v = thunk.()
-        if state_type(i).first_out_of_range(v.value).nil?
-          after[i] = v.value
+        if @model.var_type(n).first_out_of_range(v.value).nil?
+          after[n] = v.value
         else
-          errors << ["update", state_name(i), "out_of_range"]
+          errors << ["update", n, "out_of_range"]
         end
       rescue EvalError => e
-        errors << ["update", state_name(i), e.kind]
+        errors << ["update", n, e.kind]
       end
       out = nil
       if output
@@ -1070,9 +1259,9 @@ module ConcreteDsl
       end
       return [:error, errors] unless errors.empty?
 
-      post = @model.view(after)
+      post = @view.(after)
       contracts = @decl.contracts.to_h do |name, block|
-        next [name, @state[block] == after[block] ? "true" : "false"] if block.is_a?(Integer)
+        next [name, state[block] == after[block] ? "true" : "false"] if block.is_a?(String)
 
         cenv = env.merge(block.params[0] => post)
         cenv[block.params[1]] = out if block.params[1]
@@ -1080,9 +1269,545 @@ module ConcreteDsl
       end
       [:ok, after, out&.value, contracts]
     end
+  end
 
-    def state_type(index) = @model.states[index][:type]
-    def state_name(index) = @model.states[index][:name].to_s
+  # action で書いた操作。
+  class Action
+    include Runnable
+    attr_reader :name, :params
+
+    def initialize(model, name, params, block)
+      @name = name
+      @params = params.transform_keys(&:to_s)
+      decl = Declarations.new(model, name, resolve: model.method(:resolve))
+      @body = Body.new(model, decl, block, @params, model.method(:view))
+    end
+
+    def output? = @body.output?
+    def prepare(state, params, choices) = @body.prepare(state, params, choices)
+    def finish(ready) = @body.finish(ready)
+  end
+
+  # ---- process ----
+
+  # process のブロックの中の宣言。インスタンスごとに、ブロックを番号で実行して集める。
+  class ProcessBody
+    include Types
+    attr_reader :locals, :steps, :crash_block
+
+    def initialize(model)
+      @model = model
+      @locals = {}
+      @steps = []
+      @crash_block = nil
+    end
+
+    def enum(name, *labels) = @model.enum(name, *labels)
+
+    def local(name, type, initial: NONE, initial_in: NONE, durable: false)
+      type = T.coerce(type)
+      @locals[name.to_sym] = { type: type, candidates: ConcreteDsl.candidates(type, initial, initial_in), durable: durable }
+    end
+
+    def step(name, &block) = @steps << [name.to_sym, block]
+    def on_crash(&block) = @crash_block = block
+  end
+
+  # 並行するプロセス。インスタンス i は、プログラムカウンタ `名前[i].pc`、ローカル変数 `名前[i].ローカル変数`、
+  # 再起動するクラッシュでは回数 `名前[i].crashes` を状態変数に持つ。
+  class Process
+    attr_reader :name, :model, :instances, :steps, :pc_type, :crash, :crash_at, :limit, :retries, :crashes_type
+
+    def initialize(model, name, count:, crash:, crash_at:, max_crashes:, retries:, &block)
+      raise BuildError, "retries と max_crashes は一緒に書けない" if retries && max_crashes
+
+      @model = model
+      @name = name.to_sym
+      @crash = crash
+      @retries = retries
+      @limit = retries || max_crashes || 1
+      @instances = Array.new(count) { |i| ProcessBody.new(model).tap { |b| b.instance_exec(i, &block) } }
+      @steps = @instances.first.steps.map(&:first)
+      raise BuildError, "ステップはインスタンスごとに同じ" unless @instances.all? { |b| b.steps.map(&:first) == @steps }
+
+      labels = @steps + [:done]
+      labels << :crashed if crashed_label?
+      @pc_type = model.enum("#{name}.pc", *labels)
+      @crash_at = crash_at ? crash_at.map(&:to_sym) : @steps.drop(1)
+      @crashes_type = T::Int.new(0, @limit) if crash == :restart
+      @instances.each_with_index do |b, i|
+        model.add_var(var(i, :pc), @pc_type, [@steps.first])
+        b.locals.each { |n, l| model.add_var(var(i, n), l[:type], l[:candidates]) }
+        model.add_var(var(i, :crashes), @crashes_type, [0]) if @crashes_type
+      end
+    end
+
+    def crashed_label? = @crash == :abort || (@crash == :restart && @retries)
+    def var(i, member) = "#{@name}[#{i}].#{member}"
+
+    def finished?(state)
+      ends = crashed_label? ? %i[done crashed] : %i[done]
+      @instances.each_index.all? { |i| ends.include?(state.fetch(var(i, :pc))) }
+    end
+
+    # `s.プロセス` の見え方。
+    def view(state)
+      ProcessView.new(@instances.each_index.map do |i|
+        pc = state.fetch(var(i, :pc))
+        members = { pc: Val.new(@pc_type, pc), done: Val.new(T::BOOL, pc == :done) }
+        members[:crashed] = Val.new(T::BOOL, pc == :crashed) if crashed_label?
+        members[:crashes] = Val.new(@crashes_type, state.fetch(var(i, :crashes))) if @crashes_type
+        StateView.new(members.merge(local_members(state, i)))
+      end)
+    end
+
+    def local_members(state, i) = @instances[i].locals.to_h { |n, l| [n, Val.new(l[:type], state.fetch(var(i, n)))] }
+
+    # ステップの式ブロックでの見え方。`s.ローカル変数` で、そのインスタンスのローカル変数を読む。
+    def step_view(i) = ->(state) { @model.view(state).with(local_members(state, i)) }
+
+    def actions
+      @instances.each_index.flat_map do |i|
+        steps = @steps.each_index.map { |k| StepAction.new(self, i, k) }
+        @crash ? steps + [CrashAction.new(self, i)] : steps
+      end
+    end
+  end
+
+  # プロセスのステップ。プログラムカウンタがそのステップのときだけ有効で、goto の行き先か次のステップに進む。
+  class StepAction
+    include Runnable
+    attr_reader :name
+
+    def initialize(process, i, k)
+      @process = process
+      @pc = process.var(i, :pc)
+      @step = process.steps[k]
+      @next = process.steps[k + 1] || :done
+      @name = "#{process.name}[#{i}].#{@step}"
+      model = process.model
+      locals = process.instances[i].locals
+      resolve = ->(t) { locals.key?(t.to_sym) ? process.var(i, t) : model.resolve(t) }
+      decl = Declarations.new(model, @name, resolve: resolve, contract: ->(n) { "#{process.name}[#{i}].#{n}" }, gotos: true)
+      @body = Body.new(model, decl, process.instances[i].steps[k][1], {}, process.step_view(i))
+      @evaluator = model.evaluator
+    end
+
+    def params = {}
+    def output? = @body.output?
+
+    def prepare(state, params, choices)
+      return [:invalid] unless state.fetch(@pc) == @step
+
+      @body.prepare(state, params, choices)
+    end
+
+    def finish(ready)
+      @body.finish(ready, { @pc => ->(env) { Val.new(@process.pc_type, destination(env)) } })
+    end
+
+    # goto を書いた順に調べ、最初に条件が真になった行き先。どれでもなければ次のステップ。
+    def destination(env)
+      @body.decl.gotos.each do |target, cond|
+        return target if cond.nil? || @evaluator.truth(cond.body, env)
+      end
+      @next
+    end
+  end
+
+  # クラッシュの操作 `名前[i].crash`。
+  class CrashAction
+    include Runnable
+    attr_reader :name
+
+    def initialize(process, i)
+      @process = process
+      @i = i
+      @name = "#{process.name}[#{i}].crash"
+      model = process.model
+      locals = process.instances[i].locals
+      resolve = lambda do |t|
+        raise BuildError, "on_crash はローカル変数を更新できない" if locals.key?(t.to_sym)
+
+        model.resolve(t)
+      end
+      decl = Declarations.new(model, @name, resolve: resolve, contract: ->(n) { "#{process.name}[#{i}].#{n}" })
+      @body = Body.new(model, decl, process.instances[i].crash_block, {}, model.method(:view))
+      # 再起動で選び直すローカル変数（durable でなく、初期値の候補が複数）。
+      @reselect = process.crash == :restart ? locals.select { |_, l| !l[:durable] && l[:candidates].length > 1 } : {}
+    end
+
+    def params = {}
+    def output? = false
+    def var(member) = @process.var(@i, member)
+
+    def prepare(state, params, choices)
+      return [:invalid] unless @process.crash_at.include?(state.fetch(var(:pc)))
+      return [:invalid] if @process.crash == :restart && !@process.retries && state.fetch(var(:crashes)) >= @process.limit
+      return [:invalid] unless @reselect.all? { |n, l| l[:candidates].include?(choices.fetch(n.to_s)) }
+
+      @body.prepare(state, params, choices)
+    end
+
+    def finish(ready)
+      @body.finish(ready, resets(ready))
+    end
+
+    # :abort と、再試行が尽きた retries: では :crashed で終える。再起動では、最初のステップに戻り、
+    # durable でないローカル変数を初期値（候補が複数なら選び直した値）に戻し、回数を1増やす。
+    def resets(ready)
+      pc = ->(label) { ->(_env) { Val.new(@process.pc_type, label) } }
+      crashes = ready.state[var(:crashes)]
+      return { var(:pc) => pc.(:crashed) } if @process.crash == :abort
+      return { var(:pc) => pc.(:crashed) } if @process.retries && crashes >= @process.retries
+
+      updates = { var(:pc) => pc.(@process.steps.first) }
+      @process.instances[@i].locals.each do |n, l|
+        next if l[:durable]
+
+        v = @reselect.key?(n) ? ready.choices.fetch(n.to_s) : l[:candidates].first
+        updates[var(n)] = ->(_env) { Val.new(l[:type], v) }
+      end
+      updates[var(:crashes)] = ->(_env) { Val.new(@process.crashes_type, crashes + 1) }
+      updates
+    end
+  end
+
+  # ---- migration ----
+
+  # migration のブロックの中の宣言。
+  class MigrationBody
+    attr_reader :advances, :properties
+
+    def initialize
+      @advances = {}
+      @properties = []
+    end
+
+    def advance(phase, &block) = @advances[phase.to_sym] = block
+    def holds(name, during:, &block) = @properties << [name.to_s, during.map(&:to_sym), ConcreteDsl.block(block)]
+  end
+
+  # 移行。段階を状態変数 `名前.phase` に持ち、段階ごとに、その段階へ進む操作 `名前.段階` を作る。
+  class Migration
+    attr_reader :name, :type, :var, :model, :body, :phases
+
+    def initialize(model, name, phases, &block)
+      @model = model
+      @name = name.to_sym
+      @phases = phases.map(&:to_sym)
+      @var = "#{name}.phase"
+      @type = model.enum(@var, *@phases)
+      model.add_var(@var, @type, [@phases.first])
+      @body = MigrationBody.new
+      @body.instance_exec(&block) if block
+      @body.properties.each do |hold, during, found|
+        # 段階が during のどれかでなければ、式を評価せずに成り立つ。
+        model.add_invariant("#{name}.#{hold}") { |st| during.include?(st.fetch(@var)) ? model.evaluate(found, st) : "true" }
+      end
+    end
+
+    def actions = @phases.each_cons(2).map { |from, to| AdvanceAction.new(self, from, to) }
+  end
+
+  # 移行の段階を進める操作。直前の段階にいるときだけ有効で、advance の guard と更新に、段階の更新を加える。
+  class AdvanceAction
+    include Runnable
+    attr_reader :name
+
+    def initialize(migration, from, to)
+      @migration = migration
+      @from = from
+      @to = to
+      @name = "#{migration.name}.#{to}"
+      model = migration.model
+      decl = Declarations.new(model, @name, resolve: model.method(:resolve))
+      @body = Body.new(model, decl, migration.body.advances[to], {}, model.method(:view))
+    end
+
+    def params = {}
+    def output? = @body.output?
+
+    def prepare(state, params, choices)
+      return [:invalid] unless state.fetch(@migration.var) == @from
+
+      @body.prepare(state, params, choices)
+    end
+
+    def finish(ready) = @body.finish(ready, { @migration.var => ->(_env) { Val.new(@migration.type, @to) } })
+  end
+
+  # ---- responds ----
+
+  # 有界応答性。docs/dsl.md の「有界応答性」の義務の意味で書く。
+  #
+  # 位置 i のトリガーは義務を作り、i から数えるステップが within 以下の位置（i 自身を含む）で応答が起きれば
+  # 果たされる。同時に存在する義務は1つの応答ですべて果たされるので、残っている義務のうち最も古いものの経過
+  # （数えるステップの数）だけで、違反かが決まる。状態変数 `名前.elapsed` に、その経過（義務がなければ -1、
+  # 期限を過ぎていれば within + 1）を持つ。
+  class Monitor
+    attr_reader :var, :type
+
+    def initialize(model, name, within, counting, on_terminal)
+      @model = model
+      @name = name
+      @within = within
+      @counting = counting
+      @on_terminal = on_terminal
+      @var = "#{name}.elapsed"
+      @type = T::Int.new(-1, within + 1)
+      @trigger = [[], nil]
+      @response = [[], nil]
+    end
+
+    def trigger(*actions, &block) = @trigger = [actions.map(&:to_s), block && ConcreteDsl.block(block)]
+    def response(*actions, &block) = @response = [actions.map(&:to_s), block && ConcreteDsl.block(block)]
+
+    # 位置で、トリガーか応答が起きるか。`action` はその位置に至る操作（初期状態では nil）、`state` はその位置の状態。
+    def occurs?(part, action, state)
+      actions, block = part
+      return true if action && actions.include?(action)
+      return false unless block
+
+      r = @model.evaluate(block, state)
+      raise EvalError, r unless %w[true false].include?(r)
+
+      r == "true"
+    end
+
+    def initial(state) = !occurs?(@response, nil, state) && occurs?(@trigger, nil, state) ? 0 : -1
+
+    # 操作 `action` で `after` に至ったときの経過。応答は、トリガーより先に調べる（応答があれば、
+    # 同じ位置のトリガーの義務も果たされる）。期限を過ぎていれば、応答を調べずに過ぎたままにする。
+    def advance(elapsed, action, after)
+      if elapsed.negative?
+        return -1 if occurs?(@response, action, after)
+
+        return occurs?(@trigger, action, after) ? 0 : -1
+      end
+      counted = elapsed + (@counting.nil? || @counting.include?(action) ? 1 : 0)
+      return @within + 1 if counted > @within
+
+      occurs?(@response, action, after) ? -1 : counted
+    end
+
+    # 不変条件。期限を過ぎていない。on_terminal: :violation なら、義務を残したまま終端状態にない。
+    def check(state)
+      elapsed = state.fetch(@var)
+      return "false" if elapsed > @within
+      return "true" unless @on_terminal == :violation && @model.terminal?
+
+      t = @model.terminal_result(state)
+      return t unless %w[true false].include?(t)
+
+      t == "true" && elapsed >= 0 ? "false" : "true"
+    end
+  end
+
+  # 有界応答性のある仕様の操作。遷移のあと、各モニタの経過を更新する。
+  class Monitored
+    include Runnable
+
+    def initialize(inner, monitors)
+      @inner = inner
+      @monitors = monitors
+    end
+
+    def name = @inner.name
+    def params = @inner.params
+    def output? = @inner.output?
+    def prepare(state, params, choices) = @inner.prepare(state, params, choices)
+
+    def finish(ready)
+      outcome = @inner.finish(ready)
+      return outcome unless outcome[0] == :ok
+
+      after = outcome[1].dup
+      errors = []
+      @monitors.each do |m|
+        after[m.var] = m.advance(ready.state.fetch(m.var), name, outcome[1])
+      rescue EvalError => e
+        errors << ["update", m.var, e.kind]
+      end
+      errors.empty? ? [:ok, after, *outcome[2..]] : [:error, errors]
+    end
+  end
+
+  # ---- compose ----
+
+  # 合成した仕様。各仕様の状態変数、操作、不変条件、遷移契約の名前に接頭辞を付ける。
+  class Composite
+    attr_reader :constants, :definitions, :evaluator
+
+    def initialize(parts, &block)
+      @parts = parts.transform_keys(&:to_s)
+      @syncs = []
+      @invariants = []
+      @initially_block = nil
+      @terminal_block = nil
+      @constants = {}
+      @definitions = {}
+      @evaluator = Evaluator.new(self)
+      instance_exec(&block) if block
+    end
+
+    def sync(name, **members) = @syncs << [name.to_s, members.to_h { |p, a| [p.to_s, a.to_s] }]
+    def invariant(name, &block) = @invariants << [name.to_s, ConcreteDsl.block(block)]
+    def initially(&block) = @initially_block = ConcreteDsl.block(block)
+    def terminal(&block) = @terminal_block = ConcreteDsl.block(block)
+
+    def enums
+      @parts.values.map(&:enums).reduce({}) do |acc, e|
+        acc.merge(e) { |n, a, b| a == b ? a : raise(BuildError, "列挙型 #{n} のラベルが違う") }
+      end
+    end
+
+    def self.project(state, prefix)
+      state.each_with_object({}) { |(k, v), h| h[k.delete_prefix("#{prefix}.")] = v if k.start_with?("#{prefix}.") }
+    end
+
+    def state_names = @parts.flat_map { |p, m| m.state_names.map { |n| "#{p}.#{n}" } }
+    def var_type(name) = @parts.fetch(name[/\A[^.]+/]).var_type(name.delete_prefix("#{name[/\A[^.]+/]}."))
+    def view(state) = StateView.new(@parts.to_h { |p, m| [p.to_sym, m.view(Composite.project(state, p))] })
+
+    def invariant_names = @parts.flat_map { |p, m| m.invariant_names.map { |n| "#{p}.#{n}" } } + @invariants.map(&:first)
+
+    def invariant_result(name, state)
+      own = @invariants.to_h[name]
+      return evaluate(own, state) if own
+
+      prefix, inner = name.split(".", 2)
+      @parts.fetch(prefix).invariant_result(inner, Composite.project(state, prefix))
+    end
+
+    def evaluate(block, state)
+      env = { block.params.first => view(state), BINDING => block.binding }
+      ConcreteDsl.result { @evaluator.truth(block.body, env) }
+    end
+
+    # 終端条件。書かなければ、すべての仕様が終端であること（終端条件のない仕様があれば、終端条件を持たない）。
+    def terminal? = !@terminal_block.nil? || @parts.values.all?(&:terminal?)
+
+    def terminal_result(state)
+      return evaluate(@terminal_block, state) if @terminal_block
+
+      @parts.each do |p, m|
+        r = m.terminal_result(Composite.project(state, p))
+        return r unless r == "true"
+      end
+      "true"
+    end
+
+    def initial_states
+      combos = @parts.reduce([{}]) do |acc, (p, m)|
+        rows = m.initial_states.map { |st| st.transform_keys { |k| "#{p}.#{k}" } }
+        acc.flat_map { |st| rows.map { |row| st.merge(row) } }
+      end
+      return combos unless @initially_block
+
+      combos.select do |st|
+        r = evaluate(@initially_block, st)
+        raise BuildError, "初期条件の評価が失敗した" unless %w[true false].include?(r)
+
+        r == "true"
+      end
+    end
+
+    def actions
+      @all_actions ||= all_actions
+    end
+
+    def all_actions
+      synced = @syncs.flat_map { |_, members| members.to_a }
+      alone = @parts.flat_map do |p, m|
+        m.actions.reject { |a| synced.include?([p, a.name]) }.map { |a| Prefixed.new(p, a) }
+      end
+      alone + @syncs.map do |name, members|
+        SyncAction.new(name, members.map { |p, a| [p, @parts.fetch(p).actions.find { |x| x.name == a }] })
+      end
+    end
+  end
+
+  # 合成した仕様の操作の、遷移の前半を終えた状態。`inner` は、各仕様の操作の prepare の結果。
+  Wrapped = Struct.new(:state, :inner)
+
+  # 結果の状態変数と遷移契約の名前に、接頭辞を付ける。
+  module Prefixing
+    def prefixed(outcome, prefix, state)
+      case outcome[0]
+      when :ok
+        after = state.merge(outcome[1].transform_keys { |k| "#{prefix}.#{k}" })
+        [:ok, after, outcome[2], outcome[3].transform_keys { |k| "#{prefix}.#{k}" }]
+      when :error then [:error, outcome[1].map { |site, target, kind| [site, target.empty? ? "" : "#{prefix}.#{target}", kind] }]
+      else outcome
+      end
+    end
+  end
+
+  # 同期しない操作。他の仕様の状態を変えずに、単独で実行する。
+  class Prefixed
+    include Runnable
+    include Prefixing
+
+    def initialize(prefix, inner)
+      @prefix = prefix
+      @inner = inner
+    end
+
+    def name = "#{@prefix}.#{@inner.name}"
+    def params = @inner.params
+    def output? = @inner.output?
+
+    def prepare(state, params, choices)
+      ready = @inner.prepare(Composite.project(state, @prefix), params, choices)
+      ready.is_a?(Array) ? prefixed(ready, @prefix, state) : Wrapped.new(state, ready)
+    end
+
+    def finish(wrapped) = prefixed(@inner.finish(wrapped.inner), @prefix, wrapped.state)
+  end
+
+  # 同期した操作。各仕様の guard を仕様の順にすべて調べてから、すべての仕様の状態を一度に更新する。
+  # 同じ名前の公開引数は、すべての仕様で同じ値をとる。
+  class SyncAction
+    include Runnable
+    include Prefixing
+    attr_reader :name
+
+    def initialize(name, members)
+      @name = name
+      @members = members
+    end
+
+    def params = @members.reduce({}) { |acc, (_, a)| acc.merge(a.params) }
+    def output? = @members.any? { |_, a| a.output? }
+
+    def prepare(state, params, choices)
+      readies = @members.map do |p, a|
+        ready = a.prepare(Composite.project(state, p), params, choices)
+        return prefixed(ready, p, state) if ready.is_a?(Array)
+
+        [p, a, ready]
+      end
+      Wrapped.new(state, readies)
+    end
+
+    def finish(wrapped)
+      state = wrapped.state
+      readies = wrapped.inner
+      errors = []
+      after = state
+      out = nil
+      contracts = {}
+      readies.each do |p, a, ready|
+        outcome = prefixed(a.finish(ready), p, state)
+        next errors.concat(outcome[1]) if outcome[0] == :error
+
+        after = after.merge(outcome[1].select { |k, _| k.start_with?("#{p}.") })
+        out = outcome[2] if a.output?
+        contracts.merge!(outcome[3])
+      end
+      errors.empty? ? [:ok, after, out, contracts] : [:error, errors]
+    end
   end
 
   # 仕様の定義のブロックを実行する。
@@ -1091,4 +1816,7 @@ module ConcreteDsl
     model.instance_eval(&block)
     model
   end
+
+  # 仕様を合成する。`parts` は、接頭辞から ConcreteDsl.define で定義した仕様へのハッシュ。
+  def compose(**parts, &block) = Composite.new(parts, &block)
 end

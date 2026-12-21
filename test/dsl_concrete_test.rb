@@ -17,13 +17,16 @@ require "tmpdir"
 #
 # 初期状態と、ランダムな状態と引数のそれぞれで、次を比べる。
 #
-# - 状態変数の名前と型、操作の名前と引数、不変条件と遷移契約の名前
+# - 状態変数の名前と型、列挙型のラベル、操作の名前と引数、不変条件と遷移契約の名前
 # - 初期状態の集合
 # - 不変条件と終端条件の結果（真、偽、評価エラーの種類）
 # - 操作の結果（無効、有効なら遷移先と出力と遷移契約の結果、評価エラー）
 #
 # 評価エラーは、IR が報告した最初の失敗（箇所、状態変数、種類）が、具体的な実行で失敗した箇所の1つであることを確かめる。
 # どの更新から先に評価するかは IR の組み立て方の選択で、利用者の書いた仕様の意味ではないからである。
+# 同じ理由で、状態変数と操作は並びではなく名前で比べる。
+#
+# process、migration、responds、Fmspec.compose の展開も比べる。ConcreteDsl は、これらを IR に展開せずに評価する。
 #
 #   FMSPEC_DSL_SAMPLES  モデルごとに調べる状態の数（既定は60）
 #   FMSPEC_DSL_FUZZ     ランダムに生成する仕様の数（既定は300）
@@ -69,54 +72,64 @@ class DslConcreteTest < Minitest::Test
     found[1] == false ? "false" : found[1].detail["kind"]
   end
 
-  def compare(label, block, seed: SEED)
-    ir = Fmspec.define(label, &block).to_ir
+  # `fm` は Fmspec の仕様、`cm` は同じブロックを ConcreteDsl で定義した仕様。
+  def compare(label, fm, cm, seed: SEED)
+    ir = fm.to_ir
     ref = FmspecReference::Model.new(ir)
-    cm = ConcreteDsl.define(&block)
     rng = Random.new(seed)
     enums = cm.enums
+    names = ir["states"].map { |s| s["name"] }
     types = ir["states"].map { |s| T.from_ir(s["type"], enums) }
     context = ->(extra = "") { "#{label}\n#{JSON.generate(ir)}\n#{extra}" }
 
-    # 宣言
-    assert_equal ir["states"].map { |s| s["name"] }, cm.states.map { |s| s[:name].to_s }, context.()
-    assert_equal ir["states"].map { |s| s["type"] }, cm.states.map { |s| s[:type].to_ir }, context.()
-    assert_equal ir["actions"].map { |a| a["name"] }, cm.actions.map(&:name), context.()
-    ir["actions"].zip(cm.actions).each do |a, ca|
-      assert_equal a["params"].map { |p| p["name"] }, ca.params.keys.map(&:to_s), context.()
-      a["params"].zip(ca.params.values).each do |p, spec|
+    # 宣言。状態変数と操作の並びは IR の組み立て方の選択なので、名前で比べる。
+    assert_equal names.sort, cm.state_names.sort, context.()
+    ir["states"].each { |s| assert_equal s["type"], cm.var_type(s["name"]).to_ir, context.(s["name"]) }
+    (ir["enums"] || []).each do |e|
+      assert_equal e["variants"], enums.fetch(e["name"]).labels.map(&:to_s), context.("列挙型 #{e['name']}")
+    end
+    actions = cm.actions.to_h { |a| [a.name, a] }
+    assert_equal ir["actions"].map { |a| a["name"] }.sort, actions.keys.sort, context.()
+    ir["actions"].each do |a|
+      specs = actions.fetch(a["name"]).params
+      assert_equal (a["params"] || []).map { |p| p["name"] }, specs.keys, context.(a["name"])
+      (a["params"] || []).each do |p|
+        spec = specs.fetch(p["name"])
         assert_equal p["type"], T.coerce(spec).to_ir, context.() unless spec.is_a?(ConcreteDsl::DomainAst)
       end
     end
-    assert_equal((ir["invariants"] || []).map { |i| i["name"] }, cm.invariants.map(&:first), context.())
-    assert_equal ir.key?("terminal"), !cm.terminal_block.nil?, context.()
+    assert_equal((ir["invariants"] || []).map { |i| i["name"] }.sort, cm.invariant_names.sort, context.())
+    assert_equal ir.key?("terminal"), cm.terminal?, context.()
 
     # 初期状態
+    as_hash = ->(row) { names.zip(row).to_h }
     json_row = ->(row) { types.zip(row).map { |t, v| t.to_json(v) } }
     ref_initial = ref.initials.map { |st| ir["states"].each_with_index.map { |s, i| ref.json_value(s["type"], st[i]) } }
-    cm_initial = cm.initial_states.map(&json_row)
+    cm_initial = cm.initial_states.map { |st| json_row.(names.map { |n| st.fetch(n) }) }
     assert_equal ref_initial.sort_by(&:to_s), cm_initial.sort_by(&:to_s), context.("初期状態")
 
-    rows = cm.initial_states + Array.new(SAMPLES) { types.map { |t| random_value(t, rng) } }
+    rows = cm.initial_states.map { |st| names.map { |n| st.fetch(n) } } +
+           Array.new(SAMPLES) { types.map { |t| random_value(t, rng) } }
     checked = Hash.new(0)
     rows.each do |row|
       json = json_row.(row)
       state = ref.state_from_json(json)
       at = ->(extra) { context.("状態 #{JSON.generate(json)}\n#{extra}") }
 
-      cm.invariants.each do |name, inv|
-        assert_equal invariant_result(ref, state, name), cm.evaluate(inv, row), at.("不変条件 #{name}")
+      cm.invariant_names.each do |name|
+        assert_equal invariant_result(ref, state, name), cm.invariant_result(name, as_hash.(row)), at.("不変条件 #{name}")
       end
-      if cm.terminal_block
+      if cm.terminal?
         expected = begin
           ref.terminal?(state) ? "true" : "false"
         rescue FmspecReference::EvalError => e
           e.detail["kind"]
         end
-        assert_equal expected, cm.evaluate(cm.terminal_block, row), at.("終端条件")
+        assert_equal expected, cm.terminal_result(as_hash.(row)), at.("終端条件")
       end
 
-      ir["actions"].zip(cm.actions).each do |action, ca|
+      ir["actions"].each do |action|
+        ca = actions.fetch(action["name"])
         bindings = (action["params"] || []) + (action["choices"] || [])
         btypes = bindings.map { |b| T.from_ir(b["type"], enums) }
         n_params = (action["params"] || []).length
@@ -134,7 +147,8 @@ class DslConcreteTest < Minitest::Test
           rescue FmspecReference::StepError => e
             [:error, [e.property["site"], e.property["target"] || "", e.property["error"]["kind"]]]
           end
-          actual = ca.run(row, values.take(n_params), values.drop(n_params))
+          by_name = bindings.map { |b| b["name"] }.zip(values)
+          actual = ca.run(as_hash.(row), by_name.take(n_params).to_h, by_name.drop(n_params).to_h)
           assert_equal expected[0], actual[0], -> { "#{where}\nIR: #{expected.inspect}\n具体的な実行: #{actual.inspect}" }
           checked[expected[0]] += 1
           case expected[0]
@@ -143,13 +157,15 @@ class DslConcreteTest < Minitest::Test
           when :ok
             nxt, out = expected[1]
             next_json = ir["states"].each_with_index.map { |s, i| ref.json_value(s["type"], nxt[i]) }
-            assert_equal next_json, json_row.(actual[1]), where
+            assert_equal next_json, json_row.(names.map { |n| actual[1].fetch(n) }), where
             if action["output"]
               out_type = T.from_ir(action["output"]["type"], enums)
               assert_equal ref.json_value(action["output"]["type"], out), out_type.to_json(actual[2]), where
             end
             transition = { "params" => params, "choices" => choices, "state" => nxt, "output" => out }
-            (ir["contracts"] || []).select { |c| c["action"] == action["name"] }.each do |c|
+            contracts = (ir["contracts"] || []).select { |c| c["action"] == action["name"] }
+            assert_equal contracts.map { |c| c["name"] }.sort, actual[3].keys.sort, where
+            contracts.each do |c|
               assert_equal contract_result(ref, action, state, transition, c["name"]), actual[3].fetch(c["name"]),
                            "#{where}\n遷移契約 #{c['name']}"
             end
@@ -159,6 +175,9 @@ class DslConcreteTest < Minitest::Test
     end
     checked
   end
+
+  # Fmspec と ConcreteDsl で、同じブロックから仕様を定義して比べる。
+  def compare_block(label, block, seed: SEED) = compare(label, Fmspec.define(label, &block), ConcreteDsl.define(&block), seed: seed)
 
   # ---- 仕様 ----
 
@@ -410,8 +429,259 @@ class DslConcreteTest < Minitest::Test
       invariant(:first) { |s| s.l.first == 1 }
       invariant(:missing) { |s| s.m[1] == 0 }
       invariant(:literal_left) { |s| Set[s.l.size + 1] != s.m.keys }
+    end,
+
+    # 以下は、process、migration、responds の展開。
+    processes: proc do
+      state :count, int(0..3), initial: 0
+      state :flag, bool, initial: false
+
+      process :incr, count: 2 do |id|
+        local :seen, int(0..3), initial_in: 0..1
+        step(:load) do |s|
+          update(:seen) { s.count }
+          ensures(:loaded) { |after| after.seen == s.count }
+        end
+        step(:store) do |s|
+          guard { 3 / (s.seen - 1) != 7 }
+          update(:count) { s.seen + 1 }
+          goto(:load) { s.count / (s.seen - 2) > 0 }
+          goto(:done) { s.flag }
+          preserves :flag
+        end
+        step(:check) do |s|
+          accept_if { s.count == id + 1 }
+          on_accept { update(:flag) { true } }
+          on_reject { update(:seen) { 0 } }
+          goto :load
+        end
+      end
+
+      invariant(:no_lost_update) { |s| implies(s.incr.all? { |w| w.done }, s.count == 2) }
+      invariant(:some_loaded) { |s| s.incr.any? { |w, i| w.seen == i } || s.incr[1].pc == :check }
+      invariant(:counted) { |s| s.incr.count { |w| w.pc != :load } <= 1 + (1 / s.count) }
+    end,
+
+    crash_restart: proc do
+      state :charges, int(0..2), initial: 0
+      state :paid, bool, initial: false
+
+      process :job, count: 2, crash: :restart, max_crashes: 2 do |id|
+        local :attempt, int(0..2), initial_in: 0..1
+        local :key, int(0..3), initial: id, durable: true
+        step(:charge) do |s|
+          update(:charges) { min(s.charges + 1, 2) }
+          update(:attempt) { s.attempt + 1 }
+        end
+        step(:save) { |_s| update(:paid) { true } }
+        step(:finish) { |s| guard { s.paid } }
+        on_crash do |s|
+          lost = choose(bool)
+          guard { s.charges < 2 || lost }
+          update(:paid) { lost ? false : s.paid }
+          ensures(:cleared) { |after| implies(lost, !after.paid) }
+        end
+      end
+
+      invariant(:once) { |s| s.charges <= 1 + s.job[0].crashes }
+      invariant(:keys) { |s| s.job.all? { |j, i| j.key == i } }
+    end,
+
+    crash_retries: proc do
+      state :sent, int(0..3), initial: 0
+
+      process :mail, crash: :restart, retries: 1, crash_at: %i[send ack] do
+        local :tries, int(0..2), initial: 0
+        step(:send) { |s| update(:sent) { min(s.sent + 1, 3) } }
+        step(:ack) { |s| update(:tries) { s.tries + 1 } }
+      end
+
+      invariant(:ended) { |s| implies(s.mail[0].crashed, s.mail[0].crashes == 1) }
+    end,
+
+    crash_abort: proc do
+      state :holder, int(-1..1), initial: -1
+      state :count, int(0..2), initial: 0
+
+      process :worker, count: 2, crash: :abort do |id|
+        step(:lock) do |s|
+          guard { s.holder == -1 }
+          update(:holder) { id }
+        end
+        step(:work) { |s| update(:count) { s.count + 1 } }
+        step(:unlock) { |_s| update(:holder) { -1 } }
+        on_crash do |s|
+          update(:holder) { s.holder == id ? -1 : s.holder }
+          preserves :count
+        end
+      end
+
+      invariant(:exclusive) { |s| s.worker.count { |w| w.pc == :work } <= 1 }
+      invariant(:released) { |s| implies(s.worker.all? { |w| w.done || w.crashed }, s.holder == -1) }
+    end,
+
+    migration: proc do
+      state :old_name, int(0..2), initial: 1
+      state :new_name, int(-1..2), initial: -1
+      state :instances, int(0..2), initial: 0
+      state :backfilled, bool, initial: false
+
+      migration :rename, phases: %i[initial expand dual_write backfilled contracted] do
+        advance(:expand) { |_s| update(:new_name) { -1 } }
+        advance(:dual_write) do |s|
+          guard { s.instances == 2 }
+          ensures(:wrote) { |after| after.new_name == s.new_name }
+        end
+        advance(:backfilled) do |s|
+          guard { 2 / s.instances > 0 }
+          update(:new_name) { s.old_name }
+          update(:backfilled) { true }
+          preserves :old_name
+        end
+        holds(:copied, during: %i[backfilled contracted]) { |s| s.new_name == s.old_name }
+        holds(:ratio, during: %i[expand]) { |s| 2 / s.instances >= 1 }
+      end
+
+      action :deploy do |s|
+        guard { s.rename.reached(:expand) && s.instances < 2 }
+        update(:instances) { s.instances + 1 }
+      end
+
+      action :write, v: 0..2 do |s, v|
+        update(:old_name) { v }
+        update(:new_name) { s.rename.during(:dual_write, :backfilled, :contracted) ? v : s.new_name }
+      end
+
+      invariant(:phase_known) { |s| s.rename.phase != :contracted || s.backfilled }
+    end,
+
+    responds: proc do
+      state :queued, bool, initial: false
+      state :done, bool, initial: false
+      state :failures, int(0..2), initial: 0
+
+      action :enqueue do |s|
+        guard { !s.queued }
+        update(:queued) { true }
+        update(:done) { false }
+      end
+
+      action :work do |s|
+        guard { s.queued && !s.done }
+        update(:done) { true }
+      end
+
+      action :fail do |s|
+        guard { s.failures < 2 }
+        update(:failures) { s.failures + 1 }
+      end
+
+      action(:idle) { |_s| unchanged }
+
+      responds(:processed, within: 2, counting: %i[work fail]) do
+        trigger :enqueue
+        response { |s| s.done }
+      end
+
+      responds(:noticed, within: 0, on_terminal: :allowed) do
+        trigger { |s| s.failures == 1 }
+        response(:idle) { |s| 2 / (s.failures - 2) < 0 }
+      end
+
+      terminal { |s| s.done && 2 / s.failures > 0 }
+    end,
+
+    responds_process: proc do
+      state :req, bool, initial: false
+
+      process :server do
+        step(:accept) { |_s| update(:req) { true } }
+        step(:reply) { |_s| update(:req) { false } }
+      end
+
+      responds(:answered, within: 1) do
+        trigger { |s| s.req }
+        response :"server[0].reply"
+      end
     end
   }.freeze
+
+  # Fmspec.compose で合成する仕様。
+  PARTS = {
+    stock: proc do
+      item = enum(:item, :apple, :bread)
+      state :reserved, int(0..2), initial: 0
+      state :items, set_of(item), initial: Set[]
+
+      action :reserve, n: 1..2, x: item do |s, n, x|
+        guard { s.reserved + n <= 2 }
+        update(:reserved) { s.reserved + n }
+        update(:items) { s.items.add(x) }
+        ensures(:grew) { |after| after.reserved > s.reserved }
+      end
+
+      action :release do |s|
+        update(:reserved) { s.reserved - 1 }
+      end
+
+      invariant(:bounded) { |s| s.reserved <= 2 }
+      terminal { |s| s.reserved == 2 }
+
+      responds(:restocked, within: 1, counting: [:release]) do
+        trigger :reserve
+        response { |s| s.reserved == 0 }
+      end
+    end,
+
+    payment: proc do
+      item = enum(:item, :apple, :bread)
+      state :charged, int(0..2), initial_in: 0..1
+      state :last, option(item), initial: nil
+
+      action :charge, n: 1..2 do |s, n|
+        ok = choose(bool)
+        guard { 2 / (2 - s.charged) > 0 }
+        accept_if { ok }
+        on_accept do
+          update(:charged) { s.charged + n }
+          returns(bool) { true }
+        end
+        on_reject { returns(bool) { false } }
+      end
+
+      action :refund do |s|
+        guard { s.charged > 0 }
+        update(:charged) { s.charged - 1 }
+      end
+
+      initially { |s| s.last == nil }
+      terminal { |s| s.charged >= 1 }
+    end
+  }.freeze
+
+  COMPOSITIONS = {
+    shop: [%i[stock payment], proc do
+      sync :checkout, stock: :reserve, payment: :charge
+      invariant(:charged_for_reserved) { |s| s.payment.charged == s.stock.reserved }
+      initially { |s| s.stock.reserved <= s.payment.charged }
+    end],
+    # 同期しない合成。終端条件は、どちらの仕様も終端であること。
+    loose: [%i[stock payment], nil],
+    # 終端条件のない仕様（tickets）との合成は、終端条件を持たない。プロセスと有界応答性のある仕様も合成する。
+    mixed: [%i[tickets responds_process], proc do
+      terminal { |s| s.tickets.sold == 0 }
+    end]
+  }.freeze
+
+  COMPOSITIONS.each do |name, (parts, block)|
+    define_method("test_compose_#{name}") do
+      sources = parts.to_h { |p| [p, PARTS[p] || SPECS.fetch(p)] }
+      fm = Fmspec.compose(name, **sources.to_h { |p, b| [p, Fmspec.define(p, &b)] }, &block)
+      cm = ConcreteDsl.compose(**sources.to_h { |p, b| [p, ConcreteDsl.define(&b)] }, &block)
+      checked = compare(name, fm, cm)
+      assert_operator checked.values.sum, :>, 0
+    end
+  end
 
   # DSL のソースをランダムに生成した仕様。AST版の式ブロックは Prism がソースを読むので、ファイルに書いてから読み込む。
   # 生成器は AST版の受け付ける書き方だけを生成するので、DSL が拒否する仕様はないはずである。
@@ -432,7 +702,7 @@ class DslConcreteTest < Minitest::Test
           rejected["#{e.message}\n#{File.read(path)}"] += 1
           next
         end
-        result = compare(:"g#{seed}", GENERATED.fetch(seed), seed: seed) rescue raise($!.class, "#{$!.message}\n#{File.read(path)}")
+        result = compare_block(:"g#{seed}", GENERATED.fetch(seed), seed: seed) rescue raise($!.class, "#{$!.message}\n#{File.read(path)}")
         result.each { |k, v| checked[k] += v }
       end
     end
@@ -443,7 +713,7 @@ class DslConcreteTest < Minitest::Test
 
   SPECS.each do |name, block|
     define_method("test_#{name}") do
-      checked = compare(name, block)
+      checked = compare_block(name, block)
       assert_operator checked.values.sum, :>, 0
     end
   end
