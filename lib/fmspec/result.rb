@@ -72,6 +72,23 @@ module Fmspec
     def reason = @result.reason
   end
 
+  # `Model#realizability` の結果。契約が実現できない状況に到達すれば :unrealizable で、`trace` の最後のステップ
+  # （`操作.unrealized`）の引数と内部選択が、どの modifies の値も such_that を満たさない入力である。
+  # 到達できないことを判定ゲートが検査すれば :realizable。上限で判定できなければ :unknown。
+  class Realizability < Reachability
+    def status
+      case super
+      when :reached then :unrealizable
+      when :unreachable then :realizable
+      else super
+      end
+    end
+
+    %i[realizable unrealizable].each do |state|
+      define_method(:"#{state}?") { status == state }
+    end
+  end
+
   # 検査の結果（仕様書 §8.3）。
   #
   # :verified、:violated、:error は、エンジンの判定ゲートが証拠を検査してから返した判定である。

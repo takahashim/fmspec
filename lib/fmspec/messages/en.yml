@@ -626,3 +626,16 @@ unobserved.strict_failure: |-
   Not fully observed: %{model}
   %{lines}
 audit.invariant_premise_is_never_reached: invariant %{name} holds vacuously; its premise is never true in any reachable state
+builder.modifies_takes_state_names: 'action %{name}: modifies takes the names of state variables as symbols'
+builder.modifies_is_given_twice: 'action %{name}: %{target} is given to modifies more than once'
+builder.modifies_and_update: 'action %{name}: %{target} is in modifies, so it cannot also be updated; such_that constrains its next value'
+builder.modifies_and_preserves: 'action %{name}: %{target} cannot be both in modifies and in preserves'
+builder.modifies_requires_a_key_type: 'action %{name} (%{location}): %{target} in modifies must have a type that can be enumerated (no Set, Map or List, at most 4096 values)'
+builder.such_that_requires_a_block: 'action %{name}: such_that requires a block'
+builder.such_that_takes_the_next_state: 'action %{name}: such_that takes a block with one parameter, the next state (such_that { |t| ... })'
+builder.such_that_is_given_twice: 'action %{name}: only one such_that is allowed; join the conditions with &&'
+builder.such_that_requires_modifies: 'action %{name}: such_that constrains the state variables in modifies; write modifies first'
+builder.contract_methods_only_in_action: '%{name}: %{what} can only be used in action, not in process steps or migrations'
+model.realizability_undeclared: 'these actions have no such_that: %{unknown}'
+audit.contract_is_unrealizable: action %{name} has an unrealizable contract; in a reachable state no value of its modifies variables satisfies such_that
+audit.realizability_hit_an_evaluation_error: checking whether the contract of action %{name} is realizable hit an evaluation error

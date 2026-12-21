@@ -431,6 +431,35 @@ class DslConcreteTest < Minitest::Test
       invariant(:literal_left) { |s| Set[s.l.size + 1] != s.m.keys }
     end,
 
+    # modifies と such_that。such_that は、更新式（受理と拒否の枝を含む）を代入した遷移後の状態で評価する。
+    contracts: proc do
+      state :count, int(0..3), initial: 0
+      state :other, int(-1..3), initial: 0
+      state :flag, bool, initial: false
+
+      action :reserve, k: 0..1 do |s, k|
+        guard { s.other != -1 }
+        modifies :count, :flag
+        accept_if { k == 1 }
+        on_accept { update(:other) { s.other + 2 } }
+        such_that { |t| t.count > s.count && (t.flag || 6 / s.other >= t.other) }
+      end
+
+      action :settle do |s|
+        modifies :other
+        such_that { |t| t.other == s.count - 1 || (t.other > 2 && s.flag) }
+      end
+
+      action :clear, d: 0..1 do |s, d|
+        guard { s.count / d >= 0 }
+        modifies :count
+        update(:flag) { false }
+        such_that { |t| t.count < s.count && !t.flag }
+        ensures(:dropped) { |t| t.count < s.count }
+        preserves :other
+      end
+    end,
+
     # 以下は、process、migration、responds の展開。
     processes: proc do
       state :count, int(0..3), initial: 0

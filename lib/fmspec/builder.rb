@@ -44,6 +44,8 @@ module Fmspec
       # `reachable` の宣言。IR の不変条件 `{"name": "reachable.名前", "expr": {"not": [式]}}` の形で、
       # 安全性の検査のモデルには入れない（`Model#reachability` が使う）。
       @reachables = []
+      # such_that のある操作の名前から、実現できるかの検査に使う形へ（ActionBuilder#realization）。
+      @realizations = {}
       # `leads_to` の宣言。{name:, fair:}。述語は @reachables の `leads_to.名前.trigger` と `.response`。
       @leads = []
       # invariant の宣言の記録。[登録した宣言, ブロックの射影] の列。
@@ -196,6 +198,7 @@ module Fmspec
       action, contracts = builder.build(&block)
       @actions << action
       @contracts.concat(contracts)
+      @realizations[name.to_s] = builder.realization if builder.realization
       builder.ast_records.each { |record| @ast_records << [record, nil] }
       nil
     end
@@ -584,7 +587,8 @@ module Fmspec
       reach_ir = @reachables.empty? ? nil : ir.merge("invariants" => ir["invariants"] + @reachables)
       Model.new(@name.to_sym, ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
                                   processes: @processes, definition: definition, overrides: @overrides,
-                                  ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir, leads: @leads)
+                                  ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir, leads: @leads,
+                                  realizations: @realizations)
     end
 
     # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの
@@ -841,7 +845,16 @@ module Fmspec
       # domain の記録の列（公開引数のドメインと、内部選択のドメインの {"index", "block"}）。
       @ast_domains = []
       @ast_choices = []
+      # modifies で挙げた状態変数の番号から、その値の内部選択の式へ。such_that は遷移契約の名前。
+      @modifies = {}
+      @preserved = []
+      @such_that = nil
     end
+
+    # such_that のある操作の、実現できるかの検査に使う形（Model#realizability）。such_that がなければ nil。
+    # "condition" は guard に加えた条件、"guard" は guard のブロックの式（なければ nil）、"choices" は modifies の
+    # 内部選択の番号の列。
+    attr_reader :realization
 
     # 操作の式ブロック（guard、update、returns、ensures）の、構文木とIRの対応の記録の列。
     #
@@ -858,7 +871,10 @@ module Fmspec
       record = lambda do |kind, extra|
         records << { "kind" => kind, "name" => @name.to_s, "scope" => scope }.merge(extra).merge(values)
       end
-      record.("guard", "blocks" => @ast_guards) unless @ast_guards.empty?
+      # such_that の条件は guard の連言の1つ目に置くので、guard のブロックは2つ目に対応する。
+      guard = { "blocks" => @ast_guards }
+      guard["prefix"] = 1 if @such_that
+      record.("guard", guard) unless @ast_guards.empty?
       @always.ast_updates.each { |target, block| record.("update", "target" => state_name(target), "value" => block) }
       record.("output", "value" => @always.ast_output) if @always.ast_output
       branch_records(record) if @ast_condition
@@ -905,17 +921,20 @@ module Fmspec
       instance_exec(Placeholder.new(Fmspec::Messages.t(:"builder.the_state_of_action", name: @name)),
                     *@params.map { |param, _| Placeholder.new(Fmspec::Messages.t(:"builder.parameter_of_action", name: @name, param: param)) }, &block)
 
+      raise BuildError, Fmspec::Messages.t(:"builder.such_that_requires_modifies", name: @name) if @such_that && @modifies.empty?
+
       updates, output = merge
+      contracts = contracts(output)
       action = {
         "name" => @name.to_s,
         "params" => bindings(@params, :param),
         "choices" => bindings(@choices, :choice),
-        "guard" => guard_node,
+        "guard" => such_that_guard(contracts, updates),
         "updates" => updates.map { |target, expr| { "target" => target, "expr" => expr.node } },
         "source" => @source
       }
       action["output"] = { "type" => output[1].to_ir, "expr" => output[0].node } if output
-      [action, contracts(output)]
+      [action, contracts]
     end
 
     # 列挙型。仕様の定義の `enum` と同じで、宣言済みの型を返す。
@@ -984,6 +1003,7 @@ module Fmspec
 
       index = @model.state_index(target)
       type = @model.states[index][:type]
+      raise BuildError, Fmspec::Messages.t(:"builder.modifies_and_update", name: @name, target: target) if @modifies.key?(index)
       raise BuildError, Fmspec::Messages.t(:"builder.action_is_assigned_more_than_once", name: @name, target: target) if @branch.updates.key?(index)
 
       expr, projection = convert_ast(block, location, :update, Fmspec::Messages.t(:"builder.update_of_in_action_2", name: @name, target: target),
@@ -1101,6 +1121,9 @@ module Fmspec
       source = location && { "file" => location.path, "line" => location.lineno }
       names.each do |name|
         index = @model.state_index(name)
+        raise BuildError, Fmspec::Messages.t(:"builder.modifies_and_preserves", name: @name, target: name) if @modifies.key?(index)
+
+        @preserved << index
         kind = @model.states[index][:type].kind
         contract = :"#{@name}_preserves_#{name}"
         @model.claim_contract(contract)
@@ -1110,7 +1133,91 @@ module Fmspec
       nil
     end
 
+    # 操作が変えてよい状態変数（docs/plans/action_contracts.md の案1）。挙げた状態変数の次の値は、型のどの値にも
+    # なりうる内部選択 `名前'` の値で、such_that がそれを絞る。挙げた状態変数には update と preserves を書けない。
+    # 型は、量化でたどれる型（キー型）に限る。実現できるかの検査で、値をすべてたどるからである。
+    #
+    #   action :reserve do |s|
+    #     modifies :count
+    #     such_that { |t| t.count > s.count }
+    #   end
+    def modifies(*names)
+      location = caller_locations(1, 1)&.first
+      top_level!("modifies")
+      contract_action!("modifies")
+      raise BuildError, Fmspec::Messages.t(:"builder.modifies_takes_state_names", name: @name) if names.empty? || !names.all?(Symbol)
+
+      names.each do |name|
+        index = @model.state_index(name)
+        type = @model.states[index][:type]
+        raise BuildError, Fmspec::Messages.t(:"builder.modifies_is_given_twice", name: @name, target: name) if @modifies.key?(index)
+        raise BuildError, Fmspec::Messages.t(:"builder.modifies_and_update", name: @name, target: name) if @always.updates.key?(index)
+        raise BuildError, Fmspec::Messages.t(:"builder.modifies_and_preserves", name: @name, target: name) if @preserved.include?(index)
+        unless type.keyable?
+          raise BuildError, Fmspec::Messages.t(:"builder.modifies_requires_a_key_type", name: @name, target: name,
+                                                                                         location: location && "#{location.path}:#{location.lineno}")
+        end
+
+        @modifies[index] = choose!(:"#{name}'", type)
+        @always.updates[index] = @modifies[index]
+      end
+      nil
+    end
+
+    # modifies で挙げた状態変数の次の値が満たす条件。ブロックは遷移後の状態だけを受け取り、ensures と同じく
+    # 遷移前の状態と引数と内部選択を操作のブロックの名前で参照する。条件を満たさない値への遷移はない。
+    # 条件は遷移契約 `操作_such_that` にもなる。中核は、すべての遷移でそれが成り立つことを確かめる。
+    def such_that(*rest, **options, &block)
+      location = caller_locations(1, 1)&.first
+      raise BuildError, Fmspec::Messages.t(:"builder.such_that_requires_a_block", name: @name) unless block
+      unless rest.empty? && options.empty? && block.arity == 1
+        raise BuildError, Fmspec::Messages.t(:"builder.such_that_takes_the_next_state", name: @name)
+      end
+
+      top_level!("such_that")
+      contract_action!("such_that")
+      raise BuildError, Fmspec::Messages.t(:"builder.such_that_is_given_twice", name: @name) if @such_that
+
+      @such_that = :"#{@name}_such_that"
+      @model.claim_contract(@such_that)
+      source = location && { "file" => location.path, "line" => location.lineno }
+      @ensures << [@such_that, source, nil, [block, location, :such_that]]
+      nil
+    end
+
     private
+
+    # modifies と such_that は、action の操作にだけ書ける（プロセスのステップと移行の advance では使えない）。
+    def contract_action!(what)
+      return if instance_of?(ActionBuilder)
+
+      raise BuildError, Fmspec::Messages.t(:"builder.contract_methods_only_in_action", name: @name, what: what)
+    end
+
+    # such_that のある操作の guard。条件の遷移後の状態の参照を、更新式（なければ遷移前の状態変数）に置き換えて、
+    # guard に加える。guard のブロックが偽の状態で条件を評価しないように、`all[implies(guard, 条件), guard]` とする。
+    def such_that_guard(contracts, updates)
+      guard = guard_node
+      return guard unless @such_that
+
+      after = updates.to_h { |target, expr| [target, expr.node] }
+      condition = ActionBuilder.after(contracts.find { |c| c["name"] == @such_that.to_s }.fetch("expr"), after)
+      user = @guards.empty? ? nil : guard
+      @realization = { "condition" => condition, "guard" => user, "choices" => @modifies.values.map { |e| e.node["choice"] } }
+      user ? { "all" => [{ "implies" => [user, condition] }, user] } : condition
+    end
+
+    # 遷移契約の式の遷移後の状態の参照 `{"next": i}` を、`after[i]`（なければ `{"var": i}`）に置き換える。
+    def self.after(node, after)
+      case node
+      when Array then node.map { |x| self.after(x, after) }
+      when Hash
+        return after.fetch(node["next"], { "var" => node["next"] }) if node.length == 1 && node.key?("next")
+
+        node.transform_values { |x| self.after(x, after) }
+      else node
+      end
+    end
 
     def declared_enums = @model.declared_enums
 
@@ -1267,8 +1374,9 @@ module Fmspec
       @ensures.map do |name, source, fixed, ast|
         expr = if ast
                  # 出力の型は、操作のブロックを最後まで実行してから決まるので、ここで変換する。
-                 converted, projection = convert_ast(*ast, :ensures, Fmspec::Messages.t(:"builder.transition_contract_2", name: name), name: name,
-                                                                                           contract: { output: result&.kind })
+                 block, location, method = ast
+                 converted, projection = convert_ast(block, location, method || :ensures, Fmspec::Messages.t(:"builder.transition_contract_2", name: name),
+                                                     name: name, contract: { output: result&.kind })
                  @ast_contracts << [name, projection]
                  converted
                else

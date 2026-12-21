@@ -365,10 +365,27 @@ module ConcreteDsl
 
     def with(extra) = StateView.new(@members.merge(extra))
 
+    # 値は、参照したときに作る手続きでもよい（such_that の遷移後の状態は、参照した状態変数の更新式だけを評価する）。
     def member(node, _ev, _env)
       raise Unsupported, "引数のある状態の参照 #{node.name}" if node.arguments || node.block
 
-      @members.fetch(node.name) { raise Unsupported, "状態 #{node.name}" }
+      found = @members.fetch(node.name) { raise Unsupported, "状態 #{node.name}" }
+      found.is_a?(Proc) ? found.() : found
+    end
+  end
+
+  # such_that の遷移後の状態。更新のある状態変数は、読んだときに更新式を評価する（範囲は確かめない）。
+  class LazyState
+    def initialize(state, thunks)
+      @state = state
+      @thunks = thunks
+      @memo = {}
+    end
+
+    def fetch(name)
+      return @state.fetch(name) unless @thunks.key?(name)
+
+      @memo.fetch(name) { @memo[name] = @thunks.fetch(name).().value }
     end
   end
 
@@ -974,7 +991,7 @@ module ConcreteDsl
     # 状態の見え方。state と ghost の状態変数、定数、プロセス、移行を名前で読む。
     def view(state)
       members = @constants.dup
-      @plain.each { |n| members[n] = Val.new(@types.fetch(n.to_s), state.fetch(n.to_s)) }
+      @plain.each { |n| members[n] = -> { Val.new(@types.fetch(n.to_s), state.fetch(n.to_s)) } }
       @processes.each { |p| members[p.name] = p.view(state) }
       @migrations.each { |m| members[m.name] = MigrationView.new(Val.new(m.type, state.fetch(m.var))) }
       StateView.new(members)
@@ -1047,7 +1064,7 @@ module ConcreteDsl
     # 出力の式ブロックと、書いた型（なければ nil）。
     Output = Struct.new(:block, :type)
 
-    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts, :gotos
+    attr_reader :name, :choices, :lets, :guards, :always, :condition, :accept, :reject, :contracts, :gotos, :modified, :restriction
 
     def initialize(model, name, resolve:, contract: ->(n) { n }, gotos: false)
       @model = model
@@ -1064,6 +1081,25 @@ module ConcreteDsl
       @reject = nil
       @contracts = []
       @gotos = gotos ? [] : nil
+      @modified = []
+      @restriction = nil
+    end
+
+    # 変えてよい状態変数。次の値は、型の値から選ぶ内部選択 `名前'` の値である。
+    def modifies(*names)
+      names.each do |n|
+        target = @resolve.(n)
+        @modified << target
+        @choices << [:"#{n}'", @model.var_type(target)]
+      end
+      nil
+    end
+
+    # modifies の状態変数の次の値が満たす条件。遷移契約 `操作_such_that` にもなる。
+    def such_that(&block)
+      @restriction = ConcreteDsl.block(block)
+      @contracts << ["#{@name}_such_that", @restriction]
+      nil
     end
 
     def enum(name, *labels) = @model.enum(name, *labels)
@@ -1194,14 +1230,23 @@ module ConcreteDsl
       rescue EvalError => e
         return [:error, [["guard", "", e.kind]]]
       end
+      # such_that は guard のあとで、遷移後の状態で評価する。条件を満たさない値への遷移はない。
+      if (cond = @decl.restriction)
+        begin
+          post = @view.(LazyState.new(state, update_thunks(env, state)))
+          return [:invalid] unless @evaluator.truth(cond.body, env.merge(cond.params[0] => post))
+        rescue EvalError => e
+          return [:error, [["guard", "", e.kind]]]
+        end
+      end
       Ready.new(state, env, choices)
     end
 
-    # `extra` は、展開が加える更新。状態変数の名前から、環境を受け取って Val を返す手続きへのハッシュ。
-    def finish(ready, extra = {})
-      env = ready.env
-      state = ready.state
+    # 更新先の状態変数の名前から、更新後の値（Val）を返す手続きへのハッシュ。受理と拒否の枝の更新と、modifies を含む。
+    # 出力は [手続き, 型] で、2つ目の値として返す。
+    def update_thunks(env, state, with_output: false)
       updates = @decl.always.updates.to_h { |n, block| [n, -> { value(block, env, @model.var_type(n)) }] }
+      @decl.modified.each { |n| updates[n] = -> { env.fetch(:"#{n.split('.').last}'") } }
       output = @decl.always.output&.then { |o| [-> { value(o.block, env, o.type) }, o.type] }
       if (condition = @decl.condition)
         accept = @decl.accept || Declarations::Branch.new({}, nil)
@@ -1229,6 +1274,14 @@ module ConcreteDsl
           end, type]
         end
       end
+      with_output ? [updates, output] : updates
+    end
+
+    # `extra` は、展開が加える更新。状態変数の名前から、環境を受け取って Val を返す手続きへのハッシュ。
+    def finish(ready, extra = {})
+      env = ready.env
+      state = ready.state
+      updates, output = update_thunks(env, state, with_output: true)
       extra.each { |n, fn| updates[n] = -> { fn.(env) } }
 
       errors = []

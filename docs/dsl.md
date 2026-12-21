@@ -182,6 +182,8 @@ end
 | `名前 = expr { 式 }` | 名前付きの式（「名前付きの式」） |
 | `ensures(:名前) { \|t, out\| 式 }` | 遷移契約。この操作のすべての有効な遷移で成り立つべき事後条件 |
 | `preserves :名前, ...` | 指定した状態変数がこの操作で変わらない、という遷移契約 |
+| `modifies :名前, ...` | 次の値を式ではなく条件で決める状態変数（「次の値を条件で書く」） |
+| `such_that { \|t\| 式 }` | `modifies` の状態変数の次の値が満たす条件（「次の値を条件で書く」） |
 
 ブロックを受け取るメソッド（`guard`、`update`、`returns`、`expr`、`ensures`、`choose` の `domain`）のブロックは式ブロックで、本体は式1つである。
 `ensures` 以外のブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択と expr の名前を、そのままの名前で参照する。
@@ -299,7 +301,58 @@ end
 - `on_accept` と `on_reject` の中に書けるのは、`update`、`returns`、`unchanged` である。
 - 出力は、`on_accept` と `on_reject` の両方に書く。
 
-仕様書§12.1の `requires`、`modifies` は未実装である。
+### 次の値を条件で書く
+
+`update` は次の値を計算する式で、操作を参照実装として書く。
+`modifies` と `such_that` を使うと、次の値を式ではなく条件で書ける。
+操作を、実装が満たすべき契約として書くための書き方である（設計は [action_contracts.md](plans/action_contracts.md)）。
+
+```ruby
+action :issue do |s|
+  guard { s.last < 9 }
+  modifies :last
+  such_that { |t| t.last > s.last }
+end
+```
+
+`modifies` に挙げた状態変数の次の値は、`such_that` を満たす型のどの値にもなりうる。
+上の操作は、`last` を今より大きいどれかの値にする遷移の集まりである。
+適合性検査では、実装は条件を満たすどの値を選んでもよく、満たさない値を選べば適合しない。
+
+- `such_that` のブロックは、遷移後の状態だけを受け取る。遷移前の状態、公開引数、内部選択は、`guard` と同じく操作のブロックの名前で参照する。
+- 遷移後の状態の、`update` で更新する状態変数の値は、その更新式の値である。更新式の評価が失敗すれば、guard の評価の失敗になる。
+- `such_that` は、`guard` のブロックがすべて真のときだけ評価する。
+- `modifies` に挙げた状態変数には、`update` と `preserves` を書けない。型は、値をたどれる型（Set、Map、List を含まず、値が4096個以下）に限る。
+- `such_that` は1つだけ書け、`modifies` が必要である。`modifies` だけを書くと、次の値は型のどの値にもなりうる。
+- `modifies` と `such_that` は、`action` の中でだけ使える（プロセスのステップと移行の `advance` では使えない）。`on_accept` と `on_reject` の中には書けない。
+
+仕様は、基本のIRに次のように展開する。
+
+- `modifies :last` は、型の値から選ぶ内部選択 `last'` と、その値への `last` の更新になる。
+- `such_that` の式は、遷移契約 `操作_such_that`（上の例では `issue_such_that`）になる。中核は、構文木とIRの対応を確かめ、検査ではすべての遷移でこの遷移契約が成り立つことを確かめる。
+- guard には、遷移後の状態の参照を更新式に置き換えた条件を加える。guard のブロックがあれば `all[implies(guard, 条件), guard]` の形にする。
+
+`guard` と違い、条件を満たす値が1つもないことは仕様の誤りである。
+到達できる状態で、`guard` のブロックを満たす引数と内部選択に対して、どの値も `such_that` を満たさなければ、その契約は**実現できない**。
+`guard` に書いた条件なら、その遷移は何も言わずに探索から消える。
+`Model#realizability` が、`such_that` のある操作ごとに、実現できるかを調べる。
+
+```ruby
+Ids.realizability[:issue].status # => :realizable
+```
+
+| 状態 | 意味 |
+|---|---|
+| `:realizable` | どの到達できる状態でも、条件を満たす値がある。判定ゲートが検査した結果である |
+| `:unrealizable` | 条件を満たす値のない状況に到達できる。`trace` の最後のステップ `操作.unrealized` の引数と内部選択が、その入力である |
+| `:unknown` | 上限で判定できなかった |
+| `:error` | 調べる途中で評価が失敗した |
+
+検査は `reachable` と同じく、別のモデルで行う。
+そのモデルは、状態変数 `操作.unrealized` と、条件を満たす値がない状況でだけ有効になる操作 `操作.unrealized` を加えたもので、`操作.unrealized` に到達できるかを調べる。
+`audit` は、実現できない契約を `:failure` として報告する。
+
+仕様書§12.1の `requires` は未実装である。
 
 ## 不変条件と終端条件
 
@@ -362,7 +415,7 @@ guard が強すぎて、その操作に関する不変条件が一度も試さ�
 
 ### まとめて調べる（audit）
 
-`Model#audit` は、`check`、`dead_actions`、`reachability`、`vacuity`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
+`Model#audit` は、`check`、`dead_actions`、`reachability`、`vacuity`、`realizability`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
 モデルを書いた直後に、仕様が空洞になっていないかを確かめるのに使う。
 
 ```ruby
@@ -380,7 +433,7 @@ puts audit
 
 | 重さ | 内容 |
 |---|---|
-| `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、`leads_to` の反例 |
+| `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、実現できない契約（`such_that`）、`leads_to` の反例 |
 | `:suspicious` | 実行できない操作、前提に到達できない含意の不変条件、上限で打ち切られた探索（`check` と `dead_actions`、`reachable`、`leads_to` の判定できなかったもの） |
 | `:info` | 到達できる状態の数、初期状態の数 |
 

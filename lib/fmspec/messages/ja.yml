@@ -624,3 +624,16 @@ unobserved.strict_failure: |-
   観測していない状態変数があります: %{model}
   %{lines}
 audit.invariant_premise_is_never_reached: 不変条件 %{name} は空虚に成り立つ。前提が、到達できるどの状態でも真にならない
+builder.modifies_takes_state_names: '操作 %{name}: modifies には状態変数の名前をシンボルで渡します'
+builder.modifies_is_given_twice: '操作 %{name}: %{target} を modifies に2回以上挙げています'
+builder.modifies_and_update: '操作 %{name}: %{target} は modifies に挙げたので update できません。次の値は such_that で絞ります'
+builder.modifies_and_preserves: '操作 %{name}: %{target} を modifies と preserves の両方に挙げることはできません'
+builder.modifies_requires_a_key_type: '操作 %{name}（%{location}）: modifies の %{target} の型は、値をたどれる型（Set、Map、List を含まず、値が4096個以下）に限ります'
+builder.such_that_requires_a_block: '操作 %{name}: such_that にはブロックが必要です'
+builder.such_that_takes_the_next_state: '操作 %{name}: such_that のブロックは、遷移後の状態を1つだけ受け取ります（such_that { |t| ... }）'
+builder.such_that_is_given_twice: '操作 %{name}: such_that は1つだけ書けます。条件は && でつなぎます'
+builder.such_that_requires_modifies: '操作 %{name}: such_that は modifies に挙げた状態変数を絞る条件です。modifies を書いてください'
+builder.contract_methods_only_in_action: '%{name}: %{what} は action の中でだけ使えます（プロセスのステップと移行では使えません）'
+model.realizability_undeclared: 'such_that のない操作です: %{unknown}'
+audit.contract_is_unrealizable: 操作 %{name} の契約は実現できない。到達できる状態で、modifies の状態変数のどの値も such_that を満たさない
+audit.realizability_hit_an_evaluation_error: 操作 %{name} の契約が実現できるかを調べる途中で評価エラーに当たった

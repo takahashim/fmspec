@@ -13,8 +13,10 @@ module Fmspec
     # `with` で上書きした定数の値。定数の名前（Symbol）から値への Hash。
     attr_reader :overrides
 
-    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil, leads: [])
+    def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil, leads: [],
+                   realizations: {})
       @name = name
+      @realizations = Model.deep_freeze(realizations)
       @leads = leads.dup.freeze
       @reach_ir = reach_ir && Model.deep_freeze(reach_ir)
       @reachability = nil
@@ -131,6 +133,75 @@ module Fmspec
       end
     end
 
+    # such_that で書いた操作の契約が実現できるか（docs/plans/action_contracts.md）。操作の名前から Realizability への Hash。
+    #
+    # 契約が実現できないとは、到達できる状態と、guard のブロックを満たす引数と内部選択で、modifies の状態変数の
+    # どの値も such_that を満たさないことである。guard と違い、仕様の誤りとして報告する。操作ごとに、その状況でだけ
+    # 有効になる操作と、それが実行されたことを持つ状態変数を加えたモデルを作り、`reachable` と同じく到達できるかを
+    # 検査する。到達できなければ、判定ゲートが検査した「実現できる」である。オプションは `reachability` と同じ。
+    def realizability(names = nil, **options)
+      bad = options.keys & %i[deadlock actions invariants contracts certificate]
+      raise ArgumentError, Fmspec::Messages.t(:"model.reachability_does_not_accept", bad: bad.join(', ')) unless bad.empty?
+
+      wanted = names ? Array(names).map(&:to_s) : @realizations.keys
+      unknown = wanted - @realizations.keys
+      raise ArgumentError, Fmspec::Messages.t(:"model.realizability_undeclared", unknown: unknown.join(', ')) unless unknown.empty?
+
+      wanted.to_h do |name|
+        probe = Model.new(@name, Model.realization_probe(@ir, name, @realizations.fetch(name)), ghosts: @ghosts, processes: @processes)
+        result = probe.check(invariants: [REALIZATION], contracts: [], **{ symmetry: false }.merge(options))
+        [name.to_sym, Realizability.new(name.to_sym, result)]
+      end
+    end
+
+    REALIZATION = "realizable"
+
+    # 操作 `name` の契約が実現できない状況に到達すると破れる不変条件 "realizable" を持つ IR。
+    # 状態変数 `操作.unrealized`（初期値は偽）と、それを真にする操作 `操作.unrealized` を加える。加える操作は、元の操作の
+    # 公開引数と内部選択（modifies の内部選択を除く）を持ち、guard のブロックが真で、modifies のどの値でも条件が偽のときに
+    # 有効である。元の操作は変えないので、到達できる状態は、加えた状態変数のほかは変わらない。
+    def self.realization_probe(ir, name, realization)
+      action = ir["actions"].find { |a| a["name"] == name }
+      dropped = realization["choices"]
+      kept = action["choices"].each_index.reject { |i| dropped.include?(i) }
+      renumber = kept.each_with_index.to_h
+      locals = dropped.to_h { |i| [i, action["choices"][i]["name"]] }
+      # 条件の中の modifies の内部選択を量化の変数にし、ほかの内部選択の番号を詰める。
+      rewrite = lambda do |node|
+        case node
+        when Array then node.map(&rewrite)
+        when Hash
+          if node.length == 1 && node.key?("choice")
+            i = node["choice"]
+            next locals.key?(i) ? { "local" => locals[i] } : { "choice" => renumber.fetch(i) }
+          end
+          node.transform_values(&rewrite)
+        else node
+        end
+      end
+      none = dropped.reverse.reduce({ "not" => [rewrite.(realization["condition"])] }) do |body, i|
+        { "forall" => { "name" => locals[i], "type" => action["choices"][i]["type"], "body" => body } }
+      end
+      index = ir["states"].length
+      flag = { "var" => index }
+      guard = [{ "not" => [flag] }]
+      guard << rewrite.(realization["guard"]) if realization["guard"]
+      guard << none
+      probe = {
+        "name" => "#{name}.unrealized",
+        "params" => action["params"],
+        "choices" => kept.map { |i| action["choices"][i].merge(action["choices"][i].key?("in") ? { "in" => rewrite.(action["choices"][i]["in"]) } : {}) },
+        "guard" => { "all" => guard },
+        "updates" => [{ "target" => index, "expr" => { "bool" => true } }]
+      }
+      probe["source"] = action["source"] if action["source"]
+      ir.merge(
+        "states" => ir["states"] + [{ "id" => index, "name" => "#{name}.unrealized", "type" => { "bool" => {} }, "initial" => { "bool" => false } }],
+        "actions" => ir["actions"] + [probe],
+        "invariants" => (ir["invariants"] || []) + [{ "name" => REALIZATION, "expr" => { "not" => [flag] } }]
+      )
+    end
+
     # 上限のない応答 `leads_to` の反例探索（docs/plans/liveness.md の段階1）。到達可能な状態と遷移のグラフの上で、
     # トリガーのあとに応答が真にならない公平な実行（閉路か、有効な遷移のない状態で終わる有限の実行）を探す。
     # 宣言の名前から `Liveness::Result` への Hash を返す。探索器の報告で、判定ゲートが検査した値ではない。
@@ -174,7 +245,7 @@ module Fmspec
     end
 
     # 仕様が意図どおりに働いているかを、一度に調べる（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、
-    # `vacuity`、`liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
+    # `vacuity`、`realizability`、`liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
     # （`strict: true` なら、実行できない操作や打ち切られた探索もないこと）。仕様の正しさの保証ではない。
     #
     # `max_states`、`max_time_ms`、`max_eval_depth`、`max_eval_calls` は、すべての検査に渡す。`check` だけに渡す条件

@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
 module Fmspec
-  # `Model#audit` の報告（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、`vacuity`、`liveness` を一度に実行し、
+  # `Model#audit` の報告（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、`vacuity`、`realizability`、`liveness` を一度に実行し、
   # 仕様が意図どおりに働いているかを、重さ別の所見にまとめる。新しい探索はしない。
   #
   # 所見の重さは次のとおり。
   #
-  #   :failure     仕様が約束を破っている（反例、評価エラー、到達できると宣言した状態に到達できない）
+  #   :failure     仕様が約束を破っている（反例、評価エラー、到達できると宣言した状態に到達できない、実現できない契約）
   #   :suspicious  仕様が空洞かもしれない（実行できない操作、前提に到達できない含意の不変条件、上限で打ち切られた探索）
   #   :info        状態の数など、読むための情報
   #
@@ -20,7 +20,7 @@ module Fmspec
 
     SEVERITIES = %i[failure suspicious info].freeze
 
-    attr_reader :model, :check, :reachability, :vacuity, :liveness, :dead_actions, :findings
+    attr_reader :model, :check, :reachability, :vacuity, :realizability, :liveness, :dead_actions, :findings
 
     def initialize(model, strict:, shared:, conditions:)
       @model = model
@@ -80,6 +80,8 @@ module Fmspec
       audit_reachability
       @vacuity = @model.vacuity(**shared)
       audit_vacuity
+      @realizability = @model.realizability(nil, **shared)
+      audit_realizability
       @liveness = @model.liveness(nil, **shared)
       audit_liveness
       add(:info, :initial_states, nil, Messages.lazy(:"audit.initial_states", count: @model.initial_states.length))
@@ -133,6 +135,17 @@ module Fmspec
         next unless premise.status == :unreachable
 
         add(:suspicious, :vacuous_invariant, name, Messages.lazy(:"audit.invariant_premise_is_never_reached", name: name))
+      end
+    end
+
+    # 実現できない契約。上限で判定できなかったものは、探索の打ち切りとしてすでに報告しているので重ねない。
+    def audit_realizability
+      @realizability.each do |name, contract|
+        case contract.status
+        when :unrealizable then add(:failure, :unrealizable_contract, name, Messages.lazy(:"audit.contract_is_unrealizable", name: name))
+        when :error
+          add(:failure, :realizability_error, name, Messages.lazy(:"audit.realizability_hit_an_evaluation_error", name: name))
+        end
       end
     end
 
