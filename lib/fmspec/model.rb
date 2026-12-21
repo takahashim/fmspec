@@ -95,6 +95,42 @@ module Fmspec
       end
     end
 
+    # 含意の不変条件の前提に到達できるか（docs/plans/verification_improvements.md の項目13）。
+    # `implies(p, q)` の形の不変条件は、`p` が真になる状態に到達しなければ、`q` を一度も確かめずに成り立つ。
+    # 不変条件の式のいちばん外側が含意か、含意を要素に持つ `all`（`&&` でつないだもの）なら、その前提ごとに、
+    # `reachable` と同じく前提の否定を不変条件とするモデルを検査する。結果は、名前から Reachability への Hash である。
+    # 名前は、いちばん外側が含意なら不変条件の名前、`all` の要素なら `不変条件の名前[位置]`（位置は1から）。
+    # 量化や `let` の内側の含意は対象にしない。オプションは `reachability` と同じ。
+    def vacuity(**options)
+      bad = options.keys & %i[deadlock actions invariants contracts certificate]
+      raise ArgumentError, Fmspec::Messages.t(:"model.reachability_does_not_accept", bad: bad.join(', ')) unless bad.empty?
+
+      premises = Model.premises(@ir["invariants"])
+      return {} if premises.empty?
+
+      probes = premises.each_with_index.map { |(_, premise), i| { "name" => "vacuity.#{i}", "expr" => { "not" => [premise] } } }
+      probe = Model.new(@name, @ir.merge("invariants" => @ir["invariants"] + probes), ghosts: @ghosts, processes: @processes)
+      premises.each_with_index.to_h do |(name, _), i|
+        result = probe.check(invariants: ["vacuity.#{i}"], contracts: [], **{ symmetry: false }.merge(options))
+        [name, Reachability.new(name, result)]
+      end
+    end
+
+    # 不変条件の含意の前提。[名前, 前提の式] の配列。
+    def self.premises(invariants)
+      invariants.flat_map do |invariant|
+        name = invariant["name"]
+        expr = invariant["expr"]
+        if expr.key?("implies")
+          [[name.to_sym, expr["implies"][0]]]
+        elsif expr.key?("all")
+          expr["all"].each_with_index.filter_map { |e, i| [:"#{name}[#{i + 1}]", e["implies"][0]] if e.is_a?(Hash) && e.key?("implies") }
+        else
+          []
+        end
+      end
+    end
+
     # 上限のない応答 `leads_to` の反例探索（docs/plans/liveness.md の段階1）。到達可能な状態と遷移のグラフの上で、
     # トリガーのあとに応答が真にならない公平な実行（閉路か、有効な遷移のない状態で終わる有限の実行）を探す。
     # 宣言の名前から `Liveness::Result` への Hash を返す。探索器の報告で、判定ゲートが検査した値ではない。
@@ -138,7 +174,7 @@ module Fmspec
     end
 
     # 仕様が意図どおりに働いているかを、一度に調べる（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、
-    # `liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
+    # `vacuity`、`liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
     # （`strict: true` なら、実行できない操作や打ち切られた探索もないこと）。仕様の正しさの保証ではない。
     #
     # `max_states`、`max_time_ms`、`max_eval_depth`、`max_eval_calls` は、すべての検査に渡す。`check` だけに渡す条件

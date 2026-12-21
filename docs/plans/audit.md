@@ -18,7 +18,7 @@ assert audit.ok?
 | 重さ | 所見 |
 |---|---|
 | `:failure` | `check` の違反と評価エラー（`:violation`、`:evaluation_error`）、`check` のその他の失敗（`:check_failed`）、到達できない `reachable`（`:goal_unreachable`）、`reachable` の評価エラー、`leads_to` の反例 |
-| `:suspicious` | 上限で打ち切られた `check`（`:check_incomplete`）、実行できない操作（`:dead_action`）、判定できなかった `reachable`、`leads_to`、`dead_actions` |
+| `:suspicious` | 上限で打ち切られた `check`（`:check_incomplete`）、実行できない操作（`:dead_action`）、前提に到達できない含意の不変条件（`:vacuous_invariant`。[verification_improvements.md](verification_improvements.md) の項目13）、判定できなかった `reachable`、`leads_to`、`dead_actions` |
 | `:info` | 到達できる状態の数、初期状態の数 |
 
 - `ok?` は `:failure` がないこと。`strict: true` なら `:suspicious` もないこと。
@@ -35,5 +35,4 @@ assert audit.ok?
 ## まだ決めていないこと
 
 - 上限の既定値を、`audit` 専用に持つか。今は、利用者が渡さなければ、各検査の既定値になる。
-- 不変条件が自明に真（前提が常に偽で、含意が空）である兆候の検出。新しい解析が要るので入れていない。
 - `check` の `certificate`、`symmetry` のような、`audit` ごとに意味が変わりうる条件の扱い。今は、`check` にだけ渡す。

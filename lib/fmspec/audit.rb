@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
 module Fmspec
-  # `Model#audit` の報告（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、`liveness` を一度に実行し、
+  # `Model#audit` の報告（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、`vacuity`、`liveness` を一度に実行し、
   # 仕様が意図どおりに働いているかを、重さ別の所見にまとめる。新しい探索はしない。
   #
   # 所見の重さは次のとおり。
   #
   #   :failure     仕様が約束を破っている（反例、評価エラー、到達できると宣言した状態に到達できない）
-  #   :suspicious  仕様が空洞かもしれない（実行できない操作、上限で打ち切られた探索）
+  #   :suspicious  仕様が空洞かもしれない（実行できない操作、前提に到達できない含意の不変条件、上限で打ち切られた探索）
   #   :info        状態の数など、読むための情報
   #
   # `ok?` は `:failure` がないこと（`strict: true` なら `:suspicious` もないこと）である。`ok?` は仕様の正しさの保証ではない。
@@ -20,7 +20,7 @@ module Fmspec
 
     SEVERITIES = %i[failure suspicious info].freeze
 
-    attr_reader :model, :check, :reachability, :liveness, :dead_actions, :findings
+    attr_reader :model, :check, :reachability, :vacuity, :liveness, :dead_actions, :findings
 
     def initialize(model, strict:, shared:, conditions:)
       @model = model
@@ -78,6 +78,8 @@ module Fmspec
       audit_dead_actions
       @reachability = @model.reachability(nil, **shared)
       audit_reachability
+      @vacuity = @model.vacuity(**shared)
+      audit_vacuity
       @liveness = @model.liveness(nil, **shared)
       audit_liveness
       add(:info, :initial_states, nil, Messages.lazy(:"audit.initial_states", count: @model.initial_states.length))
@@ -122,6 +124,15 @@ module Fmspec
         when :error then add(:failure, :goal_error, name, Messages.lazy(:"audit.reachable_hit_an_evaluation_error", name: name))
         when :unknown then add(:suspicious, :goal_unknown, name, Messages.lazy(:"audit.reachable_is_undecided", name: name, reason: goal.reason))
         end
+      end
+    end
+
+    # 前提に到達できない含意の不変条件。上限で判定できなかったものは、探索の打ち切りとしてすでに報告しているので重ねない。
+    def audit_vacuity
+      @vacuity.each do |name, premise|
+        next unless premise.status == :unreachable
+
+        add(:suspicious, :vacuous_invariant, name, Messages.lazy(:"audit.invariant_premise_is_never_reached", name: name))
       end
     end
 

@@ -79,6 +79,41 @@ class AuditTest < Minitest::Test
     assert_equal :finish, audit.failures.first.subject
   end
 
+  # 前提に到達できない含意の不変条件（docs/plans/verification_improvements.md の項目13）。
+  def implications
+    Fmspec.define(:audit_implies) do
+      state :n, int(0..3), initial: 0
+      action :inc do |s|
+        guard { s.n < 2 }
+        update(:n) { s.n + 1 }
+      end
+      invariant(:never) { |s| implies(s.n == 3, s.n == 0) }
+      invariant(:sometimes) { |s| implies(s.n == 2, s.n > 0) }
+      invariant(:pair) { |s| implies(s.n == 1, s.n > 0) && implies(s.n > 2, false) }
+      invariant(:nested) { |s| s.n <= 2 || implies(s.n == 3, false) }
+    end
+  end
+
+  def test_vacuity_checks_premises_of_top_level_implications
+    statuses = implications.vacuity.transform_values(&:status)
+    assert_equal({ never: :unreachable, sometimes: :reached, "pair[1]": :reached, "pair[2]": :unreachable }, statuses)
+  end
+
+  def test_a_vacuous_invariant_is_suspicious
+    audit = implications.audit
+    assert_predicate audit, :ok?
+    vacuous = audit.suspiciouss.select { |f| f.kind == :vacuous_invariant }
+    assert_equal %i[never pair[2]], vacuous.map(&:subject)
+    assert_includes audit.to_s, "invariant never holds vacuously"
+    refute_predicate implications.audit(strict: true), :ok?
+  end
+
+  def test_vacuity_is_not_reported_when_the_search_is_cut_off
+    audit = implications.audit(max_states: 1)
+    refute_includes kinds(audit), :vacuous_invariant
+    assert_equal({}, counter.vacuity)
+  end
+
   def test_check_conditions_are_passed_to_check
     model = Fmspec.define(:audit_deadlock) do
       state :n, int(0..1), initial: 0

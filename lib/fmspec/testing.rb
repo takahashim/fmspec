@@ -5,9 +5,9 @@ module Fmspec
   class TestFailed < Error
     attr_reader :result
 
-    def initialize(result)
+    def initialize(result, message = result.to_s)
       @result = result
-      super(result.to_s)
+      super(message)
     end
   end
 
@@ -76,9 +76,14 @@ module Fmspec
     # :inconclusive の理由。
     def reason = detail && detail["reason"]&.to_sym
 
+    # binding が観測していない状態変数と、それを読む不変条件（`Unobserved`）。テストの成否には影響しない。
+    def unobserved = @unobserved ||= Unobserved.of(@model, @binding)
+
     # 成功でなければ TestFailed を raise する。未完了のケースを含む実行は成功ではない。
-    def assert_passed!
+    # `strict: true` なら、観測していない状態変数があるときも raise する。
+    def assert_passed!(strict: false)
       raise TestFailed, self unless passed?
+      raise TestFailed.new(self, Messages.t(:"unobserved.strict_failure", model: @model.name, lines: unobserved.lines.map { |line| "  #{line}" }.join("\n")).to_s) if strict && !unobserved.empty?
 
       self
     end
@@ -108,7 +113,10 @@ module Fmspec
 
     def to_s
       r = @result
-      return Fmspec::Messages.t(:"testing.passed_cases_steps_checked_seed", model: @model.name, r: r.cases, r3: r.matched_steps, r4: r.seed) if r.passed?
+      if r.passed?
+        passed = Fmspec::Messages.t(:"testing.passed_cases_steps_checked_seed", model: @model.name, r: r.cases, r3: r.matched_steps, r4: r.seed).to_s
+        return passed + r.unobserved.lines.map { |line| "  #{line}\n" }.join
+      end
 
       lines = ["#{HEADINGS.fetch(r.status)}: #{@model.name}#{subject}"]
       lines << "  seed: #{r.seed}#{r.case_seed && r.case_seed != r.seed ? Fmspec::Messages.t(:"testing.case_seed", seed: r.case_seed) : ''}"

@@ -50,6 +50,51 @@ class MbtTest < Minitest::Test
     assert_equal "Passed: tickets (100 cases, 2000 steps checked, seed 42)\n", result.to_s
   end
 
+  # 観測していない状態変数と、それを読む不変条件（docs/plans/verification_improvements.md の項目3）。
+  def partly_observed
+    Fmspec.define(:partly_observed) do
+      state :sold, int(0..2), initial: 0
+      state :audited, bool, initial: false
+      ghost :refunds, int(0..1), initial: 0
+      action :sell do |s|
+        guard { s.sold < 2 }
+        update(:sold) { s.sold + 1 }
+      end
+      invariant(:bounded) { |s| s.sold <= 2 }
+      invariant(:audit_after_sale) { |s| implies(s.audited, s.sold > 0) }
+      invariant(:no_refund) { |s| s.refunds == 0 && !s.audited }
+    end
+  end
+
+  def test_unobserved_state_variables_and_the_invariants_that_read_them_are_reported
+    model = partly_observed
+    binding = model.bind do
+      setup { BoxOffice.new(capacity: 2) }
+      command(:sell) { |office| office.sell(1) }
+      observe(:sold, &:sold)
+    end
+    result = model.test(binding, cases: 3, steps: 2, seed: 1)
+    assert_predicate result, :passed?
+    assert_equal %i[audited refunds], result.unobserved.states
+    assert_equal({ audit_after_sale: [:audited], no_refund: %i[audited refunds] }, result.unobserved.invariants)
+    assert_equal <<~TEXT, result.to_s
+      Passed: partly_observed (3 cases, 6 steps checked, seed 1)
+        not observed: audited, refunds
+        invariant audit_after_sale reads unobserved audited; the implementation is checked only on the observed part
+        invariant no_refund reads unobserved audited, refunds; the implementation is checked only on the observed part
+    TEXT
+    assert_same result, result.assert_passed!
+    error = assert_raises(Fmspec::TestFailed) { result.assert_passed!(strict: true) }
+    assert_match(/\ANot fully observed: partly_observed\n  not observed: audited, refunds\n/, error.message)
+  end
+
+  def test_a_fully_observed_binding_reports_nothing
+    result = tickets.test(binding_for, cases: 2, steps: 2, seed: 1)
+    assert_predicate result.unobserved, :empty?
+    assert_equal({}, result.unobserved.invariants)
+    assert_same result, result.assert_passed!(strict: true)
+  end
+
   def test_a_wrong_state_is_detected_and_shrunk
     binding = binding_for(:double_refund)
     result = tickets.test(binding, cases: 100, steps: 20, seed: 42)

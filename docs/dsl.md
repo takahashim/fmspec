@@ -352,9 +352,17 @@ guard が強すぎて、その操作に関する不変条件が一度も試さ�
 探索が上限で終わらなかったときは、`nil` を返す。
 `process` のクラッシュの操作は、`max_crashes:` などの仮定によっては、実行できないことが正しい場合がある。
 
+`Model#vacuity(**オプション)` は、含意の不変条件の前提に到達できるかを調べる。
+`invariant(:refund_after_payment) { |s| implies(s.refunded, s.paid) }` は、`s.refunded` が真になる状態に到達しなければ、`s.paid` を一度も確かめずに成り立つ。
+不変条件の式のいちばん外側が `implies` か、`implies` を `&&` でつないだものなら、その前提ごとに、`reachable` と同じ方法で到達できるかを調べる。
+結果は、名前から `Fmspec::Reachability` への Hash である。
+名前は、いちばん外側が `implies` なら不変条件の名前、`&&` でつないだものなら `不変条件の名前[位置]`（位置は1から数える）である。
+量化や `||` の内側にある `implies` は対象にしない。
+オプションは `reachability` と同じである。
+
 ### まとめて調べる（audit）
 
-`Model#audit` は、`check`、`dead_actions`、`reachability`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
+`Model#audit` は、`check`、`dead_actions`、`reachability`、`vacuity`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
 モデルを書いた直後に、仕様が空洞になっていないかを確かめるのに使う。
 
 ```ruby
@@ -373,7 +381,7 @@ puts audit
 | 重さ | 内容 |
 |---|---|
 | `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、`leads_to` の反例 |
-| `:suspicious` | 実行できない操作、上限で打ち切られた探索（`check` と `dead_actions`、`reachable`、`leads_to` の判定できなかったもの） |
+| `:suspicious` | 実行できない操作、前提に到達できない含意の不変条件、上限で打ち切られた探索（`check` と `dead_actions`、`reachable`、`leads_to` の判定できなかったもの） |
 | `:info` | 到達できる状態の数、初期状態の数 |
 
 - `audit.ok?` は、`:failure` がないこと。`audit(strict: true)` なら、`:suspicious` もないこと。CI では `assert audit.ok?` と書ける。
@@ -1493,6 +1501,26 @@ Counter.test(binding, replay: trace)
 
 `assert_passed!` は、`:passed` でなければ `Fmspec::TestFailed` を上げる。
 未完了のケースを含む実行は成功として扱わない。
+
+### 観測していない状態変数
+
+`observe` を登録していない状態変数は、実装と照合しない。
+したがって、その状態変数を読む不変条件は、仕様では検証されていても、実装について確かめたのは観測した部分だけである。
+`TestResult#unobserved` は、この範囲を返す。
+
+- `states`：観測していない状態変数の名前の配列。プロセスのプログラムカウンタとローカル変数、有界応答性のモニタは数えない（binding の雛形が観測の候補に含めないものと同じ）。`ghost` は数える。
+- `invariants`：観測していない状態変数を読む不変条件の名前から、読んでいる観測していない状態変数の名前の配列への Hash。
+
+`:passed` の報告は、観測していない状態変数があれば、その一覧を添える。
+
+```text
+Passed: partly_observed (3 cases, 6 steps checked, seed 1)
+  not observed: audited, refunds
+  invariant audit_after_sale reads unobserved audited; the implementation is checked only on the observed part
+```
+
+観測しないことは誤りとは限らない（実装に対応する状態がない場合など）ので、テストの成否は変えない。
+`assert_passed!(strict: true)` は、観測していない状態変数があるときも `Fmspec::TestFailed` を上げる。
 
 失敗した結果は、次の報告になる。
 

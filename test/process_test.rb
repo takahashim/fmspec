@@ -230,6 +230,11 @@ class ProcessTest < Minitest::Test
     assert_equal 60, clients.length
   end
 
+  def test_program_counters_and_locals_are_not_counted_as_unobserved
+    result = racy.test(counter_binding(racy), cases: 2, steps: 2, seed: 1)
+    assert_predicate result.unobserved, :empty?
+  end
+
   def test_a_counterexample_schedule_is_reproduced_on_the_implementation
     violation = racy.check.trace
     binding = counter_binding(racy)

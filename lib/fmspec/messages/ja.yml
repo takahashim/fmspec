@@ -618,3 +618,9 @@ regression.replays_the_recorded_trace: 記録したトレースを再実行す�
 regression.replays_the_failing_case: 失敗したケースを再実行する（%{steps} ステップ）
 regression.generated_from_a_trace: fmspec がトレースから生成した。実装で再実行し、仕様に適合していれば通る。
 regression.generated_from_a_failing_case: fmspec が失敗したケース（%{status}）から生成した。実装で再実行し、仕様に適合していれば通る。
+unobserved.states: '観測していない状態変数: %{names}'
+unobserved.invariant: 不変条件 %{name} は観測していない %{names} を読む。実装について確かめたのは観測した部分だけである
+unobserved.strict_failure: |-
+  観測していない状態変数があります: %{model}
+  %{lines}
+audit.invariant_premise_is_never_reached: 不変条件 %{name} は空虚に成り立つ。前提が、到達できるどの状態でも真にならない
