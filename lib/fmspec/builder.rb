@@ -44,8 +44,8 @@ module Fmspec
       # `reachable` の宣言。IR の不変条件 `{"name": "reachable.名前", "expr": {"not": [式]}}` の形で、
       # 安全性の検査のモデルには入れない（`Model#reachability` が使う）。
       @reachables = []
-      # such_that のある操作の名前から、実現できるかの検査に使う形へ（ActionBuilder#realization）。
-      @realizations = {}
+      # such_that のある操作の名前から、満たせるかの検査に使う形へ（ActionBuilder#such_that_check）。
+      @such_that_checks = {}
       # `leads_to` の宣言。{name:, fair:}。述語は @reachables の `leads_to.名前.trigger` と `.response`。
       @leads = []
       # invariant の宣言の記録。[登録した宣言, ブロックの射影] の列。
@@ -198,7 +198,7 @@ module Fmspec
       action, contracts = builder.build(&block)
       @actions << action
       @contracts.concat(contracts)
-      @realizations[name.to_s] = builder.realization if builder.realization
+      @such_that_checks[name.to_s] = builder.such_that_check if builder.such_that_check
       builder.ast_records.each { |record| @ast_records << [record, nil] }
       nil
     end
@@ -588,7 +588,7 @@ module Fmspec
       Model.new(@name.to_sym, ir, ghosts: @states.select { |s| s[:ghost] }.map { |s| s[:name] },
                                   processes: @processes, definition: definition, overrides: @overrides,
                                   ast_checks: check_invariant_ast(reach_ir || ir), reach_ir: reach_ir, leads: @leads,
-                                  realizations: @realizations)
+                                  such_that_checks: @such_that_checks)
     end
 
     # invariant、terminal、initially と、操作の式ブロック（guard、update、returns、ensures）の宣言ごとに、構文木とIRの
@@ -851,10 +851,10 @@ module Fmspec
       @such_that = nil
     end
 
-    # such_that のある操作の、実現できるかの検査に使う形（Model#realizability）。such_that がなければ nil。
+    # such_that のある操作の、満たせるかの検査に使う形（Model#feasibility）。such_that がなければ nil。
     # "condition" は guard に加えた条件、"guard" は guard のブロックの式（なければ nil）、"choices" は modifies の
     # 内部選択の番号の列。
-    attr_reader :realization
+    attr_reader :such_that_check
 
     # 操作の式ブロック（guard、update、returns、ensures）の、構文木とIRの対応の記録の列。
     #
@@ -1135,7 +1135,7 @@ module Fmspec
 
     # 操作が変えてよい状態変数（docs/plans/action_contracts.md の案1）。挙げた状態変数の次の値は、型のどの値にも
     # なりうる内部選択 `名前'` の値で、such_that がそれを絞る。挙げた状態変数には update と preserves を書けない。
-    # 型は、量化でたどれる型（キー型）に限る。実現できるかの検査で、値をすべてたどるからである。
+    # 型は、量化でたどれる型（キー型）に限る。満たせるかの検査で、値をすべてたどるからである。
     #
     #   action :reserve do |s|
     #     modifies :count
@@ -1203,7 +1203,7 @@ module Fmspec
       after = updates.to_h { |target, expr| [target, expr.node] }
       condition = ActionBuilder.after(contracts.find { |c| c["name"] == @such_that.to_s }.fetch("expr"), after)
       user = @guards.empty? ? nil : guard
-      @realization = { "condition" => condition, "guard" => user, "choices" => @modifies.values.map { |e| e.node["choice"] } }
+      @such_that_check = { "condition" => condition, "guard" => user, "choices" => @modifies.values.map { |e| e.node["choice"] } }
       user ? { "all" => [{ "implies" => [user, condition] }, user] } : condition
     end
 

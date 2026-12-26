@@ -333,24 +333,24 @@ end
 - guard には、遷移後の状態の参照を更新式に置き換えた条件を加える。guard のブロックがあれば `all[implies(guard, 条件), guard]` の形にする。
 
 `guard` と違い、条件を満たす値が1つもないことは仕様の誤りである。
-到達できる状態で、`guard` のブロックを満たす引数と内部選択に対して、どの値も `such_that` を満たさなければ、その契約は**実現できない**。
+到達できる状態で、`guard` のブロックを満たす引数と内部選択に対して、どの値も `such_that` を満たさなければ、その契約は**満たせない**。
 `guard` に書いた条件なら、その遷移は何も言わずに探索から消える。
-`Model#realizability` が、`such_that` のある操作ごとに、実現できるかを調べる。
+`Model#feasibility` が、`such_that` のある操作ごとに、満たせるかを調べる。
 
 ```ruby
-Ids.realizability[:issue].status # => :realizable
+Ids.feasibility[:issue].status # => :feasible
 ```
 
 | 状態 | 意味 |
 |---|---|
-| `:realizable` | どの到達できる状態でも、条件を満たす値がある。判定ゲートが検査した結果である |
-| `:unrealizable` | 条件を満たす値のない状況に到達できる。`trace` の最後のステップ `操作.unrealized` の引数と内部選択が、その入力である |
+| `:feasible` | どの到達できる状態でも、条件を満たす値がある。判定ゲートが検査した結果である |
+| `:infeasible` | 条件を満たす値のない状況に到達できる。`trace` の最後のステップ `操作.infeasible` の引数と内部選択が、その入力である |
 | `:unknown` | 上限で判定できなかった |
 | `:error` | 調べる途中で評価が失敗した |
 
 検査は `reachable` と同じく、別のモデルで行う。
-そのモデルは、状態変数 `操作.unrealized` と、条件を満たす値がない状況でだけ有効になる操作 `操作.unrealized` を加えたもので、`操作.unrealized` に到達できるかを調べる。
-`audit` は、実現できない契約を `:failure` として報告する。
+そのモデルは、状態変数 `操作.infeasible` と、条件を満たす値がない状況でだけ有効になる操作 `操作.infeasible` を加えたもので、`操作.infeasible` に到達できるかを調べる。
+`audit` は、満たせない契約を `:failure` として報告する。
 
 仕様書§12.1の `requires` は未実装である。
 
@@ -415,7 +415,7 @@ guard が強すぎて、その操作に関する不変条件が一度も試さ�
 
 ### まとめて調べる（audit）
 
-`Model#audit` は、`check`、`dead_actions`、`reachability`、`vacuity`、`realizability`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
+`Model#audit` は、`check`、`dead_actions`、`reachability`、`vacuity`、`feasibility`、`liveness` を一度に実行し、所見を重さ別にまとめた `Audit` を返す。
 モデルを書いた直後に、仕様が空洞になっていないかを確かめるのに使う。
 
 ```ruby
@@ -433,7 +433,7 @@ puts audit
 
 | 重さ | 内容 |
 |---|---|
-| `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、実現できない契約（`such_that`）、`leads_to` の反例 |
+| `:failure` | 不変条件や遷移契約の違反、評価エラー、`reachable` に到達できない、満たせない契約（`such_that`）、`leads_to` の反例 |
 | `:suspicious` | 実行できない操作、前提に到達できない含意の不変条件、上限で打ち切られた探索（`check` と `dead_actions`、`reachable`、`leads_to` の判定できなかったもの） |
 | `:info` | 到達できる状態の数、初期状態の数 |
 

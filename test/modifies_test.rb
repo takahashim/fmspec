@@ -48,17 +48,17 @@ class ModifiesTest < Minitest::Test
     assert_equal({ two: :reached, three: :reached, one: :unreachable }, model.reachability.transform_values(&:status))
   end
 
-  def test_a_contract_that_some_reachable_state_cannot_satisfy_is_unrealizable
-    result = counter.realizability.fetch(:reserve)
-    assert_equal :unrealizable, result.status
+  def test_a_contract_that_some_reachable_state_cannot_satisfy_is_infeasible
+    result = counter.feasibility.fetch(:reserve)
+    assert_equal :infeasible, result.status
     last = result.trace.steps.last
-    assert_equal :"reserve.unrealized", last.action
+    assert_equal :"reserve.infeasible", last.action
     # count + k が上限 3 に達すると、それより大きい値はない。
     before = result.trace.steps[-2]&.state || result.trace.initial
     assert_operator before["count"] + last.args["k"], :>=, 3
   end
 
-  def test_a_satisfiable_contract_is_realizable
+  def test_a_satisfiable_contract_is_feasible
     model = Fmspec.define(:wrap) do
       state :count, int(0..3), initial: 0
       action :step do |s|
@@ -72,14 +72,14 @@ class ModifiesTest < Minitest::Test
         such_that { |t| t.count > s.count }
       end
     end
-    assert_equal({ step: :realizable, grow: :realizable }, model.realizability.transform_values(&:status))
+    assert_equal({ step: :feasible, grow: :feasible }, model.feasibility.transform_values(&:status))
     assert_predicate model.audit, :ok?
   end
 
-  def test_audit_reports_an_unrealizable_contract_as_a_failure
+  def test_audit_reports_an_infeasible_contract_as_a_failure
     audit = counter.audit
     refute_predicate audit, :ok?
-    assert_equal [%i[unrealizable_contract reserve]], audit.failures.map { |f| [f.kind, f.subject] }
+    assert_equal [%i[infeasible_contract reserve]], audit.failures.map { |f| [f.kind, f.subject] }
   end
 
   # such_that は、guard のブロックが偽の状態では評価しない。
@@ -95,7 +95,7 @@ class ModifiesTest < Minitest::Test
       action(:bump) { |s| update(:n) { min(s.n + 1, 2) } }
     end
     assert_predicate model.check, :verified?
-    assert_predicate model.realizability.fetch(:divide), :realizable?
+    assert_predicate model.feasibility.fetch(:divide), :feasible?
   end
 
   # 実装は、条件を満たすどの値を選んでもよい。満たさない値を選べば適合しない。

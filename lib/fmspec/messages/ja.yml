@@ -634,6 +634,6 @@ builder.such_that_takes_the_next_state: '操作 %{name}: such_that のブロッ�
 builder.such_that_is_given_twice: '操作 %{name}: such_that は1つだけ書けます。条件は && でつなぎます'
 builder.such_that_requires_modifies: '操作 %{name}: such_that は modifies に挙げた状態変数を絞る条件です。modifies を書いてください'
 builder.contract_methods_only_in_action: '%{name}: %{what} は action の中でだけ使えます（プロセスのステップと移行では使えません）'
-model.realizability_undeclared: 'such_that のない操作です: %{unknown}'
-audit.contract_is_unrealizable: 操作 %{name} の契約は実現できない。到達できる状態で、modifies の状態変数のどの値も such_that を満たさない
-audit.realizability_hit_an_evaluation_error: 操作 %{name} の契約が実現できるかを調べる途中で評価エラーに当たった
+model.feasibility_undeclared: 'such_that のない操作です: %{unknown}'
+audit.contract_is_infeasible: 操作 %{name} の契約は満たせない。到達できる状態で、modifies の状態変数のどの値も such_that を満たさない
+audit.feasibility_hit_an_evaluation_error: 操作 %{name} の契約が満たせるかを調べる途中で評価エラーに当たった

@@ -14,9 +14,9 @@ module Fmspec
     attr_reader :overrides
 
     def initialize(name, ir, ghosts: [], processes: {}, definition: nil, overrides: {}, ast_checks: {}, reach_ir: nil, leads: [],
-                   realizations: {})
+                   such_that_checks: {})
       @name = name
-      @realizations = Model.deep_freeze(realizations)
+      @such_that_checks = Model.deep_freeze(such_that_checks)
       @leads = leads.dup.freeze
       @reach_ir = reach_ir && Model.deep_freeze(reach_ir)
       @reachability = nil
@@ -133,36 +133,36 @@ module Fmspec
       end
     end
 
-    # such_that で書いた操作の契約が実現できるか（docs/plans/action_contracts.md）。操作の名前から Realizability への Hash。
+    # such_that で書いた操作の契約が満たせるか（docs/plans/action_contracts.md）。操作の名前から Feasibility への Hash。
     #
-    # 契約が実現できないとは、到達できる状態と、guard のブロックを満たす引数と内部選択で、modifies の状態変数の
+    # 契約が満たせないとは、到達できる状態と、guard のブロックを満たす引数と内部選択で、modifies の状態変数の
     # どの値も such_that を満たさないことである。guard と違い、仕様の誤りとして報告する。操作ごとに、その状況でだけ
     # 有効になる操作と、それが実行されたことを持つ状態変数を加えたモデルを作り、`reachable` と同じく到達できるかを
-    # 検査する。到達できなければ、判定ゲートが検査した「実現できる」である。オプションは `reachability` と同じ。
-    def realizability(names = nil, **options)
+    # 検査する。到達できなければ、判定ゲートが検査した「満たせる」である。オプションは `reachability` と同じ。
+    def feasibility(names = nil, **options)
       bad = options.keys & %i[deadlock actions invariants contracts certificate]
       raise ArgumentError, Fmspec::Messages.t(:"model.reachability_does_not_accept", bad: bad.join(', ')) unless bad.empty?
 
-      wanted = names ? Array(names).map(&:to_s) : @realizations.keys
-      unknown = wanted - @realizations.keys
-      raise ArgumentError, Fmspec::Messages.t(:"model.realizability_undeclared", unknown: unknown.join(', ')) unless unknown.empty?
+      wanted = names ? Array(names).map(&:to_s) : @such_that_checks.keys
+      unknown = wanted - @such_that_checks.keys
+      raise ArgumentError, Fmspec::Messages.t(:"model.feasibility_undeclared", unknown: unknown.join(', ')) unless unknown.empty?
 
       wanted.to_h do |name|
-        probe = Model.new(@name, Model.realization_probe(@ir, name, @realizations.fetch(name)), ghosts: @ghosts, processes: @processes)
-        result = probe.check(invariants: [REALIZATION], contracts: [], **{ symmetry: false }.merge(options))
-        [name.to_sym, Realizability.new(name.to_sym, result)]
+        probe = Model.new(@name, Model.feasibility_probe(@ir, name, @such_that_checks.fetch(name)), ghosts: @ghosts, processes: @processes)
+        result = probe.check(invariants: [FEASIBLE], contracts: [], **{ symmetry: false }.merge(options))
+        [name.to_sym, Feasibility.new(name.to_sym, result)]
       end
     end
 
-    REALIZATION = "realizable"
+    FEASIBLE = "feasible"
 
-    # 操作 `name` の契約が実現できない状況に到達すると破れる不変条件 "realizable" を持つ IR。
-    # 状態変数 `操作.unrealized`（初期値は偽）と、それを真にする操作 `操作.unrealized` を加える。加える操作は、元の操作の
+    # 操作 `name` の契約が満たせない状況に到達すると破れる不変条件 "feasible" を持つ IR。
+    # 状態変数 `操作.infeasible`（初期値は偽）と、それを真にする操作 `操作.infeasible` を加える。加える操作は、元の操作の
     # 公開引数と内部選択（modifies の内部選択を除く）を持ち、guard のブロックが真で、modifies のどの値でも条件が偽のときに
     # 有効である。元の操作は変えないので、到達できる状態は、加えた状態変数のほかは変わらない。
-    def self.realization_probe(ir, name, realization)
+    def self.feasibility_probe(ir, name, such_that_check)
       action = ir["actions"].find { |a| a["name"] == name }
-      dropped = realization["choices"]
+      dropped = such_that_check["choices"]
       kept = action["choices"].each_index.reject { |i| dropped.include?(i) }
       renumber = kept.each_with_index.to_h
       locals = dropped.to_h { |i| [i, action["choices"][i]["name"]] }
@@ -179,16 +179,16 @@ module Fmspec
         else node
         end
       end
-      none = dropped.reverse.reduce({ "not" => [rewrite.(realization["condition"])] }) do |body, i|
+      none = dropped.reverse.reduce({ "not" => [rewrite.(such_that_check["condition"])] }) do |body, i|
         { "forall" => { "name" => locals[i], "type" => action["choices"][i]["type"], "body" => body } }
       end
       index = ir["states"].length
       flag = { "var" => index }
       guard = [{ "not" => [flag] }]
-      guard << rewrite.(realization["guard"]) if realization["guard"]
+      guard << rewrite.(such_that_check["guard"]) if such_that_check["guard"]
       guard << none
       probe = {
-        "name" => "#{name}.unrealized",
+        "name" => "#{name}.infeasible",
         "params" => action["params"],
         "choices" => kept.map { |i| action["choices"][i].merge(action["choices"][i].key?("in") ? { "in" => rewrite.(action["choices"][i]["in"]) } : {}) },
         "guard" => { "all" => guard },
@@ -196,9 +196,9 @@ module Fmspec
       }
       probe["source"] = action["source"] if action["source"]
       ir.merge(
-        "states" => ir["states"] + [{ "id" => index, "name" => "#{name}.unrealized", "type" => { "bool" => {} }, "initial" => { "bool" => false } }],
+        "states" => ir["states"] + [{ "id" => index, "name" => "#{name}.infeasible", "type" => { "bool" => {} }, "initial" => { "bool" => false } }],
         "actions" => ir["actions"] + [probe],
-        "invariants" => (ir["invariants"] || []) + [{ "name" => REALIZATION, "expr" => { "not" => [flag] } }]
+        "invariants" => (ir["invariants"] || []) + [{ "name" => FEASIBLE, "expr" => { "not" => [flag] } }]
       )
     end
 
@@ -245,7 +245,7 @@ module Fmspec
     end
 
     # 仕様が意図どおりに働いているかを、一度に調べる（docs/plans/audit.md）。`check`、`dead_actions`、`reachability`、
-    # `vacuity`、`realizability`、`liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
+    # `vacuity`、`feasibility`、`liveness` を実行し、所見を重さ別にまとめた `Audit` を返す。`ok?` は、反例などの失敗がないこと
     # （`strict: true` なら、実行できない操作や打ち切られた探索もないこと）。仕様の正しさの保証ではない。
     #
     # `max_states`、`max_time_ms`、`max_eval_depth`、`max_eval_calls` は、すべての検査に渡す。`check` だけに渡す条件

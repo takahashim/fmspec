@@ -636,6 +636,6 @@ builder.such_that_takes_the_next_state: 'action %{name}: such_that takes a block
 builder.such_that_is_given_twice: 'action %{name}: only one such_that is allowed; join the conditions with &&'
 builder.such_that_requires_modifies: 'action %{name}: such_that constrains the state variables in modifies; write modifies first'
 builder.contract_methods_only_in_action: '%{name}: %{what} can only be used in action, not in process steps or migrations'
-model.realizability_undeclared: 'these actions have no such_that: %{unknown}'
-audit.contract_is_unrealizable: action %{name} has an unrealizable contract; in a reachable state no value of its modifies variables satisfies such_that
-audit.realizability_hit_an_evaluation_error: checking whether the contract of action %{name} is realizable hit an evaluation error
+model.feasibility_undeclared: 'these actions have no such_that: %{unknown}'
+audit.contract_is_infeasible: action %{name} has an infeasible contract; in a reachable state no value of its modifies variables satisfies such_that
+audit.feasibility_hit_an_evaluation_error: checking whether the contract of action %{name} is feasible hit an evaluation error

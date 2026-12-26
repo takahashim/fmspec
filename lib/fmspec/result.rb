@@ -72,19 +72,19 @@ module Fmspec
     def reason = @result.reason
   end
 
-  # `Model#realizability` の結果。契約が実現できない状況に到達すれば :unrealizable で、`trace` の最後のステップ
-  # （`操作.unrealized`）の引数と内部選択が、どの modifies の値も such_that を満たさない入力である。
-  # 到達できないことを判定ゲートが検査すれば :realizable。上限で判定できなければ :unknown。
-  class Realizability < Reachability
+  # `Model#feasibility` の結果。契約が満たせない状況に到達すれば :infeasible で、`trace` の最後のステップ
+  # （`操作.infeasible`）の引数と内部選択が、どの modifies の値も such_that を満たさない入力である。
+  # 到達できないことを判定ゲートが検査すれば :feasible。上限で判定できなければ :unknown。
+  class Feasibility < Reachability
     def status
       case super
-      when :reached then :unrealizable
-      when :unreachable then :realizable
+      when :reached then :infeasible
+      when :unreachable then :feasible
       else super
       end
     end
 
-    %i[realizable unrealizable].each do |state|
+    %i[feasible infeasible].each do |state|
       define_method(:"#{state}?") { status == state }
     end
   end
