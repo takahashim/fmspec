@@ -1041,9 +1041,9 @@ module Fmspec
       nil
     end
 
-    # 状態を変えないことを明示する。
-    def unchanged
-      nil
+    # 引数のない unchanged はなくした（docs/plans/naming.md の3）。update を書かない状態変数は変わらないので、何も書かなくてよい。
+    def unchanged(*)
+      raise BuildError, Fmspec::Messages.t(:"builder.unchanged_is_removed", name: @name)
     end
 
     # 内部選択を宣言する。`allowed = choose(bool)` と操作のブロックの文として書き、代入先の局所変数の名前を

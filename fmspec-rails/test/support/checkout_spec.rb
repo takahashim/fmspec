@@ -51,7 +51,6 @@ Checkout = Fmspec.define(:checkout) do
       returns(result) { :success }
     end
     on_reject do
-      unchanged
       returns(result) { :forbidden }
     end
     preserves :charges, :fulfillments

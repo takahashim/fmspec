@@ -76,7 +76,6 @@ class IrTest < Minitest::Test
           returns(result) { :success }
         end
         on_reject do
-          unchanged
           returns(result) { :forbidden }
         end
         preserves :owner

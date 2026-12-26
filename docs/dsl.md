@@ -176,7 +176,6 @@ end
 |---|---|
 | `guard { 式 }` | 遷移の有効性。複数書くと、すべてが真のときに有効になる。省略すれば常に有効 |
 | `update(:名前) { 式 }` | 状態更新。同時代入で、式は遷移前の状態で評価する。書かなかった変数は維持する。1つの状態変数には1つだけ書ける |
-| `unchanged` | 状態を変えないことの明示 |
 | `名前 = choose(型)` | 内部選択。型の代わりに `domain { 式 }` を渡すと、その式（SetかList）の要素から選ぶ |
 | `returns(型) { 式 }` | 出力。型は省略でき、省略すると式から決まる（整数は範囲なし）。出力の型は bool、整数、列挙型に限る |
 | `名前 = expr { 式 }` | 名前付きの式（「名前付きの式」） |
@@ -287,7 +286,6 @@ action :cancel, user: 0..1 do |s, user|
     returns(result) { :success }
   end
   on_reject do
-    unchanged
     returns(result) { :forbidden }
   end
 end
@@ -298,7 +296,7 @@ end
 `guard` と違い、受理条件が偽でも遷移は有効で、状態と出力が検査の対象になる。
 
 - `accept_if` は1つだけ書ける。`on_accept` と `on_reject` は、`accept_if` の後に書く。
-- `on_accept` と `on_reject` の中に書けるのは、`update`、`returns`、`unchanged` である。
+- `on_accept` と `on_reject` の中に書けるのは、`update` と `returns` である。拒否の枝で状態を変えないなら、`update` を書かない。
 - 出力は、`on_accept` と `on_reject` の両方に書く。
 
 ### 次の値を条件で書く
@@ -985,7 +983,7 @@ Checkout.check.trace.steps.map(&:action)
 | メソッド | 内容 |
 |---|---|
 | `local(名前, 型, initial: 値, durable: true)` | `:restart` のクラッシュで初期値に戻らないローカル変数。ジョブの引数のように、永続化された値にあたる |
-| `on_crash { \|s\| ... }` | クラッシュで環境に起きること。`update`、`unchanged`、`choose`、`guard`、`expr`、`ensures`、`preserves` を使える。ブロックの書き方は `step` と同じ。`returns`、`accept_if`、`goto` は使えず、ローカル変数は更新できない |
+| `on_crash { \|s\| ... }` | クラッシュで環境に起きること。`update`、`choose`、`guard`、`expr`、`ensures`、`preserves` を使える。ブロックの書き方は `step` と同じ。`returns`、`accept_if`、`goto` は使えず、ローカル変数は更新できない |
 
 ```ruby
 process :worker, count: 2, crash: :abort do |id|

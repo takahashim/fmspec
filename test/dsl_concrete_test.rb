@@ -223,7 +223,6 @@ class DslConcreteTest < Minitest::Test
           returns(outcome) { :success }
         end
         on_reject do
-          unchanged
           returns(outcome) { :forbidden }
         end
         ensures(:only_owner) { |after, out| implies(out == :success, after.order == :cancelled) }
@@ -605,7 +604,7 @@ class DslConcreteTest < Minitest::Test
         update(:failures) { s.failures + 1 }
       end
 
-      action(:idle) { |_s| unchanged }
+      action(:idle) { |_s| }
 
       responds(:processed, within: 2, counting: %i[work fail]) do
         trigger :enqueue

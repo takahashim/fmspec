@@ -146,7 +146,7 @@ class BindingHelpersTest < Minitest::Test
   Pair = Fmspec.define(:pair_helpers) do
     state :sum, int(0..2), initial: 0
     process :worker, count: 2 do
-      step(:load) { |_s| unchanged }
+      step(:load) { |_s| }
       step(:store) { |s| update(:sum) { s.sum + 1 } }
     end
   end
@@ -198,7 +198,7 @@ class ScaffoldRailsTest < Minitest::Test
   Spec = Fmspec.define(:scaffold_rails) do
     state :count, int(0..3), initial: 0
     process :worker, count: 2 do
-      step(:load) { |_s| unchanged }
+      step(:load) { |_s| }
       step(:store) { |s| update(:count) { s.count + 1 } }
     end
     action :reset do |_s|

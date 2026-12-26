@@ -22,7 +22,6 @@ class AuditTest < Minitest::Test
       if flaky
         action :spin do |s|
           guard { s.n == 1 }
-          unchanged
         end
         leads_to(:finish) do
           trigger { |s| s.n == 1 }

@@ -49,7 +49,7 @@ module Fmspec
       end
 
       # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは状態を受け取り、
-      # `update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
+      # `update`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
       def on_crash(&block)
         raise BuildError, Fmspec::Messages.t(:"process.on_crash_of_process_requires_a", name: @name) unless block
         raise BuildError, Fmspec::Messages.t(:"process.process_only_one_on_crash_is", name: @name) if @crash
@@ -215,7 +215,7 @@ module Fmspec
       end
     end
 
-    # クラッシュの遷移で使うメソッド。`on_crash` のブロックを、`action` のメソッドのうち update、unchanged、choose、guard、
+    # クラッシュの遷移で使うメソッド。`on_crash` のブロックを、`action` のメソッドのうち update、choose、guard、
     # ensures、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
     #
     # - `:abort` なら、プログラムカウンタを `:crashed` にする。

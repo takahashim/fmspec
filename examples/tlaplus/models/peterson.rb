@@ -11,11 +11,11 @@ Fmspec.define(:peterson) do
   process :worker, count: 2 do |id|
     this = id + 1
     other = this == 1 ? 2 : 1
-    step(:a0) { |_s| unchanged }
+    step(:a0) { |_s| }
     step(:a1) { |s| update(:c) { s.c.put(this, true) } }
     step(:a2) { |_s| update(:turn) { other } }
     step(:a3) { |s| guard { !s.c[other] || s.turn == this } }
-    step(:cs) { |_s| unchanged }
+    step(:cs) { |_s| }
     step(:a4) do |s|
       update(:c) { s.c.put(this, false) }
       goto :a0

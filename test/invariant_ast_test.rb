@@ -1305,7 +1305,7 @@ class InvariantAstTest < Minitest::Test
     # インスタンスの数は宣言から得るので、数が変わっても同じソースで済む。
     counts = [1, 3].map do |count|
       Fmspec.define(:workers) do
-        process(:worker, count: count) { |_id| step(:run) { |_s| unchanged } }
+        process(:worker, count: count) { |_id| step(:run) { |_s| } }
         invariant(:i) { |s| s.worker.count { |w| w.done } <= 3 }
       end.to_ir["invariants"][0]["expr"]["le"][0]
     end

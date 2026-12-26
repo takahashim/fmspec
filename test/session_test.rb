@@ -26,12 +26,10 @@ class SessionTest < Minitest::Test
 
       action :approve do |s|
         guard { s.phase == :a }
-        unchanged
       end
 
       action :cancel do |s|
         guard { s.phase == :b }
-        unchanged
       end
 
       # 両候補に共通の自己ループ。

@@ -447,7 +447,6 @@ class DslGenerator
       %w[on_accept on_reject].each do |branch|
         chosen = targets.select { chance(0.7) }
         inner = chosen.map { |n, t| "update(:#{n}) { #{typed(t, scope, 2)} }" }
-        inner << "unchanged" if inner.empty?
         inner << returns(out, declared, scope) if out
         body << "#{branch} do"
         body.concat(inner.map { |l| "  #{l}" })

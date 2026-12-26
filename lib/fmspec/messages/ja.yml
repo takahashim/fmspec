@@ -633,6 +633,7 @@ builder.such_that_requires_a_block: '操作 %{name}: such_that にはブロッ�
 builder.such_that_takes_the_next_state: '操作 %{name}: such_that のブロックは、遷移後の状態を1つだけ受け取ります（such_that { |t| ... }）'
 builder.such_that_is_given_twice: '操作 %{name}: such_that は1つだけ書けます。条件は && でつなぎます'
 builder.such_that_requires_modifies: '操作 %{name}: such_that は modifies に挙げた状態変数を絞る条件です。modifies を書いてください'
+builder.unchanged_is_removed: '操作 %{name}: unchanged はなくなりました。update を書かない状態変数は変わらないので、何も書かなくてよいです（変わらないことを検査するなら preserves を書きます）'
 builder.contract_methods_only_in_action: '%{name}: %{what} は action の中でだけ使えます（プロセスのステップと移行では使えません）'
 model.feasibility_undeclared: 'such_that のない操作です: %{unknown}'
 audit.contract_is_infeasible: 操作 %{name} の契約は満たせない。到達できる状態で、modifies の状態変数のどの値も such_that を満たさない

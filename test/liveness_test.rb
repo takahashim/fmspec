@@ -22,7 +22,6 @@ class LivenessTest < Minitest::Test
       if flaky
         action :retry_job do |s|
           guard { s.queued }
-          unchanged
         end
       end
       terminal { |s| s.done }

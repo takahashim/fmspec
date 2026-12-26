@@ -1103,7 +1103,6 @@ module ConcreteDsl
     end
 
     def enum(name, *labels) = @model.enum(name, *labels)
-    def unchanged = nil
 
     def choose(domain)
       @choices << [ConcreteDsl.choice_name(caller_locations(1, 1).first), domain]

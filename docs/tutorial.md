@@ -309,7 +309,6 @@ Retry = Fmspec.define(:retry_forever) do
 
   action :retry_job do |s|
     guard { s.queued }
-    unchanged
   end
 
   terminal { |s| s.done }

@@ -573,7 +573,6 @@ action :cancel, user: UserId, order: OrderId do |s, user, order|
     returns(result) { :success }
   end
   on_reject do
-    unchanged
     returns(result) { :forbidden }
   end
 end

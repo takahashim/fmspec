@@ -635,6 +635,7 @@ builder.such_that_requires_a_block: 'action %{name}: such_that requires a block'
 builder.such_that_takes_the_next_state: 'action %{name}: such_that takes a block with one parameter, the next state (such_that { |t| ... })'
 builder.such_that_is_given_twice: 'action %{name}: only one such_that is allowed; join the conditions with &&'
 builder.such_that_requires_modifies: 'action %{name}: such_that constrains the state variables in modifies; write modifies first'
+builder.unchanged_is_removed: 'action %{name}: unchanged was removed; state variables without update keep their values, so write nothing (use preserves to check that a variable is unchanged)'
 builder.contract_methods_only_in_action: '%{name}: %{what} can only be used in action, not in process steps or migrations'
 model.feasibility_undeclared: 'these actions have no such_that: %{unknown}'
 audit.contract_is_infeasible: action %{name} has an infeasible contract; in a reachable state no value of its modifies variables satisfies such_that

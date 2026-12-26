@@ -23,7 +23,7 @@ module CrashExamples
 
         process :job, crash: :restart, crash_at: %i[pay], **options do |id|
           # 決済サービスへの問い合わせ。ここで落ちうる（タイムアウトで例外になる）。
-          step(:pay) { |_s| unchanged }
+          step(:pay) { |_s| }
           step(:save) { |_s| update(:order) { :paid } }
           if variant == :after_discard
             # 再試行が尽きたあとのクラッシュ（ジョブを捨てるとき）にだけ、注文を failed にする。

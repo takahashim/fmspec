@@ -208,7 +208,7 @@ class CrashMbtTest < Minitest::Test
 
     plain = Fmspec.define(:plain) do
       state :n, int(0..1), initial: 0
-      process(:p) { step(:a) { |_s| unchanged } }
+      process(:p) { step(:a) { |_s| } }
     end
     error = assert_raises(Fmspec::BuildError) do
       plain.bind do

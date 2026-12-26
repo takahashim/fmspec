@@ -133,7 +133,7 @@ class CrashTest < Minitest::Test
       state :runs, int(0..3), initial: 0
       process :job, crash: :restart, max_crashes: 2, crash_at: %i[run] do
         step(:run) { |s| update(:runs) { s.runs + 1 } }
-        step(:finish) { |_s| unchanged }
+        step(:finish) { |_s| }
       end
       invariant(:runs_bounded) { |s| s.runs <= s.job[0].crashes + 1 }
     end
@@ -149,7 +149,7 @@ class CrashTest < Minitest::Test
       process :job, crash: :restart, retries: 2 do
         local :tmp, int(0..1), initial: 0
         step(:a) { |_s| update(:tmp) { 1 } }
-        step(:b) { |_s| unchanged }
+        step(:b) { |_s| }
       end
       invariant(:tries) { |s| implies(s.job[0].crashed, s.job[0].crashes == 2) }
     end
@@ -164,7 +164,7 @@ class CrashTest < Minitest::Test
     # 再試行の回数を超えて落ちる実行も検査する。
     stuck = Fmspec.define(:never_done) do
       state :n, int(0..1), initial: 0
-      process(:job, crash: :restart, retries: 1, crash_at: %i[a]) { step(:a) { |_s| unchanged } }
+      process(:job, crash: :restart, retries: 1, crash_at: %i[a]) { step(:a) { |_s| } }
       invariant(:not_discarded) { |s| !s.job[0].crashed }
     end
     assert_equal %i[job[0].crash job[0].crash], stuck.check.trace.steps.map(&:action)
@@ -194,8 +194,8 @@ class CrashTest < Minitest::Test
       Fmspec.define(:bad) do
         state :n, int(0..1), initial: 0
         process :p, **options do
-          step(:a) { |_s| unchanged }
-          step(:b) { |_s| unchanged }
+          step(:a) { |_s| }
+          step(:b) { |_s| }
           instance_exec(&extra) if extra
         end
       end
@@ -209,7 +209,7 @@ class CrashTest < Minitest::Test
     assert_raises(Fmspec::BuildError) { define.call(crash: :abort, retries: 1) }
     assert_raises(Fmspec::BuildError) { define.call(retries: 1) }
     assert_raises(Fmspec::BuildError) { define.call(crash_at: %i[b]) }
-    assert_raises(Fmspec::BuildError) { define.call { on_crash { |_s| unchanged } } }
+    assert_raises(Fmspec::BuildError) { define.call { on_crash { |_s| } } }
     { "returns" => -> { returns { true } }, "accept_if" => -> { accept_if { true } },
       "goto" => -> { goto(:a) { true } } }.each do |word, body|
       error = assert_raises(Fmspec::BuildError) { define.call(crash: :abort, crash_at: %i[b]) { on_crash { |_s| instance_exec(&body) } } }
@@ -222,20 +222,20 @@ class CrashTest < Minitest::Test
         state :n, int(0..1), initial: 0
         process :p, crash: :abort do
           local :x, bool, initial: false
-          step(:a) { |_s| unchanged }
-          step(:b) { |_s| unchanged }
+          step(:a) { |_s| }
+          step(:b) { |_s| }
           on_crash { |_s| update(:x) { true } }
         end
       end
     end
     assert_match(/action p\[0\]\.crash: local variable x cannot be updated in on_crash/, error.message)
-    assert_raises(Fmspec::BuildError) { define.call { step(:crash) { |_s| unchanged } } }
+    assert_raises(Fmspec::BuildError) { define.call { step(:crash) { |_s| } } }
     assert_raises(Fmspec::BuildError) { define.call { local :crashes, bool, initial: false } }
 
     one_step = lambda do |**options|
       Fmspec.define(:one) do
         state :n, int(0..1), initial: 0
-        process(:p, **options) { step(:a) { |_s| unchanged } }
+        process(:p, **options) { step(:a) { |_s| } }
       end
     end
     error = assert_raises(Fmspec::BuildError) { one_step.call(crash: :abort) }
@@ -246,8 +246,8 @@ class CrashTest < Minitest::Test
       Fmspec.define(:refs) do
         state :n, int(0..1), initial: 0
         process(:p, crash: :restart) do
-          step(:a) { |_s| unchanged }
-          step(:b) { |_s| unchanged }
+          step(:a) { |_s| }
+          step(:b) { |_s| }
         end
         invariant(:x) { |s| s.p[0].crashed }
       end
@@ -293,7 +293,7 @@ class CrashTest < Minitest::Test
       process :job, crash: :restart do
         local :slot, int(0..2), initial_in: [0, 2]
         step(:take) { |_s| update(:slot) { 1 } }
-        step(:done_with) { |_s| unchanged }
+        step(:done_with) { |_s| }
         on_crash do |s|
           guard { s.budget > 0 }
           update(:budget) { s.budget - 1 }

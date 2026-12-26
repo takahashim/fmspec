@@ -29,7 +29,7 @@ class JobLockTest < Minitest::Test
     state :held, bool, initial: false
     process :job, crash: :abort do
       step(:lock) { |_s| update(:held) { true } }
-      step(:work) { |_s| unchanged }
+      step(:work) { |_s| }
       step(:unlock) { |_s| update(:held) { false } }
       on_crash { |_s| update(:held) { false } }
     end

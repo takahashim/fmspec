@@ -1619,14 +1619,14 @@ class InvariantAstCheckTest < Minitest::Test
     models = {
       "公開引数" => lambda do
         Fmspec.define(:numbers) do
-          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          process(:worker, count: 2) { |_id| step(:a) { |_s| } }
           action(:look, i: 0..1) { |s, i| guard { s.worker[i].done } }
         end
       end,
       "expr の名前" => lambda do
         Fmspec.define(:numbers) do
           state :k, int(0..1), initial: 0
-          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          process(:worker, count: 2) { |_id| step(:a) { |_s| } }
           action(:look) do |s|
             k = expr { s.k }
             guard { s.worker[k].done }
@@ -1635,7 +1635,7 @@ class InvariantAstCheckTest < Minitest::Test
       end,
       "整数でない構築時の値" => lambda do
         Fmspec.define(:numbers) do
-          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          process(:worker, count: 2) { |_id| step(:a) { |_s| } }
           which = :first
           invariant(:x) { |s| s.worker[which].done }
         end
@@ -1643,7 +1643,7 @@ class InvariantAstCheckTest < Minitest::Test
       "量化の束縛変数" => lambda do
         Fmspec.define(:numbers) do
           state :m, map_of(int(0..1), bool), initial: { 0 => false, 1 => false }
-          process(:worker, count: 2) { |_id| step(:a) { |_s| unchanged } }
+          process(:worker, count: 2) { |_id| step(:a) { |_s| } }
           invariant(:x) { |s| forall(s.m) { |i| s.worker[i].done } }
         end
       end
@@ -1712,7 +1712,7 @@ class InvariantAstCheckTest < Minitest::Test
         process :worker, count: 1 do |_id|
           local :seen, bool, initial: false
           step(:a, &body)
-          step(:b) { |_s| unchanged }
+          step(:b) { |_s| }
         end
       end
     end
@@ -2084,6 +2084,6 @@ class InvariantAstCheckTest < Minitest::Test
   end
 
   def test_models_without_expression_blocks_have_no_checks
-    assert_equal({}, model { action(:idle) { |_s| unchanged } }.ast_checks)
+    assert_equal({}, model { action(:idle) { |_s| } }.ast_checks)
   end
 end

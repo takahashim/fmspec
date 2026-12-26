@@ -203,7 +203,7 @@ class ComposeTest < Minitest::Test
 
     other_type = Fmspec.define(:other) do
       state :n, int(0..3), initial: 0
-      action(:take, quantity: 1..3) { |_s, _quantity| unchanged }
+      action(:take, quantity: 1..3) { |_s, _quantity| }
     end
     error = assert_raises(Fmspec::BuildError) do
       Fmspec.compose(:bad, stock: stock, other: other_type) { sync :x, stock: :reserve, other: :take }

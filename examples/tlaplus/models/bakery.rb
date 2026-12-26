@@ -26,7 +26,7 @@ Fmspec.define(:bakery) do
     local :nxt, procs, initial: 1
     # unchecked が空なら、選ぶ値は使わない。
 
-    step(:ncs) { |_s| unchanged }
+    step(:ncs) { |_s| }
 
     step(:e1) do |s|
       again = choose(bool)
@@ -75,7 +75,7 @@ Fmspec.define(:bakery) do
       goto :w1
     end
 
-    step(:cs) { |_s| unchanged }
+    step(:cs) { |_s| }
 
     step(:exit) do |s|
       again = choose(bool)

@@ -93,6 +93,7 @@ fmspec では、`update` を書かない状態変数は変わらないので、�
 - `unchanged` をなくし、書けば `BuildError` で「何も書かなくてよい」と案内する。
 - 今の主な使い道は、拒否の枝で状態を変えないことを示す `on_reject { unchanged }` である。これは `on_reject {}` と書く。
 - 変えないことを検査したいなら、今と同じく `preserves :x` を書く。Dafny の `ensures unchanged(x)` にあたる。
+- fmspec-rails のテストと例も書き直す。
 
 `preserves` を `unchanged :x` に改める案もある。
 `unchanged` は、TLA+ では遷移を定める述語の一部で、検査ではない。

@@ -45,8 +45,8 @@ class DslTest < Minitest::Test
     rejected(/state variable n is already defined/) { state :n, bool, initial: true }
     rejected(/constant n is already defined/) { constant :n, 1 }
     rejected(/action a is already defined as action/) do
-      action(:a) { |_s| unchanged }
-      action(:a) { |_s| unchanged }
+      action(:a) { |_s| }
+      action(:a) { |_s| }
     end
     rejected(/invariant i is already defined as invariant/) do
       invariant(:i) { |_s| true }
@@ -98,7 +98,7 @@ class DslTest < Minitest::Test
       end
     end
     rejected(/the block of action a takes \|s, x, y\|/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
-    rejected(/parameter x of action a: a type is required \(int\(0\.\.3\), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range\): \[1, 2\]/) { action(:a, x: [1, 2]) { |_s, _x| unchanged } }
+    rejected(/parameter x of action a: a type is required \(int\(0\.\.3\), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range\): \[1, 2\]/) { action(:a, x: [1, 2]) { |_s, _x| } }
     rejected(/action a: parameter x is already defined/) { action(:a, x: 0..1) { |_s, _x| x = choose(bool) } }
     rejected(/action a: returns is given more than once/) do
       action :a do |s|
@@ -115,8 +115,13 @@ class DslTest < Minitest::Test
     rejected(/body of transition contract e: an expression of bool is required, but this is an expression of int/) { action(:a) { |_s| ensures(:e) { |after| after.n } } }
   end
 
+  def test_unchanged_is_removed
+    rejected(/action a: unchanged was removed/) { action(:a) { |_s| unchanged } }
+    rejected(/action a: unchanged was removed/) { action(:a) { |_s| unchanged(:n) } }
+  end
+
   def test_accept_and_reject
-    rejected(/write accept_if before on_accept/) { action(:a) { |_s| on_accept { unchanged } } }
+    rejected(/write accept_if before on_accept/) { action(:a) { |_s| on_accept {} } }
     rejected(/only one accept_if is allowed/) do
       action :a do |s|
         accept_if { s.on }
@@ -199,7 +204,6 @@ class DslTest < Minitest::Test
           int(0..2)
         )
         guard { allowed && victim > 0 }
-        unchanged
       end
     end
     assert_equal %w[allowed victim], model.to_ir["actions"][0]["choices"].map { |c| c["name"] }

@@ -76,7 +76,7 @@ Checkout.check.trace.steps.map(&:action)
 | メソッド | 内容 |
 |---|---|
 | `local(名前, 型, initial: 値, durable: true)` | `:restart` のとき、クラッシュしても初期値に戻さないローカル変数。ジョブの引数のように、永続化された値にあたる。既定は `false` |
-| `on_crash { \|s\| ... }` | クラッシュの遷移の中身。`update`、`unchanged`、`choose`、`guard`、`ensures`、`preserves` を使える。`returns`、`accept_if`、`goto` は使えない |
+| `on_crash { \|s\| ... }` | クラッシュの遷移の中身。`update`、`choose`、`guard`、`ensures`、`preserves` を使える。`returns`、`accept_if`、`goto` は使えない |
 
 `on_crash` は、クラッシュで環境に起きることを書く。
 たとえば、接続が切れるとDBがadvisory lockを解放する。

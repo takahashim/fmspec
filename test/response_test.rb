@@ -27,7 +27,6 @@ class ResponseTest < Minitest::Test
       # 時間だけが進む。
       action :tick do |s|
         guard { !s.done }
-        unchanged
       end
       terminal { |s| s.done } if terminal
       responds(:processed, within: within, counting: counting, on_terminal: on_terminal) do
@@ -146,7 +145,7 @@ class ResponseTest < Minitest::Test
       error = assert_raises(Fmspec::BuildError) do
         Fmspec.define(:bad) do
           state :x, int(0..1), initial: 0
-          action(:a) { |_s| unchanged }
+          action(:a) { |_s| }
           instance_eval(&block)
         end
       end

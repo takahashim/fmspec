@@ -158,10 +158,10 @@ class ProcessTest < Minitest::Test
         state :x, int(0..1), initial: 0
         process(:p) { local :x, int(0..1), initial: 0 }
       },
-      /the step names and order of process p must be the same for every instance/ => proc { process(:p, count: 2) { |id| step(:"s#{id}") { |_s| unchanged } } },
+      /the step names and order of process p must be the same for every instance/ => proc { process(:p, count: 2) { |id| step(:"s#{id}") { |_s| } } },
       /the program counter cannot be changed by update\. Use goto/ => proc { process(:p) { step(:a) { |_s| update(:pc) { :done } } } },
       /the instance index of process p must be in 0\.\.0: 1/ => proc {
-        process(:p) { step(:a) { |_s| unchanged } }
+        process(:p) { step(:a) { |_s| } }
         invariant(:x) { |s| s.p[1].done }
       }
     }

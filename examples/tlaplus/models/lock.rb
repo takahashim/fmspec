@@ -7,12 +7,12 @@ Fmspec.define(:lock) do
   state :lock, int(0..1), initial: 1
 
   process :worker, count: 2 do |_id|
-    step(:l0) { |_s| unchanged }
+    step(:l0) { |_s| }
     step(:l1) do |s|
       guard { s.lock == 1 }
       update(:lock) { 0 }
     end
-    step(:cs) { |_s| unchanged }
+    step(:cs) { |_s| }
     step(:l2) do |_s|
       update(:lock) { 1 }
       goto :l0
