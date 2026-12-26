@@ -161,9 +161,9 @@ builder.accept_if_of_action_accept_if: 'accept_if of action %{name}: accept_if t
 builder.action_only_one_accept_if_is: 'action %{name}: only one accept_if is allowed'
 builder.accept_if_of_action: accept_if of action %{name}
 builder.choice_of_action: 'choice of action %{name}: %{location}'
-builder.write_choose_type_instead_of_choose: "%{head}: write %{domain} = choose(type) instead of choose(:%{domain3}, type). The name of the local variable being assigned becomes the name of the choice"
-builder.choose_takes_a_type_or_domain: "%{head}: choose takes a type or domain { ... }"
-builder.the_same_choose_ran_more_than: "%{head}: the same choose ran more than once. Write choose as a statement directly in the block of %{ast_owner}, run exactly once"
+builder.write_one_of_type_instead_of_one_of: "%{head}: write %{domain} = one_of(type) instead of one_of(:%{domain3}, type). The name of the local variable being assigned becomes the name of the choice"
+builder.one_of_takes_a_type_or_domain: "%{head}: one_of takes a type or domain { ... }"
+builder.the_same_one_of_ran_more_than: "%{head}: the same one_of ran more than once. Write one_of as a statement directly in the block of %{ast_owner}, run exactly once"
 builder.choice_of_action_2: choice %{name3} of action %{name}
 builder.choice_domain_of_action_a_block: 'choice domain of action %{name}: a block is required'
 builder.choice_domain_of_action_domain_takes: 'choice domain of action %{name}: domain takes no arguments'
@@ -327,11 +327,11 @@ invariant_ast.write_expr_in_the_action_block: "%{head}: write expr in the action
 invariant_ast.the_expression_of_expr_cannot_contain: "%{head}: the expression of expr cannot contain a block (quantifier or iteration)"
 invariant_ast.the_expression_of_expr_cannot_reference: "%{head}: the expression of expr cannot reference the name being defined, %{write}"
 invariant_ast.the_block_parameter_inside_the_action: "%{head}: the block parameter %{node} inside the action clashes with a name referenced by the expression of expr %{write}. Use another name"
-invariant_ast.choose_can_be_used_only_when: "%{head}: choose can be used only when Ruby runs with the Prism parser (with --parser=parse.y, the name cannot be decided from the call position)"
-invariant_ast.cannot_read_the_call_position_of: "%{head}: cannot read the call position of choose. Write choose in the same file as the Fmspec.define block"
+invariant_ast.one_of_can_be_used_only_when: "%{head}: one_of can be used only when Ruby runs with the Prism parser (with --parser=parse.y, the name cannot be decided from the call position)"
+invariant_ast.cannot_read_the_call_position_of: "%{head}: cannot read the call position of one_of. Write one_of in the same file as the Fmspec.define block"
 invariant_ast.node_numbers_of_the_syntax_tree: "%{head}: node numbers of the syntax tree differ between the running Ruby and the prism gem (%{prism_version}). Use the prism gem of the same version as the Prism built into Ruby"
-invariant_ast.cannot_identify_the_choose_call_in: "%{head}: cannot identify the choose call in the syntax tree of the loaded source"
-invariant_ast.write_choose_directly_in_the_block: "%{head}: write choose directly in the block of %{owner}, as a statement name = choose(type)"
+invariant_ast.cannot_identify_the_one_of_call_in: "%{head}: cannot identify the one_of call in the syntax tree of the loaded source"
+invariant_ast.write_one_of_directly_in_the_block: "%{head}: write one_of directly in the block of %{owner}, as a statement name = one_of(type)"
 invariant_ast.it_is_attached_to: " (it is attached to %{name})"
 invariant_ast.the_block_is_not_attached_directly: "%{head}: the block is not attached directly to %{method}%{through}. %{direct}"
 invariant_ast.call_without_a_receiver: "%{head}: call %{method} without a receiver"
@@ -411,7 +411,7 @@ invariant_ast.local_variable: local variable %{name}
 invariant_ast.is_assigned_more_than_once_so: "%{what} is assigned more than once, so its value cannot be embedded. Assign it once"
 invariant_ast.has_no_assignment_that_decides_its: "%{what} has no assignment that decides its value, so it cannot be embedded. Assign it exactly once, as a statement of the scope that declares the variable (block, method or file)"
 invariant_ast.the_assignment_to_is_inside_a: The assignment to %{what} is inside a condition or a loop, or written with ||=, so it may not have run, so its value cannot be embedded. Assign it as a statement of the scope that declares the variable (block, method or file), in the form name = value
-invariant_ast.holds_the_state_parameters_or_choices: "%{what} holds the state, parameters or choices of the action block. From an expression block, reference them by the block parameters and by the local variables assigned with name = choose(type)"
+invariant_ast.holds_the_state_parameters_or_choices: "%{what} holds the state, parameters or choices of the action block. From an expression block, reference them by the block parameters and by the local variables assigned with name = one_of(type)"
 invariant_ast.holds_the_enum_write_a_quantifier: "%{what} holds the enum %{value}. Write a quantifier range as the symbol of the type name, as in forall(:%{value3}), and a label as a bare symbol such as :%{value4} (the type is decided by the other side)"
 invariant_ast.holds_a_type_write_a_value: "%{what} holds a type. Write a value as a literal, not as type.value(value) (the type is decided by the other side)"
 invariant_ast.the_value_of_cannot_be_embedded: the value of %{what} (%{value}) cannot be embedded. Only integers, symbols, true, false, nil, Sets of those (other than nil), and Hashes with symbol keys and such values can be embedded
@@ -635,6 +635,7 @@ builder.such_that_requires_a_block: 'action %{name}: such_that requires a block'
 builder.such_that_takes_the_next_state: 'action %{name}: such_that takes a block with one parameter, the next state (such_that { |t| ... })'
 builder.such_that_is_given_twice: 'action %{name}: only one such_that is allowed; join the conditions with &&'
 builder.such_that_requires_modifies: 'action %{name}: such_that constrains the state variables in modifies; write modifies first'
+builder.choose_is_renamed: 'action %{name}: choose was renamed to one_of; write name = one_of(type)'
 builder.unchanged_is_removed: 'action %{name}: unchanged was removed; state variables without update keep their values, so write nothing (use preserves to check that a variable is unchanged)'
 builder.contract_methods_only_in_action: '%{name}: %{what} can only be used in action, not in process steps or migrations'
 model.feasibility_undeclared: 'these actions have no such_that: %{unknown}'

@@ -49,7 +49,7 @@ module Fmspec
       end
 
       # クラッシュの遷移の中身。`process` に `crash:` を書いたときだけ使える。ブロックは状態を受け取り、
-      # `update`、`choose`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
+      # `update`、`one_of`、`guard`、`ensures`、`preserves` で、クラッシュで環境に起きることを書く。
       def on_crash(&block)
         raise BuildError, Fmspec::Messages.t(:"process.on_crash_of_process_requires_a", name: @name) unless block
         raise BuildError, Fmspec::Messages.t(:"process.process_only_one_on_crash_is", name: @name) if @crash
@@ -58,7 +58,7 @@ module Fmspec
         nil
       end
 
-      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じメソッド（guard、update、choose、
+      # atomic なステップ。ブロックは状態を受け取り、`action` のブロックと同じメソッド（guard、update、one_of、
       # returns、accept_if、ensures など）に加えて、`goto` と `goto` を使える。公開引数は持たない。
       def step(name, &block)
         raise BuildError, Fmspec::Messages.t(:"process.step_of_process_requires_a_block", name: @name, name3: name) unless block
@@ -215,7 +215,7 @@ module Fmspec
       end
     end
 
-    # クラッシュの遷移で使うメソッド。`on_crash` のブロックを、`action` のメソッドのうち update、choose、guard、
+    # クラッシュの遷移で使うメソッド。`on_crash` のブロックを、`action` のメソッドのうち update、one_of、guard、
     # ensures、preserves で書く。プログラムカウンタとローカル変数は、クラッシュの方式に従って展開が更新する。
     #
     # - `:abort` なら、プログラムカウンタを `:crashed` にする。
@@ -313,7 +313,7 @@ module Fmspec
         candidates = entry[:initial_in].map { |node| Expr.new(node, kind) }
         return candidates[0] if candidates.length == 1
 
-        value = choose!(name, entry[:type])
+        value = one_of!(name, entry[:type])
         @reset_guards << Expr.new({ "any" => candidates.map { |c| value.eq(c).node } }, :bool)
         value
       end

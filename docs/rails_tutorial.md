@@ -127,7 +127,7 @@ end
 ## 2. 仕様を書く
 
 注文の決済を、有限の状態と遷移として書く。
-決済サービスの応答は、ジョブが決められないので、内部選択（`choose`）で、取りうる応答のすべてを試す。
+決済サービスの応答は、ジョブが決められないので、内部選択（`one_of`）で、取りうる応答のすべてを試す。
 
 ```ruby
 Checkout = Fmspec.define(:checkout) do
@@ -143,7 +143,7 @@ Checkout = Fmspec.define(:checkout) do
 
   # ワーカーが決済ジョブを実行する。応答は、決済サービスが決める。
   action :run_job do |s|
-    response = choose(enum(:response, :ok, :declined, :timeout_charged))
+    response = one_of(enum(:response, :ok, :declined, :timeout_charged))
     guard { s.queued && (response != :declined || s.charges == 0) }
     charged = expr { response == :ok || response == :timeout_charged }
     update(:queued) { response == :timeout_charged } # タイムアウトは、再試行される

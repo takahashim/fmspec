@@ -176,7 +176,7 @@ end
 |---|---|
 | `guard { 式 }` | 遷移の有効性。複数書くと、すべてが真のときに有効になる。省略すれば常に有効 |
 | `update(:名前) { 式 }` | 状態更新。同時代入で、式は遷移前の状態で評価する。書かなかった変数は維持する。1つの状態変数には1つだけ書ける |
-| `名前 = choose(型)` | 内部選択。型の代わりに `domain { 式 }` を渡すと、その式（SetかList）の要素から選ぶ |
+| `名前 = one_of(型)` | 内部選択。型の代わりに `domain { 式 }` を渡すと、その式（SetかList）の要素から選ぶ |
 | `returns(型) { 式 }` | 出力。型は省略でき、省略すると式から決まる（整数は範囲なし）。出力の型は bool、整数、列挙型に限る |
 | `名前 = expr { 式 }` | 名前付きの式（「名前付きの式」） |
 | `ensures(:名前) { \|t, out\| 式 }` | 遷移契約。この操作のすべての有効な遷移で成り立つべき事後条件 |
@@ -184,12 +184,12 @@ end
 | `modifies :名前, ...` | 次の値を式ではなく条件で決める状態変数（「次の値を条件で書く」） |
 | `such_that { \|t\| 式 }` | `modifies` の状態変数の次の値が満たす条件（「次の値を条件で書く」） |
 
-ブロックを受け取るメソッド（`guard`、`update`、`returns`、`expr`、`ensures`、`choose` の `domain`）のブロックは式ブロックで、本体は式1つである。
+ブロックを受け取るメソッド（`guard`、`update`、`returns`、`expr`、`ensures`、`one_of` の `domain`）のブロックは式ブロックで、本体は式1つである。
 `ensures` 以外のブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、内部選択と expr の名前を、そのままの名前で参照する。
 
 - 式ブロックを受け取るメソッドは、操作のブロックに直接書く。ほかのブロックの中や、別のメソッドからは呼べない（`update` と `returns` は、「受理と拒否」の `on_accept` と `on_reject` の中にも書ける）。
-- 内部選択は、`allowed = choose(bool)` のように、操作のブロックの直下の文で局所変数に一度だけ代入して参照する。代入先の局所変数の名前が、内部選択の名前になる。
-  `choose` は、呼び出しの位置の構文木の節点から代入の文を探す。そのため、Ruby を Prism のパーサーで動かしている必要がある（Ruby 3.4 以降の既定。`--parser=parse.y` では拒否する）。
+- 内部選択は、`allowed = one_of(bool)` のように、操作のブロックの直下の文で局所変数に一度だけ代入して参照する。代入先の局所変数の名前が、内部選択の名前になる。
+  `one_of` は、呼び出しの位置の構文木の節点から代入の文を探す。そのため、Ruby を Prism のパーサーで動かしている必要がある（Ruby 3.4 以降の既定。`--parser=parse.y` では拒否する）。
 - `update` の引数は、更新する状態変数の名前のシンボルリテラル1つである。
 - 操作のブロックの中で、ブロックの引数に代入すると拒否する。
 
@@ -217,13 +217,13 @@ end
 result = enum(:result, :success, :forbidden)
 
 action :request, id: 7..7 do |_s, _id|
-  allowed = choose(bool)
+  allowed = one_of(bool)
   returns(result) { allowed ? :success : :forbidden }
   ensures(:succeeds) { |_t, out| out == :success }
 end
 ```
 
-内部選択のドメインは、`i = choose(domain { s.unchecked })` のように `domain` のブロックで書ける。
+内部選択のドメインは、`i = one_of(domain { s.unchecked })` のように `domain` のブロックで書ける。
 このブロックは `guard` と同じく引数を取らず、それより前の内部選択も参照できる。
 
 遷移契約のブロックは、遷移後の状態と、出力を宣言した操作なら出力を引数に取る。
@@ -250,7 +250,7 @@ expr の式は参照した位置で変換するので、型は参照した位置
 
 ```ruby
 action :purchase, quantity: 1..2 do |s, quantity|
-  extra = choose(int(0..1))
+  extra = one_of(int(0..1))
   total = expr { s.sold + quantity }
   more = expr { total + extra }
   guard { more <= const(:CAPACITY) }
@@ -895,7 +895,7 @@ Counter.check.trace.steps.map(&:action)
 | メソッド | 内容 |
 |---|---|
 | `local(名前, 型, initial: 値)` | ローカル変数。`initial_in:` も書ける。状態変数や定数と同じ名前は使えない |
-| `step(名前) { \|s\| ... }` | ステップ。ブロックには `action` のブロックと同じメソッド（`guard`、`update`、`choose`、`returns`、`accept_if`、`ensures`、`expr` など）に加えて `goto` を書ける。公開引数は持たない |
+| `step(名前) { \|s\| ... }` | ステップ。ブロックには `action` のブロックと同じメソッド（`guard`、`update`、`one_of`、`returns`、`accept_if`、`ensures`、`expr` など）に加えて `goto` を書ける。公開引数は持たない |
 | `goto :行き先` | 次に実行するステップを変える。`goto :done` でプロセスを終える |
 | `goto(:行き先) { 条件 }` | 条件が真のときだけ、次に実行するステップを変える。ブロックの書き方は `guard` と同じ |
 
@@ -914,7 +914,7 @@ PlusCal と違い、同じステップの `update` の結果は条件に現れ�
 
 ```ruby
 step(:loop) do |s|
-  can_eat = choose(bool)
+  can_eat = one_of(bool)
   goto(:eat) { s.hungry && can_eat }
   goto(:think) { !s.hungry }
   goto :loop
@@ -983,7 +983,7 @@ Checkout.check.trace.steps.map(&:action)
 | メソッド | 内容 |
 |---|---|
 | `local(名前, 型, initial: 値, durable: true)` | `:restart` のクラッシュで初期値に戻らないローカル変数。ジョブの引数のように、永続化された値にあたる |
-| `on_crash { \|s\| ... }` | クラッシュで環境に起きること。`update`、`choose`、`guard`、`expr`、`ensures`、`preserves` を使える。ブロックの書き方は `step` と同じ。`returns`、`accept_if`、`goto` は使えず、ローカル変数は更新できない |
+| `on_crash { \|s\| ... }` | クラッシュで環境に起きること。`update`、`one_of`、`guard`、`expr`、`ensures`、`preserves` を使える。ブロックの書き方は `step` と同じ。`returns`、`accept_if`、`goto` は使えず、ローカル変数は更新できない |
 
 ```ruby
 process :worker, count: 2, crash: :abort do |id|
@@ -1400,7 +1400,7 @@ puts Counter.binding_scaffold(const: "Counter")
 # end
 ```
 
-- 内部選択（`choose`）を持つ操作は、`command(:pay, inject: [:ok]) { |c, n:, ok:| ... }` の形で、内部選択を `inject:` に並べ、キーワード引数に受ける。実装が決める選択は、`inject:` から外す。
+- 内部選択（`one_of`）を持つ操作は、`command(:pay, inject: [:ok]) { |c, n:, ok:| ... }` の形で、内部選択を `inject:` に並べ、キーワード引数に受ける。実装が決める選択は、`inject:` から外す。
 - 本体は `raise NotImplementedError` である。`NotImplementedError` は `StandardError` ではないので、検査は TODO の位置で止まり、成功として扱われない。
 - 操作の結合し忘れは、これまでどおり `bind` が `BuildError` で指摘する。雛形は、すべての操作とプロセスのステップを含む。
 - プロセスのプログラムカウンタとローカル変数、有界応答性のモニタは、観測の候補に含めない。`ghost` は注記する。

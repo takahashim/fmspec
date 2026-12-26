@@ -18,7 +18,7 @@ class ResponseTest < Minitest::Test
         update(:queued) { true }
       end
       action :work do |s|
-        ok = choose(bool)
+        ok = one_of(bool)
         guard { s.queued && (ok || s.tries < 2) }
         update(:queued) { !ok }
         update(:done) { ok }

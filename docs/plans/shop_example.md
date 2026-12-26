@@ -14,7 +14,7 @@ lexer_kit は、関数の再帰、展開する定義、定数の表、`with` に
 一方、lexer_kit が使わない機能は、どれも小さな例とテストでしか確かめていない。
 
 - 並行するプロセスとクラッシュ（`process`、`crash:`、`on_crash`）
-- 内部選択（`choose`）と動的ドメイン
+- 内部選択（`one_of`）と動的ドメイン
 - 有界応答性（`responds`）
 - 移行（`migration`）
 - モデル合成（`Fmspec.compose`）と詳細化の検査（`Fmspec.refinement`）
@@ -89,7 +89,7 @@ test/shop_example_test.rb
 
 - 実装は、依存のない素の Ruby にする。Rails との結合は fmspec-rails の例が受け持つので、ここでは持ち込まない。
 - 抽象モデルは、`Fmspec.compose` で部品を合成して作る。部品の操作を `sync` で同期させ、仕様をまたぐ不変条件を合成した仕様に書く。
-- 具体モデルは `Fmspec.define` で書く。リクエストを `crash: :abort` のプロセス、支払いのジョブとリレーを `crash: :restart` のプロセスにする。決済サービスの結果は `choose` で選ぶ。
+- 具体モデルは `Fmspec.define` で書く。リクエストを `crash: :abort` のプロセス、支払いのジョブとリレーを `crash: :restart` のプロセスにする。決済サービスの結果は `one_of` で選ぶ。
 - 記法は改訂後のもの（`function`、`if`、`expr`、本体の途中の値、`int(a...b)`）で書き、定数の名前は大文字にする。
 
 ## 規模と時間の目安

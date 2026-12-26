@@ -221,7 +221,7 @@ Idempotent.check(deadlock: true).status # => :verified
 ## 6. 外部サービスの応答を選ぶ
 
 決済サービスの応答は、ジョブが決められない。
-`choose` で、取りうる応答のすべてを試す。
+`one_of` で、取りうる応答のすべてを試す。
 
 ```ruby
 Gateway = Fmspec.define(:gateway) do
@@ -229,7 +229,7 @@ Gateway = Fmspec.define(:gateway) do
   state :status, enum(:status, :pending, :paid, :failed), initial: :pending
 
   action :pay do |s|
-    response = choose(enum(:response, :ok, :declined, :timeout_charged))
+    response = one_of(enum(:response, :ok, :declined, :timeout_charged))
     guard { s.status == :pending }
     update(:charges) { response == :declined ? s.charges : min(s.charges + 1, 2) }
     update(:status) { response == :ok ? :paid : (response == :declined ? :failed : s.status) }
@@ -246,7 +246,7 @@ result.trace.steps.map { |s| [s.action, s.choices] }
 
 `timeout_charged` は、決済は行われたのに、応答がタイムアウトしたことを表す。
 状態は `pending` のままなので、`pay` をもう一度実行でき、決済が2回になる。
-`choose` の名前（`response`）は、代入先の局所変数の名前から決まる。
+`one_of` の名前（`response`）は、代入先の局所変数の名前から決まる。
 
 ## 7. 応答の期限と、いつか必ず
 
@@ -267,7 +267,7 @@ Jobs = Fmspec.define(:jobs) do
   end
 
   action :work do |s|
-    ok = choose(bool)
+    ok = one_of(bool)
     guard { s.queued && (ok || s.tries < 2) } # 失敗は2回まで
     update(:queued) { !ok }
     update(:done) { ok }

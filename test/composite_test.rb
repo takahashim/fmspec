@@ -216,7 +216,7 @@ class CompositeTest < Minitest::Test
       end
 
       action :leave do |s|
-        victim = choose(domain { s.seated })
+        victim = one_of(domain { s.seated })
         update(:waiting) { s.waiting.add(victim) }
         update(:seated) { s.seated.first == victim ? s.seated.shift : s.seated.pop }
       end

@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-# 実行中の Ruby に組み込みの Prism と同じ版の prism gem を使う。VM の節点の番号（choose の名前の解決に使う）と、
+# 実行中の Ruby に組み込みの Prism と同じ版の prism gem を使う。VM の節点の番号（one_of の名前の解決に使う）と、
 # 写しの構文木の番号は、同じ版でそろえる。版が違うと番号がずれうるので、新しい版の gem が入っていても、
 # 組み込みと同じ版（デフォルト gem）を優先する。見つからないか、別の版を読み込み済みなら、そのまま require する
-# （番号が合わなければ、choose が BuildError にする）。
+# （番号が合わなければ、one_of が BuildError にする）。
 begin
   builtin = Gem::Specification.find_all_by_name("prism").find(&:default_gem?)
   gem "prism", "= #{builtin.version}" if builtin
@@ -202,7 +202,7 @@ module Fmspec
     # `Builder#domain` が返す、動的ドメインのブロックと呼び出し位置。ブロックは、操作を組み立てるときに変換する。
     Domain = Struct.new(:block, :location)
 
-    # 操作のブロックの中の `ActionBuilder#domain` が返す、内部選択のドメインの式とブロックの射影。choose が受け取る。
+    # 操作のブロックの中の `ActionBuilder#domain` が返す、内部選択のドメインの式とブロックの射影。one_of が受け取る。
     ChoiceDomain = Struct.new(:expr, :projection)
 
     # `ActionBuilder` が domain のブロックを変換する。ブロックは |状態, 前の公開引数...| を受け取る。
@@ -710,7 +710,7 @@ module Fmspec
       BRANCHED = %i[update returns].freeze
 
       # 操作の式ブロック（guard など）を含む操作のブロックの、外側の名前。引数（状態と公開引数）は書き換えられておらず、
-      # 内部選択の局所変数は `名前 = choose(...)` の1回だけ代入されていること。
+      # 内部選択の局所変数は `名前 = one_of(...)` の1回だけ代入されていること。
       # `chain` は、式ブロックを含むブロックの列（[`enclosing_block`]）。
       # `owner` は式ブロックを直接書くブロックのメソッド名（:action、:step、:on_crash）。
       # プロセスのステップかクラッシュの遷移（`step`）なら、それを含む process のブロックの引数の名前を
@@ -799,17 +799,17 @@ module Fmspec
 
       def choice_write?(node)
         value = node.is_a?(Prism::LocalVariableWriteNode) && node.value
-        value.is_a?(Prism::CallNode) && value.name == :choose && value.receiver.nil?
+        value.is_a?(Prism::CallNode) && value.name == :one_of && value.receiver.nil?
       end
 
-      # `choose` を呼んだ位置 `location` の、代入先の局所変数の名前と、呼び出しの節点。
+      # `one_of` を呼んだ位置 `location` の、代入先の局所変数の名前と、呼び出しの節点。
       #
       # 実行時の節点の番号（`node_id_for_backtrace_location`）で、写しの Prism の構文木の節点を探す。番号が Prism の
       # 節点と一致するのは、Ruby のコードを Prism でコンパイルしたときだけなので、そうでなければ拒否する。
-      # 節点は、`owner` のブロックの直下の文 `名前 = choose(...)` の右辺でなければならない。
+      # 節点は、`owner` のブロックの直下の文 `名前 = one_of(...)` の右辺でなければならない。
       def choice_name(snapshot, location, owner, head)
         unless RUBY_DESCRIPTION.include?("+PRISM")
-          raise BuildError, Fmspec::Messages.t(:"invariant_ast.choose_can_be_used_only_when", head: head)
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.one_of_can_be_used_only_when", head: head)
         end
         id = begin
           location && RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
@@ -829,16 +829,16 @@ module Fmspec
           raise BuildError, Fmspec::Messages.t(:"invariant_ast.node_numbers_of_the_syntax_tree", head: head, prism_version: Prism::VERSION)
         end
         call = snapshot.node(id)
-        unless call.is_a?(Prism::CallNode) && call.name == :choose &&
+        unless call.is_a?(Prism::CallNode) && call.name == :one_of &&
                (call.location.start_line..call.location.end_line).cover?(location.lineno)
-          raise InternalError, Fmspec::Messages.t(:"invariant_ast.cannot_identify_the_choose_call_in", head: head)
+          raise InternalError, Fmspec::Messages.t(:"invariant_ast.cannot_identify_the_one_of_call_in", head: head)
         end
 
         parent, block = enclosing_block(program, call)&.last
         statements = block&.body.is_a?(Prism::StatementsNode) ? block.body.body : []
         write = statements.find { |statement| statement.is_a?(Prism::LocalVariableWriteNode) && statement.value.equal?(call) }
         unless write && receiverless?(parent, block, owner)
-          raise BuildError, Fmspec::Messages.t(:"invariant_ast.write_choose_directly_in_the_block", head: head, owner: owner)
+          raise BuildError, Fmspec::Messages.t(:"invariant_ast.write_one_of_directly_in_the_block", head: head, owner: owner)
         end
         [write.name, call]
       end

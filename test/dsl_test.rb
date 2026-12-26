@@ -99,7 +99,7 @@ class DslTest < Minitest::Test
     end
     rejected(/the block of action a takes \|s, x, y\|/) { action(:a, x: 0..1, y: bool) { |s, x| guard { s.on } } }
     rejected(/parameter x of action a: a type is required \(int\(0\.\.3\), bool, enum, tuple, record, option, set_of, map_of, list_of, or an integer range\): \[1, 2\]/) { action(:a, x: [1, 2]) { |_s, _x| } }
-    rejected(/action a: parameter x is already defined/) { action(:a, x: 0..1) { |_s, _x| x = choose(bool) } }
+    rejected(/action a: parameter x is already defined/) { action(:a, x: 0..1) { |_s, _x| x = one_of(bool) } }
     rejected(/action a: returns is given more than once/) do
       action :a do |s|
         returns { s.n }
@@ -113,6 +113,10 @@ class DslTest < Minitest::Test
       action(:a) { |_s| returns { :red } }
     end
     rejected(/body of transition contract e: an expression of bool is required, but this is an expression of int/) { action(:a) { |_s| ensures(:e) { |after| after.n } } }
+  end
+
+  def test_choose_is_renamed
+    rejected(/action a: choose was renamed to one_of/) { action(:a) { |_s| choose(bool) } }
   end
 
   def test_unchanged_is_removed
@@ -189,18 +193,18 @@ class DslTest < Minitest::Test
     end
     rejected(/has no value/) do
       action :a do |_s|
-        c = choose(bool)
+        c = one_of(bool)
         c.to_s
       end
     end
   end
 
-  # 内部選択の名前は、`名前 = choose(型)` の代入先の局所変数の名前になる。
+  # 内部選択の名前は、`名前 = one_of(型)` の代入先の局所変数の名前になる。
   def test_choice_names_come_from_the_assignment
     model = base do
       action :a do |s|
-        allowed = choose(bool)
-        victim = choose(
+        allowed = one_of(bool)
+        victim = one_of(
           int(0..2)
         )
         guard { allowed && victim > 0 }
@@ -209,7 +213,7 @@ class DslTest < Minitest::Test
     assert_equal %w[allowed victim], model.to_ir["actions"][0]["choices"].map { |c| c["name"] }
   end
 
-  # choose の名前は、VM の節点の番号で写しの構文木を引いて決める。番号の付け方が写しと違えば、名前を決めずに拒否する。
+  # one_of の名前は、VM の節点の番号で写しの構文木を引いて決める。番号の付け方が写しと違えば、名前を決めずに拒否する。
   def test_choice_names_need_the_same_node_numbering
     snapshot = Fmspec::InvariantAST::Snapshot.take(__FILE__, anchor: proc { 1 })
     assert snapshot.numbered?
@@ -219,26 +223,26 @@ class DslTest < Minitest::Test
     refute Fmspec::InvariantAST::Snapshot.new(snapshot.path, File.binread(__FILE__), nil).numbered?
     original = Fmspec::InvariantAST::Snapshot.instance_method(:numbered?)
     Fmspec::InvariantAST::Snapshot.define_method(:numbered?) { false }
-    rejected(/node numbers of the syntax tree differ/) { action(:a) { |_s| x = choose(bool) } }
+    rejected(/node numbers of the syntax tree differ/) { action(:a) { |_s| x = one_of(bool) } }
   ensure
     Fmspec::InvariantAST::Snapshot.define_method(:numbered?, original) if original
   end
 
   def test_choice_errors
-    rejected(/write x = choose\(type\) instead of choose\(:x, type\)/) { action(:a) { |_s| x = choose(:x, bool) } }
-    rejected(/choose takes a type or domain/) { action(:a) { |_s| x = choose(bool, bool) } }
-    rejected(/choose takes a type or domain/) { action(:a) { |_s| x = choose } }
-    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) do
-      action(:a) { |_s| (x = choose(bool)) if true }
+    rejected(/write x = one_of\(type\) instead of one_of\(:x, type\)/) { action(:a) { |_s| x = one_of(:x, bool) } }
+    rejected(/one_of takes a type or domain/) { action(:a) { |_s| x = one_of(bool, bool) } }
+    rejected(/one_of takes a type or domain/) { action(:a) { |_s| x = one_of } }
+    rejected(/write one_of directly in the block of action, as a statement name = one_of\(type\)/) do
+      action(:a) { |_s| (x = one_of(bool)) if true }
     end
-    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) { action(:a) { |_s| choose(bool) } }
-    rejected(/write choose directly in the block of action, as a statement name = choose\(type\)/) do
-      action(:a) { |_s| [1].each { x = choose(bool) } }
+    rejected(/write one_of directly in the block of action, as a statement name = one_of\(type\)/) { action(:a) { |_s| one_of(bool) } }
+    rejected(/write one_of directly in the block of action, as a statement name = one_of\(type\)/) do
+      action(:a) { |_s| [1].each { x = one_of(bool) } }
     end
-    rejected(/the same choose ran more than once\. Write choose as a statement directly in the block of action, run exactly once/) do
+    rejected(/the same one_of ran more than once\. Write one_of as a statement directly in the block of action, run exactly once/) do
       runs = 0
       action :a do |_s|
-        x = choose(bool)
+        x = one_of(bool)
         redo if (runs += 1) < 2
       end
     end

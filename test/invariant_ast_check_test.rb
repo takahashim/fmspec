@@ -806,14 +806,14 @@ class InvariantAstCheckTest < Minitest::Test
       state :items, set_of(item), initial: Set[:a, :b]
       state :seen, set_of(item), initial: Set[]
       action :swap do |s|
-        x = choose(domain { s.items })
-        y = choose(domain { s.seen.add(x) })
+        x = one_of(domain { s.items })
+        y = one_of(domain { s.seen.add(x) })
         update(:items) { s.items.delete(x) }
         update(:seen) { s.seen.add(y) }
       end
       process :worker, count: 2 do |id|
         step(:pick) do |s|
-          z = choose(domain { id == 0 ? s.items : s.seen })
+          z = one_of(domain { id == 0 ? s.items : s.seen })
           update(:seen) { s.seen.add(z) }
         end
       end
@@ -846,7 +846,7 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:choices) do
           state :items, set_of(int(0..2)), initial: Set[0]
           action :drop do |s|
-            x = choose(domain(:x) { s.items })
+            x = one_of(domain(:x) { s.items })
             update(:items) { s.items.delete(x) }
           end
         end
@@ -855,7 +855,7 @@ class InvariantAstCheckTest < Minitest::Test
         Fmspec.define(:choices) do
           state :n, int(0..2), initial: 0
           action :drop do |s|
-            x = choose(domain { s.n })
+            x = one_of(domain { s.n })
             update(:n) { x }
           end
         end
@@ -886,7 +886,7 @@ class InvariantAstCheckTest < Minitest::Test
       state :sold, int(0..4), initial: 0
       state :open, bool, initial: true
       action :purchase, quantity: 1..2, gift: bool do |s, quantity, gift|
-        allowed = choose(bool)
+        allowed = one_of(bool)
         guard { s.sold + quantity <= 4 && (gift || allowed) }
         guard { s.open }
         update(:sold) { s.sold + quantity }
@@ -960,7 +960,7 @@ class InvariantAstCheckTest < Minitest::Test
   def store_ast
     store do
       action :purchase, quantity: 1..2 do |s, quantity|
-        allowed = choose(bool)
+        allowed = one_of(bool)
         accept_if { s.sold + quantity <= 4 && allowed }
         on_accept do
           update(:sold) { s.sold + quantity }
@@ -1042,7 +1042,7 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:counter) do
       state :sold, int(0..4), initial: 0
       action :purchase, quantity: 1..2 do |s, quantity|
-        allowed = choose(bool)
+        allowed = one_of(bool)
         guard { s.sold + quantity <= 4 }
         update(:sold) { allowed ? s.sold + quantity : s.sold }
         returns(bool) { allowed }
@@ -1661,7 +1661,7 @@ class InvariantAstCheckTest < Minitest::Test
       process :worker, count: 2 do |_id|
         local :seen, bool, initial: false
         step(:a) do |s|
-          again = choose(bool)
+          again = one_of(bool)
           goto(:a) { again && s.n < 2 }
           goto(:c) { s.seen }
           update(:n) { s.n < 3 ? s.n + 1 : s.n }
@@ -1813,7 +1813,7 @@ class InvariantAstCheckTest < Minitest::Test
     Fmspec.define(:lets) do
       state :n, int(0..5), initial: 0
       action :add, k: 1..2 do |s, k|
-        extra = choose(int(0..1))
+        extra = one_of(int(0..1))
         total = expr { s.n + k }
         more = expr { total + extra }
         guard { more <= 5 }

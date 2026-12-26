@@ -82,6 +82,8 @@ victim = one_of(domain { s.users })
 - 宣言を書いた局所変数の名前が内部選択の名前になる規則（notation_revision.md の5）は、変えない。
 - 文書の「内部選択」という語と、IR の `choices` は変えない。
 - binding の `inject:` は変えない。
+- `choose` を書けば、`one_of` に改めたことを `BuildError` で案内する。
+- Verus の `choose|x|`（Rust の中核の証明）は、fmspec の DSL と関係がないので変えない。
 
 ### 3. 引数のない `unchanged` をなくす
 
@@ -137,7 +139,6 @@ fmspec の拒否は、例外だけでなく戻り値でも合図でき、合図�
 
 ## 順序
 
-1（`feasibility`）は入れたばかりで、使っている所が少ないので、最初に行う。
-2（`one_of`）は、テストと例と文書の書き直しが最も多い。
-3は小さい。
-拒否の宣言は、名前を決めたあとで rejection_check.md の段階1から実装する。
+1、3、2の順に、1つずつコミットして変えた。
+2は、テストと例と文書の書き直しが最も多いので、最後にした。
+拒否の宣言は、rejection_check.md の段階1から `rejects_unless` の名前で実装する。

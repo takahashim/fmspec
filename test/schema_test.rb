@@ -64,7 +64,7 @@ class SchemaTest < Minitest::Test
       end
 
       action :leave, u: domain { |s| s.seen } do |s, u|
-        victim = choose(domain { s.seen })
+        victim = one_of(domain { s.seen })
         guard { !const(:staff).include?(u) && s.who.some? }
         update(:seen) { s.seen.delete(victim) }
         update(:who) { nil }

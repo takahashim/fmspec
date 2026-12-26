@@ -36,7 +36,7 @@ class MigrationTest < Minitest::Test
       end
 
       action :write do |s|
-        by_new = choose(bool)
+        by_new = one_of(bool)
         guard { s.writes < 2 && (by_new ? s.new_instances > 0 : s.new_instances < 2) }
         version = expr { s.writes + 1 }
         update(:writes) { version }
@@ -45,7 +45,7 @@ class MigrationTest < Minitest::Test
       end
 
       action :backfill do |s|
-        ok = choose(bool)
+        ok = one_of(bool)
         guard { s.rename.during(:dual_write) && !s.backfilled }
         update(:new_name) { ok ? s.old_name : s.new_name }
         update(:backfilled) { ok }

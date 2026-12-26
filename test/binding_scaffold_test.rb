@@ -52,7 +52,7 @@ class BindingScaffoldTest < Minitest::Test
 Choosy = Fmspec.define(:scaffold_choosy) do
   state :x, int(0..2), initial: 0
   action :pay, n: 1..2 do |s, n|
-    ok = choose(bool)
+    ok = one_of(bool)
     update(:x) { ok ? n : s.x }
   end
 end

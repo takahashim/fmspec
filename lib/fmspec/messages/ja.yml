@@ -161,9 +161,9 @@ builder.accept_if_of_action_accept_if: '操作 %{name} の accept_if: accept_if 
 builder.action_only_one_accept_if_is: '操作 %{name}: accept_if は1つだけ書けます'
 builder.accept_if_of_action: 操作 %{name} の accept_if
 builder.choice_of_action: '操作 %{name} の内部選択: %{location}'
-builder.write_choose_type_instead_of_choose: "%{head}: choose(:%{domain}, 型) は、%{domain3} = choose(型) と書きます。代入先の局所変数の名前が、内部選択の名前になります"
-builder.choose_takes_a_type_or_domain: "%{head}: choose の引数は、型か domain { ... } の1つです"
-builder.the_same_choose_ran_more_than: "%{head}: 同じ choose が2回以上実行されました。choose は、%{ast_owner} のブロックの直下に、1回だけ実行される文として書きます"
+builder.write_one_of_type_instead_of_one_of: "%{head}: one_of(:%{domain}, 型) は、%{domain3} = one_of(型) と書きます。代入先の局所変数の名前が、内部選択の名前になります"
+builder.one_of_takes_a_type_or_domain: "%{head}: one_of の引数は、型か domain { ... } の1つです"
+builder.the_same_one_of_ran_more_than: "%{head}: 同じ one_of が2回以上実行されました。one_of は、%{ast_owner} のブロックの直下に、1回だけ実行される文として書きます"
 builder.choice_of_action_2: 操作 %{name} の内部選択 %{name3}
 builder.choice_domain_of_action_a_block: '操作 %{name} の内部選択のドメイン: ブロックが必要です'
 builder.choice_domain_of_action_domain_takes: '操作 %{name} の内部選択のドメイン: domain は引数を取りません'
@@ -327,11 +327,11 @@ invariant_ast.write_expr_in_the_action_block: "%{head}: expr は、操作のブ�
 invariant_ast.the_expression_of_expr_cannot_contain: "%{head}: expr の式には、ブロック（量化や繰り返し）を書けません"
 invariant_ast.the_expression_of_expr_cannot_reference: "%{head}: expr の式は、定義する名前 %{write} を参照できません"
 invariant_ast.the_block_parameter_inside_the_action: "%{head}: 操作の中のブロックの引数 %{node} は、expr %{write} の式が参照する名前と重なっています。別の名前にします"
-invariant_ast.choose_can_be_used_only_when: "%{head}: choose は、Ruby を Prism のパーサーで動かしたときだけ使えます（--parser=parse.y では、呼び出しの位置から名前を決められません）"
-invariant_ast.cannot_read_the_call_position_of: "%{head}: choose の呼び出しの位置を読めません。choose は、Fmspec.define のブロックと同じファイルに書きます"
+invariant_ast.one_of_can_be_used_only_when: "%{head}: one_of は、Ruby を Prism のパーサーで動かしたときだけ使えます（--parser=parse.y では、呼び出しの位置から名前を決められません）"
+invariant_ast.cannot_read_the_call_position_of: "%{head}: one_of の呼び出しの位置を読めません。one_of は、Fmspec.define のブロックと同じファイルに書きます"
 invariant_ast.node_numbers_of_the_syntax_tree: "%{head}: 実行中の Ruby と prism gem（%{prism_version}）で、構文木の節点の番号が一致しません。Ruby に組み込みの Prism と同じ版の prism gem を使います"
-invariant_ast.cannot_identify_the_choose_call_in: "%{head}: choose の呼び出しを、読み込んだソースの構文木で特定できません"
-invariant_ast.write_choose_directly_in_the_block: "%{head}: choose は、%{owner} のブロックの直下に、名前 = choose(型) の文として書きます"
+invariant_ast.cannot_identify_the_one_of_call_in: "%{head}: one_of の呼び出しを、読み込んだソースの構文木で特定できません"
+invariant_ast.write_one_of_directly_in_the_block: "%{head}: one_of は、%{owner} のブロックの直下に、名前 = one_of(型) の文として書きます"
 invariant_ast.it_is_attached_to: "（%{name} に付いています）"
 invariant_ast.the_block_is_not_attached_directly: "%{head}: ブロックが %{method} に直接付いていません%{through}。%{direct}"
 invariant_ast.call_without_a_receiver: "%{head}: %{method} は受け手を付けずに呼びます"
@@ -411,7 +411,7 @@ invariant_ast.local_variable: ローカル変数 %{name}
 invariant_ast.is_assigned_more_than_once_so: "%{what} は2回以上代入されているので、値を埋め込めません。代入を1回にします"
 invariant_ast.has_no_assignment_that_decides_its: "%{what} に値を決める代入がないので、値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、1回だけ代入します"
 invariant_ast.the_assignment_to_is_inside_a: "%{what} への代入は、条件や繰り返しの中にあるか、||= などで書いていて、実行されたとは限らないので、値を埋め込めません。変数を宣言したスコープ（ブロック、メソッド、ファイル）の文として、名前 = 値 の形で代入します"
-invariant_ast.holds_the_state_parameters_or_choices: "%{what} には、操作のブロックの状態、引数、内部選択が入っています。式ブロックからは、ブロックの引数と、名前 = choose(型) で代入した局所変数の名前で参照します"
+invariant_ast.holds_the_state_parameters_or_choices: "%{what} には、操作のブロックの状態、引数、内部選択が入っています。式ブロックからは、ブロックの引数と、名前 = one_of(型) で代入した局所変数の名前で参照します"
 invariant_ast.holds_the_enum_write_a_quantifier: "%{what} には列挙型 %{value} が入っています。量化の範囲は forall(:%{value3}) のように型の名前のシンボルで、ラベルは :%{value4} のようにシンボルだけで書きます（型は相手から決まります）"
 invariant_ast.holds_a_type_write_a_value: "%{what} には型が入っています。値は、型.value(値) ではなく、値のリテラルで書きます（型は相手から決まります）"
 invariant_ast.the_value_of_cannot_be_embedded: "%{what} の値（%{value}）は埋め込めません。埋め込めるのは、整数、シンボル、true、false、nil と、nil 以外のそれらを要素とする Set、キーがシンボルで値がそれらの Hash です"
@@ -633,6 +633,7 @@ builder.such_that_requires_a_block: '操作 %{name}: such_that にはブロッ�
 builder.such_that_takes_the_next_state: '操作 %{name}: such_that のブロックは、遷移後の状態を1つだけ受け取ります（such_that { |t| ... }）'
 builder.such_that_is_given_twice: '操作 %{name}: such_that は1つだけ書けます。条件は && でつなぎます'
 builder.such_that_requires_modifies: '操作 %{name}: such_that は modifies に挙げた状態変数を絞る条件です。modifies を書いてください'
+builder.choose_is_renamed: '操作 %{name}: choose は one_of に改めました。名前 = one_of(型) と書きます'
 builder.unchanged_is_removed: '操作 %{name}: unchanged はなくなりました。update を書かない状態変数は変わらないので、何も書かなくてよいです（変わらないことを検査するなら preserves を書きます）'
 builder.contract_methods_only_in_action: '%{name}: %{what} は action の中でだけ使えます（プロセスのステップと移行では使えません）'
 model.feasibility_undeclared: 'such_that のない操作です: %{unknown}'

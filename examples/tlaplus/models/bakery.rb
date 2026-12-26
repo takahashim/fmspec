@@ -8,7 +8,7 @@
 #
 # PlusCal の either A or B は、内部選択した真偽値で A と B を選び、goto で行き先を分ける。
 # while (unchecked # {}) の本体の with (i \in unchecked) は、unchecked が空なら選ばずに次のラベルに進む。
-# DSL の choose は空のドメインでは遷移を持たないので、空のときだけ自分の番号を選ぶ範囲にする。
+# DSL の one_of は空のドメインでは遷移を持たないので、空のときだけ自分の番号を選ぶ範囲にする。
 # このとき更新はすべて元の値を保つので、遷移先は PlusCal と同じである。
 Fmspec.define(:bakery) do
   n = 2
@@ -29,7 +29,7 @@ Fmspec.define(:bakery) do
     step(:ncs) { |_s| }
 
     step(:e1) do |s|
-      again = choose(bool)
+      again = one_of(bool)
       update(:flag) { s.flag.put(me, again ? !s.flag[me] : true) }
       update(:unchecked) { again ? s.unchecked : others }
       update(:max) { again ? s.max : 0 }
@@ -37,7 +37,7 @@ Fmspec.define(:bakery) do
     end
 
     step(:e2) do |s|
-      i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
+      i = one_of(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = expr { s.unchecked.empty? }
       update(:unchecked) { empty ? s.unchecked : s.unchecked.delete(i) }
       update(:max) { empty || s.num[i] <= s.max ? s.max : s.num[i] }
@@ -45,22 +45,22 @@ Fmspec.define(:bakery) do
     end
 
     step(:e3) do |s|
-      again = choose(bool)
-      k = choose(nat)
+      again = one_of(bool)
+      k = one_of(nat)
       guard { again || k > s.max }
       update(:num) { s.num.put(me, k) }
       goto(:e3) { again }
     end
 
     step(:e4) do |s|
-      again = choose(bool)
+      again = one_of(bool)
       update(:flag) { s.flag.put(me, again ? !s.flag[me] : false) }
       update(:unchecked) { again ? s.unchecked : others }
       goto(:e4) { again }
     end
 
     step(:w1) do |s|
-      i = choose(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
+      i = one_of(domain { s.unchecked.empty? ? Set[me] : s.unchecked })
       empty = expr { s.unchecked.empty? }
       guard { empty || !s.flag[i] }
       update(:nxt) { empty ? s.nxt : i }
@@ -78,8 +78,8 @@ Fmspec.define(:bakery) do
     step(:cs) { |_s| }
 
     step(:exit) do |s|
-      again = choose(bool)
-      k = choose(nat)
+      again = one_of(bool)
+      k = one_of(nat)
       update(:num) { s.num.put(me, again ? k : 0) }
       goto(:exit) { again }
       goto :ncs

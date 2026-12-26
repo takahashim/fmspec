@@ -941,7 +941,7 @@ module Fmspec
     def enum(name, *labels) = @model.enum(name, *labels)
 
     # 遷移の有効性。複数書くと、すべてが真のときに有効になる。ブロックは実行せず、本体の式1つを IR に変換する。
-    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、`名前 = choose(...)` で
+    # ブロックは引数を取らず、操作のブロックの引数（状態と公開引数）と、`名前 = one_of(...)` で
     # 代入した内部選択を、そのままの名前で参照する。
     #
     #   action :purchase, quantity: 1..2 do |s, quantity|
@@ -1041,38 +1041,45 @@ module Fmspec
       nil
     end
 
+    # choose は one_of に改めた（docs/plans/naming.md の2）。
+    def choose(*, **)
+      raise BuildError, Fmspec::Messages.t(:"builder.choose_is_renamed", name: @name)
+    end
+
     # 引数のない unchanged はなくした（docs/plans/naming.md の3）。update を書かない状態変数は変わらないので、何も書かなくてよい。
     def unchanged(*)
       raise BuildError, Fmspec::Messages.t(:"builder.unchanged_is_removed", name: @name)
     end
 
-    # 内部選択を宣言する。`allowed = choose(bool)` と操作のブロックの文として書き、代入先の局所変数の名前を
+    # 内部選択を宣言する。`allowed = one_of(bool)` と操作のブロックの文として書き、代入先の局所変数の名前を
     # 内部選択の名前にする。式ブロックの中では、その名前で参照する。ドメインに domain を渡すと、その Set か List の
-    # 要素から選ぶ（`victim = choose(domain { s.users })`）。
+    # 要素から選ぶ（`victim = one_of(domain { s.users })`）。
+    #
+    # TLA+ の CHOOSE（決定的な選択）と区別するため、choose から改めた（docs/plans/naming.md の2）。
     #
     # 名前は、呼ばれた順ではなく、呼び出しの位置の構文木の節点で決める（docs/plans/notation_revision.md の5）。
-    def choose(domain = nil, *rest, **options)
+    def one_of(domain = nil, *rest, **options)
       location = caller_locations(1, 1)&.first
       head = Fmspec::Messages.t(:"builder.choice_of_action", name: @name, location: location && "#{location.path}:#{location.lineno}")
       if domain.is_a?(Symbol)
-        raise BuildError, Fmspec::Messages.t(:"builder.write_choose_type_instead_of_choose", head: head, domain: domain, domain3: domain)
+        raise BuildError, Fmspec::Messages.t(:"builder.write_one_of_type_instead_of_one_of", head: head, domain: domain, domain3: domain)
       end
-      raise BuildError, Fmspec::Messages.t(:"builder.choose_takes_a_type_or_domain", head: head) unless domain && rest.empty? && options.empty?
+      raise BuildError, Fmspec::Messages.t(:"builder.one_of_takes_a_type_or_domain", head: head) unless domain && rest.empty? && options.empty?
 
-      top_level!("choose")
+      top_level!("one_of")
       name, call = InvariantAST::Locator.choice_name(@model.ast_snapshot, location, ast_owner, head)
       if (@choice_calls ||= []).any? { |seen| seen.equal?(call) }
-        raise BuildError, Fmspec::Messages.t(:"builder.the_same_choose_ran_more_than", head: head, ast_owner: ast_owner)
+        raise BuildError, Fmspec::Messages.t(:"builder.the_same_one_of_ran_more_than", head: head, ast_owner: ast_owner)
       end
       @choice_calls << call
-      choose!(name, domain)
+      one_of!(name, domain)
       Placeholder.new(Fmspec::Messages.t(:"builder.choice_of_action_2", name: @name, name3: name))
     end
 
-    # 内部選択の動的ドメイン。choose の2つ目の引数に渡す。ブロックは guard と同じく
+    # 内部選択の動的ドメイン。one_of の2つ目の引数に渡す。ブロックは guard と同じく
     # 引数を取らず、操作のブロックの引数と、それより前の内部選択を代入した局所変数を参照する。
     #
-    #   i = choose(domain { s.unchecked })
+    #   i = one_of(domain { s.unchecked })
     def domain(*rest, **options, &block)
       location = caller_locations(1, 1)&.first
       raise BuildError, Fmspec::Messages.t(:"builder.choice_domain_of_action_a_block", name: @name) unless block
@@ -1158,7 +1165,7 @@ module Fmspec
                                                                                          location: location && "#{location.path}:#{location.lineno}")
         end
 
-        @modifies[index] = choose!(:"#{name}'", type)
+        @modifies[index] = one_of!(:"#{name}'", type)
         @always.updates[index] = @modifies[index]
       end
       nil
@@ -1247,7 +1254,7 @@ module Fmspec
     end
 
     # 内部選択を宣言し、その値の式を返す。domain は、型か domain。
-    def choose!(name, domain)
+    def one_of!(name, domain)
       taken = (@params + @choices).any? { |n, _| n == name.to_sym }
       raise BuildError, Fmspec::Messages.t(:"builder.action_parameter_is_already_defined", name: @name, name3: name) if taken
 

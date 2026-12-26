@@ -204,7 +204,7 @@ class DslConcreteTest < Minitest::Test
       state :x, int(0..0), initial: 0
 
       action :request, id: 7..7 do |_s, _id|
-        allowed = choose(bool)
+        allowed = one_of(bool)
         returns(result) { allowed ? :success : :forbidden }
         ensures(:succeeds) { |_after, out| out == :success }
       end
@@ -290,7 +290,7 @@ class DslConcreteTest < Minitest::Test
       end
 
       action :pick do |s|
-        u = choose(domain { s.waiting })
+        u = one_of(domain { s.waiting })
         update(:waiting) { s.waiting.delete(u) }
         update(:seated) { s.seated.push(u) }
       end
@@ -504,7 +504,7 @@ class DslConcreteTest < Minitest::Test
         step(:save) { |_s| update(:paid) { true } }
         step(:finish) { |s| guard { s.paid } }
         on_crash do |s|
-          lost = choose(bool)
+          lost = one_of(bool)
           guard { s.charges < 2 || lost }
           update(:paid) { lost ? false : s.paid }
           ensures(:cleared) { |after| implies(lost, !after.paid) }
@@ -667,7 +667,7 @@ class DslConcreteTest < Minitest::Test
       state :last, option(item), initial: nil
 
       action :charge, n: 1..2 do |s, n|
-        ok = choose(bool)
+        ok = one_of(bool)
         guard { 2 / (2 - s.charged) > 0 }
         accept_if { ok }
         on_accept do

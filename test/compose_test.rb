@@ -120,7 +120,7 @@ class ComposeTest < Minitest::Test
       state :heads, bool, initial_in: bool
       ghost :flips, int(0..1), initial: 0
       action :flip do |s|
-        side = choose(bool)
+        side = one_of(bool)
         guard { s.flips == 0 }
         update(:heads) { side }
         update(:flips) { 1 }
